@@ -1,3 +1,4 @@
+import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
@@ -6,8 +7,8 @@ import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = Semantics & { outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
-export type ParentOption = { id: string; title: string; depth: number; path: string; ref: Ref };
+export type FormValue = Semantics & { placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
   private disposePreview?: () => void;
@@ -119,6 +120,39 @@ export class OutlineModal extends Modal {
     });
     search?.addEventListener("input", fillParents);
     fillParents();
+    let placement:()=>Placement|undefined=()=>undefined;
+    if (!this.newBlock && this.parents.length) {
+      const position=field("插入位置").createEl("select",{cls:"co-insert-at"});
+      const reference=field("参考节点").createEl("select",{cls:"co-insert-ref"});
+      const choices=[
+        ["",this.editing?"保持位置，换父节点时遵循排序策略":"遵循父节点的排序策略"],
+        ["auto","按源码行号"],["first","最前面"],["last","最后面"],
+        ["before","指定节点之前"],["after","指定节点之后"],
+      ];
+      for(const [value,text] of choices) position.createEl("option",{text}).value=value;
+      const updatePlacement=()=>{
+        const siblings=this.parents.filter(n=>n.parentId===parentSelect.value);
+        for(const opt of Array.from(position.options)) {
+          opt.disabled=opt.value==="auto" ? !parentSelect.value
+            : (opt.value==="before" || opt.value==="after") && !siblings.length;
+        }
+        if (position.selectedOptions[0]?.disabled) position.value="";
+        const relative=["before","after"].includes(position.value);
+        reference.closest<HTMLElement>(".co-form-field")!.hidden=!relative;
+        const old=reference.value;
+        reference.replaceChildren();
+        if(relative) {
+          for(const n of siblings)
+            reference.createEl("option",{text:n.title+" · "+n.ref.path+" "+label(n.ref)}).value=n.id;
+          if(siblings.some(n=>n.id===old)) reference.value=old;
+        }
+      };
+      position.value=this.initial.placement?.at || "";
+      position.onchange=updatePlacement;
+      parentSelect.addEventListener("change",updatePlacement);
+      updatePlacement();
+      placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
+    }
     form.append(typeRow,controls);
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
     const detail = field("详细注释 · Markdown").createEl("textarea");
@@ -225,7 +259,7 @@ export class OutlineModal extends Modal {
       if (/<!-- co-(?:style|type) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, style, kind, outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
+      const value: FormValue = { ref, style, kind, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();

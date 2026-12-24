@@ -67,7 +67,8 @@ test('modal editing and adding a child, undo redo, stale changes rejected',async
  click(d,row(1011)+' [title="添加子节点"]');input(0).value=url(1667);input(1).value='测试子节点';input(1).dispatchEvent(new window.Event('input'));assert.equal(document.querySelector('.co-modal select').value,'co-1011');
  click(document,'.co-modal .mod-cta');
  const result=parseEntries(v.state.doc.toString());assert.equal(result.length,20);
- assert.equal(result[15].indent,entries[11].indent);assert.equal(result[15].title,'测试子节点');
+ assert.equal(result[12].indent,entries[11].indent);assert.equal(result[12].title,'测试子节点');
+ assert.equal(result[13].ref.start,1678);
  assert(undo(v));assert.equal(v.state.doc.toString(),sample);
  edit();v.dispatch({changes:{from:0,insert:'正文\n'}});click(document,'.co-modal .mod-cta');
  assert.match(warnings.at(-1),/变化/);assert.equal(v.state.doc.toString(),'正文\n'+sample);click(document,'.co-form-actions button:not(.co-danger-link)')

@@ -1,3 +1,4 @@
+import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
 import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
@@ -29,19 +30,23 @@ export const revealParents = StateEffect.define<string[]>();
 export const allRows = StateEffect.define<"raw" | "outline" | "restoreSource" | "hideSource" | "expand" | "fold" | "details" | "hideDetails">();
 
 const blockAction = StateEffect.define<{block:string; action:Parameters<typeof allRows.of>[0]}>();
-type Row = { block:string; first: boolean; entry: Entry; depth: number; parent?: string; hasChildren: boolean; hidden: boolean };
+type Row = { ordinal:string; block:string; first: boolean; entry: Entry; depth: number; parent?: string; hasChildren: boolean; hidden: boolean };
 export function rowsFor(entries: Entry[], folded: Set<string> = new Set()): Row[] {
   const rows: Row[] = [];
   const stack: Row[] = [];
+  const counters:number[]=[];
   for (const entry of entries) {
     const prev = rows[rows.length - 1];
     // A blank line or unrelated Markdown ends the structured list.
     const first = !prev || entry.from > prev.entry.to + 1;
-    if (first) stack.length = 0;
+    if (first) counters.length = stack.length = 0;
     while (stack.length && width(stack[stack.length - 1].entry.indent) >= width(entry.indent)) stack.pop();
     const parent = stack[stack.length - 1];
     if (parent) parent.hasChildren = true;
+    counters.length=stack.length+1;
+    counters[stack.length]=(counters[stack.length] || 0)+1;
     const row: Row = {
+      ordinal:counters.join("."),
       block:first ? entry.id : prev.block, first, entry, depth: stack.length, parent: parent?.entry.id,
       hasChildren: false, hidden: !!parent && (parent.hidden || folded.has(parent.entry.id)),
     };
@@ -63,10 +68,11 @@ export function outlineExtension(
   read?: (entry:Entry,view:EditorView)=>void,
   definition?: (owner:Entry,view:EditorView,call:Entry,link:boolean)=>void,
   rename?: (entry:Entry,view:EditorView,title:string)=>void,
+  orders?:OrderControls,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
-  const refreshDetails = new WeakMap<HTMLElement, (open:boolean,any:boolean)=>void>();
+  const refreshRow = new WeakMap<HTMLElement, (open:boolean,any:boolean,numbered:boolean)=>void>();
   class OutlineWidget extends WidgetType {
     constructor(
       readonly scope: string,
@@ -82,19 +88,22 @@ export function outlineExtension(
       readonly children: LinkedEntry[],
       readonly inlineOnly: boolean,
       readonly collapsed: ReadonlySet<string>,
+      readonly numbered:boolean,
     ) { super(); }
     eq(other: WidgetType): boolean {
-      return other instanceof OutlineWidget && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
+      return other instanceof OutlineWidget && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
     }
     updateDOM(dom:HTMLElement,_view:EditorView,previous?:WidgetType) {
       // A detail toggle must not rebuild the code panel or discard an input draft.
-      const refresh=refreshDetails.get(dom);
+      const refresh=refreshRow.get(dom);
       if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
-      refresh(this.detailOpen,this.anyDetail);
+      refresh(this.detailOpen,this.anyDetail,this.numbered);
       return true;
     }
     private sameContent(other:OutlineWidget) {
-      return this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
+      return this.row.ordinal===other.row.ordinal &&
+        this.row.parent===other.row.parent && this.row.block===other.row.block &&
+        this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
@@ -127,7 +136,7 @@ export function outlineExtension(
         return b;
       };
       const change = (kind: Toggle["kind"]) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
-      let detailTool:HTMLButtonElement|undefined;
+      let detailTool:HTMLButtonElement|undefined,numberTool:HTMLButtonElement|undefined;
       if (this.row.first) {
         const toolbar = host.createDiv({cls:"co-toolbar"});
         host.prepend(toolbar);
@@ -157,6 +166,7 @@ export function outlineExtension(
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({cls:"co-spacer"});
         if (!raw) {
+          if(orders) numberTool=tool("显示编号","list-ordered",()=>orders.toggleNumbers(view),"co-icon");
           detailTool=tool("显示详情", "message-square-text",
             ()=>select(detailTool?.getAttribute("aria-pressed")==="true" ? "hideDetails" : "details")(), "co-icon");
           tool(hasSource ? "收起源码" : canRestore ? "恢复源码" : "预览首项",
@@ -177,6 +187,7 @@ export function outlineExtension(
         guide.style.setProperty("--co-i", String(i));
         guide.setAttribute("aria-hidden", "true");
       }
+      const showNumber=orders?.bind(view,this.row,row,left,this.numbered);
       if (hasChildren) {
         const arrow = button(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
@@ -273,7 +284,15 @@ export function outlineExtension(
         };
       }
       let detail:HTMLElement|undefined, unloadDetail:(()=>void)|undefined;
-      const refresh=(open:boolean,any:boolean)=>{
+      const refresh=(open:boolean,any:boolean,numbered:boolean)=>{
+        showNumber?.(numbered);
+        if(numberTool) {
+          const label=numbered?"隐藏编号":"显示编号";
+          numberTool.title=label;
+          numberTool.setAttribute("aria-label",label);
+          numberTool.setAttribute("aria-pressed",String(numbered));
+          numberTool.querySelector(".co-tool-label")!.textContent=label;
+        }
         if (detailTool) {
           const label=any?"隐藏详情":"显示详情";
           detailTool.title=label;
@@ -296,15 +315,15 @@ export function outlineExtension(
           detail.remove();detail=undefined;
         }
       };
-      refresh(this.detailOpen,this.anyDetail);
-      refreshDetails.set(host,refresh);
+      refresh(this.detailOpen,this.anyDetail,this.numbered);
+      refreshRow.set(host,refresh);
       cleanup.set(host, () => { dispose?.(); unloadDetail?.(); unload(); });
       return host;
     }
     destroy(dom: HTMLElement): void {
       cleanup.get(dom)?.();
       cleanup.delete(dom);
-      refreshDetails.delete(dom);
+      refreshRow.delete(dom);
     }
     ignoreEvent(): boolean { return true; }
   }
@@ -375,6 +394,7 @@ export function outlineExtension(
   const entriesFor=(state:EditorState)=>snapshot(state).entries;
 
   function decorate(state: EditorState, ui: Omit<ViewState, "decorations">): DecorationSet {
+    const numbered=orders?.settings(ui.scope).numbered ?? false;
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const {entries,markers}=snapshot(state);
     const rows = rowsFor(entries, ui.tree);
@@ -426,7 +446,7 @@ export function outlineExtension(
         const from=row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
-          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed);
+          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered);
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
@@ -454,7 +474,7 @@ export function outlineExtension(
     update(value, tr) {
       const scope = scopeFor(tr.state);
       const loading = value.scope !== scope || (tr.docChanged && !tr.startState.doc.length);
-      let changed = loading || tr.docChanged ||
+      let changed = loading || tr.docChanged || tr.effects.some(e=>e.is(orderChanged)) ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
       if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
       const ui = loading ? initial(tr.state,scope) : {scope, group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };

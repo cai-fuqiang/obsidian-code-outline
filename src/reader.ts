@@ -1,3 +1,4 @@
+import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
 import { readingState, bookmark, restorePosition, Bookmark } from "./reading-state";
@@ -15,6 +16,7 @@ type Frame=Destination & {
   details:Set<string>; past:Bookmark[]; future:Bookmark[]; listTop:number;
 };
 type Actions = {
+  orders:OrderControls;
   link:(entry:Entry)=>void;
   edit:(entry:Entry)=>void;
   remove:(entry:Entry)=>void;
@@ -31,6 +33,7 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 
 export class FunctionReader extends Modal {
   private live=false;
+  private numbers!:HTMLButtonElement;
   private trail:Frame[]=[];
   private crumbs!:HTMLElement;
   private origin:EditorView;
@@ -97,6 +100,10 @@ export class FunctionReader extends Modal {
     const forward=control(bar,"arrow-right","前进",()=>this.travel(this.future,this.past));
     this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length;};
     this.updateButtons();
+    this.numbers=control(bar,"list-ordered","显示编号",()=>{
+      this.actions.orders.toggleNumbers(this.view);
+      this.renderTree();
+    });
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
     control(bar,"x","退出阅读",()=>this.close());
@@ -205,6 +212,11 @@ export class FunctionReader extends Modal {
     }
   }
 
+  revealOrder(id:string,parentId:string) {
+    this.collapsed.delete(parentId);
+    this.active=id;
+  }
+
   changed() {
     if (!this.live || this.queued) return;
     this.queued=true;
@@ -310,6 +322,11 @@ export class FunctionReader extends Modal {
       } else this.locate(entry);
     };
     this.renderTree=()=>{
+      const orders=this.actions.orders;
+      const numbered=orders.settings(orders.scope(this.view)).numbered;
+      this.numbers.title=numbered?"隐藏编号":"显示编号";
+      this.numbers.setAttribute("aria-label",this.numbers.title);
+      this.numbers.setAttribute("aria-pressed",String(numbered));
       this.unloadNotes();
       const {markdown,unload}=noteRenderer(this.hostApp,this.view);
       this.unloadNotes=unload;
@@ -327,6 +344,7 @@ export class FunctionReader extends Modal {
         line.dataset.node=entry.id;line.dataset.color=entry.style.color;
         line.style.setProperty("--level",String(row.depth-rows[at].depth));
         line.classList.toggle("is-active",this.active===entry.id);
+        orders.bind(this.view,row,line,line,numbered,root.id);
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);

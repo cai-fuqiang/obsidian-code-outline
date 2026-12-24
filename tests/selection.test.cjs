@@ -83,8 +83,9 @@ test("sibling goes after original subtree, more inherits selection, cancellation
   assert.equal(q(document,".co-modal select").value,"co-lookup");
   q(document,".co-modal textarea").value="## test";
   q(document,".co-modal .mod-cta").click();await tick();
-  assert.equal(tree().nodes.at(-2).entry.detail,"## test");
-  assert.equal(tree().nodes.at(-2).parent.entry.id,"co-lookup");
+  assert.equal(tree().nodes[4].entry.detail,"## test");
+  assert.equal(tree().nodes[4].parent.entry.id,"co-lookup");
+  assert.equal(tree().nodes[5].entry.id,"co-tail");
   assert(undo(v));assert.equal(tree().text,doc);
 });
 
@@ -193,7 +194,8 @@ test("one viewport creates grandchildren, allows parent override, handles crossi
   el(".co-quick-parent").value="co-b";click(".co-quick-save");await tick();
   assert.equal(tree().nodes.at(-1).parent.entry.id,"co-b");
   choose(15,16);click(".co-extract");el(".co-quick-parent").value="co-lookup";
-  click(".co-quick-save");await tick();assert.equal(tree().nodes.at(-1).depth,1);
+  click(".co-quick-save");await tick();assert.equal(tree().nodes[3].depth,1);
+  assert.equal(tree().nodes[3].entry.ref.url,link(15,16));
 });
 test("shared line keeps independent owners and edits the selected original exactly once",async t=>{
   const doc=[parent,lineNote(15),item("branch",12,20,1),item("nested",14,18,2),"    "+lineNote(15).replace("note 15","nested note"),
@@ -266,8 +268,8 @@ test("partial overlap prompts, expansion is explicit, atomic and preserves exist
   assert.deepEqual(parent.entry.style,original.nodes[0].entry.style);
   assert.equal(parent.entry.detail,original.nodes[0].entry.detail);
   assert.equal(updated.byId.get("co-leaf").parent.entry.id,"co-head");
-  assert.equal(updated.nodes.at(-2).parent,parent);
-  assert.equal(updated.nodes.at(-2).entry.ref.url,link(4,13));
+  assert.equal(updated.nodes[1].parent,parent);
+  assert.equal(updated.nodes[1].entry.ref.url,link(4,13));
   assert.equal(number(1).textContent,"1");
   assert(undo(v));assert.equal(tree().text,doc);assert(redo(v));assert.equal(tree().text,updated.text);
 });

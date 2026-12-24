@@ -1,0 +1,160 @@
+import { StateEffect } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { App, editorInfoField, Menu, Notice, setIcon } from "obsidian";
+import type { Entry } from "./formats";
+import type { Move } from "./tree";
+import { readState, writeState } from "./local-state";
+import { noteScope } from "./reading-state";
+
+export const orderChanged=StateEffect.define<null>();
+type Prefs={numbered:boolean;manual:Set<string>};
+export type OrderRequest=Move|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"};
+type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
+type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
+
+// One set of controls for the CM widget and the reader. Drag data never
+// contains Markdown; only drags started in this view are accepted.
+export class OrderControls {
+  private cache=new Map<string,Prefs>();
+  private drag?:Drag;
+  constructor(private app:App,private run:(view:EditorView,entry:Entry,request:OrderRequest,root?:string)=>void) {}
+
+  scope(view:EditorView) {
+    return noteScope(this.app,view.state.field(editorInfoField,false)?.file?.path);
+  }
+
+  settings(scope:string) {
+    let prefs=this.cache.get(scope);
+    if(!prefs) {
+      prefs={numbered:false,manual:new Set()};
+      if(scope) try {
+        const raw=JSON.parse(readState(window.localStorage,"order:"+scope)||"{}");
+        prefs.numbered=raw.numbered===true;
+        if(Array.isArray(raw.manual)) for(const id of raw.manual)
+          if(typeof id==="string")prefs.manual.add(id);
+      } catch { /* The editor remains usable without local storage. */ }
+      this.cache.set(scope,prefs);
+    }
+    return prefs;
+  }
+
+  private save(view:EditorView) {
+    const scope=this.scope(view),prefs=this.settings(scope);
+    if(scope) try {
+      writeState(window.localStorage,"order:"+scope,JSON.stringify({numbered:prefs.numbered,manual:[...prefs.manual]}));
+    } catch { /* Session only. */ }
+  }
+
+  manual(view:EditorView,id:string,enabled=true) {
+    if(!id)return;
+    const prefs=this.settings(this.scope(view));
+    if(enabled)prefs.manual.add(id);else prefs.manual.delete(id);
+    this.save(view);
+  }
+
+  toggleNumbers(view:EditorView) {
+    const prefs=this.settings(this.scope(view));
+    prefs.numbered=!prefs.numbered;
+    this.save(view);
+    view.dispatch({effects:orderChanged.of(null)});
+  }
+
+  private clear() {
+    if(this.drag?.target)delete this.drag.target.dataset.coDrop;
+    this.drag=undefined;
+  }
+
+  bind(view:EditorView,row:OrderedRow,line:HTMLElement,slot:HTMLElement,numbered:boolean,root?:string) {
+    const {entry,ordinal}=row;
+    const fixed=entry.id===root;
+    const handle=slot.createEl("button",{type:"button",cls:"co-grip"});
+    handle.dataset.orderId=entry.id;
+    handle.title=fixed?"子节点排序":"拖动排序 · Shift 跨层级 · 右键更多操作";
+    handle.setAttribute("aria-label","调整顺序 "+entry.title);
+    setIcon(handle,fixed?"list-ordered":"grip-vertical");
+    let number:HTMLElement|undefined;
+    const showNumber=(on:boolean)=>{
+      if(!on) {number?.remove();number=undefined;return;}
+      if(number)return;
+      number=slot.createSpan({cls:"co-ordinal",text:ordinal.split(".").at(-1)});
+      handle.after(number);
+      number.title=ordinal;
+      number.setAttribute("aria-label","编号 "+ordinal);
+    }
+    showNumber(numbered);
+    const run=(request:OrderRequest)=>this.run(view,entry,request,root);
+    const menu=(event:MouseEvent)=>{
+      event.preventDefault();event.stopPropagation();
+      const popup=new Menu();
+      const item=(label:string,action:()=>void)=>popup.addItem(i=>i.setTitle(label).onClick(action));
+      if(!fixed) {
+        for(const [type,label] of [["up","上移"],["down","下移"],["first","移到最前"],["last","移到最后"],
+          ["chooseBefore","移到指定节点之前…"],["chooseAfter","移到指定节点之后…"],["edit","修改父节点…"]] as const)
+          item(label,()=>run({type}));
+        popup.addSeparator();
+      }
+      if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));
+      const manual=this.settings(this.scope(view)).manual.has(entry.id);
+      item(manual?"新子节点改为按源码行号插入":"新子节点改为手动排序",()=>{
+        this.manual(view,entry.id,!manual);
+        new Notice(manual?"新子节点将按源码行号插入。":"新子节点将追加到末尾。");
+      });
+      popup.showAtMouseEvent(event);
+    };
+    handle.onclick=menu;
+    line.addEventListener("contextmenu",event=>{
+      if(!(event.target as HTMLElement).closest("a,input,textarea,select,.co-reader-detail,.co-note,.co-reader-note"))menu(event);
+    });
+    if(!fixed) {
+      handle.draggable=true;
+      handle.ondragstart=e=>{
+        if(!e.dataTransfer)return;
+        e.stopPropagation();
+        this.clear();
+        this.drag={view,root,row,doc:view.state.doc};
+        e.dataTransfer.effectAllowed="move";
+        e.dataTransfer.setData("application/x-code-outline-node",entry.id);
+      };
+      handle.ondragend=()=>this.clear();
+      line.addEventListener("keydown",e=>{
+        if(e.isComposing || e.ctrlKey || e.metaKey || !(e.target as Element).matches(".co-grip,.co-title,.co-reader-name"))return;
+        if(e.key==="Escape" && e.target===handle) {
+          e.preventDefault();e.stopPropagation();
+          line.querySelector<HTMLElement>(".co-title,.co-reader-name")?.focus();
+          return;
+        }
+        let type:Move["type"]|undefined;
+        if(e.altKey && e.key==="ArrowUp")type=e.shiftKey?"first":"up";
+        if(e.altKey && e.key==="ArrowDown")type=e.shiftKey?"last":"down";
+        if(e.key==="Tab" && !e.altKey && e.target===handle)type=e.shiftKey?"outdent":"indent";
+        if(!type)return;
+        e.preventDefault();e.stopPropagation();
+        if(type==="outdent" && root && row.parent===root)return;
+        run({type});
+      });
+    }
+    const drop=(e:DragEvent)=>{
+      const d=this.drag;
+      if(!d || d.view!==view || d.root!==root)return;
+      e.preventDefault();e.stopPropagation();
+      if(d.target) delete d.target.dataset.coDrop;
+      const rect=line.getBoundingClientRect();
+      const y=(e.clientY-rect.top)/Math.max(1,rect.height);
+      const type=e.shiftKey && y>=.25 && y<=.75?"inside":y<.5?"before":"after";
+      const allowed=d.doc===view.state.doc && d.row.block===row.block &&
+        d.row.entry.id!==entry.id && !row.ordinal.startsWith(d.row.ordinal+".") &&
+        (!fixed || type==="inside") && (e.shiftKey || d.row.parent===row.parent);
+      if(e.dataTransfer)e.dataTransfer.dropEffect=allowed?"move":"none";
+      if(e.type==="drop") {
+        this.clear();
+        if(allowed)this.run(view,d.row.entry,{type,target:entry.id,cross:e.shiftKey},root);
+      } else if(allowed) {
+        line.dataset.coDrop=type;d.target=line;
+      }
+    };
+    line.ondragover=drop;
+    line.ondrop=drop;
+    line.ondragleave=e=>{if(!(e.relatedTarget instanceof Node) || !line.contains(e.relatedTarget))delete line.dataset.coDrop;};
+    return showNumber;
+  }
+}

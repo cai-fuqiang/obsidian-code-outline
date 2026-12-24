@@ -1,8 +1,10 @@
 import { nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
-import { contains, label, RangeDraft, sections } from "./ranges";
+import { contains, label, RangeDraft, sameFile, sections } from "./ranges";
 import type { FormValue, ParentOption } from "./modal";
 
+export type Placement = {at:"auto"|"first"|"last"|"before"|"after";ref?:string};
+export type Move = {type:"up"|"down"|"first"|"last"|"indent"|"outdent"|"before"|"after"|"inside";target?:string;cross?:boolean};
 type Change = { from: number; to: number; insert: string };
 type Line = { from: number; to: number; text: string };
 type Node = {
@@ -42,7 +44,7 @@ export class OutlineTree {
   readonly markers: Marker[];
   private unsafe = new Set<string>();
 
-  constructor(readonly text: string) {
+  constructor(readonly text: string,private manual:ReadonlySet<string>=new Set()) {
     const note=scanNote(text);
     this.markers=note.markers;
     for (const row of rowsFor(parseScanned(note))) {
@@ -102,7 +104,7 @@ export class OutlineTree {
       names.length = n.depth;
       names.push(n.entry.title);
       const {id,title,ref} = n.entry;
-      result.push({id,title,ref,depth:n.depth,path:names.join(" › ")});
+      result.push({id,title,ref,parentId:n.parent?.entry.id || "",depth:n.depth,path:names.join(" › ")});
     }
     return result;
   }
@@ -126,6 +128,110 @@ export class OutlineTree {
     const next = this.text.slice(n.end).match(/^\n(?:[ \t]*\n)*([ \t]*)\S/);
     if (next && width(next[1]) > width(n.entry.indent))
       throw Error("这个节点后有混排的缩进内容。请先在源码模式确认范围，以免误移或误删。");
+  }
+
+  private siblings(block:string,parent?:Node,exclude?:Node) {
+    return this.nodes.filter(n=>n.block===block && n.parent===parent && n!==exclude);
+  }
+
+  private comparable(parent:Node,value:Pick<FormValue,"ref"|"kind">) {
+    return value.kind!=="function" && sameFile(parent.entry.ref,value.ref);
+  }
+
+  // All positions are gaps between complete sibling subtrees. A gap after
+  // the final line is represented by end + 1, even at EOF.
+  private gap(block:string,parent:Node|undefined,value:FormValue,exclude?:Node) {
+    const siblings=this.siblings(block,parent,exclude);
+    const choice=value.placement;
+    if (choice?.at==="before" || choice?.at==="after") {
+      const ref=siblings.find(s=>s.entry.id===choice.ref);
+      if(!ref) throw Error("参考节点已变化，请重新选择同级节点。");
+      return choice.at==="before" ? ref.entry.from : ref.end+1;
+    }
+    if (!siblings.length) {
+      if (parent) return parent.entry.to+1;
+      return exclude!.entry.from;
+    }
+    if(choice?.at==="first") return siblings[0].entry.from;
+    if(parent && this.comparable(parent,value) &&
+       (choice?.at==="auto" || (!choice && !this.manual.has(parent.entry.id)))) {
+      const next=siblings.find(s=>this.comparable(parent,s.entry) && s.entry.ref.start>value.ref.start);
+      if(next) return next.entry.from;
+    }
+    return siblings[siblings.length-1].end+1;
+  }
+
+  private checkGap(block:string,gap:number) {
+    const before=this.nodes.find(n=>n.end+1===gap && n.block===block);
+    if(before)this.checkBoundary(before);
+  }
+
+  private insertAt(gap:number,text:string):Change {
+    if(gap>this.text.length) return {from:gap-1,to:gap-1,insert:"\n"+text};
+    return {from:gap,to:gap,insert:text+"\n"};
+  }
+
+  private relocate(n:Node,parent:Node|undefined,gap:number,content:string):Change[] {
+    this.checkBoundary(n);
+    if(parent) this.checkBoundary(parent);
+    this.checkGap(n.block,gap);
+    const start=n.entry.from,end=n.end;
+    const indent=parent ? this.childIndent(parent) : this.root(n).entry.indent;
+    const moved=retab(content,n.entry.indent,indent);
+    if(gap===start || gap===end+1) return [{from:start,to:end,insert:moved}];
+    if(gap<start) return [{from:gap,to:end,insert:moved+"\n"+this.text.slice(gap,start-1)}];
+    if(gap>end+1) return [{from:start,to:gap-1,insert:this.text.slice(end+1,gap-1)+"\n"+moved}];
+    throw Error("不能把节点移入自己的子树。");
+  }
+
+  move(n:Node,action:Move) {
+    this.writable(n);
+    const siblings=this.siblings(n.block,n.parent);
+    const i=siblings.indexOf(n);
+    let parent=n.parent, position:Placement;
+    switch (action.type) {
+      case "up": case "down": {
+        const ref=siblings[i+(action.type==="up"?-1:1)];
+        if (!ref) return;
+        position={at:action.type==="up"?"before":"after",ref:ref.entry.id};
+        break;
+      }
+      case "first": case "last": position={at:action.type}; break;
+      case "indent":
+        if(!i) return;
+        parent=siblings[i-1];position={at:"last"};break;
+      case "outdent":
+        if(!parent) return;
+        position={at:"after",ref:parent.entry.id};parent=parent.parent;break;
+      default: {
+        const target=this.byId.get(action.target || "");
+        if(!target || target.block!==n.block) throw Error("只能在同一大纲内移动节点。");
+        if(target.index>=n.index && target.index<=n.index+n.count)
+          throw Error("不能移到自身或后代节点。");
+        parent=action.type==="inside"?target:target.parent;
+        if(!action.cross && parent!==n.parent) throw Error("跨层级拖动时请按住 Shift。");
+        position=action.type==="inside"?{at:"last"}:{at:action.type,ref:target.entry.id};
+      }
+    }
+    const parentId=parent?.entry.id||"";
+    const gap=this.gap(n.block,parent,{...n.entry,parentId,placement:position},n);
+    if(parent===n.parent && (gap===n.entry.from || gap===n.end+1)) return;
+    return {parentId,changes:this.relocate(n,parent,gap,this.text.slice(n.entry.from,n.end))};
+  }
+
+  sortChildren(parent:Node):Change[] {
+    this.writable(parent);
+    const slots=this.siblings(parent.block,parent).filter(n=>this.comparable(parent,n.entry));
+    const ordered=[...slots].sort((a,b)=>a.entry.ref.start-b.entry.ref.start);
+    const changes:Change[]=[];
+    slots.forEach((slot,i)=>{
+      const src=ordered[i];
+      if(src===slot)return;
+      this.checkBoundary(slot);
+      changes.push({from:slot.entry.from,to:slot.end,
+        insert:retab(this.text.slice(src.entry.from,src.end),src.entry.indent,slot.entry.indent)});
+    });
+    return changes;
   }
 
   private removeRange(n: Node): Change {
@@ -171,16 +277,20 @@ export class OutlineTree {
     }
     const parent = this.target(value.parentId);
     if (parent) this.writable(parent);
-    // Selecting the anchor's own parent means "insert next sibling".
-    const sibling = anchor && anchor.parent === parent;
-    const after = sibling ? anchor : parent || (anchor && this.root(anchor));
-    if (after) {
-      this.checkBoundary(after);
-      const indent = sibling ? anchor!.entry.indent : parent ? this.childIndent(parent) : "";
-      return [{from:after.end,to:after.end,insert:"\n" + nodeText(value,id,indent)}];
+    const adjacent = this.nodes.find(n=>(!line.text.trim() && n.entry.to+1===line.from) || n.entry.from===line.to+1);
+    const context=anchor || adjacent;
+    if (parent && context && parent.block!==context.block) throw Error("请选择同一大纲内的父节点。");
+    if (parent || anchor || (adjacent && value.placement)) {
+      const root=parent || this.root(context!);
+      this.writable(root);
+      const linkedSibling=parent && anchor?.parent===parent && !this.manual.has(parent.entry.id) && !this.comparable(parent,value);
+      const gap=anchor && !value.placement && (!parent || linkedSibling)
+        ? (linkedSibling?anchor:root).end+1 : this.gap(root.block,parent,value);
+      this.checkGap(root.block,gap);
+      const indent=parent?this.childIndent(parent):root.entry.indent;
+      return [this.insertAt(gap,nodeText(value,id,indent))];
     }
     const blank = !line.text.trim();
-    const adjacent = this.nodes.find(n=>(blank && n.entry.to+1===line.from) || n.entry.from===line.to+1);
     if (adjacent) this.writable(adjacent);
     const prefix = adjacent ? "" : outlineHeader(value);
     return [{from:blank ? line.from : line.to, to:line.to, insert:(blank ? "" : "\n") + prefix + nodeText(value,id,"")}];
@@ -227,16 +337,9 @@ export class OutlineTree {
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
       throw Error("不能将节点移到自身或其子节点下。");
     const updated = nodeText(value,e.id,e.indent,this.text.slice(e.from,e.to),e);
-    if (parent === n.parent) return [{from:e.from,to:e.to,insert:updated}];
-    const dest = parent || this.root(n);
-    this.checkBoundary(n);
-    this.checkBoundary(dest);
-    const moved = retab(updated + this.text.slice(e.to,n.end),e.indent,parent ? this.childIndent(parent) : "");
-    // Moving the last child up or nesting directly under the previous sibling
-    // only changes indentation, with no need for overlapping insert/delete edits.
-    if (dest.end === n.end || dest.end + 1 === e.from)
-      return [{from:e.from,to:n.end,insert:moved}];
-    return [this.removeRange(n),{from:dest.end,to:dest.end,insert:"\n"+moved}].sort((a,b)=>a.from-b.from);
+    if (parent===n.parent && !value.placement) return [{from:e.from,to:e.to,insert:updated}];
+    const gap=!parent && !value.placement ? this.root(n).end+1 : this.gap(n.block,parent,value,n);
+    return this.relocate(n,parent,gap,updated+this.text.slice(e.to,n.end));
   }
 
   remove(n: Node, subtree: boolean): Change[] {

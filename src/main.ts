@@ -1,3 +1,4 @@
+import { OrderControls, OrderRequest } from "./order";
 import { DefinitionModal } from "./definitions";
 import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
@@ -6,7 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
-import { OutlineTree } from "./tree";
+import { OutlineTree, Placement } from "./tree";
 import { contains, expanded, RangeDraft, sameFile } from "./ranges";
 import { DeleteModal, OutlineModal, OutlineTitleModal, FormValue } from "./modal";
 import { parseRef, SourceStore } from "./source";
@@ -24,9 +25,11 @@ function freshId(used: ReadonlyMap<string, unknown>): string {
 
 export default class CodeOutlinePlugin extends Plugin {
   private reader?:FunctionReader;
+  private orders!:OrderControls;
   private store = new SourceStore();
 
   onload(): void {
+    this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
     this.registerEditorExtension([
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
@@ -37,7 +40,7 @@ export default class CodeOutlinePlugin extends Plugin {
           if(link || !entry.target)this.linkDefinition(view,entry);
           else void this.read(view,owner).follow(entry);
         },
-        (entry,view,title)=>this.renameOutline(entry,view,title)),
+        (entry,view,title)=>this.renameOutline(entry,view,title),this.orders),
       EditorView.updateListener.of(update=>{
         if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
       }),
@@ -80,11 +83,11 @@ export default class CodeOutlinePlugin extends Plugin {
     }});
     this.addCommand({id:"check-format",name:"检查笔记格式版本",callback:()=>{
       const view=active();
-      if (view) new Notice(new OutlineTree(view.state.doc.toString()).formatReport(),10000);
+      if (view) new Notice(this.tree(view).formatReport(),10000);
     }});
     const openReader=(resume:boolean)=>{
       const view=active();if(!view)return;
-      const tree=new OutlineTree(view.state.doc.toString());
+      const tree=this.tree(view);
       const pos=view.state.selection.main.head;
       const last=resume && readingState(this.app,view).last();
       const previous=last && tree.byId.get(last);
@@ -103,7 +106,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private linkDefinition(view:EditorView,entry:Entry) {
-    const tree=new OutlineTree(view.state.doc.toString());
+    const tree=this.tree(view);
     const n=tree.byId.get(entry.id);
     if(!n || n.entry.kind!=="call" || n.entry.ref.url!==entry.ref.url || n.entry.target!==entry.target) {
       new Notice("调用点已变化，请重新选择。");return;
@@ -120,7 +123,7 @@ export default class CodeOutlinePlugin extends Plugin {
       new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),value=>{
         if(value.kind!=="function"){new Notice("请保持节点类型为函数定义。");return false;}
         const id=freshId(tree.byId);
-        return this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true);
+        return this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
       },undefined,false,[],true).open();
       return true;
     }).open();
@@ -129,6 +132,7 @@ export default class CodeOutlinePlugin extends Plugin {
   private read(view:EditorView,entry:Entry):FunctionReader {
     this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
+      orders:this.orders,
       link:target=>this.linkDefinition(reader.view,target),
       edit:target=>this.edit(reader.view,target),
       remove:target=>this.remove(reader.view,target),
@@ -190,7 +194,7 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private fromSelection(view: EditorView, entry: Entry, draft: RangeDraft, more: boolean,
     preserve: (commit: () => boolean) => boolean): boolean {
-    const tree = new OutlineTree(view.state.doc.toString());
+    const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url ||
         !sameFile(n.entry.ref,draft.ref) || !this.unchanged(view,tree.text)) {
@@ -233,13 +237,14 @@ export default class CodeOutlinePlugin extends Plugin {
         const change=tree.edit(n,{...n.entry,ref,parentId:sibling});
         return [...change,...add];
       },id,value.parentId,undefined,true));
+      this.placed(view,value,saved);
       if (saved && this.reader?.view===view) {
         const parent=tree.byId.get(value.parentId);
         if (!parent || parent.index<n.index || parent.index>n.index+n.count)
           new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       }
       if (saved && again) {
-        const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
+        const next = this.tree(view).byId.get(id);
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return saved;
@@ -250,7 +255,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private annotate(view: EditorView, entry: Entry, line: number, text: string): boolean {
-    const tree = new OutlineTree(view.state.doc.toString());
+    const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.ref.url !== entry.ref.url || n.entry.lineNotes.get(line) !== entry.lineNotes.get(line)) {
       new Notice("批注已变化，请重新展开源码。");
@@ -263,21 +268,67 @@ export default class CodeOutlinePlugin extends Plugin {
     return this.commit(view,tree,()=>tree.edit(n,value),entry.id,parentId,undefined,true);
   }
 
-  private edit(view: EditorView, entry: Entry): void {
-    const tree = new OutlineTree(view.state.doc.toString());
+  private tree(view:EditorView) {
+    return new OutlineTree(view.state.doc.toString(),this.orders.settings(this.orders.scope(view)).manual);
+  }
+
+  private placed(view:EditorView,value:FormValue,saved:boolean) {
+    if(saved && value.placement)this.orders.manual(view,value.parentId,value.placement.at!=="auto");
+    return saved;
+  }
+
+  private order(view:EditorView,entry:Entry,request:OrderRequest,root?:string) {
+    const tree=this.tree(view),n=tree.byId.get(entry.id);
+    if(!n || n.entry.from!==entry.from || n.entry.ref.url!==entry.ref.url) {
+      new Notice("节点已变化，请重新选择。");return;
+    }
+    try {
+      switch(request.type) {
+        case "edit":return this.edit(view,entry);
+        case "chooseBefore":return this.edit(view,entry,{at:"before"});
+        case "chooseAfter":return this.edit(view,entry,{at:"after"});
+        case "sort": {
+          const changes=tree.sortChildren(n);
+          if(!changes.length || this.commit(view,tree,()=>changes,entry.id,n.parent?.entry.id||"",undefined,true)) {
+            this.orders.manual(view,entry.id,false);
+            new Notice("子节点已按源码行号整理，后续按行号插入。");
+          }
+          return;
+        }
+      }
+      const plan=tree.move(n,request);
+      if(!plan)return;
+      const reader=root ? this.reader : undefined;
+      if(root) {
+        const base=tree.byId.get(root),parent=tree.byId.get(plan.parentId);
+        if(!base || !parent || parent.index<base.index || parent.index>base.index+base.count ||
+          !reader || reader.view!==view)return;
+      }
+      if(!this.commit(view,tree,()=>plan.changes,entry.id,plan.parentId))return;
+      this.orders.manual(view,plan.parentId);
+      reader?.revealOrder(entry.id,plan.parentId);
+      const host=reader?.contentEl || view.dom;
+      setTimeout(()=>host.querySelector<HTMLElement>('.co-grip[data-order-id="'+entry.id+'"]')?.focus({preventScroll:true}),0);
+    } catch(err) {
+      new Notice(err instanceof Error ? err.message : "调整顺序失败");
+    }
+  }
+
+  private edit(view: EditorView, entry: Entry, placement?:Placement): void {
+    const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
     const {ref,title,note,detail,id,lineNotes,style,kind,target} = n.entry;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,parentId:n.parent?.entry.id || ""},
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
-      value => this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId),
+      value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
     ).open();
   }
 
   private remove(view: EditorView, entry: Entry): void {
-    const tree = new OutlineTree(view.state.doc.toString());
+    const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
     new DeleteModal(this.app,n.entry.title,n.count,subtree =>
@@ -287,7 +338,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private renameOutline(entry:Entry,view:EditorView,title:string) {
-    const tree=new OutlineTree(view.state.doc.toString());
+    const tree=this.tree(view);
     const n=tree.byId.get(entry.id);
     if(!n || n.entry.from!==entry.from || n.block!==entry.id) {
       new Notice("大纲已变化，请重新选择。");return;
@@ -298,7 +349,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string, separate = false): void {
-    const tree = new OutlineTree(view.state.doc.toString());
+    const tree = this.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
     if (!after && tree.blocked(line.from)) {
@@ -316,9 +367,9 @@ export default class CodeOutlinePlugin extends Plugin {
     const block = target?.block ?? previous?.block ?? nextBlock?.block;
     new OutlineModal(this.app,this.store,{ref:ref || undefined,parentId},false,separate || !block ? [] : tree.parents(undefined,block),(value,again)=>{
       const id = freshId(tree.byId);
-      if (!this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId)) return false;
+      if (!this.placed(view,value,this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId))) return false;
       if (again) {
-        const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
+        const next = this.tree(view).byId.get(id);
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
