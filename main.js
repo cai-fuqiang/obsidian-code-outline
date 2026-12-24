@@ -913,7 +913,7 @@ function outlineExtension(store, edit, add, remove, annotate, app) {
       host.dataset.coId = entry.id;
       const body = host.createDiv({ cls: "co-body" });
       const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
-      const left = row.createDiv({ cls: "co-left" });
+      const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
       const button = (parent, cls, text, title2, action) => {
         const b = parent.createEl("button", { cls, text, attr: { type: "button", title: title2, "aria-label": title2 } });
         b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -1072,6 +1072,44 @@ function outlineExtension(store, edit, add, remove, annotate, app) {
       return true;
     }
   }
+  class CalloutOutline extends import_view.WidgetType {
+    constructor(items) {
+      super();
+      this.items = items;
+    }
+    eq(other) {
+      return other instanceof CalloutOutline && this.items.length === other.items.length && this.items.every((item, i) => item.eq(other.items[i]));
+    }
+    toDOM(view) {
+      const root = document.createElement("div");
+      root.className = "co-callout-outline";
+      for (const item of this.items) root.appendChild(item.toDOM(view));
+      return root;
+    }
+    updateDOM(root, view, previous) {
+      if (!(previous instanceof CalloutOutline) || root.children.length !== previous.items.length) return false;
+      const old = new Map(previous.items.map((item, i) => [item.row.entry.id, { item, dom: root.children[i] }]));
+      let next = root.firstElementChild;
+      for (const item of this.items) {
+        const prior = old.get(item.row.entry.id);
+        if (prior && item.eq(prior.item)) {
+          old.delete(item.row.entry.id);
+          if (prior.dom !== next) root.insertBefore(prior.dom, next);
+          next = prior.dom.nextElementSibling;
+        } else {
+          root.insertBefore(item.toDOM(view), next);
+        }
+      }
+      for (const { item, dom } of old.values()) {
+        item.destroy(dom);
+        dom.remove();
+      }
+      return true;
+    }
+    destroy(root) {
+      this.items.forEach((item, i) => item.destroy(root.children[i]));
+    }
+  }
   const parsed = /* @__PURE__ */ new WeakMap();
   function entriesFor(state) {
     let entries = parsed.get(state.doc);
@@ -1085,33 +1123,40 @@ function outlineExtension(store, edit, add, remove, annotate, app) {
   function decorate(state, ui) {
     if (!state.field(import_obsidian2.editorLivePreviewField, false)) return import_view.Decoration.none;
     const rows = rowsFor(entriesFor(state), ui.tree);
-    const tools = /* @__PURE__ */ new Map();
-    for (let i = 0; i < rows.length; ) {
-      const block = rows[i].block;
-      let detail = false, source = false, folded = false, restore = false;
+    const ranges = [];
+    for (let start = 0; start < rows.length; ) {
+      const block = rows[start].block;
+      const raw = ui.raw.has(block);
+      let detail = false, source = false, folded = false, restore = false, callout = false;
+      let end = start;
       do {
-        const id = rows[i++].entry.id;
+        const { id, detail: content } = rows[end++].entry;
         detail || (detail = ui.detail.has(id));
         source || (source = ui.source.has(id));
         folded || (folded = ui.tree.has(id));
         restore || (restore = ui.lastSource.has(id));
-      } while (rows[i]?.block === block);
-      tools.set(block, [detail ? "details" : "", source ? "open" : "", folded ? "folded" : "", restore ? "restore" : ""].join(","));
-    }
-    const ranges = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i], entry = row.entry;
-      const raw = ui.raw.has(row.block);
-      if (!raw) while (rows[i + 1]?.hidden) i++;
-      const widget = new OutlineWidget(
-        row,
-        ui.source.has(entry.id),
-        ui.tree.has(entry.id),
-        ui.detail.has(entry.id),
-        raw ? state.doc.sliceString(entry.from, entry.to) : null,
-        row.first ? tools.get(row.block) : ""
-      );
-      ranges.push(import_view.Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
+        callout || (callout = /^\s*>[ \t>]*\[!/m.test(content));
+      } while (rows[end]?.block === block);
+      const toolbar = [detail ? "details" : "", source ? "open" : "", folded ? "folded" : "", restore ? "restore" : ""].join(",");
+      const items = [];
+      for (let i = start; i < end; i++) {
+        const row = rows[i], entry = row.entry;
+        if (!raw) while (rows[i + 1]?.hidden) i++;
+        const widget = new OutlineWidget(
+          row,
+          ui.source.has(entry.id),
+          ui.tree.has(entry.id),
+          ui.detail.has(entry.id),
+          raw ? state.doc.sliceString(entry.from, entry.to) : null,
+          row.first ? toolbar : ""
+        );
+        if (callout) items.push(widget);
+        else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
+      }
+      if (callout) {
+        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(rows[start].entry.from, rows[end - 1].entry.to));
+      }
+      start = end;
     }
     return import_view.Decoration.set(ranges, true);
   }
