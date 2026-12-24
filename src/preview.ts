@@ -32,7 +32,10 @@ function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
 }
 
 export type PreviewPosition = { top:number; left:number; before:number; after:number; contextOpen:boolean; folded?:string[] };
+// Keep interrupted inputs per editor, never in the vault or local storage.
+const drafts=new WeakMap<object,Map<string,string>>();
 type LineEditor = {
+  editor?:object;
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
@@ -52,6 +55,27 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
   const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
+  let submitting=false;
+  const editor=annotations?.editor;
+  const draftKey=ranges?.entry.id+"@"+ref.url;
+  const submit=(fn:()=>boolean)=>{
+    submitting=true;
+    try {return fn();} finally {submitting=false;}
+  };
+  function showDraft() {
+    const pending=editor && drafts.get(editor);
+    const text=pending?.get(draftKey);
+    if(!text) return;
+    const banner=root.createDiv({cls:"co-draft"});
+    banner.createSpan({text:"上次编辑中断，请核对笔记后复制需要的内容。"});
+    const field=banner.createEl("textarea");
+    field.readOnly=true;field.value=text;field.setAttribute("aria-label","未保存的草稿");
+    button(banner,"复制草稿",async()=>{
+      try {await navigator.clipboard.writeText(text);new obsidian.Notice("已复制草稿");}
+      catch {field.select();}
+    });
+    button(banner,"丢弃",()=>{pending?.delete(draftKey);banner.remove();});
+  }
   let picker: ReturnType<typeof selectionPanel> | undefined;
   let anchor = ref.start;
   if (choose) { before = 5; after = 24; }
@@ -106,7 +130,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     let saved = false;
     const code = root.querySelector<HTMLElement>(".co-preview-code");
     const position = {top:code?.scrollTop || 0, left:code?.scrollLeft || 0, before, after, contextOpen, folded:[...folded]};
-    try { saved = annotations.save(line, text, position, editing.owner); } catch { /* Keep the draft on failure. */ }
+    try { saved = submit(()=>annotations.save(line, text, position, editing?.owner)); } catch { /* Keep the draft on failure. */ }
     if (!alive) return;
     if (!saved) {
       if (editing) editing.error = "保存失败，请重试";
@@ -302,16 +326,18 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       button(picker, "上方 +30", () => { before += 30; render(); }).disabled = ref.start - before <= 1;
       button(picker, "下方 +30", () => { after += 30; render(); }).disabled = ref.end + after >= lines.length;
     }
+    showDraft();
     root.appendChild(status);
     const code = document.createElement("div");
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
     root.appendChild(code);
     const tools:RangeActions | undefined = ranges && {
-      ...ranges, apply:(draft,more)=>ranges.apply(draft,more,{
+      ...ranges, apply:(draft,more)=>submit(()=>ranges.apply(draft,more,{
         top:picker?.scrollTop() ?? code.scrollTop,left:code.scrollLeft,before,after,contextOpen,folded:[...folded],
-      }),
+      })),
     };
-    picker = tools ? selectionPanel(root,code,lines,tools,beginNote) : undefined;
+    const rows=new Map<number,HTMLElement>();
+    picker = tools ? selectionPanel(root,code,lines,tools,beginNote,rows) : undefined;
     if (picker) {
       const tip = document.createElement("span");
       tip.className = "co-pick-tip";
@@ -391,15 +417,17 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
       row.dataset.line = String(n);
       const selected = n >= ref.start && n <= ref.end;
+      if (selected) rows.set(n,row);
       if (annotations) {
         const gutter = document.createElement("span");
         gutter.className = "co-line-gutter";
         if (selected) {
           const line = n;
-          const add = button(gutter, "添加行批注", () => beginNote(line));
+          const available=notes.has(n) && ranges?.children.find(e=>e.ref.start<=n && n<=e.ref.end && !e.lineNotes.has(n));
+          const add = button(gutter, "添加行批注", () => beginNote(line,available || undefined));
           add.className = "co-line-add";
           add.textContent = "";
-          add.title = notes.has(n) ? "编辑行批注" : "添加行批注";
+          add.title = notes.has(n) && !available ? "编辑行批注" : "添加行批注";
           add.setAttribute("aria-label", add.title + "，第 " + n + " 行");
           obsidian.setIcon(add, notes.has(n) ? "message-square" : "message-square-plus");
         }
@@ -457,17 +485,19 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         if (editing?.line===n && editing.owner && !sources.includes(editing.owner)) renderNote(code,n,editing.owner);
       }
     }
+    let ready:(()=>void)|undefined;
     if (tools && picker) {
       const active=picker;
-      const refresh=embedChildren(code,actions,tools,folded,()=>!!editing || active.active());
-      const nav=navigation({code,actions,lines,ref,folded,refresh,selected:active.selected,onJump:annotations?.onJump,
+      const refresh=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows);
+      const nav=navigation({code,rows,actions,lines,ref,folded,refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});
-      annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:[...folded]}));
+      ready=()=>annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:nav.folds()}));
     }
     const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);
     const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;
     code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst-first)*height : 0);
     code.scrollLeft = scrollLeft;
+    ready?.();
   }
 
   async function load(): Promise<void> {
@@ -478,19 +508,23 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     message.textContent = "正在加载源码…";
     root.appendChild(message);
     try {
+      const loadPrism = (obsidian as unknown as {loadPrism?:()=>Promise<PrismLike>}).loadPrism;
+      const highlighting=(async()=>{
+        try {prism=await loadPrism?.() || null;} catch {prism=null;}
+        return prism;
+      })();
       const result = await store.get(ref);
       if (!alive || revision !== current) return;
       if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
       lines = result;
       onTitle?.(suggestTitle(lines, ref));
+      // Cached Prism should not cause a second full DOM build.
+      await Promise.resolve();
+      if (!alive || revision !== current) return;
+      const plain=!prism;
       render();
-      const loadPrism = (obsidian as unknown as { loadPrism?: () => Promise<PrismLike> }).loadPrism;
-      if (loadPrism) {
-        try {
-          prism = await loadPrism();
-          if (alive && revision === current && !editing && !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
-        } catch { /* Plain text remains available. */ }
-      }
+      if (plain && await highlighting && alive && revision===current && !editing &&
+          !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
     } catch (error) {
       if (!alive || revision !== current) return;
       root.replaceChildren();
@@ -507,5 +541,17 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
   }
   void load();
-  return () => { alive = false; revision++; root.remove(); };
+  return () => {
+    if (alive && !submitting && editor && ranges) {
+      const text=editing && editing.draft && editing.draft!==noteAt(editing.line,editing.owner)
+        ? (editing.owner || ranges.entry).title+" · L"+editing.line+"\n"+editing.draft : picker?.draft();
+      if(text) {
+        const pending=drafts.get(editor)||new Map<string,string>();
+        pending.set(draftKey,[pending.get(draftKey),text].filter(Boolean).join("\n\n"));
+        drafts.set(editor,pending);
+        new obsidian.Notice("编辑中断，草稿暂留在本窗口的源码预览中。");
+      }
+    }
+    alive=false;revision++;root.remove();
+  };
 }

@@ -6,17 +6,17 @@ export type Navigation = {
   jump:(line:number,end?:number,record?:boolean)=>void;
   line:()=>number;
   restore:()=>void;
+  folds:()=>string[];
 };
 type Hit = {line:number; col:number; size:number};
 type Options = {
-  ref:Ref; lines:string[]; code:HTMLElement; actions:HTMLElement;
+  rows:Map<number,HTMLElement>; ref:Ref; lines:string[]; code:HTMLElement; actions:HTMLElement;
   folded:Set<string>; refresh?:()=>void;
   select:(a:number,b:number)=>void; selected:()=>Ref|undefined;
   onJump?:(line:number)=>void;
 };
 
-export function navigation({ref,lines,code,actions,folded,refresh,select,selected,onJump}:Options):Navigation {
-  const rows = new Map(Array.from(code.querySelectorAll<HTMLElement>(".co-preview-selected"),r=>[Number(r.dataset.line),r] as const));
+export function navigation({rows,ref,lines,code,actions,folded,refresh,select,selected,onJump}:Options):Navigation {
   const doc=code.ownerDocument;
   let focus=ref.start, hits:Hit[]=[], current=-1, prior:Set<string>|undefined;
   let syntax:ReturnType<typeof scanC>|undefined;
@@ -86,7 +86,7 @@ export function navigation({ref,lines,code,actions,folded,refresh,select,selecte
     code.scrollTop+=row.getBoundingClientRect().top-code.getBoundingClientRect().top-code.clientHeight/3;
   }
   function close() {
-    restore();clear();tools.hidden=true;hits=[];current=-1;input.value="";count.textContent="";
+    searched=false;restore();clear();tools.hidden=true;hits=[];current=-1;input.value="";count.textContent="";
   }
   function move(step:number,record=true) {
     if (!hits.length) return;
@@ -101,6 +101,7 @@ export function navigation({ref,lines,code,actions,folded,refresh,select,selecte
     }
     count.textContent=(current+1)+" / "+hits.length;
   }
+  let searched=false;
   function find(word=false,at?:Hit) {
     hits=[];current=-1;
     const query=input.value;
@@ -119,7 +120,7 @@ export function navigation({ref,lines,code,actions,folded,refresh,select,selecte
     restore();paint(hits);count.textContent=query ? "0 / "+hits.length : "";
     if (hits.length) {
       if (at) current=hits.findIndex(h=>h.line===at.line && h.col===at.col)-1;
-      move(1,false);
+      move(1,!searched);searched=true;
     }
   }
   const open=()=>{tools.hidden=false;input.focus({preventScroll:true});input.select();};
@@ -177,5 +178,5 @@ export function navigation({ref,lines,code,actions,folded,refresh,select,selecte
     }
     select(block.start,block.close.line);
   });
-  return {jump,line:()=>focus,restore:close};
+  return {jump,line:()=>focus,restore:close,folds:()=>[...(prior||folded)]};
 }

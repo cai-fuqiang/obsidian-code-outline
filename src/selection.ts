@@ -10,7 +10,7 @@ function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonEl
 
 // Keep focus and keyboard bindings local to this preview, including in pop-out windows.
 export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[], tools:RangeActions,
-  beginNote:(line:number)=>void) {
+  beginNote:(line:number)=>void, rows:Map<number,HTMLElement>) {
   const panel = root.createDiv({cls:"co-selection"});
   panel.tabIndex = -1;
   const source = tools.entry;
@@ -24,13 +24,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const top = code.getBoundingClientRect().top - panel.getBoundingClientRect().top;
     if (top > 0) code.scrollTop -= top;
   }
+  let prevStart=0,prevEnd=0;
   const paint = (a:number,b:number) => {
-    for (const row of code.querySelectorAll<HTMLElement>(".co-preview-row")) {
-      const n = Number(row.dataset.line);
-      const active = n >= Math.min(a,b) && n <= Math.max(a,b);
-      row.classList.toggle("co-picked",active);
-      row.querySelector(".co-preview-number")?.setAttribute("aria-pressed",String(active));
-    }
+    const start=Math.min(a,b),end=Math.max(a,b);
+    const update=(n:number,active:boolean)=>{
+      const row=rows.get(n);
+      row?.classList.toggle("co-picked",active);
+      row?.querySelector(".co-preview-number")?.setAttribute("aria-pressed",String(active));
+    };
+    for(let n=prevStart;n<=prevEnd;n++) if(n<start || n>end)update(n,false);
+    for(let n=start;n<=end;n++) if(n<prevStart || n>prevEnd)update(n,true);
+    prevStart=start;prevEnd=end;
   };
   function reset() {
     if (selection) code.scrollTop = initialTop;
@@ -116,7 +120,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       catch { new Notice("无法访问剪贴板"); }
     },"co-copy-link");
     button(panel,"取消",reset).title = "Esc";
-    const end = code.querySelector<HTMLElement>('.co-preview-row[data-line="' + ref.end + '"]');
+    const end = rows.get(ref.end);
     if (end) {
       const note = end.nextElementSibling;
       (note?.classList.contains("co-line-note") ? note : end).after(panel);
@@ -138,6 +142,13 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   };
   return {
     paint, reset, select, selected:()=>selection,
+    draft:()=>{
+      const title=panel.querySelector<HTMLInputElement>(".co-quick-title")?.value;
+      const note=panel.querySelector<HTMLInputElement>(".co-quick-note")?.value;
+      if (!editing || !selection || (!title && !note)) return;
+      const parent=panel.querySelector<HTMLSelectElement>(".co-quick-parent")?.selectedOptions[0]?.textContent;
+      return [panel.querySelector(".co-range-label")?.textContent,parent,title,note].filter(Boolean).join("\n");
+    },
     click:(n:number,shift:boolean) => select(selection && (shift || selection.start === selection.end) ? anchor : n,n),
     busy:()=>editing,
     active:()=>!!selection,
@@ -149,10 +160,9 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
 // Match descendants by repository, SHA and file.
 // Overlaps keep their own headers, so no linked node becomes unreachable.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
-  folded:Set<string>, busy:()=>boolean) {
+  folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>) {
   if (!tools.children.length) return;
-  const rows = new Map(Array.from(code.querySelectorAll<HTMLElement>(".co-preview-row"),
-    row => [Number(row.dataset.line),row] as const));
+  const linked=new Map(tools.children.map(c=>[c.id,c]));
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
   const marked = new Set<number>();
@@ -178,8 +188,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     for (const child of tools.children) {
       const closed = folded.has(child.id);
       const toggle = headers.get(child.id)!;
-      const nested = tools.children.some(outer=>folded.has(outer.id) && child.ancestors.includes(outer.id) &&
-        outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end);
+      const nested = child.ancestors.some(id=>{
+        const outer=folded.has(id) && linked.get(id);
+        return outer && outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end;
+      });
       toggle.parentElement!.hidden = nested;
       if (!nested) starts.add(child.ref.start);
       toggle.setAttribute("aria-expanded",String(!closed));
@@ -187,8 +199,9 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line,row] of rows) {
-      row.classList.toggle("co-folded-code",covered.has(line));
-      row.hidden = covered.has(line) && !starts.has(line);
+      const hide=covered.has(line) && !starts.has(line);
+      if(covered.has(line) || row.classList.contains("co-folded-code")) row.classList.toggle("co-folded-code",covered.has(line));
+      if(row.hidden!==hide) row.hidden=hide;
     }
     for (const note of code.querySelectorAll<HTMLElement>(".co-line-note")) note.hidden = covered.has(Number(note.dataset.line));
     all.textContent = folded.size ? "展开已分析" : "折叠已分析";

@@ -85,3 +85,102 @@ test("reader keeps one source, handles bidirectional location, editing and undo 
   plugin.commands.find(c=>c.id==="function-reader").callback();await tick();
   assert(q(".co-reader .co-preview-code"));
 });
+function local(t) {
+  const entries=new Map();
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage");
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{
+    getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,v)
+  }});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  return entries;
+}
+test("navigation history, local resume and stale anchors respect original note and version",async t=>{
+  const storage=local(t);
+  const {v,plugin}=setup(t,item("other",1,2)+"\n\n"+doc);
+  const act=s=>click(".co-reader "+s);
+  const open=async()=>{plugin.commands.find(c=>c.id==="resume-reader").callback();await tick()};
+  v.scrollDOM.scrollTop=71;
+  click('[data-co-id="co-walk"] .co-read');await tick();
+  const code=q(".co-reader .co-preview-code");
+  code.scrollTop=12;
+  assert(q('.co-reader [title="后退"]').disabled);
+  act('[data-node="co-branch"] .co-reader-name');
+  code.scrollTop=61;
+  act('[title="后退"]');
+  assert.equal(code.scrollTop,12);
+  assert.equal(q(".co-reader .is-active").dataset.node,"co-walk");
+  act('[title="前进"]');
+  assert.equal(q(".co-reader .is-active").dataset.node,"co-branch");
+  assert.equal(code.scrollTop,61);
+  q(".co-divider").dispatchEvent(new window.KeyboardEvent("keydown",{key:"ArrowRight"}));
+  act(".co-compact");
+  act('[title="函数内搜索"]');type(q(".co-reader .co-find"),"x++");
+  code.scrollTop=90;code.scrollLeft=15;
+  act('[title="退出阅读"]');
+  assert.equal(v.scrollDOM.scrollTop,71);
+  assert(![...storage.values()].join("").includes("x++"));
+  await open();
+  assert.equal(q(".co-reader .co-preview-code").scrollTop,90);
+  assert.equal(q(".co-reader .co-preview-code").scrollLeft,15);
+  assert.equal(q(".co-divider").getAttribute("aria-valuenow"),"28");
+  assert(q('.co-reader [data-line="6"]').hidden);
+  assert.equal(q(".co-reader .is-active").dataset.node,"co-branch");
+  act('[title="退出阅读"]');
+  v.dispatch({changes:{from:0,to:v.state.doc.length,insert:doc.replace("f".repeat(40),"a".repeat(40))}});
+  await open();assert.equal(q(".co-reader .co-preview-code").scrollTop,0);
+  assert.equal(q(".co-divider").getAttribute("aria-valuenow"),"26");
+  act('[title="退出阅读"]');
+  v.dispatch({changes:{from:0,to:v.state.doc.length,insert:item("other",1,2)}});
+  await open();assert.equal(q(".co-reader .is-active").dataset.node,"co-other");
+  assert.match(warnings.at(-1),/上次阅读的节点已移除/);
+});
+test("concurrent editing preserves unsaved quick fields and annotations without writing either to Markdown",async t=>{
+  const storage=local(t);
+  const {v}=setup(t);
+  click(".co-read");await tick();
+  click('.co-reader [data-line="5"] .co-preview-number');click(".co-reader .co-extract");
+  type(q(".co-quick-title"),"草稿标题");type(q(".co-quick-note"),"**简注**");
+  v.dispatch({changes:{from:0,insert:"正文\n\n"}});await tick();
+  assert.match(q(".co-draft textarea").value,/草稿标题\n\*\*简注/);
+  q(".co-draft button:last-child").click();
+  click('.co-reader [data-line="5"] .co-line-add');
+  type(q(".co-line-input"),"草稿批注");
+  click('.co-reader [title="退出阅读"]');
+  click(".co-read");await tick();
+  assert.match(q(".co-draft textarea").value,/L5\n草稿批注/);
+  assert(![...storage.values()].join("").includes("草稿"));
+  assert.equal(v.state.doc.toString(),"正文\n\n"+doc);
+});
+test("ordinary preview retains position through undo without turning saved input into a draft",async t=>{
+  const {v}=setup(t);
+  click(".co-title");await tick();
+  q(".co-preview-code").scrollTop=38;
+  click('[data-line="6"] .co-preview-number');click(".co-extract");
+  type(q(".co-quick-title"),"saved");click(".co-quick-save");await tick();
+  assert(!document.querySelector(".co-draft"));
+  assert(undo(v));await tick();
+  assert.equal(q(".co-preview-code").scrollTop,38);
+  assert.equal(v.state.doc.toString(),doc);
+});
+test("reader renders Markdown details, isolates external ranges and keeps nested notes distinct",async t=>{
+  const annotated=doc.replace(" ^co-walk"," **walk** ^co-walk\n  <!-- co-detail -->\n  [[Dentry]]\n  <!-- /co-detail -->")+
+    "\n"+item("outside",30,40,1);
+  const {v}=setup(t,annotated);
+  click(".co-read");await tick();
+  const act=s=>click(".co-reader "+s);
+  assert.equal(q(".co-reader-note").dataset.sourcePath,"Sample.md");
+  act('[title="显示详情 walk"]');
+  assert.equal(q(".co-reader-detail").textContent,"[[Dentry]]");
+  act('[data-node="co-outside"] .co-reader-name');
+  assert.match(warnings.at(-1),/当前函数之外/);
+  assert(!document.querySelector(".co-reader .co-target"));
+  for(const [i,text] of ["root note","branch note"].entries()){
+    act('[data-line="5"] .co-line-add');
+    assert.equal(q(".co-note-owner").value,i?"co-branch":"co-walk");
+    type(q(".co-line-input"),text);act(".co-line-control");await tick();
+  }
+  const tree=new api.OutlineTree(v.state.doc.toString());
+  assert.equal(tree.nodes[0].entry.lineNotes.get(5),"root note");
+  assert.equal(tree.nodes[1].entry.lineNotes.get(5),"branch note");
+  assert.equal(document.querySelectorAll(".co-reader .co-line-note").length,2);
+});

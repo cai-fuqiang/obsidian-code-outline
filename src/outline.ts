@@ -173,7 +173,7 @@ export function outlineExtension(
     preserve:(commit:()=>boolean)=>boolean) => boolean,
   read?: (entry:Entry,view:EditorView)=>void,
 ): Extension {
-  const positions = new WeakMap<EditorView, {id:string; position:PreviewPosition}>();
+  const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
   class OutlineWidget extends WidgetType {
     constructor(
@@ -265,24 +265,7 @@ export function outlineExtension(
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
-      const sourcePath = view.state.field(editorInfoField,false)?.file?.path || "";
-      let component: Component | undefined;
-      const markdown = (el:HTMLElement, text:string) => {
-        if (!app || !text) { el.textContent = text; return; }
-        if (!component) { component = new Component(); component.load(); }
-        el.addClass("markdown-rendered");
-        void MarkdownRenderer.render(app,text,el,sourcePath,component).catch(() => {
-          el.textContent = text;
-        });
-        el.addEventListener("click", e => {
-          const link = (e.target as Element).closest<HTMLElement>("a.internal-link");
-          const href = link?.dataset.href || link?.getAttribute("href");
-          if (!href || e.defaultPrevented) return;
-          e.preventDefault();
-          e.stopPropagation();
-          void app.workspace.openLinkText(href,sourcePath,e.metaKey || e.ctrlKey);
-        });
-      };
+      const {markdown,unload}=noteRenderer(app,view);
       const editOnDoubleClick = (el:HTMLElement) => el.addEventListener("dblclick", e => {
         if ((e.target as Element).closest("a,button,input")) return;
         e.preventDefault(); e.stopPropagation(); edit(entry,view);
@@ -312,15 +295,21 @@ export function outlineExtension(
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose: (() => void) | undefined;
       if (this.sourceOpen) {
-        const last = positions.get(view);
-        const position = last?.id === entry.id ? last.position : undefined;
-        if (position) positions.delete(view);
-        const preserve = (scroll: PreviewPosition, commit:()=>boolean) => {
-          positions.set(view,{id:entry.id,position:scroll});
-          try { return commit(); } finally { positions.delete(view); }
+        const saved=positions.get(view)||new Map<string,()=>PreviewPosition>();
+        positions.set(view,saved);
+        const key=entry.id+"@"+entry.ref.url;
+        const position=saved.get(key)?.();
+        const preserve = (scroll:PreviewPosition, commit:()=>boolean) => {
+          const last=saved.get(key);
+          saved.set(key,()=>scroll);
+          const result=commit();
+          if(!result && last)saved.set(key,last);
+          return result;
         };
+        let current:(()=>PreviewPosition)|undefined;
         dispose = renderPreview(body, entry.ref, store, undefined, () => edit(entry, view), {
-          notes:entry.lineNotes, position,
+          editor:view,notes:entry.lineNotes, position,
+          ready:(_nav,_code,read)=>{current=read;saved.set(key,read);},
           save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
             entry, children:this.children, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
@@ -334,13 +323,20 @@ export function outlineExtension(
             apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit)),
           } : undefined,
         });
+        const stop=dispose;
+        dispose=()=>{
+          if(current && saved.get(key)===current) {
+            const pos=current();saved.set(key,()=>pos);
+          }
+          stop();
+        };
       }
       if (this.detailOpen && entry.detail) {
         const detail = body.createDiv({ cls: "co-detail" });
         markdown(detail, entry.detail);
         editOnDoubleClick(detail);
       }
-      cleanup.set(host, () => { dispose?.(); component?.unload(); });
+      cleanup.set(host, () => { dispose?.(); unload(); });
       return host;
     }
     destroy(dom: HTMLElement): void {
@@ -508,4 +504,26 @@ export function outlineExtension(
     provide: f => EditorView.decorations.from(f, value => value.decorations),
   });
   return [field, EditorView.atomicRanges.of(view => view.state.field(field).decorations)];
+}
+
+export function noteRenderer(app:App|undefined,view:EditorView) {
+  const sourcePath = view.state.field(editorInfoField,false)?.file?.path || "";
+  let component: Component | undefined;
+  const markdown = (el:HTMLElement, text:string) => {
+    if (!app || !text) { el.textContent = text; return; }
+    if (!component) { component = new Component(); component.load(); }
+    el.addClass("markdown-rendered");
+    void MarkdownRenderer.render(app,text,el,sourcePath,component).catch(() => {
+      el.textContent = text;
+    });
+    el.addEventListener("click", e => {
+      const link = (e.target as Element).closest<HTMLElement>("a.internal-link");
+      const href = link?.dataset.href || link?.getAttribute("href");
+      if (!href || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void app.workspace.openLinkText(href,sourcePath,e.metaKey || e.ctrlKey);
+    });
+  };
+  return {markdown,unload:()=>component?.unload()};
 }

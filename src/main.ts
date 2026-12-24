@@ -1,3 +1,4 @@
+import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
 import { EditorView } from "@codemirror/view";
@@ -71,14 +72,19 @@ export default class CodeOutlinePlugin extends Plugin {
       const view = active();
       if (view) this.add(view,undefined,undefined,"",true);
     }});
-    this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>{
+    const openReader=(resume:boolean)=>{
       const view=active();if(!view)return;
       const tree=new OutlineTree(view.state.doc.toString());
       const pos=view.state.selection.main.head;
-      const node=tree.nodes.find(n=>n.entry.from<=pos && n.entry.to>=pos) ||
+      const last=resume && readingState(this.app,view).last();
+      const previous=last && tree.byId.get(last);
+      if(last && !previous) new Notice("上次阅读的节点已移除，回到光标附近。");
+      const node=previous || tree.nodes.find(n=>n.entry.from<=pos && n.entry.to>=pos) ||
         tree.nodes.find(n=>n.entry.from>=pos) || tree.nodes.at(-1);
       if(node)this.read(view,node.entry);else new Notice("请先添加源码节点。");
-    }});
+    };
+    this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>openReader(false)});
+    this.addCommand({id:"resume-reader",name:"继续上次函数阅读",callback:()=>openReader(true)});
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {

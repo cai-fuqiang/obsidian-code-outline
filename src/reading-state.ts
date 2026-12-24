@@ -1,0 +1,64 @@
+import { App, editorInfoField } from "obsidian";
+import type { EditorView } from "@codemirror/view";
+import type { PreviewPosition } from "./preview";
+import type { Entry } from "./outline";
+
+export type Bookmark = {active:string; line:number; offset:number; top:number; left:number};
+type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; position?:PreviewPosition};
+const ids=(value:unknown):string[]=>Array.isArray(value) ? value.filter(s=>typeof s==="string") : [];
+const pixel=(v:number)=>Number.isFinite(v)?v:0;
+
+// Store coordinates only. A vault rename or note move invalidates the old key.
+export function readingState(app:App,view:EditorView) {
+  const path=view.state.field(editorInfoField,false)?.file?.path;
+  const adapter=app.vault?.adapter;
+  const vault=adapter && "getBasePath" in adapter && typeof adapter.getBasePath==="function"
+    ? adapter.getBasePath() : app.vault?.getName?.();
+  const key="code-outline:reader:"+JSON.stringify([vault,path])+":";
+  const storage=()=>path ? view.dom.ownerDocument.defaultView?.localStorage : undefined;
+  return {
+    last() {
+      try { return storage()?.getItem(key+"last"); } catch {return null;}
+    },
+    load(entry:Entry):Session|undefined {
+      try {
+        const s:Session=JSON.parse(storage()?.getItem(key+entry.id)||"null");
+        if (s?.id!==entry.id || s.url!==entry.ref.url) return;
+        const p=s.position;
+        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed),
+          top:pixel(s.top),left:pixel(s.left),line:pixel(s.line),offset:pixel(s.offset),
+          position:p && {top:pixel(p.top),left:pixel(p.left),folded:ids(p.folded),
+            before:Math.max(0,Math.floor(pixel(p.before))),after:Math.max(0,Math.floor(pixel(p.after))),
+            contextOpen:p.contextOpen===true}};
+      } catch {return;}
+    },
+    save(s:Session) {
+      try {
+        storage()?.setItem(key+s.id,JSON.stringify(s));
+        storage()?.setItem(key+"last",s.id);
+      } catch { /* Storage disabled or full. Reading still works. */ }
+    },
+  };
+}
+
+export function bookmark(code:HTMLElement,active:string):Bookmark {
+  const top=code.getBoundingClientRect().top;
+  const rows=code.querySelectorAll<HTMLElement>(".co-preview-row:not([hidden])");
+  // Visible rows are ordered. Avoid a synchronous layout read for every source line.
+  let lo=0,hi=rows.length;
+  while(lo<hi) {
+    const mid=(lo+hi)>>>1;
+    if(rows[mid].getBoundingClientRect().bottom<=top) lo=mid+1;
+    else hi=mid;
+  }
+  const row=rows[lo];
+  return {active,line:Number(row?.dataset.line)||0,offset:row?row.getBoundingClientRect().top-top:0,
+    top:code.scrollTop,left:code.scrollLeft};
+}
+export function restorePosition(code:HTMLElement,mark:Bookmark) {
+  code.scrollTop=mark.top;
+  code.scrollLeft=mark.left;
+  const row=code.querySelector<HTMLElement>('.co-preview-row[data-line="'+mark.line+'"]');
+  if (row && !row.hidden && row.offsetHeight)
+    code.scrollTop+=row.getBoundingClientRect().top-code.getBoundingClientRect().top-mark.offset;
+}

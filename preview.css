@@ -156,3 +156,5 @@
 .co-preview .co-preview-toolbar {flex-wrap:wrap}
 .co-preview .co-preview-actions {flex-wrap:wrap}
 .co-modal label.co-range-confirm {flex-direction:row;align-items:center}
+.co-preview .co-draft {display:flex;gap:.6em;align-items:center;flex-wrap:wrap;padding:.55em;background:var(--co-tint);font-size:.9em}
+.co-preview .co-draft textarea {flex:1;min-width:12em;min-height:4em;resize:vertical;color:var(--co-fg)}
