@@ -98,13 +98,15 @@ function typeMarker({ kind, target }) {
   if (target && (kind !== "call" || !targetParts(target))) throw Error("函数定义引用无效");
   return " <!-- co-type " + kind + " -->" + (target ? " [[" + target + "|函数定义]]" : "");
 }
-function parseHeader(body) {
-  const match = /(?:^| )<!-- co-type (function|block|flow|call) -->(?: \[\[([^\[\]|]+)\|函数定义\]\])?$/.exec(body);
-  if (!match || match[2] && (match[1] !== "call" || !targetParts(match[2]))) return parseStyle(body);
-  const kind = match[1];
-  const rest = body.slice(0, match.index);
-  const { note, style } = parseStyle(rest);
-  return { kind, target: match[2], note, style: note === rest ? kindStyle(kind) : style };
+
+// src/local-state.ts
+var LOCAL_VERSION = 1;
+var prefix = "code-outline:v" + LOCAL_VERSION + ":";
+function readState(storage, key) {
+  return storage?.getItem(prefix + key) ?? storage?.getItem("code-outline:" + key);
+}
+function writeState(storage, key, data) {
+  storage?.setItem(prefix + key, data);
 }
 
 // src/reading-state.ts
@@ -119,19 +121,19 @@ function noteScope(app, path) {
 }
 function readingState(app, view) {
   const path = view.state.field(import_obsidian.editorInfoField, false)?.file?.path;
-  const key = "code-outline:reader:" + noteScope(app, path) + ":";
+  const key = "reader:" + noteScope(app, path) + ":";
   const storage = () => path ? view.dom.ownerDocument.defaultView?.localStorage : void 0;
   return {
     last() {
       try {
-        return storage()?.getItem(key + "last");
+        return readState(storage(), key + "last");
       } catch {
         return null;
       }
     },
     load(entry, entries) {
       try {
-        const s = JSON.parse(storage()?.getItem(key + entry.id) || "null");
+        const s = JSON.parse(readState(storage(), key + entry.id) || "null");
         if (s?.id !== entry.id || s.url !== entry.ref.url) return;
         const p = s.position;
         const urls = s.refs && new Map(entries().map((e) => [e.id, e.ref.url]));
@@ -161,8 +163,8 @@ function readingState(app, view) {
       try {
         const hidden = /* @__PURE__ */ new Set([...s.collapsed, ...s.position?.folded || []]);
         const refs = Object.fromEntries(entries.filter((e) => hidden.has(e.id)).map((e) => [e.id, e.ref.url]));
-        storage()?.setItem(key + s.id, JSON.stringify({ ...s, refs }));
-        storage()?.setItem(key + "last", s.id);
+        writeState(storage(), key + s.id, JSON.stringify({ ...s, refs }));
+        writeState(storage(), key + "last", s.id);
       } catch {
       }
     }
@@ -198,7 +200,7 @@ function restorePosition(code, mark) {
 var flags = ["tree", "source", "lastSource", "inline"];
 function read(key, entries) {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(key) || "[]");
+    const saved = JSON.parse(readState(window.localStorage, key) || "[]");
     if (!Array.isArray(saved)) return [];
     const urls = new Map(entries.map((e) => [e.id, e.ref.url]));
     return saved.filter((row) => Array.isArray(row) && typeof row[1] === "string" && urls.get(row[0]) === row[1]);
@@ -208,14 +210,13 @@ function read(key, entries) {
 }
 function write(key, rows) {
   try {
-    if (!rows.length && window.localStorage.removeItem) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(rows));
+    writeState(window.localStorage, key, JSON.stringify(rows));
   } catch {
   }
 }
 function loadFolds(scope, entries, ui) {
   if (!scope || !entries.length) return;
-  for (const [id, , ...prefs] of read("code-outline:outline:" + scope, entries)) {
+  for (const [id, , ...prefs] of read("outline:" + scope, entries)) {
     for (const flag of flags) if (prefs.includes(flag)) ui[flag].add(id);
   }
 }
@@ -226,10 +227,10 @@ function saveFolds(scope, entries, ui) {
     const prefs = flags.filter((flag) => ui[flag].has(id));
     if (prefs.length) rows.push([id, ref.url, ...prefs]);
   }
-  write("code-outline:outline:" + scope, rows);
+  write("outline:" + scope, rows);
 }
 function sectionFolds(scope, parent, children) {
-  const key = "code-outline:sections:" + JSON.stringify([scope, parent.id, parent.ref.url]);
+  const key = "sections:" + JSON.stringify([scope, parent.id, parent.ref.url]);
   return {
     load: () => scope && children.length ? read(key, children).map(([id]) => id) : [],
     save: (ids2) => {
@@ -302,18 +303,18 @@ function parseRef(url) {
   if (!match) return null;
   const [, owner, name, hash, encoded, first, last] = match;
   if ([owner, name].some((s) => s === "." || s === "..")) return null;
-  let parts;
+  let parts2;
   try {
-    parts = encoded.split("/").map((s) => decodeURIComponent(s));
+    parts2 = encoded.split("/").map((s) => decodeURIComponent(s));
   } catch {
     return null;
   }
-  if (parts.some((s) => !s || s === "." || s === ".." || /[\/\\\x00-\x1f\x7f]/.test(s))) return null;
+  if (parts2.some((s) => !s || s === "." || s === ".." || /[\/\\\x00-\x1f\x7f]/.test(s))) return null;
   const start = Number(first), end = Number(last || first);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
-  const repo = owner + "/" + name, sha = hash.toLowerCase(), path = parts.join("/");
-  if (parts.some((s) => /[\ud800-\udfff]/u.test(s))) return null;
-  const canonical = "https://github.com/" + repo + "/blob/" + sha + "/" + parts.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start + (end === start ? "" : "-L" + end);
+  const repo = owner + "/" + name, sha = hash.toLowerCase(), path = parts2.join("/");
+  if (parts2.some((s) => /[\ud800-\udfff]/u.test(s))) return null;
+  const canonical = "https://github.com/" + repo + "/blob/" + sha + "/" + parts2.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start + (end === start ? "" : "-L" + end);
   return { repo, sha, path, start, end, url: canonical };
 }
 function snippet(lines, ref) {
@@ -346,6 +347,7 @@ function splitSource(text) {
   if (!text) return [];
   return text.replace(/\r?\n$/, "").split(/\r?\n/);
 }
+var SOURCE_DB_VERSION = 1;
 var SourceStore = class {
   constructor(loader = async (url) => {
     const response = await (0, import_obsidian2.requestUrl)({ url, throw: false });
@@ -365,7 +367,7 @@ var SourceStore = class {
           resolve(null);
           return;
         }
-        const req = indexedDB.open("code-outline-sources", 1);
+        const req = indexedDB.open("code-outline-sources", SOURCE_DB_VERSION);
         req.onupgradeneeded = () => {
           if (!req.result.objectStoreNames.contains("files")) req.result.createObjectStore("files", { keyPath: "key" });
         };
@@ -570,12 +572,12 @@ function scanC(lines) {
       const open = top.at;
       let start = open.line, functionBody = false;
       if (top.token === "{") {
-        let prefix = clean[start - 1].slice(0, open.column);
-        while (start > 1 && open.line - start < 24 && !/[;{}]/.test(prefix) && clean[start - 2].trim() && !/[;{}]/.test(clean[start - 2])) {
+        let prefix3 = clean[start - 1].slice(0, open.column);
+        while (start > 1 && open.line - start < 24 && !/[;{}]/.test(prefix3) && clean[start - 2].trim() && !/[;{}]/.test(clean[start - 2])) {
           start--;
-          prefix = clean[start - 1] + " " + prefix;
+          prefix3 = clean[start - 1] + " " + prefix3;
         }
-        const tail = prefix.slice(Math.max(prefix.lastIndexOf(";"), prefix.lastIndexOf("{"), prefix.lastIndexOf("}")) + 1).trim();
+        const tail = prefix3.slice(Math.max(prefix3.lastIndexOf(";"), prefix3.lastIndexOf("{"), prefix3.lastIndexOf("}")) + 1).trim();
         functionBody = !stack.length && /^[\w\s*]+\b[a-zA-Z_]\w*\s*\([^;{}]*\)\s*$/.test(tail) && !/^(?:(?:for|while|switch|if|else|do)\b|[A-Z0-9_]+\s*\()/.test(tail);
       }
       pairs.push({ open, close: { line, column }, start, functionBody, uncertain: top.epoch !== epoch });
@@ -838,11 +840,11 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     const line = Number(cell.parentElement.dataset.line);
     if (!rows.has(line)) return;
     const range = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
-    const prefix = doc.createRange();
-    prefix.selectNodeContents(cell);
-    if (range && cell.contains(range.startContainer)) prefix.setEnd(range.startContainer, range.startOffset);
-    else prefix.collapse(true);
-    return { line, col: prefix.toString().length };
+    const prefix3 = doc.createRange();
+    prefix3.selectNodeContents(cell);
+    if (range && cell.contains(range.startContainer)) prefix3.setEnd(range.startContainer, range.startOffset);
+    else prefix3.collapse(true);
+    return { line, col: prefix3.toString().length };
   }
   code.onclick = (e) => {
     const at = point(e);
@@ -1914,12 +1916,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   };
 }
 
-// src/outline.ts
-var width = (s) => {
-  let n = 0;
-  for (const ch of s) n += ch === "	" ? 4 - n % 4 : 1;
-  return n;
-};
+// src/formats/detect.ts
 function literalLines(text) {
   const skip = /* @__PURE__ */ new Set();
   let fence;
@@ -1956,33 +1953,146 @@ function literalLines(text) {
   }
   return skip;
 }
-function parseEntries(text) {
-  const lines = [];
+var FORMAT_VERSION = 1;
+var FORMAT_MARKER = "<!-- code-outline format=" + FORMAT_VERSION + " -->";
+var prefix2 = /^\s*<!--\s*code-outline\b/i;
+var valid = /^\s*<!--\s*code-outline\s+format\s*=\s*([1-9]\d*)\s*-->\s*$/;
+var bullet = /^\s*[-*+]\s+/;
+function scanNote(text) {
   let pos = 0;
-  for (const raw of text.split("\n")) {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    lines.push({ text: line, from: pos, to: pos + line.length });
+  const lines = text.split("\n").map((raw) => {
+    const text2 = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const line = { text: text2, from: pos, to: pos + text2.length };
     pos += raw.length + 1;
+    return line;
+  });
+  const skip = literalLines(text);
+  const markers = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (skip.has(i) || !prefix2.test(line.text)) continue;
+    const version = valid.exec(line.text)?.[1];
+    const marker = { line: i + 1, from: line.from, headerEnd: line.to, to: line.to, version, supported: version === String(FORMAT_VERSION) };
+    const previous = markers.at(-1);
+    if (previous && previous.first === void 0 && !text.slice(previous.to, line.from).trim()) {
+      marker.supported = previous.supported = false;
+      marker.version = previous.version = void 0;
+    }
+    markers.push(marker);
+    let j = i + 1;
+    while (j < lines.length && !lines[j].text.trim()) j++;
+    if (j === lines.length || !bullet.test(lines[j].text)) continue;
+    marker.first = lines[j].from;
+    if (marker.supported) continue;
+    for (let k = j; k < lines.length; k++) {
+      const raw = lines[k].text;
+      if (!raw.trim()) continue;
+      if (!skip.has(k) && prefix2.test(raw)) break;
+      if (k > j && !/^\s/.test(raw) && (!bullet.test(raw) || !lines[k - 1].text.trim())) break;
+      marker.to = lines[k].to;
+    }
+    while (i + 1 < lines.length && lines[i + 1].from <= marker.to) skip.add(++i);
   }
+  return { lines, skip, markers };
+}
+function blockedAt(markers, pos) {
+  return markers.find((m) => pos >= m.from && (pos <= m.to || m.first !== void 0 && pos < m.first));
+}
+
+// src/formats/model.ts
+var width = (s) => {
+  let n = 0;
+  for (const ch of s) n += ch === "	" ? 4 - n % 4 : 1;
+  return n;
+};
+
+// src/formats/v1/header.ts
+var heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>https:\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
+var metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^\[\]|]+)\|函数定义\]\])?/g;
+function parts(body) {
+  const tokens = Array.from(body.matchAll(metadata));
+  let start = body.length, first = tokens.length;
+  while (first > 0) {
+    const t = tokens[first - 1];
+    if (t.index + t[0].length !== start) break;
+    start = t.index;
+    first--;
+  }
+  return { rawNote: body.slice(0, start), tokens: tokens.slice(first) };
+}
+function parseMetadata(body) {
+  const { rawNote, tokens } = parts(body);
+  let kind, target, style;
+  const unknownMetadata = [];
+  let unsafeMetadata = /<!--\s*co-/.test(rawNote);
+  for (const [raw, key, payload, link] of tokens) {
+    const value = payload.trim();
+    if (key === "type") {
+      if (kind || !Object.hasOwn(kinds, value) || link && (value !== "call" || !targetParts(link))) unsafeMetadata = true;
+      else {
+        kind = value;
+        target = link;
+      }
+    } else if (key === "style") {
+      const parsed = parseStyle(raw.trim());
+      if (style || parsed.note || link) unsafeMetadata = true;
+      else style = parsed.style;
+    } else {
+      if (link) unsafeMetadata = true;
+      unknownMetadata.push(raw.trimStart());
+    }
+  }
+  return { kind, target, style: style || kindStyle(kind), note: rawNote.trim(), unknownMetadata, unsafeMetadata };
+}
+function writeHeader(value, id, indent, original, current) {
+  if (current?.unsafeMetadata || /<!--\s*co-/.test(value.note))
+    throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  const title = value.title.replace(/[\\[\]]/g, "\\$&");
+  const style = value.style || kindStyle(value.kind);
+  const custom = styleMarker(style) !== styleMarker(kindStyle(value.kind)) ? styleMarker(style, true) : "";
+  const type = typeMarker(value);
+  const note = value.note ? " " + value.note : "";
+  if (!current || !original)
+    return indent + "- [" + title + "](" + value.ref.url + ")" + note + custom + type + " ^" + id;
+  const old = heading.exec(original)?.groups;
+  if (!old || old.id !== id) throw Error("节点格式已变化，无法安全写回。");
+  const { rawNote, tokens } = parts(old.body);
+  const keepType = value.kind === current.kind && value.target === current.target;
+  const keepStyle = value.kind === current.kind && styleMarker(style) === styleMarker(current.style);
+  let body = value.note === current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0] || " ") + value.note : "";
+  if (!keepStyle && !tokens.some((t) => t[1] === "style")) body += custom;
+  for (const [raw, key] of tokens) {
+    if (key === "type" && !keepType) body += type;
+    else if (key === "style" && !keepStyle) body += custom;
+    else body += raw;
+  }
+  if (!keepType && !tokens.some((t) => t[1] === "type")) body += type;
+  const url = current.ref.url === value.ref.url ? old.url : value.ref.url;
+  return old.start + (value.title === current.title ? old.title : title) + "](" + url + ")" + body + old.end;
+}
+
+// src/formats/v1/parser.ts
+function parseV1({ lines, skip }) {
   const entries = [];
   const ids2 = /* @__PURE__ */ new Set();
-  const skip = literalLines(text);
   for (let i = 0; i < lines.length; i++) {
     if (skip.has(i)) continue;
     const line = lines[i];
-    const m = /^(\s*)[-*+]\s+\[((?:\\.|[^\]\\\n])+)\]\((https:\/\/[^\s)]+)\)(?:\s+(.*?))?\s+\^(co-[A-Za-z0-9-]+)\s*$/.exec(line.text);
-    if (!m || ids2.has(m[5])) continue;
-    const ref = parseRef(m[3]);
+    if (!line.text.includes("^co-")) continue;
+    const m = heading.exec(line.text);
+    if (!m || ids2.has(m.groups.id)) continue;
+    const { id, title, url, body, indent } = m.groups;
+    const ref = parseRef(url);
     if (!ref) continue;
-    ids2.add(m[5]);
+    ids2.add(id);
     const entry = {
-      id: m[5],
-      title: m[2].replace(/\\([\[\]\\])/g, "$1"),
-      ...parseHeader((m[4] || "").trim()),
+      id,
+      title: title.replace(/\\([\[\]\\])/g, "$1"),
+      ...parseMetadata(body),
       detail: "",
       ref,
       lineNotes: /* @__PURE__ */ new Map(),
-      indent: m[1],
+      indent,
       from: line.from,
       to: line.to
     };
@@ -2001,7 +2111,7 @@ function parseEntries(text) {
         for (let n = j + 1; n < k; n++) details.push(lines[n].text.slice(begin[1].length));
         entry.to = lines[k].to;
         j = k + 1;
-      }
+      } else entry.unsafeMetadata = true;
     }
     for (; j < lines.length; j++) {
       const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j].text);
@@ -2009,8 +2119,10 @@ function parseEntries(text) {
       detailIndent = child[1];
       const annotation = readAnnotation(child[2], ref);
       if (begin && !annotation) break;
-      if (annotation && !entry.lineNotes.has(annotation[0])) entry.lineNotes.set(...annotation);
-      else details.push(child[2]);
+      if (annotation) {
+        if (entry.lineNotes.has(annotation[0])) entry.unsafeMetadata = true;
+        else entry.lineNotes.set(...annotation);
+      } else details.push(child[2]);
       entry.to = lines[j].to;
     }
     entry.detail = details.join("\n");
@@ -2019,6 +2131,54 @@ function parseEntries(text) {
   }
   return entries;
 }
+
+// src/formats/v1/serializer.ts
+function nodeText(value, id, indent, original, current) {
+  const [oldHeader, ...oldDetails] = original?.split("\n") || [];
+  const header = writeHeader(value, id, indent, oldHeader, current);
+  const notes = value.lineNotes;
+  if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
+    return [header, ...oldDetails].join("\n");
+  const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
+  const prefix3 = childIndent + "- ";
+  const remaining = new Map(notes);
+  const keepDetails = value.detail === current?.detail;
+  const details = [];
+  const annotations = [];
+  let insideDetail = false;
+  for (const raw of oldDetails) {
+    if (raw.trim() === "<!-- co-detail -->") insideDetail = true;
+    const annotation = !insideDetail && current && readAnnotation(raw.replace(/^\s*[-*+]\s+/, "").trimEnd(), current.ref);
+    if (annotation) {
+      const [line, old] = annotation;
+      const next = remaining.get(line);
+      if (next !== void 0) {
+        const unchanged = next === old && current.ref.url.split("#")[0] === value.ref.url.split("#")[0];
+        const updated = unchanged ? raw : prefix3 + encodeAnnotation(value.ref, line, next);
+        (keepDetails ? details : annotations).push(updated);
+        remaining.delete(line);
+      }
+    } else if (keepDetails) details.push(raw);
+    if (raw.trim() === "<!-- /co-detail -->") insideDetail = false;
+  }
+  if (!keepDetails && value.detail) {
+    for (const line of ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"])
+      details.push(line ? childIndent + line : "");
+  }
+  for (const [line, text] of [...remaining].sort(([a], [b]) => a - b))
+    annotations.push(prefix3 + encodeAnnotation(value.ref, line, text));
+  return [header, ...details, ...annotations].join("\n");
+}
+
+// src/formats/index.ts
+function parseScanned(note) {
+  return parseV1(note);
+}
+function parseEntries(text) {
+  return parseScanned(scanNote(text));
+}
+
+// src/outline.ts
 var toggle = import_state.StateEffect.define();
 var revealParents = import_state.StateEffect.define();
 var allRows = import_state.StateEffect.define();
@@ -2325,20 +2485,44 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       this.items.forEach((item, i) => item.destroy(root.children[i]));
     }
   }
-  const parsed = /* @__PURE__ */ new WeakMap();
-  function entriesFor(state) {
-    let entries = parsed.get(state.doc);
-    if (!entries) {
-      const text = state.doc.toString();
-      entries = text.includes("^co-") ? parseEntries(text) : [];
-      parsed.set(state.doc, entries);
+  class FormatWarning extends import_view.WidgetType {
+    constructor(version) {
+      super();
+      this.version = version;
     }
-    return entries;
+    eq(other) {
+      return other.version === this.version;
+    }
+    toDOM() {
+      const span = document.createElement("span");
+      span.className = "co-format-warning";
+      span.textContent = "Code Outline · " + (this.version ? "不支持格式 " + this.version : "格式标记异常") + "，插件只读";
+      return span;
+    }
   }
+  const parsed = /* @__PURE__ */ new WeakMap();
+  function snapshot(state) {
+    let result = parsed.get(state.doc);
+    if (!result) {
+      const text = state.doc.toString();
+      const note = text.includes("^co-") || /code-outline/i.test(text) ? scanNote(text) : void 0;
+      result = note ? { entries: parseScanned(note), markers: note.markers } : { entries: [], markers: [] };
+      parsed.set(state.doc, result);
+    }
+    return result;
+  }
+  const entriesFor = (state) => snapshot(state).entries;
   function decorate(state, ui) {
     if (!state.field(import_obsidian5.editorLivePreviewField, false)) return import_view.Decoration.none;
-    const rows = rowsFor(entriesFor(state), ui.tree);
+    const { entries, markers } = snapshot(state);
+    const rows = rowsFor(entries, ui.tree);
     const ranges = [];
+    const starts = /* @__PURE__ */ new Map();
+    for (const m of markers) {
+      if (!m.supported) {
+        ranges.push(import_view.Decoration.widget({ widget: new FormatWarning(m.version), side: 1 }).range(m.headerEnd));
+      } else if (m.first !== void 0) starts.set(m.first, m.from);
+    }
     const closed = (row) => row.hasChildren && ui.tree.has(row.entry.id);
     const showSource = (row) => !row.hidden && !closed(row) && ui.source.has(row.entry.id);
     const collapsed = new Set(rows.filter(closed).map((r) => r.entry.id));
@@ -2372,23 +2556,24 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
         if (!raw) while (i + 1 < end && (rows[i + 1].hidden || embedded.has(rows[i + 1].entry.id))) i++;
+        const from = starts.get(entry.from) ?? entry.from;
         const widget = new OutlineWidget(
           ui.scope,
           row,
           showSource(row),
           closed(row),
           ui.detail.has(entry.id),
-          raw ? state.doc.sliceString(entry.from, entry.to) : null,
+          raw ? state.doc.sliceString(from, entry.to) : null,
           row.first ? toolbar : "",
           linked.get(entry.id) || [],
           ui.inline.has(entry.id),
           collapsed
         );
         if (callout) items.push(widget);
-        else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
+        else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
       }
       if (callout) {
-        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(rows[start].entry.from, rows[end - 1].entry.to));
+        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(starts.get(rows[start].entry.from) ?? rows[start].entry.from, rows[end - 1].entry.to));
       }
       start = end;
     }
@@ -2641,12 +2826,12 @@ var DefinitionModal = class extends import_obsidian6.Modal {
         return;
       }
       const target = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
-      const parts = target && targetParts(target);
-      if (!target || !parts) {
+      const parts2 = target && targetParts(target);
+      if (!target || !parts2) {
         new import_obsidian6.Notice("请粘贴完整永久链接或带块 ID 的双链。");
         return;
       }
-      if (!parts.file && !this.entries.some((e) => canDefine(e) && e.id === parts.id)) {
+      if (!parts2.file && !this.entries.some((e) => canDefine(e) && e.id === parts2.id)) {
         new import_obsidian6.Notice("请选择已存在的定义节点。");
         return;
       }
@@ -3178,29 +3363,16 @@ function retab(text, old, next) {
     return next + line.slice(old.length);
   }).join("\n");
 }
-function nodeText(value, id, indent, original, current) {
-  const title = value.title.replace(/[\\[\]]/g, "\\$&");
-  const bullet = original?.match(/^\s*([-*+])\s+/)?.[1] || "-";
-  const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const style = value.style || kindStyle(value.kind);
-  const custom = styleMarker(style) !== styleMarker(kindStyle(value.kind));
-  const unchanged = current && current.kind === value.kind && current.target === value.target && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url && styleMarker(style) === styleMarker(current.style);
-  const header = unchanged ? oldHeader : indent + bullet + " [" + title + "](" + value.ref.url + ")" + (value.note ? " " + value.note : "") + (custom ? styleMarker(style, true) : "") + typeMarker(value) + " ^" + id;
-  const notes = value.lineNotes;
-  if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
-    return [header, ...oldDetails].join("\n");
-  const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
-  const prefix = childIndent + "- ";
-  const details = value.detail === current?.detail ? oldDetails[0]?.trim() === "<!-- co-detail -->" ? oldDetails.slice(0, oldDetails.findIndex((line) => line.trim() === "<!-- /co-detail -->") + 1) : oldDetails.filter((s) => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""), current.ref)) : value.detail ? ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"].map((line) => line ? childIndent + line : "") : [];
-  const annotations = [...notes].sort(([a], [b]) => a - b).map(([line, text]) => prefix + encodeAnnotation(value.ref, line, text));
-  return [header, ...details, ...annotations].join("\n");
-}
 var OutlineTree = class {
   constructor(text) {
     this.text = text;
     this.nodes = [];
     this.byId = /* @__PURE__ */ new Map();
-    for (const row of rowsFor(parseEntries(text))) {
+    this.unsafe = /* @__PURE__ */ new Set();
+    const note = scanNote(text);
+    this.markers = note.markers;
+    for (const row of rowsFor(parseScanned(note))) {
+      if (row.entry.unsafeMetadata) this.unsafe.add(row.block);
       const parent = row.parent ? this.byId.get(row.parent) : void 0;
       const n = { block: row.block, entry: row.entry, parent, depth: row.depth, index: this.nodes.length, end: row.entry.to, count: 0 };
       this.nodes.push(n);
@@ -3214,6 +3386,33 @@ var OutlineTree = class {
         n.parent.count += n.count + 1;
       }
     }
+  }
+  blocked(pos) {
+    return blockedAt(this.markers, pos);
+  }
+  writable(n) {
+    if (this.byId.get(n.entry.id) !== n || this.unsafe.has(n.block))
+      throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  }
+  formatReport() {
+    const roots = new Set(this.nodes.filter((n) => n.entry.id === n.block).map((n) => n.entry.from));
+    const explicit = this.markers.filter((m) => m.supported && m.first !== void 0 && roots.has(m.first)).length;
+    const total = new Set(this.nodes.map((n) => n.block)).size;
+    const lines = ["Format 1 大纲 " + total + " 个，其中未标记 " + Math.max(0, total - explicit) + " 个。"];
+    for (const m of this.markers) {
+      if (!m.supported) lines.push("第 " + m.line + " 行 · " + (m.version ? "不支持格式 " + m.version : "格式标记异常") + "，插件已禁止写入。");
+      else if (m.first === void 0 || !roots.has(m.first)) lines.push("第 " + m.line + " 行 · 格式标记后没有可识别的大纲。");
+    }
+    if (this.unsafe.size) lines.push(this.unsafe.size + " 个大纲存在无法安全写回的元数据。");
+    return lines.join("\n");
+  }
+  // An edit in a neighboring block must not change the text or boundaries
+  // of any protected list (including a version that uses unfamiliar syntax).
+  verifyProtected(next) {
+    const frozen = (tree) => tree.markers.filter((m) => !m.supported).map((m) => tree.text.slice(m.from, m.to));
+    const before = frozen(this), after = frozen(next);
+    if (before.length !== after.length || before.some((text, i) => text !== after[i]))
+      throw Error("操作会影响未知格式的大纲，已取消。");
   }
   parents(exclude, block = exclude?.block) {
     const names = [];
@@ -3246,7 +3445,9 @@ var OutlineTree = class {
       throw Error("这个节点后有混排的缩进内容。请先在源码模式确认范围，以免误移或误删。");
   }
   removeRange(n) {
-    const start = n.entry.from, end = n.end;
+    const last = this.nodes[n.index + n.count + 1]?.block !== n.block;
+    const marker = last && n.block === n.entry.id && this.markers.find((m) => m.supported && m.first === n.entry.from);
+    const start = marker ? marker.from : n.entry.from, end = n.end;
     if (this.text[end] === "\n") return { from: start, to: end + 1, insert: "" };
     return { from: Math.max(0, start - 1), to: end, insert: "" };
   }
@@ -3257,6 +3458,8 @@ var OutlineTree = class {
     return node;
   }
   add(value, id, line, anchor, separate = false) {
+    if (anchor) this.writable(anchor);
+    else if (this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
     if (separate) {
       const last = anchor && this.nodes.filter((n) => n.block === anchor.block).at(-1);
       const blank2 = !last && !line.text.trim();
@@ -3265,9 +3468,10 @@ var OutlineTree = class {
       const before = this.text.slice(0, from), after2 = this.text.slice(to);
       const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
       const right = after2.startsWith("\n\n") ? "" : after2.startsWith("\n") ? "\n" : "\n\n";
-      return [{ from, to, insert: left + nodeText(value, id, "") + right }];
+      return [{ from, to, insert: left + FORMAT_MARKER + "\n" + nodeText(value, id, "") + right }];
     }
     const parent = this.target(value.parentId);
+    if (parent) this.writable(parent);
     const sibling = anchor && anchor.parent === parent;
     const after = sibling ? anchor : parent || anchor && this.root(anchor);
     if (after) {
@@ -3276,30 +3480,34 @@ var OutlineTree = class {
       return [{ from: after.end, to: after.end, insert: "\n" + nodeText(value, id, indent) }];
     }
     const blank = !line.text.trim();
-    return [{ from: blank ? line.from : line.to, to: line.to, insert: (blank ? "" : "\n") + nodeText(value, id, "") }];
+    const adjacent = this.nodes.find((n) => blank && n.entry.to + 1 === line.from || n.entry.from === line.to + 1);
+    if (adjacent) this.writable(adjacent);
+    const prefix3 = adjacent ? "" : FORMAT_MARKER + "\n";
+    return [{ from: blank ? line.from : line.to, to: line.to, insert: (blank ? "" : "\n") + prefix3 + nodeText(value, id, "") }];
   }
   split(n, draft, allocate) {
+    this.writable(n);
     this.checkBoundary(n);
     const e = n.entry;
-    const parts = sections(e.ref, draft.ref).map((ref) => ({
+    const parts2 = sections(e.ref, draft.ref).map((ref) => ({
       ref,
       id: ref.url === draft.ref.url ? e.id : allocate(),
       children: []
     }));
-    const selected = parts.find((p) => p.id === e.id);
+    const selected = parts2.find((p) => p.id === e.id);
     const parents = /* @__PURE__ */ new Map();
-    for (const part of parts) parents.set(part.id, n.parent?.entry.id || "");
+    for (const part of parts2) parents.set(part.id, n.parent?.entry.id || "");
     for (let i = n.index + 1; i <= n.index + n.count; ) {
       const child = this.nodes[i];
       const { ref, id, title } = child.entry;
-      const part = contains(e.ref, ref) ? parts.find((p) => contains(p.ref, ref)) : selected;
+      const part = contains(e.ref, ref) ? parts2.find((p) => contains(p.ref, ref)) : selected;
       if (!part) throw Error("切点穿过子节点「" + title + "」" + label(ref) + "，请调整选区。");
       parents.set(id, part.id);
       part.children.push(this.text.slice(child.entry.from, child.end));
       i += child.count + 1;
     }
     const original = this.text.slice(e.from, e.to);
-    const texts = parts.map((part) => {
+    const texts = parts2.map((part) => {
       const { id, ref } = part;
       const lineNotes = new Map([...e.lineNotes].filter(([line]) => ref.start <= line && line <= ref.end));
       const value = part === selected ? { ...e, ref, title: draft.title, note: draft.note, lineNotes, parentId: parents.get(id) } : { ref, title: label(ref), note: "", detail: "", lineNotes, parentId: parents.get(id) };
@@ -3309,6 +3517,7 @@ var OutlineTree = class {
     return { changes: [{ from: e.from, to: n.end, insert: texts.join("\n") }], parents };
   }
   edit(n, value) {
+    this.writable(n);
     const parent = this.target(value.parentId), e = n.entry;
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
@@ -3324,6 +3533,7 @@ var OutlineTree = class {
     return [this.removeRange(n), { from: dest.end, to: dest.end, insert: "\n" + moved }].sort((a, b) => a.from - b.from);
   }
   remove(n, subtree) {
+    this.writable(n);
     this.checkBoundary(n);
     if (subtree || !n.firstChild) return [this.removeRange(n)];
     const promoted = this.text.slice(n.firstChild.entry.from, n.end);
@@ -3733,6 +3943,10 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
       const view = active();
       if (view) this.add(view, void 0, void 0, "", true);
     } });
+    this.addCommand({ id: "check-format", name: "检查笔记格式版本", callback: () => {
+      const view = active();
+      if (view) new import_obsidian9.Notice(new OutlineTree(view.state.doc.toString()).formatReport(), 1e4);
+    } });
     const openReader = (resume) => {
       const view = active();
       if (!view) return;
@@ -3810,10 +4024,15 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
     try {
       const edits = view.state.changes(build());
       const next = new OutlineTree(edits.apply(view.state.doc).toString());
+      tree.verifyProtected(next);
       const current = tree.byId.get(id);
       const expected = /* @__PURE__ */ new Map();
       for (const node of tree.nodes) {
         if (deleting && current && (node === current || deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count)) continue;
+        const retained = next.byId.get(node.entry.id)?.entry;
+        if (retained && (retained.unknownMetadata.length !== node.entry.unknownMetadata.length || retained.unknownMetadata.some((raw, i) => raw !== node.entry.unknownMetadata[i]))) {
+          throw Error("操作会改变未知元数据，已取消。");
+        }
         const parent = deleting === "only" && node.parent === current ? current?.parent : node.parent;
         expected.set(node.entry.id, parent?.entry.id || "");
       }
@@ -3960,6 +4179,10 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
       new import_obsidian9.Notice("请在代码块或属性之外插入源码");
       return;
     }
+    if (!after && tree.blocked(line.from)) {
+      new import_obsidian9.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
+      return;
+    }
     const target = after ? tree.byId.get(after.id) : !pastedUrl ? tree.nodes.find((n) => n.entry.from <= line.from && n.entry.to >= line.from) : void 0;
     if (after && target?.entry.from !== after.from) {
       new import_obsidian9.Notice("节点已变化，请重新添加");
@@ -3967,7 +4190,7 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
     }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
     const parentId = preferredParent ?? target?.entry.id ?? "";
-    const previous = tree.nodes.find((n) => n.end + 1 === line.from);
+    const previous = !line.text.trim() ? tree.nodes.find((n) => n.end + 1 === line.from) : void 0;
     const nextBlock = tree.nodes.find((n) => n.entry.from === line.to + 1);
     if (!target && previous && nextBlock && previous.block !== nextBlock.block) separate = true;
     const block = target?.block ?? previous?.block ?? nextBlock?.block;
