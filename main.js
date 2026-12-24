@@ -142,6 +142,7 @@ function readingState(app, view) {
           ...s,
           width: pixel(s.width) || 26,
           collapsed: ids(s.collapsed).filter(matching),
+          details: ids(s.details).filter(matching),
           top: pixel(s.top),
           left: pixel(s.left),
           line: pixel(s.line),
@@ -161,7 +162,7 @@ function readingState(app, view) {
     },
     save(s, entries) {
       try {
-        const hidden = /* @__PURE__ */ new Set([...s.collapsed, ...s.position?.folded || []]);
+        const hidden = /* @__PURE__ */ new Set([...s.collapsed, ...s.details, ...s.position?.folded || []]);
         const refs = Object.fromEntries(entries.filter((e) => hidden.has(e.id)).map((e) => [e.id, e.ref.url]));
         writeState(storage(), key + s.id, JSON.stringify({ ...s, refs }));
         writeState(storage(), key + "last", s.id);
@@ -197,7 +198,7 @@ function restorePosition(code, mark) {
 }
 
 // src/folds.ts
-var flags = ["tree", "source", "lastSource", "inline"];
+var flags = ["group", "tree", "source", "detail", "lastSource", "inline"];
 function read(key, entries) {
   try {
     const saved = JSON.parse(readState(window.localStorage, key) || "[]");
@@ -1981,6 +1982,12 @@ function scanNote(text) {
     markers.push(marker);
     let j = i + 1;
     while (j < lines.length && !lines[j].text.trim()) j++;
+    const title = /^##[ \t]+(.+?)\s*$/.exec(lines[j]?.text || "")?.[1]?.trim();
+    if (title) {
+      marker.heading = { from: lines[j].from, to: lines[j].to, title };
+      marker.to = lines[j++].to;
+      while (j < lines.length && !lines[j].text.trim()) j++;
+    }
     if (j === lines.length || !bullet.test(lines[j].text)) continue;
     marker.first = lines[j].from;
     if (marker.supported) continue;
@@ -2207,11 +2214,12 @@ function rowsFor(entries, folded = /* @__PURE__ */ new Set()) {
   }
   return rows;
 }
-function outlineExtension(store, edit, add, remove, annotate, app, extract, read2, definition) {
+function outlineExtension(store, edit, add, remove, annotate, app, extract, read2, definition, rename) {
   const positions = /* @__PURE__ */ new WeakMap();
   const cleanup = /* @__PURE__ */ new WeakMap();
+  const refreshDetails = /* @__PURE__ */ new WeakMap();
   class OutlineWidget extends import_view.WidgetType {
-    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, children, inlineOnly, collapsed) {
+    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed) {
       super();
       this.scope = scope;
       this.row = row;
@@ -2220,15 +2228,27 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       this.detailOpen = detailOpen;
       this.markdown = markdown;
       this.toolbarState = toolbarState;
+      this.groupTitle = groupTitle;
+      this.groupClosed = groupClosed;
+      this.anyDetail = anyDetail;
       this.children = children;
       this.inlineOnly = inlineOnly;
       this.collapsed = collapsed;
     }
     eq(other) {
-      return this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
+      return other instanceof OutlineWidget && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
+    }
+    updateDOM(dom, _view, previous) {
+      const refresh = refreshDetails.get(dom);
+      if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
+      refresh(this.detailOpen, this.anyDetail);
+      return true;
+    }
+    sameContent(other) {
+      return this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
-      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed && this.detailOpen === other.detailOpen;
+      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
       const { entry, depth, hasChildren } = this.row;
@@ -2249,10 +2269,27 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         });
         return b;
       };
+      const change = (kind) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
+      let detailTool;
       if (this.row.first) {
         const toolbar = host.createDiv({ cls: "co-toolbar" });
         host.prepend(toolbar);
-        const [details, hasSource, folded, canRestore] = this.toolbarState.split(",");
+        const heading3 = toolbar.createDiv({ cls: "co-outline-heading" });
+        const fold = button2(heading3, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
+        (0, import_obsidian5.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
+        fold.setAttribute("aria-expanded", String(!this.groupClosed));
+        const name = heading3.createSpan({ cls: "co-outline-title", text: this.groupTitle });
+        name.title = this.groupTitle;
+        if (rename) {
+          const editName = () => rename(entry, view, this.groupTitle);
+          name.ondblclick = editName;
+          (0, import_obsidian5.setIcon)(button2(heading3, "co-rename-outline", "", "重命名大纲", editName), "pencil");
+        }
+        if (this.groupClosed) {
+          body.remove();
+          return host;
+        }
+        const [hasSource, folded, canRestore] = this.toolbarState.split(",");
         const raw = this.markdown !== null;
         const tool = (label2, icon, action, cls = "") => {
           const b = button2(toolbar, "co-tool " + cls, "", label2, action);
@@ -2265,12 +2302,12 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({ cls: "co-spacer" });
         if (!raw) {
-          tool(
-            details ? "隐藏详情" : "显示详情",
+          detailTool = tool(
+            "显示详情",
             "message-square-text",
-            select(details ? "hideDetails" : "details"),
+            () => select(detailTool?.getAttribute("aria-pressed") === "true" ? "hideDetails" : "details")(),
             "co-icon"
-          ).setAttribute("aria-pressed", String(!!details));
+          );
           tool(
             hasSource ? "收起源码" : canRestore ? "恢复源码" : "预览首项",
             "code-xml",
@@ -2292,7 +2329,6 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         guide.style.setProperty("--co-i", String(i));
         guide.setAttribute("aria-hidden", "true");
       }
-      const change = (kind) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
       if (hasChildren) {
         const arrow = button2(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         (0, import_obsidian5.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
@@ -2325,6 +2361,8 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         }
       };
       const actions = row.createDiv({ cls: "co-actions" });
+      const detailButton = entry.detail ? button2(actions, "co-action co-detail-toggle", "", "显示详情", () => change("detail")) : void 0;
+      if (detailButton) (0, import_obsidian5.setIcon)(detailButton, "message-square-text");
       const extras = actions.createDiv({ cls: "co-extras" });
       const sourceButton = button2(
         actions,
@@ -2347,11 +2385,6 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         const go = button2(left, "co-call-target", action, action, () => definition(entry, view, entry, false));
         go.title = entry.target ? "进入定义 · " + entry.target : "关联已有节点或粘贴函数定义";
         if (entry.target) (0, import_obsidian5.setIcon)(button2(extras, "co-action co-relink", "", "更改定义关联", () => definition(entry, view, entry, true)), "link");
-      }
-      if (entry.detail) {
-        const detail = button2(extras, "co-action", "≡", this.detailOpen ? "隐藏详情" : "显示详情", () => change("detail"));
-        (0, import_obsidian5.setIcon)(detail, "message-square-text");
-        detail.setAttribute("aria-expanded", String(this.detailOpen));
       }
       (0, import_obsidian5.setIcon)(button2(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       (0, import_obsidian5.setIcon)(button2(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
@@ -2428,13 +2461,37 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           stop();
         };
       }
-      if (this.detailOpen && entry.detail) {
-        const detail = body.createDiv({ cls: "co-detail" });
-        markdown(detail, entry.detail);
-        editOnDoubleClick(detail);
-      }
+      let detail, unloadDetail;
+      const refresh = (open, any) => {
+        if (detailTool) {
+          const label2 = any ? "隐藏详情" : "显示详情";
+          detailTool.title = label2;
+          detailTool.setAttribute("aria-label", label2);
+          detailTool.setAttribute("aria-pressed", String(any));
+          detailTool.querySelector(".co-tool-label").textContent = label2;
+        }
+        if (!detailButton) return;
+        detailButton.title = open ? "隐藏详情" : "显示详情";
+        detailButton.setAttribute("aria-label", detailButton.title);
+        detailButton.setAttribute("aria-expanded", String(open));
+        if (open && !detail) {
+          detail = body.createDiv({ cls: "co-detail" });
+          const renderer = noteRenderer(app, view);
+          unloadDetail = renderer.unload;
+          renderer.markdown(detail, entry.detail);
+          editOnDoubleClick(detail);
+        } else if (!open && detail) {
+          unloadDetail?.();
+          unloadDetail = void 0;
+          detail.remove();
+          detail = void 0;
+        }
+      };
+      refresh(this.detailOpen, this.anyDetail);
+      refreshDetails.set(host, refresh);
       cleanup.set(host, () => {
         dispose?.();
+        unloadDetail?.();
         unload();
       });
       return host;
@@ -2442,6 +2499,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     destroy(dom) {
       cleanup.get(dom)?.();
       cleanup.delete(dom);
+      refreshDetails.delete(dom);
     }
     ignoreEvent() {
       return true;
@@ -2467,7 +2525,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       let next = root.firstElementChild;
       for (const item of this.items) {
         const prior = old.get(item.row.entry.id);
-        if (prior && item.eq(prior.item)) {
+        if (prior && (item.eq(prior.item) || item.updateDOM(prior.dom, view, prior.item))) {
           old.delete(item.row.entry.id);
           if (prior.dom !== next) root.insertBefore(prior.dom, next);
           next = prior.dom.nextElementSibling;
@@ -2521,10 +2579,10 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     for (const m of markers) {
       if (!m.supported) {
         ranges.push(import_view.Decoration.widget({ widget: new FormatWarning(m.version), side: 1 }).range(m.headerEnd));
-      } else if (m.first !== void 0) starts.set(m.first, m.from);
+      } else if (m.first !== void 0) starts.set(m.first, m);
     }
     const closed = (row) => row.hasChildren && ui.tree.has(row.entry.id);
-    const showSource = (row) => !row.hidden && !closed(row) && ui.source.has(row.entry.id);
+    const showSource = (row) => !ui.group.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
     const collapsed = new Set(rows.filter(closed).map((r) => r.entry.id));
     const linked = /* @__PURE__ */ new Map();
     const embedded = /* @__PURE__ */ new Set();
@@ -2551,12 +2609,17 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         restore || (restore = ui.lastSource.has(id));
         callout || (callout = /^\s*>[ \t>]*\[!/m.test(content));
       } while (rows[end]?.block === block);
-      const toolbar = [detail ? "details" : "", source ? "open" : "", folded ? "folded" : "", restore ? "restore" : ""].join(",");
+      const groupClosed = ui.group.has(block);
+      const root = rows[start].entry;
+      const marker = starts.get(root.from);
+      const title = marker?.heading?.title || root.title;
+      const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : ""].join(",");
       const items = [];
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
-        if (!raw) while (i + 1 < end && (rows[i + 1].hidden || embedded.has(rows[i + 1].entry.id))) i++;
-        const from = starts.get(entry.from) ?? entry.from;
+        if (groupClosed) i = end - 1;
+        else if (!raw) while (i + 1 < end && (rows[i + 1].hidden || embedded.has(rows[i + 1].entry.id))) i++;
+        const from = row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(
           ui.scope,
           row,
@@ -2565,6 +2628,9 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null,
           row.first ? toolbar : "",
+          row.first ? title : "",
+          groupClosed,
+          row.first && detail,
           linked.get(entry.id) || [],
           ui.inline.has(entry.id),
           collapsed
@@ -2573,7 +2639,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
       }
       if (callout) {
-        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(starts.get(rows[start].entry.from) ?? rows[start].entry.from, rows[end - 1].entry.to));
+        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(marker?.from ?? root.from, rows[end - 1].entry.to));
       }
       start = end;
     }
@@ -2583,6 +2649,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
   function initial(state, scope) {
     const ui = {
       scope,
+      group: /* @__PURE__ */ new Set(),
       inline: /* @__PURE__ */ new Set(),
       raw: /* @__PURE__ */ new Set(),
       lastSource: /* @__PURE__ */ new Set(),
@@ -2603,7 +2670,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       const loading = value.scope !== scope || tr.docChanged && !tr.startState.doc.length;
       let changed = loading || tr.docChanged || tr.startState.field(import_obsidian5.editorLivePreviewField, false) !== tr.state.field(import_obsidian5.editorLivePreviewField, false);
       if (!changed && !tr.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state, scope) : { scope, inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = loading ? initial(tr.state, scope) : { scope, group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       if (tr.docChanged && ui.tree.size) {
         for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
@@ -2614,7 +2681,10 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
             ui.inline.delete(id2);
           }
           const block = rowsFor(entriesFor(tr.state)).find((r) => effect.value[0] === r.entry.id)?.block;
-          if (block) ui.raw.delete(block);
+          if (block) {
+            ui.group.delete(block);
+            ui.raw.delete(block);
+          }
           changed = true;
         }
         if (effect.is(allRows) || effect.is(blockAction)) {
@@ -2897,6 +2967,7 @@ var FunctionReader = class extends import_obsidian7.Modal {
     this.state = saved?.position;
     this.width = saved?.width || 26;
     this.collapsed = new Set(saved?.collapsed);
+    this.details = new Set(saved?.details);
     this.sourceHidden = saved?.sourceHidden === true;
     this.resume = saved;
   }
@@ -2997,6 +3068,7 @@ var FunctionReader = class extends import_obsidian7.Modal {
       url: this.root.ref.url,
       width: this.width,
       collapsed: [...this.collapsed],
+      details: [...this.details],
       sourceHidden: this.sourceHidden,
       position: this.position?.() || this.state
     }, this.path);
@@ -3019,7 +3091,7 @@ var FunctionReader = class extends import_obsidian7.Modal {
     this.active = prior?.active || saved?.active || entry.id;
     this.collapsed = prior?.collapsed || new Set(saved?.collapsed);
     this.sourceHidden = prior?.sourceHidden ?? saved?.sourceHidden === true;
-    this.details = prior?.details || /* @__PURE__ */ new Set();
+    this.details = prior?.details || new Set(saved?.details);
     this.past = prior?.past || [];
     this.future = prior?.future || [];
     this.updateButtons();
@@ -3130,6 +3202,7 @@ var FunctionReader = class extends import_obsidian7.Modal {
       this.future = [];
       this.updateButtons();
       this.collapsed.clear();
+      this.details.clear();
       this.resume = void 0;
       this.active = root.id;
       this.sourceHidden = false;
@@ -3260,10 +3333,13 @@ var FunctionReader = class extends import_obsidian7.Modal {
         }
         if (entry.detail) {
           const expanded2 = this.details.has(entry.id);
-          const toggle2 = control(actions, "message-square-text", (expanded2 ? "隐藏详情 " : "显示详情 ") + entry.title, () => {
+          const toggle2 = control(line, "message-square-text", (expanded2 ? "隐藏详情 " : "显示详情 ") + entry.title, () => {
             if (!this.details.delete(entry.id)) this.details.add(entry.id);
             this.renderTree();
+            this.persist();
           });
+          toggle2.addClass("co-detail-toggle");
+          line.insertBefore(toggle2, actions);
           toggle2.setAttribute("aria-expanded", String(expanded2));
           if (expanded2) render("co-reader-detail", entry.detail);
         }
@@ -3355,6 +3431,13 @@ var import_state2 = require("@codemirror/state");
 var import_commands2 = require("@codemirror/commands");
 
 // src/tree.ts
+function heading2(title) {
+  if (!title.trim() || /[\r\n]/.test(title)) throw Error("请输入单行大纲标题。");
+  return "## " + title.trim();
+}
+function outlineHeader(value) {
+  return FORMAT_MARKER + "\n" + heading2(value.outlineTitle?.trim() || value.title) + "\n";
+}
 function retab(text, old, next) {
   if (old === next) return text;
   return text.split("\n").map((line) => {
@@ -3457,6 +3540,18 @@ var OutlineTree = class {
     if (!node) throw Error("找不到选中的父节点，请重新选择。");
     return node;
   }
+  renameOutline(n, title) {
+    this.writable(n);
+    if (n.block !== n.entry.id) throw Error("大纲首项已变化，请重新选择。");
+    const marker = this.markers.find((m) => m.first === n.entry.from);
+    const line = heading2(title);
+    if (marker?.heading) {
+      const { from: from2, to } = marker.heading;
+      return [{ from: from2, to, insert: line }];
+    }
+    const from = n.entry.from;
+    return [{ from, to: from, insert: (marker ? "" : FORMAT_MARKER + "\n") + line + "\n" }];
+  }
   add(value, id, line, anchor, separate = false) {
     if (anchor) this.writable(anchor);
     else if (this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
@@ -3468,7 +3563,7 @@ var OutlineTree = class {
       const before = this.text.slice(0, from), after2 = this.text.slice(to);
       const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
       const right = after2.startsWith("\n\n") ? "" : after2.startsWith("\n") ? "\n" : "\n\n";
-      return [{ from, to, insert: left + FORMAT_MARKER + "\n" + nodeText(value, id, "") + right }];
+      return [{ from, to, insert: left + outlineHeader(value) + nodeText(value, id, "") + right }];
     }
     const parent = this.target(value.parentId);
     if (parent) this.writable(parent);
@@ -3482,7 +3577,7 @@ var OutlineTree = class {
     const blank = !line.text.trim();
     const adjacent = this.nodes.find((n) => blank && n.entry.to + 1 === line.from || n.entry.from === line.to + 1);
     if (adjacent) this.writable(adjacent);
-    const prefix3 = adjacent ? "" : FORMAT_MARKER + "\n";
+    const prefix3 = adjacent ? "" : outlineHeader(value);
     return [{ from: blank ? line.from : line.to, to: line.to, insert: (blank ? "" : "\n") + prefix3 + nodeText(value, id, "") }];
   }
   split(n, draft, allocate) {
@@ -3574,13 +3669,15 @@ var OutlineModal = class extends import_obsidian8.Modal {
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
     const preview = form.createDiv({ cls: "co-form-preview" });
-    const title = field("标题").createEl("input", { type: "text" });
+    const title = field(this.newBlock ? "节点标题" : "标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
     this.manualTitle = !!title.value;
     title.placeholder = "根据源码自动建议";
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
     note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
+    const outlineTitle = this.newBlock ? field("大纲标题").createEl("input", { type: "text", cls: "co-outline-input" }) : void 0;
+    if (outlineTitle) outlineTitle.placeholder = "留空使用首个节点的标题";
     let kind = this.initial.kind;
     const style = { ...this.initial.style || kindStyle(kind) };
     const typeRow = form.createDiv({ cls: "co-type-row" });
@@ -3788,6 +3885,7 @@ var OutlineModal = class extends import_obsidian8.Modal {
         ref,
         style,
         kind,
+        outlineTitle: outlineTitle?.value.trim(),
         target: kind === "call" ? this.initial.target : void 0,
         title: title.value.trim(),
         note: note.value.trim(),
@@ -3861,6 +3959,33 @@ var DeleteModal = class extends import_obsidian8.Modal {
     this.contentEl.empty();
   }
 };
+var OutlineTitleModal = class extends import_obsidian8.Modal {
+  constructor(app, initialTitle, saveTitle) {
+    super(app);
+    this.initialTitle = initialTitle;
+    this.saveTitle = saveTitle;
+  }
+  onOpen() {
+    const root = this.contentEl;
+    root.addClass("co-modal", "co-title-modal");
+    root.createEl("h2", { text: "重命名大纲" });
+    const form = root.createEl("form");
+    const input = form.createEl("input", { type: "text", cls: "co-outline-input", attr: { "aria-label": "大纲标题" } });
+    input.value = this.initialTitle;
+    const actions = form.createDiv({ cls: "co-form-actions" });
+    actions.createEl("button", { type: "button", text: "取消" }).onclick = () => this.close();
+    actions.createEl("button", { type: "submit", text: "保存", cls: "mod-cta" });
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (this.saveTitle(input.value.trim())) this.close();
+    };
+    input.focus();
+    input.select();
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
 
 // src/main.ts
 function freshId(used) {
@@ -3892,7 +4017,8 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
         (owner, view, entry, link) => {
           if (link || !entry.target) this.linkDefinition(view, entry);
           else void this.read(view, owner).follow(entry);
-        }
+        },
+        (entry, view, title) => this.renameOutline(entry, view, title)
       ),
       import_view2.EditorView.updateListener.of((update) => {
         if (update.docChanged && this.reader?.view === update.view) this.reader.changed();
@@ -4172,6 +4298,19 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
       tree.nodes.slice(n.index, n.index + n.count + 1).reduce((sum, node) => sum + node.entry.lineNotes.size, 0)
     ).open();
   }
+  renameOutline(entry, view, title) {
+    const tree = new OutlineTree(view.state.doc.toString());
+    const n = tree.byId.get(entry.id);
+    if (!n || n.entry.from !== entry.from || n.block !== entry.id) {
+      new import_obsidian9.Notice("大纲已变化，请重新选择。");
+      return;
+    }
+    new OutlineTitleModal(
+      this.app,
+      title,
+      (next) => this.commit(view, tree, () => tree.renameOutline(n, next), entry.id, "", void 0, true)
+    ).open();
+  }
   add(view, after, pastedUrl, preferredParent, separate = false) {
     const tree = new OutlineTree(view.state.doc.toString());
     const line = view.state.doc.lineAt(view.state.selection.main.head);
@@ -4204,6 +4343,6 @@ var CodeOutlinePlugin = class extends import_obsidian9.Plugin {
         }, 0);
       }
       return true;
-    }, void 0, separate).open();
+    }, void 0, separate || !block).open();
   }
 };
