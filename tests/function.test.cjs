@@ -171,9 +171,10 @@ test("reader renders Markdown details, isolates external ranges and keeps nested
   assert.equal(q(".co-reader-note").dataset.sourcePath,"Sample.md");
   act('[title="显示详情 walk"]');
   assert.equal(q(".co-reader-detail").textContent,"[[Dentry]]");
-  act('[data-node="co-outside"] .co-reader-name');
-  assert.match(warnings.at(-1),/当前函数之外/);
+  act('[data-node="co-outside"] .co-reader-name');await tick();
+  assert.match(q(".co-reader .co-preview-message").textContent,/超出文件范围/);
   assert(!document.querySelector(".co-reader .co-target"));
+  act('[title="后退"]');await tick();
   for(const [i,text] of ["root note","branch note"].entries()){
     act('[data-line="5"] .co-line-add');
     assert.equal(q(".co-note-owner").value,i?"co-branch":"co-walk");
@@ -183,4 +184,96 @@ test("reader renders Markdown details, isolates external ranges and keeps nested
   assert.equal(tree.nodes[0].entry.lineNotes.get(5),"root note");
   assert.equal(tree.nodes[1].entry.lineNotes.get(5),"branch note");
   assert.equal(document.querySelectorAll(".co-reader .co-line-note").length,2);
+});
+
+const dcache=(id,title,range,level,kind="block",file="dcache.c")=>
+  "  ".repeat(level)+"- ["+title+"]("+base.replace("namei.c",file)+range+") <!-- co-type "+kind+" --> ^co-"+id;
+const moveDoc=[
+  dcache("move","d_move()","3339-L3354",0,"function"),
+  dcache("call","__d_move()","3351",1,"call").replace(" ^co-call"," [[#^co-def|函数定义]] ^co-call"),
+  dcache("def","__d_move()","3254-L3337",2,"function"),
+  dcache("warn","WARN_ON","3261",3),
+  dcache("same","if (WARN_ON(dentry == target))","3262-L3263",3,"flow"),
+  dcache("other","else","42-L43",1,"block","other.c")
+].join("\n");
+const act=s=>click(".co-reader "+s);
+const selectNode=id=>act('[data-node="co-'+id+'"] .co-reader-name');
+const selectedLines=()=>Array.from(document.querySelectorAll(".co-reader .co-preview-row.co-target"),el=>+el.dataset.line);
+const sourceText="test();\n".repeat(3354);
+test("d_move branch selects its enclosing definition, preserves outline, history and local resume",async t=>{
+  local(t);
+  const {v}=setup(t,moveDoc);
+  let requests=0;
+  host.requestUrl=async()=>{requests++;return {status:200,text:sourceText}};
+  const before=warnings.length;
+  click(".co-read");await tick();
+  q(".co-reader .co-preview-code").scrollTop=56;
+  selectNode("same");await tick();
+  assert.deepEqual(selectedLines(),[3262,3263]);
+  assert.match(q(".co-crumbs strong").textContent,/__d_move.*3254/);
+  assert(q('.co-reader [data-line="3254"]'));assert(q('.co-reader [data-line="3337"]'));
+  assert(!document.querySelector('.co-reader [data-line="3339"]'));
+  assert.equal(q(".co-reader .is-active").dataset.node,"co-same");
+  assert.equal(document.querySelectorAll(".co-reader-item").length,6);
+  assert(!document.querySelector('.co-reader-item[data-node="co-same"] .co-reader-outside'));
+  const code=q(".co-reader .co-preview-code");
+  selectNode("warn");
+  assert.equal(q(".co-reader .co-preview-code"),code);
+  assert.deepEqual(selectedLines(),[3261]);
+  act('[title="后退"]');assert.deepEqual(selectedLines(),[3262,3263]);
+  act('[title="后退"]');await tick();
+  assert(q('.co-reader [data-line="3351"]'));assert.equal(q(".co-reader .co-preview-code").scrollTop,56);
+  act('[title="前进"]');await tick();assert.deepEqual(selectedLines(),[3262,3263]);
+  act(".co-crumb");await tick();
+  assert.equal(q(".co-reader .co-preview-code").scrollTop,56);
+  selectNode("same");await tick();
+  act('[title="退出阅读"]');click(".co-read");await tick();
+  assert(q('.co-reader [data-line="3262"]'));assert.equal(q(".co-reader .is-active").dataset.node,"co-same");
+  act(".co-crumb");await tick();
+  assert(q('.co-reader [data-line="3351"]'));
+  assert.equal(requests,1);assert.deepEqual(warnings.slice(before),[]);assert.equal(v.state.doc.toString(),moveDoc);
+});
+test("external snippet fallback does not let an old response override a newer selection",async t=>{
+  const {v}=setup(t,moveDoc);
+  let finish;
+  host.requestUrl=async arg=>String(arg.url||arg).includes("other.c")?
+    new Promise(resolve=>{finish=resolve}):{status:200,text:sourceText};
+  click(".co-read");await tick();
+  selectNode("other");await tick();assert(finish);
+  selectNode("warn");selectNode("same");await tick();
+  finish({status:200,text:sourceText});await tick();
+  assert.deepEqual(selectedLines(),[3262,3263]);
+  selectNode("other");await tick();
+  assert.deepEqual(selectedLines(),[42,43]);
+  assert.match(q(".co-crumbs strong").textContent,/other.c/);
+  assert.equal(v.state.doc.toString(),moveDoc);
+});
+test("notes and new children in another function belong to the displayed definition",async t=>{
+  const {v}=setup(t,moveDoc);
+  host.requestUrl=async()=>({status:200,text:sourceText});
+  click(".co-read");await tick();
+  selectNode("same");await tick();
+  act('[data-line="3267"] .co-line-add');
+  type(q(".co-line-input"),"saved in definition");act(".co-line-control");await tick();
+  const tree=()=>new api.OutlineTree(v.state.doc.toString());
+  assert.equal(tree().byId.get("co-def").entry.lineNotes.get(3267),"saved in definition");
+  assert.equal(tree().byId.get("co-move").entry.lineNotes.size,0);
+  act('[data-line="3270"] .co-preview-number');act(".co-extract");act(".co-quick-save");await tick();
+  assert.equal(tree().nodes.find(n=>n.entry.ref.start===3270).parent.entry.id,"co-def");
+});
+test("collapsing a caller hides nested source, expanding a definition keeps it open, deletion falls back",async t=>{
+  const {v}=setup(t,moveDoc);
+  host.requestUrl=async()=>({status:200,text:sourceText});
+  click(".co-read");await tick();selectNode("same");await tick();
+  act('[data-node="co-call"] [title="收起分支"]');
+  assert(!document.querySelector(".co-reader .co-preview"));
+  act('[data-node="co-call"] [title="展开分支"]');await tick();
+  assert.deepEqual(selectedLines(),[3262,3263]);
+  const update=text=>v.dispatch({changes:{from:0,to:v.state.doc.length,insert:text}});
+  update(moveDoc.replace("3254-L3337","3251-L3337"));await tick();
+  assert(q('.co-reader [data-line="3251"]'));assert.deepEqual(selectedLines(),[3262,3263]);
+  update(moveDoc.split("\n").slice(0,2).join("\n"));await tick();
+  assert(q('.co-reader [data-line="3351"]'));
+  assert.equal(q(".co-reader .is-active").dataset.node,"co-move");
+  assert(!document.querySelector(".co-reader .co-crumb"));
 });

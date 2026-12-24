@@ -4,6 +4,7 @@ import { scanC } from "./structure";
 
 export type Navigation = {
   jump:(line:number,end?:number,record?:boolean)=>void;
+  highlight:(line:number,end:number)=>void;
   line:()=>number;
   restore:()=>void;
   folds:()=>string[];
@@ -73,6 +74,10 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
   function restore() {
     if (revealed) {revealed=false;refresh?.();}
   }
+  function highlight(line:number,end:number) {
+    code.querySelectorAll(".co-target").forEach(el=>el.classList.remove("co-target"));
+    for(let n=line;n<=Math.min(end,ref.end);n++) rows.get(n)?.classList.add("co-target");
+  }
   function jump(line:number,end=line,record=true) {
     const row=rows.get(line);
     if (!row) {new Notice("行号超出当前函数范围");return;}
@@ -82,8 +87,7 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
       // Search temporarily reveals code without mutating the user's folds.
       revealed=true;refresh?.(true);
     }
-    code.querySelectorAll(".co-target").forEach(el=>el.classList.remove("co-target"));
-    for(let n=line;n<=Math.min(end,ref.end);n++) rows.get(n)?.classList.add("co-target");
+    highlight(line,end);
     code.scrollTop+=row.getBoundingClientRect().top-code.getBoundingClientRect().top-code.clientHeight/3;
   }
   function close() {
@@ -179,5 +183,5 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
     }
     select(block.start,block.close.line);
   });
-  return {jump,line:()=>focus,restore:close,folds:()=>[...folded]};
+  return {jump,highlight,line:()=>focus,restore:close,folds:()=>[...folded]};
 }

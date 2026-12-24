@@ -238,11 +238,8 @@ export default class CodeOutlinePlugin extends Plugin {
         return [...change,...add];
       },id,value.parentId,undefined,true));
       this.placed(view,value,saved);
-      if (saved && this.reader?.view===view) {
-        const parent=tree.byId.get(value.parentId);
-        if (!parent || parent.index<n.index || parent.index>n.index+n.count)
-          new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
-      }
+      if (saved && this.reader?.view===view && !this.reader.includesNode(value.parentId))
+        new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = this.tree(view).byId.get(id);
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);

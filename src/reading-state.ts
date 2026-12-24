@@ -5,7 +5,8 @@ import type { PreviewPosition } from "./preview";
 import type { Entry } from "./outline";
 
 export type Bookmark = {active:string; line:number; offset:number; top:number; left:number};
-type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; details:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
+export type PanelKey = {id:string; url:string};
+type Session = Bookmark & {panel?:PanelKey; id:string; url:string; width:number; collapsed:string[]; details:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
 const ids=(value:unknown):string[]=>Array.isArray(value) ? value.filter(s=>typeof s==="string") : [];
 const pixel=(v:number)=>Number.isFinite(v)?v:0;
 

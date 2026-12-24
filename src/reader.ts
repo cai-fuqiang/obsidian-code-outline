@@ -1,7 +1,7 @@
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
-import { readingState, bookmark, restorePosition, Bookmark } from "./reading-state";
+import { readingState, bookmark, restorePosition, Bookmark, PanelKey } from "./reading-state";
 import { App, Modal, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
@@ -11,9 +11,11 @@ import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
 
+type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
+  panel?:PanelKey;
   file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>; sourceHidden:boolean;
-  details:Set<string>; past:Bookmark[]; future:Bookmark[]; listTop:number;
+  details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
   orders:OrderControls;
@@ -41,8 +43,12 @@ export class FunctionReader extends Modal {
   private navigationId=0;
   private storage:ReturnType<typeof readingState>;
   private resume?:Bookmark;
-  private past:Bookmark[]=[];
-  private future:Bookmark[]=[];
+  // The left outline stays anchored to root. Only the right pane follows
+  // an out-of-range branch to its containing definition.
+  private panel?:PanelKey;
+  private pendingJump=false;
+  private past:Stop[]=[];
+  private future:Stop[]=[];
   private updateButtons=()=>{};
   private returnTop=0;
   private returnLeft=0;
@@ -59,6 +65,7 @@ export class FunctionReader extends Modal {
   private sourceHidden=false;
   private active:string;
   private path:Entry[]=[];
+  private byId=new Map<string,Entry>();
   private width=26;
   private queued=false;
   private snapshot="";
@@ -74,6 +81,7 @@ export class FunctionReader extends Modal {
     this.storage=readingState(app,view);
     const saved=this.storage.load(root,()=>parseEntries(view.state.doc.toString()));
     this.active=saved?.active || root.id;
+    this.panel=saved?.panel;
     this.state=saved?.position;
     this.width=saved?.width || 26;
     this.collapsed=new Set(saved?.collapsed);
@@ -148,7 +156,7 @@ export class FunctionReader extends Modal {
   }
 
   private frame():Frame {
-    return {view:this.view,file:this.file,entry:this.root,active:this.active,
+    return {view:this.view,file:this.file,entry:this.root,active:this.active,panel:this.panel,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
   }
@@ -156,7 +164,7 @@ export class FunctionReader extends Modal {
   private persist() {
     const mark=this.code ? bookmark(this.code,this.active) : this.resume;
     this.storage.save({line:mark?.line||0,offset:mark?.offset||0,top:mark?.top||0,left:mark?.left||0,
-      active:this.active,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],details:[...this.details],
+      active:this.active,panel:this.panel,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],details:[...this.details],
       sourceHidden:this.sourceHidden,position:this.position?.() || this.state},this.path);
   }
 
@@ -168,8 +176,10 @@ export class FunctionReader extends Modal {
     this.storage=readingState(this.hostApp,view);
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
-    this.state=prior?.position||saved?.position;
-    this.resume=prior?.mark||saved;
+    this.panel=prior ? prior.panel : saved?.panel;
+    this.pendingJump=false;
+    this.state=prior ? prior.position : saved?.position;
+    this.resume=prior ? prior.mark : saved;
     this.active=prior?.active||saved?.active||entry.id;
     this.collapsed=prior?.collapsed||new Set(saved?.collapsed);
     this.sourceHidden=prior?.sourceHidden ?? (saved?.sourceHidden===true);
@@ -193,7 +203,7 @@ export class FunctionReader extends Modal {
   }
 
   async follow(call:Entry) {
-    if(!this.live || !this.path.some(e=>e.id===call.id))return;
+    if(!this.live || !this.byId.has(call.id))return;
     if(call.kind==="call" && !call.target) {this.actions.link(call);return;}
     const token=++this.navigationId;
     const snapshot=this.snapshot;
@@ -212,6 +222,10 @@ export class FunctionReader extends Modal {
     }
   }
 
+  includesNode(id:string) {
+    return this.byId.has(id);
+  }
+
   revealOrder(id:string,parentId:string) {
     this.collapsed.delete(parentId);
     this.active=id;
@@ -223,43 +237,84 @@ export class FunctionReader extends Modal {
     queueMicrotask(()=>{this.queued=false;if(this.live)this.refresh();});
   }
 
+  private stop():Stop {
+    const mark=this.code ? bookmark(this.code,this.active) : this.resume;
+    return {line:0,offset:0,top:0,left:0,...mark,active:this.active,panel:this.panel,
+      position:this.position?.() || this.state};
+  }
+
   private record() {
-    if (!this.code) return;
-    this.past.push(bookmark(this.code,this.active));
+    this.past.push(this.stop());
     if(this.past.length>100)this.past.shift();
     this.future=[];
     this.updateButtons();
   }
 
-  private travel(from:Bookmark[],to:Bookmark[]) {
-    if(!this.code || !this.nav || !from.length) return;
-    to.push(bookmark(this.code,this.active));
-    const target=from.pop()!;
-    this.nav.restore();
-    const entry=this.path.find(n=>n.id===target.active) || this.root;
-    this.locate(entry,false);
-    restorePosition(this.code,target);
+  private travel(from:Stop[],to:Stop[]) {
+    while(from.length) {
+      const target=from.pop()!;
+      const entry=this.byId.get(target.active);
+      if(!entry)continue;
+      to.push(this.stop());
+      this.nav?.restore();
+      this.locate(entry,target);
+      break;
+    }
     this.updateButtons();
   }
 
-  private locate(entry:Entry,record=true) {
-    const index=this.path.findIndex(e=>e.id===entry.id);
-    if (index<0) return;
-    if (record) this.record();
-    for(let p=this.parents.get(entry.id);p;p=this.parents.get(p)) this.collapsed.delete(p);
+  private panelFor(entry:Entry) {
+    if(contains(this.root.ref,entry.ref))return this.root;
+    // A logical parent can be a call site in a different file. Only use
+    // ancestors with a matching permalink base and a fully enclosing range.
+    let candidate=entry;
+    for(let n:Entry|undefined=entry;n;n=this.byId.get(this.parents.get(n.id) || "")) {
+      if(!contains(n.ref,entry.ref))continue;
+      candidate=n;
+      if(n.kind==="function")break;
+    }
+    return candidate;
+  }
+
+  private jump(nav:Navigation,entry:Entry,owner:Entry) {
+    const {start,end}=entry.ref;
+    nav.jump(start,entry.id===owner.id && entry.kind==="function" ? start : end,false);
+  }
+
+  private locate(entry:Entry,target?:Stop) {
+    if(!this.byId.has(entry.id))return;
+    ++this.navigationId;
+    if(!target)this.record();
+    const owner=this.panelFor(entry);
+    const next=owner.id===this.root.id ? undefined : {id:owner.id,url:owner.ref.url};
+    const switchPane=next?.id!==this.panel?.id;
+    const returning=target && target.panel?.id===next?.id && target.panel?.url===next?.url ? target : undefined;
     const old=this.active;
     this.active=entry.id;
+    this.sourceHidden=false;
+    this.collapsed.delete(owner.id);
+    for(let p=this.parents.get(entry.id);p;p=this.parents.get(p)) this.collapsed.delete(p);
+    if(switchPane || !this.nav) {
+      if(switchPane) {
+        this.panel=next;
+        this.position=undefined;
+        this.state=returning?.position || [...this.past].reverse().find(p=>
+          p.panel?.id===next?.id && p.panel?.url===next?.url)?.position;
+      }
+      this.resume=returning;
+      this.pendingJump=!returning || entry.id!==owner.id;
+      if(switchPane || !this.source.querySelector(".co-preview"))this.refresh();
+      else this.renderTree();
+      return;
+    }
     if(!this.list.querySelector('[data-node="'+entry.id+'"]')) this.renderTree();
     else {
       this.list.querySelector('[data-node="'+old+'"]')?.classList.remove("is-active");
       this.list.querySelector('[data-node="'+entry.id+'"]')?.classList.add("is-active");
     }
-    const row=this.list.querySelector<HTMLElement>('[data-node="'+entry.id+'"]');
-    row?.scrollIntoView?.({block:"nearest"});
-    if (!contains(this.root.ref,entry.ref)) {
-      new Notice("定义在当前函数之外 · "+entry.ref.path+" "+label(entry.ref));return;
-    }
-    this.nav?.jump(entry.ref.start,entry.ref.end,false);
+    this.list.querySelector<HTMLElement>(".co-reader-item.is-active")?.scrollIntoView?.({block:"nearest"});
+    this.jump(this.nav,entry,owner);
+    if(returning && this.code)restorePosition(this.code,returning);
   }
 
   private refresh() {
@@ -268,22 +323,37 @@ export class FunctionReader extends Modal {
     const rows=rowsFor(parseEntries(this.snapshot));
     const at=rows.findIndex(r=>r.entry.id===this.root.id);
     if (at<0) {new Notice("阅读节点已移除，已返回笔记。");this.close();return;}
-    const root=rows[at].entry;
-    const same=root.ref.url===this.root.ref.url;
-    if (!same) {
-      this.past=[];this.future=[];this.updateButtons();this.collapsed.clear();this.details.clear();
-      this.resume=undefined;this.active=root.id;this.sourceHidden=false;
-    }
-    const previous=this.position?.() || this.state;
-    const grows=!same && contains(root.ref,this.root.ref);
-    this.state=same ? previous : grows && previous ? expandedPosition(previous,this.root.ref,root.ref) : undefined;
-    this.root=root;
-    this.dispose?.();this.nav=undefined;this.position=undefined;this.code=undefined;
-    const children=descendants(rows,at);
+    const outline=rows[at].entry;
     const scope=rows.slice(at,at+1);
     for(let i=at+1;i<rows.length && rows[i].block===rows[at].block && rows[i].depth>rows[at].depth;i++) scope.push(rows[i]);
+    const oldEntries=this.byId;
     this.path=scope.map(row=>row.entry);
-    if (!this.path.some(e=>e.id===this.active)) this.active=root.id;
+    this.byId=new Map(this.path.map(e=>[e.id,e]));
+    this.parents=new Map(scope.map(r=>[r.entry.id,r.parent]));
+    const same=outline.ref.url===this.root.ref.url;
+    const selected=this.panel && this.byId.get(this.panel.id);
+    const invalid=this.panel && selected?.ref.url!==this.panel.url;
+    const previous=this.position?.() || this.state;
+    const priorPanel=this.panel && oldEntries.get(this.panel.id);
+    if(same && invalid && selected && priorPanel && priorPanel.ref.url===this.panel?.url && contains(selected.ref,priorPanel.ref)) {
+      // Expanding the visible definition is an edit to this panel, not
+      // navigation away from it. Never reuse coordinates from a stale session.
+      this.panel={id:selected.id,url:selected.ref.url};
+      this.state=previous && expandedPosition(previous,priorPanel.ref,selected.ref);
+    } else if (!same || invalid) {
+      const grows=!this.panel && contains(outline.ref,this.root.ref);
+      this.state=grows && previous ? expandedPosition(previous,this.root.ref,outline.ref) : undefined;
+      this.past=[];this.future=[];this.updateButtons();
+      if(!same){this.collapsed.clear();this.details.clear();}
+      this.panel=undefined;this.pendingJump=false;
+      this.resume=undefined;this.active=outline.id;this.sourceHidden=false;
+    } else this.state=previous;
+    this.root=outline;
+    const root=(this.panel && selected) || outline;
+    if(!this.byId.has(this.active))this.active=root.id;
+    this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
+    const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id));
+    const childrenById=new Set(children.map(e=>e.id));
     this.crumbs.replaceChildren();
     this.trail.forEach((frame,i)=>{
       const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:frame.entry.title});
@@ -291,12 +361,26 @@ export class FunctionReader extends Modal {
       crumb.onclick=()=>this.returnTo(i);
       this.crumbs.createSpan({text:"›"});
     });
+    if(this.panel) {
+      const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:outline.title});
+      crumb.title="返回 "+outline.title+" · "+label(outline.ref);
+      crumb.onclick=()=>{
+        // Restore the caller at the original scroll position, even after
+        // several jumps between adjacent branches in the other function.
+        const prior=[...this.past].reverse().find(p=>!p.panel && this.byId.has(p.active));
+        if(!prior){this.locate(outline);return;}
+        this.record();
+        this.locate(this.byId.get(prior.active)!,prior);
+      };
+      this.crumbs.createSpan({text:"›"});
+    }
     this.title=this.crumbs.createEl("strong");
     this.title.textContent=root.title+" · "+root.ref.path+" "+label(root.ref);
-    this.parents=new Map(scope.map(r=>[r.entry.id,r.parent]));
     const branches=new Set(scope.filter(r=>r.hasChildren).map(r=>r.entry.id));
     for (const id of this.collapsed) if (!branches.has(id)) this.collapsed.delete(id);
-    const rootClosed=()=>this.sourceHidden || this.collapsed.has(root.id);
+    const ancestry:string[]=[];
+    for(let id:string|undefined=root.id;id;id=this.parents.get(id))ancestry.push(id);
+    const rootClosed=()=>this.sourceHidden || ancestry.some(id=>this.collapsed.has(id));
     const initiallyClosed=rootClosed();
     let refreshRanges:(()=>void)|undefined, toggleRange:((id:string)=>void)|undefined;
     const updateFolds=()=>{
@@ -310,17 +394,11 @@ export class FunctionReader extends Modal {
       this.persist();
     };
     const revealRoot=()=>{
-      this.collapsed.delete(root.id);
+      for(const id of ancestry)this.collapsed.delete(id);
       this.sourceHidden=false;
       updateFolds();
     };
-    const show=(entry:Entry)=>{
-      if (rootClosed() && contains(root.ref,entry.ref)) {
-        this.resume={active:entry.id,line:entry.ref.start,offset:0,top:0,left:0};
-        this.active=entry.id;
-        revealRoot();
-      } else this.locate(entry);
-    };
+    const show=(entry:Entry)=>this.locate(entry);
     this.renderTree=()=>{
       const orders=this.actions.orders;
       const numbered=orders.settings(orders.scope(this.view)).numbered;
@@ -344,7 +422,7 @@ export class FunctionReader extends Modal {
         line.dataset.node=entry.id;line.dataset.color=entry.style.color;
         line.style.setProperty("--level",String(row.depth-rows[at].depth));
         line.classList.toggle("is-active",this.active===entry.id);
-        orders.bind(this.view,row,line,line,numbered,root.id);
+        orders.bind(this.view,row,line,line,numbered,outline.id);
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
@@ -365,12 +443,14 @@ export class FunctionReader extends Modal {
           };
         };
         if (entry.note) render("co-reader-note",entry.note);
-        const outside=!contains(root.ref,entry.ref);
-        name.title=(outside?"范围外 · ":"")+entry.ref.path+" "+label(entry.ref);
-        if (outside) name.createSpan({cls:"co-reader-outside",text:"↗ "+entry.ref.path+" "+label(entry.ref)});
+        name.title=entry.ref.path+" "+label(entry.ref);
+        const parent=row.parent && this.byId.get(row.parent);
+        if(parent && !contains(parent.ref,entry.ref)) {
+          name.createSpan({cls:"co-reader-outside",text:"↗ "+name.title});
+        }
         if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
         name.onclick=()=>{
-          if(entry.kind==="call" || (entry.kind==="function" && entry.id!==root.id))void this.follow(entry);
+          if(entry.kind==="call")void this.follow(entry);
           else show(entry);
         };
         if(entry.kind==="call") {
@@ -378,7 +458,7 @@ export class FunctionReader extends Modal {
           go.onclick=()=>void this.follow(entry);
         }
         const isRoot=entry.id===root.id;
-        if (isRoot || (!outside && !rootClosed())) {
+        if (isRoot || (childrenById.has(entry.id) && !rootClosed())) {
           const hidden=isRoot ? rootClosed() : folded || hiddenRanges.has(entry.id);
           const source=control(line,"code-xml",hidden?"展开本节点源码":"收起本节点源码",()=>{
             if (!isRoot) {toggleRange?.(entry.id);return;}
@@ -446,8 +526,14 @@ export class FunctionReader extends Modal {
       ready:(nav,code,position)=>{
         this.nav=nav;this.code=code;this.position=position;
         this.renderTree();
-        if (this.resume) {
-          restorePosition(code,this.resume);
+        const active=this.byId.get(this.active);
+        if(active && contains(root.ref,active.ref)) {
+          if(this.pendingJump)this.jump(nav,active,root);
+          else if(active.id!==root.id)nav.highlight(active.ref.start,active.ref.end);
+        }
+        if(this.pendingJump || this.resume) {
+          this.pendingJump=false;
+          if(this.resume)restorePosition(code,this.resume);
           this.list.querySelector<HTMLElement>(".is-active")?.scrollIntoView?.({block:"nearest"});
           this.resume=undefined;
         }
