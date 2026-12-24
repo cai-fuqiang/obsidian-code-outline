@@ -2101,6 +2101,13 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     restore: () => paint(selection?.start || 0, selection?.end || 0)
   };
 }
+function annotationColumn(row) {
+  return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
+}
+function duplicatesCode(title, source) {
+  const normalized = (s) => s.trim().replace(/^}\s*/, "").replace(/[;{]\s*$/, "").replace(/\s+/g, " ").trim();
+  return normalized(title) === normalized(source);
+}
 function embedChildren(code, actions, tools, folded, busy, rows) {
   if (!tools.children.length) return;
   const linked = new Map(tools.children.map((c) => [c.id, c]));
@@ -2152,7 +2159,10 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
       toggle2.parentElement.hidden = nested;
       if (!nested) starts.add(child.ref.start);
       toggle2.setAttribute("aria-expanded", String(!closed));
-      toggle2.textContent = (closed ? "▸ " : "▾ ") + child.title + (closed ? " · " + label(child.ref) : "");
+      const caption = toggle2.querySelector(".co-embedded-label");
+      caption.textContent = closed ? child.title + " · " + label(child.ref) : child.title;
+      caption.hidden = !closed && toggle2.dataset.repeated === "true";
+      toggle2.setAttribute("aria-label", (closed ? "展开 " : "折叠 ") + child.title + " · " + label(child.ref) + (child.note ? " · " + child.note : ""));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line, row] of rows) {
@@ -2194,26 +2204,32 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
       mark.setAttribute("aria-label", "定位 " + title);
       mark.ondblclick = () => tools.edit(child);
     }
-    const chip = rows.get(ref.start).createSpan({ cls: "co-embedded" });
+    const row = rows.get(ref.start);
+    const chip = annotationColumn(row).createSpan({ cls: "co-embedded" });
     chip.dataset.color = style.color;
     if (child.kind) chip.dataset.kind = child.kind;
     chip.title = (child.kind ? kinds[child.kind].label + " · " : "") + child.path + " · " + hint;
     chip.dataset.node = child.id;
-    chip.style.setProperty("--co-level", String(child.ancestors.length));
-    if (style.icon !== "none") (0, import_obsidian6.setIcon)(chip.createSpan(), style.icon);
+    if (style.icon !== "none" && style.icon !== kindStyle(child.kind).icon)
+      (0, import_obsidian6.setIcon)(chip.createSpan({ cls: "co-embedded-icon" }), style.icon);
     const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
     headers.set(child.id, toggle2);
-    if (note) chip.createSpan({ text: note, cls: "co-embedded-note" });
+    if (note && duplicatesCode(title, row.querySelector(".co-preview-text")?.textContent || ""))
+      toggle2.dataset.repeated = "true";
+    const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
+    summary.createSpan({ cls: "co-embedded-label" });
+    if (note) summary.createSpan({ text: note, cls: "co-embedded-note" });
     if (child.kind === "call" && tools.follow) {
       const follow = button(chip, child.target ? "进入定义" : "关联定义", () => tools.follow?.(child), "co-call-target");
       follow.title = child.target || "保留调用点，单独关联定义";
       follow.ondblclick = (e) => e.stopPropagation();
     }
-    const locate = button(chip, "", () => tools.locate(child));
+    const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
+    const locate = button(actions2, "", () => tools.locate(child));
     (0, import_obsidian6.setIcon)(locate, "list-tree");
     locate.setAttribute("aria-label", "定位子节点 " + title);
     locate.title = "定位子节点";
-    const edit = button(chip, "", () => tools.edit(child));
+    const edit = button(actions2, "", () => tools.edit(child));
     (0, import_obsidian6.setIcon)(edit, "pencil");
     edit.setAttribute("aria-label", "编辑子节点 " + title);
     edit.title = "编辑子节点";
@@ -2305,6 +2321,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let prism = null;
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
+  let hideAnnotations = false;
   const notes = new Map(annotations?.notes);
   const linkedNotes = /* @__PURE__ */ new Map();
   for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
@@ -2373,7 +2390,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     editing = null;
     render();
   }
-  function renderNote(parent, line, owner) {
+  function renderNote(parent, row, line, owner) {
     const note = noteAt(line, owner);
     const active = editing?.line === line && editing.owner === owner;
     if (!note && !active) return;
@@ -2389,17 +2406,20 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         render();
       }
     });
-    parent.appendChild(panel);
+    const inline = ranges && !active;
+    (inline ? annotationColumn(row) : parent).appendChild(panel);
     panel.dataset.owner = owner?.id || ranges?.entry.id || "";
-    if ((owner || linkedNotes.has(line)) && ranges)
+    const count = Number(notes.has(line)) + (linkedNotes.get(line)?.length || 0);
+    if (ranges && (count > 1 || active && owner))
       panel.createSpan({ cls: "co-note-origin", text: (owner || ranges.entry).title });
     if (!active || !editing) {
       const view = document.createElement("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
-      view.title = "编辑行批注";
-      view.setAttribute("aria-label", "编辑第 " + line + " 行批注");
+      const origin = owner?.title || ranges?.entry.title;
+      view.title = (origin ? origin + " · " : "") + "编辑行批注";
+      view.setAttribute("aria-label", "编辑第 " + line + " 行批注" + (origin ? " · " + origin : "") + " · " + note);
       view.addEventListener("click", () => beginNote(line, owner));
       panel.appendChild(view);
       return;
@@ -2623,6 +2643,23 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         folded: [...folded]
       }))
     };
+    if (tools && (tools.children.length || notes.size)) {
+      const toggle2 = iconButton("message-square", "隐藏注释", () => {
+        const mark = bookmark(code, "");
+        hideAnnotations = !hideAnnotations;
+        update();
+        restorePosition(code, mark);
+      });
+      toggle2.classList.add("co-toggle-annotations");
+      const update = () => {
+        code.classList.toggle("co-hide-annotations", hideAnnotations);
+        toggle2.title = hideAnnotations ? "显示注释" : "隐藏注释";
+        toggle2.setAttribute("aria-label", toggle2.title);
+        toggle2.setAttribute("aria-pressed", String(hideAnnotations));
+        obsidian.setIcon(toggle2, hideAnnotations ? "message-square-off" : "message-square");
+      };
+      update();
+    }
     const rows = /* @__PURE__ */ new Map();
     const visible = before || after ? /* @__PURE__ */ new Map() : rows;
     picker = tools ? selectionPanel(root, code, lines, tools, beginNote, visible) : void 0;
@@ -2788,10 +2825,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       row.append(number, text);
       code.appendChild(row);
       if (selected && annotations) {
-        renderNote(code, n);
+        renderNote(code, row, n);
         const sources = linkedNotes.get(n) || [];
-        for (const owner of sources) renderNote(code, n, owner);
-        if (editing?.line === n && editing.owner && !sources.includes(editing.owner)) renderNote(code, n, editing.owner);
+        for (const owner of sources) renderNote(code, row, n, owner);
+        if (editing?.line === n && editing.owner && !sources.includes(editing.owner)) renderNote(code, row, n, editing.owner);
       }
     }
     let ready;
