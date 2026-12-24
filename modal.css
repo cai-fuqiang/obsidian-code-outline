@@ -56,3 +56,13 @@
 .co-transfer-summary:not(:empty) { padding:10px; border:1px solid var(--background-modifier-border); border-radius:8px; max-height:35vh; overflow:auto; }
 .co-transfer-headline { font-weight:600; }
 .co-transfer-file { font-size:var(--font-ui-small); color:var(--text-muted); }
+.co-status-choices {display:flex;flex-wrap:wrap;gap:8px;}
+.co-status-choices .co-status-choice {height:auto;padding:.5em .8em;font-size:1em;}
+.co-status-choice[aria-pressed=true] {outline:2px solid var(--interactive-accent);outline-offset:1px;}
+.modal:has(.co-status-modal) {width:min(440px,94vw);}
+.co-index-modal .co-index-work-filter {width:100%;margin-bottom:8px;}
+.co-index-heading {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.co-index-unlinked {font-size:.76em;color:var(--text-muted);}
+.co-index-result-row {display:flex;align-items:stretch;gap:6px;}
+.co-index-result-row .co-index-result {flex:1;min-width:0;}
+.co-index-result-row .co-index-mark {align-self:center;flex:none;font-size:.82em;}

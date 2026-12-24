@@ -1,3 +1,4 @@
+import { analysisStatuses, matchesWork, styleStatus, type WorkFilter } from "./analysis-state";
 import { App, Modal, Notice } from "obsidian";
 import { kinds, type Kind } from "./kinds";
 import { label } from "./ranges";
@@ -6,7 +7,7 @@ import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index
 export class IndexModal extends Modal {
   private live=false;
   private busy=false;
-  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false){super(app);}
+  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>){super(app);}
   onOpen(){
     this.live=true;
     const root=this.contentEl;root.addClass("co-modal","co-index-modal");
@@ -17,6 +18,11 @@ export class IndexModal extends Modal {
       filter.createEl("option",{text:"全部节点类型"}).value="";
       filter.createEl("option",{text:"普通节点"}).value="plain";
       for(const [kind,item] of Object.entries(kinds))filter.createEl("option",{text:item.label}).value=kind;
+    }
+    const work=this.workFilter===undefined?undefined:root.createEl("select",{cls:"co-index-work-filter",attr:{"aria-label":"筛选分析状态"}});
+    if(work){
+      for(const [value,text] of [["all","全部状态"],["pending","待处理（含未关联调用点）"],["unset","未标记"],["unlinked","未关联调用点"],...Object.entries(analysisStatuses).map(([id,item])=>[id,item.label])])work.createEl("option",{text}).value=value;
+      work.value=this.workFilter!;
     }
     const status=root.createDiv({cls:"co-parent-help",text:"正在读取笔记索引…"});
     const results=root.createDiv({cls:"co-index-results"});
@@ -32,22 +38,41 @@ export class IndexModal extends Modal {
     };
     const render=()=>{
       if(!snapshot||!this.live)return;
-      const matches=searchNodes(snapshot.nodes,input.value,this.definitions).filter(n=>!filter?.value || (filter.value==="plain"?!n.entry.kind:n.entry.kind===filter.value as Kind));
+      const base=searchNodes(snapshot.nodes,input.value,this.definitions).filter(n=>!filter?.value || (filter.value==="plain"?!n.entry.kind:n.entry.kind===filter.value as Kind));
+      const matches=work?base.filter(n=>matchesWork(n.entry,work.value as WorkFilter)):base;
+      if(work)for(const option of Array.from(work.options)){
+        const key=option.value as WorkFilter;
+        const labels={all:"全部状态",pending:"待处理（含未关联调用点）",unset:"未标记",unlinked:"未关联调用点"};
+        const label=key in labels?labels[key as keyof typeof labels]:analysisStatuses[key as keyof typeof analysisStatuses].label;
+        option.textContent=label+" · "+base.filter(n=>matchesWork(n.entry,key)).length;
+      }
       results.empty();rows=[];
       status.textContent=`${matches.length} 个节点${matches.length>100?"（显示前 100 个，请缩小搜索范围）":""}${snapshot.failed.length?` · ${snapshot.failed.length} 篇笔记读取失败，结果可能不完整`:""}`;
       for(const node of matches.slice(0,100)){
         const {entry,path}=node;
-        const item=results.createEl("button",{type:"button",cls:"co-index-result"});
+        const row=this.markStatus?results.createDiv({cls:"co-index-result-row"}):results;
+        const item=row.createEl("button",{type:"button",cls:"co-index-result"});
         const heading=item.createDiv({cls:"co-index-heading"});
         heading.createSpan({cls:"co-index-title",text:entry.title});
+        if(entry.status)styleStatus(heading.createSpan(),entry.status);
+        if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         item.createSpan({cls:"co-index-meta",text:`${entry.kind?kinds[entry.kind].label:"普通节点"} · ${path}`});
         item.createSpan({cls:"co-index-meta",text:`${entry.ref.repo} · ${entry.ref.path} ${label(entry.ref)} · ${entry.ref.sha.slice(0,8)}`});
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);
+        if(this.markStatus){
+          const mark=row.createEl("button",{type:"button",cls:"co-index-mark",text:"状态",attr:{title:"修改分析状态 · "+entry.title}});
+          mark.onclick=async()=>{
+            if(!this.live||this.busy)return;this.busy=true;
+            try{await this.markStatus?.(node,reload);}catch(e){if(this.live)new Notice(e instanceof Error?e.message:String(e));}
+            finally{this.busy=false;}
+          };
+        }
       }
     };
     input.oninput=render;
     if(filter)filter.onchange=render;
+    if(work)work.onchange=render;
     input.onkeydown=e=>{
       if(e.isComposing)return;
       if(e.key==="Enter"&&rows.length){e.preventDefault();rows[0].click();}

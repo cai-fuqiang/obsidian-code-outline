@@ -1,9 +1,11 @@
+import type { AnalysisStatus } from "../analysis-state";
 import type { Semantics } from "../kinds";
 import type { Style } from "../style";
 import type { Ref } from "../source";
 
 export type Entry = Semantics & {
   id: string;
+  status?: AnalysisStatus;
   unknownMetadata: string[];
   unsafeMetadata?: boolean;
   title: string;

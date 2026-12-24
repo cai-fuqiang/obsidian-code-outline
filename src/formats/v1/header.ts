@@ -1,3 +1,4 @@
+import { isAnalysisStatus, statusMarker, type AnalysisStatus } from "../../analysis-state";
 import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
 import { parseStyle, Style, styleMarker } from "../../style";
 import type { FormValue } from "../../modal";
@@ -22,7 +23,7 @@ function parts(body:string) {
 
 export function parseMetadata(body:string) {
   const {rawNote,tokens}=parts(body);
-  let kind:Kind|undefined, target:string|undefined, style:Style|undefined;
+  let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
   const unknownMetadata:string[]=[];
   let unsafeMetadata=/<!--\s*co-/.test(rawNote);
   for (const [raw,key,payload,link] of tokens) {
@@ -30,6 +31,9 @@ export function parseMetadata(body:string) {
     if(key==="type") {
       if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
       else {kind=value as Kind;target=link;}
+    } else if(key==="status") {
+      if(status || link || !isAnalysisStatus(value))unsafeMetadata=true;
+      else status=value;
     } else if(key==="style") {
       const parsed=parseStyle(raw.trim());
       if (style || parsed.note || link) unsafeMetadata=true;
@@ -39,7 +43,7 @@ export function parseMetadata(body:string) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  return {kind,target,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+  return {kind,target,status,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
 export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
@@ -49,23 +53,27 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const style=value.style || kindStyle(value.kind);
   const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind)) ? styleMarker(style,true) : "";
   const type=typeMarker(value);
+  const status=statusMarker(value.status);
   const note=value.note ? " "+value.note : "";
   if (!current || !original)
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+" ^"+id;
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+" ^"+id;
 
   const old=heading.exec(original)?.groups;
   if (!old || old.id!==id) throw Error("节点格式已变化，无法安全写回。");
   const {rawNote,tokens}=parts(old.body);
   const keepType=value.kind===current.kind && value.target===current.target;
+  const keepStatus=value.status===current.status;
   const keepStyle=value.kind===current.kind && styleMarker(style)===styleMarker(current.style);
   let body=value.note===current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0]||" ")+value.note : "";
   if (!keepStyle && !tokens.some(t=>t[1]==="style")) body+=custom;
   for(const [raw,key] of tokens) {
     if(key==="type" && !keepType) body+=type;
     else if(key==="style" && !keepStyle) body+=custom;
+    else if(key==="status" && !keepStatus) body+=status;
     else body+=raw;
   }
   if (!keepType && !tokens.some(t=>t[1]==="type")) body+=type;
+  if (!keepStatus && !tokens.some(t=>t[1]==="status")) body+=status;
   const url=current.ref.url===value.ref.url ? old.url : value.ref.url;
   return old.start+(value.title===current.title ? old.title : title)+"]("+url+")"+body+old.end;
 }

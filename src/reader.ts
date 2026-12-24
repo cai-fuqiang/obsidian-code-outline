@@ -1,3 +1,5 @@
+import { ComparisonPane } from "./comparison";
+import { styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
@@ -21,6 +23,12 @@ type Actions = {
   orders:OrderControls;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
+  status?:(entry:Entry)=>void;
+  chooseComparison?:()=>void;
+  compareEdit?:(view:EditorView,entry:Entry)=>void;
+  compareStatus?:(view:EditorView,entry:Entry)=>void;
+  compareAnnotate?:(view:EditorView,entry:Entry,line:number,text:string)=>boolean;
+  compareApply?:(view:EditorView,entry:Entry,draft:RangeDraft,more:boolean)=>boolean;
   edit:(entry:Entry)=>void;
   remove:(entry:Entry)=>void;
   annotate:(owner:Entry,line:number,text:string)=>boolean;
@@ -36,6 +44,10 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 
 export class FunctionReader extends Modal {
   private live=false;
+  private comparison?:ComparisonPane;
+  private compareHost?:HTMLElement;
+  private compareDivider?:HTMLElement;
+  private compareButton?:HTMLButtonElement;
   private numbers!:HTMLButtonElement;
   private trail:Frame[]=[];
   private crumbs!:HTMLElement;
@@ -113,6 +125,10 @@ export class FunctionReader extends Modal {
       this.actions.orders.toggleNumbers(this.view);
       this.renderTree();
     });
+    if(this.actions.chooseComparison){
+      this.compareButton=control(bar,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
+      this.compareButton.setAttribute("aria-pressed","false");
+    }
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
     control(bar,"x","退出阅读",()=>this.close());
@@ -148,12 +164,45 @@ export class FunctionReader extends Modal {
       }
       if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="f") {
         e.preventDefault();e.stopPropagation();
-        const search=this.source.querySelector<HTMLInputElement>(".co-find");
-        if (search?.parentElement?.hidden) this.source.querySelector<HTMLButtonElement>('[title="函数内搜索"]')?.click();
+        const pane=(e.target as HTMLElement).closest(".co-compare-pane")?this.compareHost||this.source:this.source;
+        const search=pane.querySelector<HTMLInputElement>(".co-find");
+        if (search?.parentElement?.hidden) pane.querySelector<HTMLButtonElement>('[title="函数内搜索"]')?.click();
         else search?.focus();
       }
     };
     this.refresh();
+  }
+
+  /** A pinned second pane never navigates or replaces the primary reader. */
+  openComparison(destination:Destination) {
+    if(!this.live||!this.actions.compareEdit||!this.actions.compareAnnotate||!this.actions.compareApply)return;
+    const primary=this.code;
+    const scroll=primary && {top:primary.scrollTop,left:primary.scrollLeft};
+    this.closeComparison();
+    this.shell.classList.add("co-compare-active");
+    this.compareDivider=this.shell.createDiv({cls:"co-compare-divider"});
+    this.compareHost=this.shell.createDiv({cls:"co-reader-source co-compare-pane"});
+    this.compareButton?.setAttribute("aria-pressed","true");
+    this.comparison=new ComparisonPane(this.hostApp,this.compareHost,destination,this.store,{
+      choose:()=>this.actions.chooseComparison?.(),close:()=>this.closeComparison(),
+      edit:this.actions.compareEdit,status:this.actions.compareStatus,
+      annotate:this.actions.compareAnnotate,apply:this.actions.compareApply,
+    });
+    if(primary&&scroll){primary.scrollTop=scroll.top;primary.scrollLeft=scroll.left;}
+  }
+  closeComparison() {
+    const primary=this.code;
+    const scroll=primary&&{top:primary.scrollTop,left:primary.scrollLeft};
+    this.comparison?.close();this.comparison=undefined;
+    this.compareHost?.remove();this.compareHost=undefined;
+    this.compareDivider?.remove();this.compareDivider=undefined;
+    this.shell?.classList.remove("co-compare-active");
+    this.compareButton?.setAttribute("aria-pressed","false");
+    if(primary&&scroll){primary.scrollTop=scroll.top;primary.scrollLeft=scroll.left;}
+  }
+  editorChanged(view:EditorView){
+    if(view===this.view)this.changed();
+    this.comparison?.changed(view);
   }
 
   private frame():Frame {
@@ -448,6 +497,11 @@ export class FunctionReader extends Modal {
             if(!(e.target as HTMLElement).closest("a,button,input"))this.actions.edit(entry);
           };
         };
+        if(entry.status){
+          const badge=this.actions.status?body.createEl("button",{type:"button",attr:{title:"修改分析状态 · "+statusLabel(entry.status)}}):body.createSpan();
+          styleStatus(badge,entry.status);
+          if(this.actions.status)badge.onclick=()=>this.actions.status?.(entry);
+        }
         if (entry.note) render("co-reader-note",entry.note);
         name.title=entry.ref.path+" "+label(entry.ref);
         const parent=row.parent && this.byId.get(row.parent);
@@ -476,6 +530,7 @@ export class FunctionReader extends Modal {
           source.disabled=!isRoot && !toggleRange;
         }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
+        if(this.actions.status&&!entry.status)control(actions,"list-checks","设置分析状态 "+entry.title,()=>this.actions.status?.(entry));
         if(entry.kind==="call"){
           control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
           if(entry.target)control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
@@ -550,6 +605,7 @@ export class FunctionReader extends Modal {
 
   onClose() {
     this.live=false;
+    this.closeComparison();
     this.persist();
     this.dispose?.();
     this.unloadNotes();

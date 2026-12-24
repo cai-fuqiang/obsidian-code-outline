@@ -166,10 +166,10 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
     if(before===after)continue;
     const prev=path===source?src:path===destination?dest:new OutlineTree(before),next=new OutlineTree(after);
     prev.verifyProtected(next);
-    const expected=new Map(prev.nodes.map(n=>[n.entry.id,{parent:n.parent?.entry.id||"",ref:n.entry.ref.url,unknown:n.entry.unknownMetadata}]));
+    const expected=new Map(prev.nodes.map(n=>[n.entry.id,{parent:n.parent?.entry.id||"",ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata}]));
     if(path===source&&mode==="move")for(const old of idMap.keys())expected.delete(old);
-    if(path===destination)for(const n of exported.nodes)expected.set(idMap.get(n.entry.id)!,{parent:n===exported.root?insert.parentId:idMap.get(n.parent!.entry.id)!,ref:n.entry.ref.url,unknown:n.entry.unknownMetadata});
-    if(expected.size!==next.nodes.length||next.nodes.some(n=>{const e=expected.get(n.entry.id);return !e||e.parent!==(n.parent?.entry.id||"")||e.ref!==n.entry.ref.url||JSON.stringify(e.unknown)!==JSON.stringify(n.entry.unknownMetadata);}))throw Error("转移会改变无关节点或布局："+path);
+    if(path===destination)for(const n of exported.nodes)expected.set(idMap.get(n.entry.id)!,{parent:n===exported.root?insert.parentId:idMap.get(n.parent!.entry.id)!,ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata});
+    if(expected.size!==next.nodes.length||next.nodes.some(n=>{const e=expected.get(n.entry.id);return !e||e.parent!==(n.parent?.entry.id||"")||e.ref!==n.entry.ref.url||e.status!==n.entry.status||JSON.stringify(e.unknown)!==JSON.stringify(n.entry.unknownMetadata);}))throw Error("转移会改变无关节点或布局："+path);
     // Re-check resulting IDs in raw Markdown, including unknown-format blocks.
     if(path===destination){const counts=ids(after);for(const nextId of idMap.values())if(counts.get(nextId)!==1)throw Error("目标笔记块 ID 冲突："+nextId);}
     edits.push({path,before,after,changes:delta});

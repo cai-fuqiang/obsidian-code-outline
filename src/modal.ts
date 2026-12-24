@@ -1,3 +1,4 @@
+import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
@@ -7,7 +8,7 @@ import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = Semantics & { placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
@@ -170,6 +171,8 @@ export class OutlineModal extends Modal {
       placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
     }
     form.append(typeRow,controls);
+    const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
+    fillStatusSelect(analysis,this.initial.status);
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
     const detail = field("详细注释 · Markdown").createEl("textarea");
     detail.value = this.initial.detail || "";
@@ -274,10 +277,10 @@ export class OutlineModal extends Modal {
       review(ref);
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
       if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
-      if (/<!-- co-(?:style|type) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
+      if (/<!-- co-(?:style|type|status) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, style, kind, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
+      const value: FormValue = { ref, style, kind, status:(analysis.value || undefined) as AnalysisStatus|undefined, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();
@@ -359,4 +362,23 @@ export class OutlineTitleModal extends Modal {
     input.select();
   }
   onClose() { this.contentEl.empty(); }
+}
+
+
+export class StatusModal extends Modal {
+  constructor(app:App,private title:string,private current:AnalysisStatus|undefined,private apply:(next?:AnalysisStatus)=>boolean){super(app);}
+  onOpen(){
+    const root=this.contentEl;root.addClass("co-modal","co-status-modal");
+    root.createEl("h2",{text:"分析状态 · "+this.title});
+    const list=root.createDiv({cls:"co-status-choices"});
+    const choice=(status?:AnalysisStatus)=>{
+      const button=list.createEl("button",{type:"button",cls:"co-status-choice",text:status?analysisStatuses[status].label:"未标记"});
+      if(status)styleStatus(button,status);
+      button.dataset.value=status||"";
+      button.setAttribute("aria-pressed",String(this.current===status));
+      button.onclick=()=>{if(this.apply(status))this.close();};
+    };
+    choice();for(const status of Object.keys(analysisStatuses) as AnalysisStatus[])choice(status);
+  }
+  onClose(){this.contentEl.empty();}
 }

@@ -13,7 +13,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
 import { OutlineTree, Placement } from "./tree";
 import { contains, expanded, RangeDraft, sameFile } from "./ranges";
-import { DeleteModal, OutlineModal, OutlineTitleModal, FormValue } from "./modal";
+import { DeleteModal, OutlineModal, OutlineTitleModal, StatusModal, FormValue } from "./modal";
 import { parseRef, SourceStore, type Ref } from "./source";
 
 function freshId(used: ReadonlyMap<string, unknown>): string {
@@ -55,9 +55,9 @@ export default class CodeOutlinePlugin extends Plugin {
           else void this.read(view,owner).follow(entry);
         },
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
-        (entry,view)=>this.references(view,entry)),
+        (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry)),
       EditorView.updateListener.of(update=>{
-        if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
+        if (update.docChanged) this.reader?.editorChanged(update.view);
       }),
       EditorView.domEventHandlers({
         paste: (event, view) => {
@@ -114,7 +114,16 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>{
       const md=this.app.workspace.getActiveViewOfType(MarkdownView);
       const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
-      new IndexModal(this.app,"全库源码节点搜索",()=>this.index.refresh(view),node=>this.openIndexed(node,view)).open();
+      new IndexModal(this.app,"全库源码节点搜索",()=>this.index.refresh(view),node=>this.openIndexed(node,view),"",false,"all").open();
+    }});
+    this.addCommand({id:"analysis-queue",name:"全局待分析与疑问列表",callback:()=>{
+      const md=this.app.workspace.getActiveViewOfType(MarkdownView);
+      const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
+      new IndexModal(this.app,"全局分析进度",()=>this.index.refresh(view),node=>this.openIndexed(node,view),"",false,"pending",async(node,refresh)=>{
+        const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
+        if(dest.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
+        this.changeStatus(dest.view,dest.entry,refresh);
+      }).open();
     }});
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
       this.index.clear();
@@ -185,12 +194,27 @@ export default class CodeOutlinePlugin extends Plugin {
     },this.index,view).open();
   }
 
+  private chooseComparison(reader:FunctionReader) {
+    new IndexModal(this.app,"选择对照源码节点",()=>this.index.refresh(reader.view),async node=>{
+      const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,reader.view);
+      if(dest.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新选择。");
+      if(this.reader!==reader)throw Error("原阅读窗口已关闭。");
+      reader.openComparison(dest);
+    }).open();
+  }
+
   private read(view:EditorView,entry:Entry):FunctionReader {
     this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
       orders:this.orders,
       link:target=>this.linkDefinition(reader.view,target),
       references:target=>this.references(reader.view,target),
+      status:target=>this.changeStatus(reader.view,target),
+      chooseComparison:()=>this.chooseComparison(reader),
+      compareEdit:(view,target)=>this.edit(view,target),
+      compareStatus:(view,target)=>this.changeStatus(view,target),
+      compareAnnotate:(view,target,line,text)=>this.annotate(view,target,line,text),
+      compareApply:(view,target,draft,more)=>this.fromSelection(view,target,draft,more,commit=>commit()),
       edit:target=>this.edit(reader.view,target),
       remove:target=>this.remove(reader.view,target),
       annotate:(owner,line,text)=>this.annotate(reader.view,owner,line,text),
@@ -258,7 +282,7 @@ export default class CodeOutlinePlugin extends Plugin {
       new Notice("源码节点已变化，请重新选择。");
       return false;
     }
-    if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type) /.test(draft.note)) {
+    if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type|status) /.test(draft.note)) {
       new Notice("请填写单行标题和简注，避免使用保留的样式标记。"); return false;
     }
     const used = new Map<string,unknown>(tree.byId);
@@ -306,6 +330,18 @@ export default class CodeOutlinePlugin extends Plugin {
     if (!more) return save(initial,false);
     new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).open();
     return true;
+  }
+
+  private changeStatus(view:EditorView,entry:Entry,after?:()=>void) {
+    const tree=this.tree(view),node=tree.byId.get(entry.id);
+    if(!node || node.entry.ref.url!==entry.ref.url || node.entry.status!==entry.status){new Notice("节点状态已变化，请重新选择。");return;}
+    const parentId=node.parent?.entry.id||"";
+    new StatusModal(this.app,node.entry.title,node.entry.status,next=>{
+      if(next===node.entry.status)return true;
+      const saved=this.commit(view,tree,()=>tree.edit(node,{...node.entry,status:next,parentId}),entry.id,parentId,undefined,true);
+      if(saved)after?.();
+      return saved;
+    }).open();
   }
 
   private annotate(view: EditorView, entry: Entry, line: number, text: string): boolean {
@@ -378,8 +414,8 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
-    const {ref,title,note,detail,id,lineNotes,style,kind,target} = n.entry;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,placement,parentId:n.parent?.entry.id || ""},
+    const {ref,title,note,detail,id,lineNotes,style,kind,target,status} = n.entry;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,status,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
       value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,

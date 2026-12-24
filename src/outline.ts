@@ -1,3 +1,4 @@
+import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
@@ -70,6 +71,7 @@ export function outlineExtension(
   rename?: (entry:Entry,view:EditorView,title:string)=>void,
   orders?:OrderControls,
   references?: (entry:Entry,view:EditorView)=>void,
+  status?: (entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -111,7 +113,7 @@ export function outlineExtension(
           entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
-        this.row.entry.kind===other.row.entry.kind && this.row.entry.target===other.row.entry.target &&
+        this.row.entry.kind===other.row.entry.kind && this.row.entry.target===other.row.entry.target && this.row.entry.status===other.row.entry.status &&
         this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
         this.row.first === other.row.first && this.row.entry.id === other.row.entry.id &&
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
@@ -200,6 +202,10 @@ export function outlineExtension(
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
+      if(entry.status) {
+        const badge= status ? button(left,"co-analysis-status","","修改分析状态 · "+statusLabel(entry.status),()=>status(entry,view)) : left.createSpan();
+        styleStatus(badge,entry.status);
+      }
       const {markdown,unload}=noteRenderer(app,view);
       const editOnDoubleClick = (el:HTMLElement) => el.addEventListener("dblclick", e => {
         if ((e.target as Element).closest("a,button,input")) return;
@@ -215,6 +221,7 @@ export function outlineExtension(
       const detailButton=entry.detail ? button(actions,"co-action co-detail-toggle","","显示详情",()=>change("detail")) : undefined;
       if(detailButton) setIcon(detailButton,"message-square-text");
       const extras = actions.createDiv({cls:"co-extras"});
+      if(status && !entry.status)setIcon(button(extras,"co-action co-set-status","","设置分析状态",()=>status(entry,view)),"list-checks");
       const sourceButton = button(actions, "co-source-toggle", "",
         this.sourceOpen ? "收起本节点源码" : "展开本节点源码", () => change("source"));
       setIcon(sourceButton, "code-xml");

@@ -1,4 +1,4 @@
-/* The reader uses an Obsidian modal, with one independent, scrollable code pane. */
+/* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal:has(.co-reader) {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;
   padding:0;border:1px solid var(--background-modifier-border);overflow:hidden;border-radius:12px;
@@ -68,3 +68,28 @@
 .co-entry .co-selection :is(.co-call,.co-flow,.co-extract,.co-peer) {white-space:nowrap}
 .co-entry .co-selection .co-quick-parent {flex:1 1 13em}
 .co-reader .co-reader-reopen {margin:1em; color:var(--co-purple); max-width:calc(100% - 2em)}
+
+/* A pinned comparison pane is independent of the primary reading tree. */
+.co-reader .co-reader-shell.co-compare-active {grid-template-columns:min(var(--co-sidebar),28%) 5px minmax(0,1fr) 4px minmax(0,1fr);}
+.co-reader .co-reader-shell.co-compare-active.co-hide-tree {grid-template-columns:minmax(0,1fr) 4px minmax(0,1fr);}
+.co-reader .co-compare-divider {background:var(--co-line);border-inline:1px solid var(--co-bg);}
+.co-reader .co-compare-pane {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}
+.co-reader .co-compare-heading {display:flex;align-items:center;gap:.4em;padding:.45em .65em;border-bottom:1px solid var(--co-line);}
+.co-reader .co-compare-title {flex:1;min-width:0;font-weight:600;font-size:.93em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.co-reader .co-compare-controls {display:flex;flex:none;gap:.1em;}
+.co-reader .co-compare-info {display:flex;align-items:center;gap:.4em;padding:.28em .7em;color:var(--co-mut);font-size:.82em;overflow-wrap:anywhere;}
+.co-reader .co-compare-notes {max-height:20vh;overflow:auto;padding:.2em .7em;border-bottom:1px solid var(--co-line);font-size:.9em;}
+.co-reader .co-compare-notes summary {cursor:pointer;color:var(--co-soft);}
+.co-reader .co-compare-body {flex:1;min-height:0;min-width:0;overflow:hidden;}
+.co-reader .co-reader-shell.co-compare-active .co-preview-toolbar {flex-wrap:wrap;}
+.co-reader .co-reader-shell.co-compare-active .co-pick-tip {display:none;}
+@media (max-width:900px) {
+  .co-reader .co-reader-shell.co-compare-active:not(.co-show-tree) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 4px minmax(0,1fr);}
+  .co-reader .co-reader-shell.co-compare-active :is(.co-reader-list,.co-divider) {display:none;}
+  .co-reader .co-reader-shell.co-compare-active .co-compare-divider {border-inline:0;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree {grid-template-columns:min(32%,210px) 4px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 4px minmax(0,1fr);}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-reader-list {display:block;grid-row:1/4;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-divider {display:block;grid-row:1/4;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-reader-source {grid-column:3;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-compare-divider {grid-column:3;}
+}
