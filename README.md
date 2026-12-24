@@ -4,7 +4,26 @@
 
 此版本按 HTML 原型的三列、引导线、紫色高亮、行号和源码面板排版。配色跟随 Obsidian 明暗模式。按实际编辑器宽度自适应，620 像素及以下将简注放到标题下一行。插件不改动 Obsidian 原生文件树、标签页和其他笔记的布局。离线对照页为便于试读会预先展开一个分支，正式插件默认收起所有源码。
 
-## 安装与第一次试读
+## 用 Git 安装和更新
+
+`main` 保存源码和测试，`plugin` 只保存 Obsidian 需要的 `manifest.json`、`main.js` 和 `styles.css`。安装分支可直接运行，无需 Node.js。两个分支的历史独立，不要互相合并。
+
+从本机的源码仓库根目录执行以下命令。把 `vault` 改成笔记库的实际路径。若已用 ZIP 安装，先关闭 Obsidian，把原来的 `code-outline` 目录移到笔记库外备份。克隆完成后，如有 `data.json`，可从备份复制回来。
+
+```sh
+vault="/你的笔记库路径"
+git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-outline"
+```
+
+安装目录的 `origin` 指向本机源码仓库。保留该目录，迁移仓库后可以在安装目录用 `git remote set-url origin 新仓库路径` 修改。以后在安装目录执行以下命令，然后在 Obsidian 中关闭再启用插件。
+
+```sh
+git pull --ff-only
+```
+
+例如临时回退到 0.1.1，使用 `git switch --detach plugin/0.1.1`。回到最新版本时执行 `git switch plugin && git pull --ff-only`。如果笔记库本身已经使用 Git 管理，建议在笔记库的 `.gitignore` 中忽略 `.obsidian/plugins/code-outline/`，避免把安装目录作为嵌套仓库提交。
+
+## ZIP 安装与第一次试读
 
 1. 将安装包中含有 `manifest.json`、`main.js`、`styles.css` 的 **code-outline** 目录放入目标笔记库的 `.obsidian/plugins/`。最终路径为 `.obsidian/plugins/code-outline/main.js`，注意避免多套一层目录。在 macOS Finder 可用 ⌘⇧. 显示隐藏目录。
 2. 重新加载 Obsidian，在设置的「第三方插件」中启用 Code Outline。最低声明版本为桌面版 1.8.7。建议先在测试库试读。
@@ -64,7 +83,7 @@ VS Code 或网页端生成的链接只要符合相同格式也可粘贴。此版
 
 ## 构建与验证
 
-源代码包使用 Node.js 22.13+，本次实际使用 Node.js 26。进入含 package.json 的目录运行以下命令。
+开发使用 Node.js 22.13+，本次实际使用 Node.js 26。进入 `main` 分支中含 package.json 的目录运行以下命令。
 
 ```sh
 npm install
@@ -77,3 +96,11 @@ python3 -B tests/permalink_test.py
 本次通过 24 组 Node 测试及 1 组 Python 测试，覆盖子节点默认父级、全部父节点组合、两种删除方式、行批注保存与回退、长片段滚动恢复、发布包生命周期、真实 CodeMirror 6、模拟 DOM 中的录入、独立折叠、上下文、撤销与重做、请求合并、失败重试、缓存接口及 1,000 节点 20 层样例。Vim 和 Neovim 均已验证加载命令。另以 Linux v6.12 原文件作为请求返回值，19 处预览均与原文一致。
 
 测试替代了 Obsidian 宿主、Prism、网络与 IndexedDB。未在实际 Obsidian 窗口验证布局、联网和跨重启缓存，不代表已通过 100 ms 交互延迟目标。未改动任何已有笔记库。
+
+## 发布到本机 Git 仓库
+
+1. 在 `main` 修改源码，并将 `manifest.json` 和 `package.json` 中的版本一起递增。若更新了 README 中的版本说明，一起提交。检查 `git status` 确认工作区干净。
+2. 运行 `npm run release`。脚本执行构建、Node 和 Python 测试，成功后更新本地 `plugin` 分支，并创建对应的源码标签和安装标签。它不会联网推送，也不会改动笔记库。
+3. 在各笔记库的安装目录运行 `git pull --ff-only` 并重新加载插件。
+
+历史版本 0.1.0 至 0.1.2 从存档导入。用 `git diff 0.1.1 0.1.2 -- src` 查看源码差异，用 `git ls-tree --name-only plugin/0.1.2` 查看可安装文件。开发仓库若从其他仓库克隆且仅有远端安装分支，首次发布前运行 `git branch --track plugin origin/plugin`。

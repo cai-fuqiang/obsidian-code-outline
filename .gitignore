@@ -3,3 +3,6 @@ main.js
 styles.css
 *.zip
 .DS_Store
+*.log
+__pycache__/
+*.py[cod]
