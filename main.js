@@ -901,6 +901,10 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
       refresh?.();
     }
   }
+  function highlight(line, end) {
+    code.querySelectorAll(".co-target").forEach((el) => el.classList.remove("co-target"));
+    for (let n = line; n <= Math.min(end, ref.end); n++) rows.get(n)?.classList.add("co-target");
+  }
   function jump(line, end = line, record = true) {
     const row = rows.get(line);
     if (!row) {
@@ -913,8 +917,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
       revealed = true;
       refresh?.(true);
     }
-    code.querySelectorAll(".co-target").forEach((el) => el.classList.remove("co-target"));
-    for (let n = line; n <= Math.min(end, ref.end); n++) rows.get(n)?.classList.add("co-target");
+    highlight(line, end);
     code.scrollTop += row.getBoundingClientRect().top - code.getBoundingClientRect().top - code.clientHeight / 3;
   }
   function close() {
@@ -1045,7 +1048,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     }
     select(block.start, block.close.line);
   });
-  return { jump, line: () => focus, restore: close, folds: () => [...folded] };
+  return { jump, highlight, line: () => focus, restore: close, folds: () => [...folded] };
 }
 
 // src/selection.ts
@@ -3124,6 +3127,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
     this.live = false;
     this.trail = [];
     this.navigationId = 0;
+    this.pendingJump = false;
     this.past = [];
     this.future = [];
     this.updateButtons = () => {
@@ -3133,6 +3137,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
     this.collapsed = /* @__PURE__ */ new Set();
     this.sourceHidden = false;
     this.path = [];
+    this.byId = /* @__PURE__ */ new Map();
     this.width = 26;
     this.queued = false;
     this.snapshot = "";
@@ -3148,6 +3153,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
     this.storage = readingState(app, view);
     const saved = this.storage.load(root, () => parseEntries(view.state.doc.toString()));
     this.active = saved?.active || root.id;
+    this.panel = saved?.panel;
     this.state = saved?.position;
     this.width = saved?.width || 26;
     this.collapsed = new Set(saved?.collapsed);
@@ -3234,6 +3240,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
       file: this.file,
       entry: this.root,
       active: this.active,
+      panel: this.panel,
       mark: this.code ? bookmark(this.code, this.active) : this.resume,
       position: this.position?.() || this.state,
       collapsed: this.collapsed,
@@ -3252,6 +3259,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
       top: mark?.top || 0,
       left: mark?.left || 0,
       active: this.active,
+      panel: this.panel,
       id: this.root.id,
       url: this.root.ref.url,
       width: this.width,
@@ -3274,8 +3282,10 @@ var FunctionReader = class extends import_obsidian8.Modal {
     this.storage = readingState(this.hostApp, view);
     const saved = this.storage.load(entry, () => parseEntries(view.state.doc.toString()));
     if (prior?.entry.ref.url !== entry.ref.url) prior = void 0;
-    this.state = prior?.position || saved?.position;
-    this.resume = prior?.mark || saved;
+    this.panel = prior ? prior.panel : saved?.panel;
+    this.pendingJump = false;
+    this.state = prior ? prior.position : saved?.position;
+    this.resume = prior ? prior.mark : saved;
     this.active = prior?.active || saved?.active || entry.id;
     this.collapsed = prior?.collapsed || new Set(saved?.collapsed);
     this.sourceHidden = prior?.sourceHidden ?? saved?.sourceHidden === true;
@@ -3300,7 +3310,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
     this.switchRoot({ view, entry }, prior);
   }
   async follow(call) {
-    if (!this.live || !this.path.some((e) => e.id === call.id)) return;
+    if (!this.live || !this.byId.has(call.id)) return;
     if (call.kind === "call" && !call.target) {
       this.actions.link(call);
       return;
@@ -3325,6 +3335,9 @@ var FunctionReader = class extends import_obsidian8.Modal {
       if (this.live && token === this.navigationId) new import_obsidian8.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
     }
   }
+  includesNode(id) {
+    return this.byId.has(id);
+  }
   revealOrder(id, parentId) {
     this.collapsed.delete(parentId);
     this.active = id;
@@ -3337,42 +3350,84 @@ var FunctionReader = class extends import_obsidian8.Modal {
       if (this.live) this.refresh();
     });
   }
+  stop() {
+    const mark = this.code ? bookmark(this.code, this.active) : this.resume;
+    return {
+      line: 0,
+      offset: 0,
+      top: 0,
+      left: 0,
+      ...mark,
+      active: this.active,
+      panel: this.panel,
+      position: this.position?.() || this.state
+    };
+  }
   record() {
-    if (!this.code) return;
-    this.past.push(bookmark(this.code, this.active));
+    this.past.push(this.stop());
     if (this.past.length > 100) this.past.shift();
     this.future = [];
     this.updateButtons();
   }
   travel(from, to) {
-    if (!this.code || !this.nav || !from.length) return;
-    to.push(bookmark(this.code, this.active));
-    const target = from.pop();
-    this.nav.restore();
-    const entry = this.path.find((n) => n.id === target.active) || this.root;
-    this.locate(entry, false);
-    restorePosition(this.code, target);
+    while (from.length) {
+      const target = from.pop();
+      const entry = this.byId.get(target.active);
+      if (!entry) continue;
+      to.push(this.stop());
+      this.nav?.restore();
+      this.locate(entry, target);
+      break;
+    }
     this.updateButtons();
   }
-  locate(entry, record = true) {
-    const index = this.path.findIndex((e) => e.id === entry.id);
-    if (index < 0) return;
-    if (record) this.record();
-    for (let p = this.parents.get(entry.id); p; p = this.parents.get(p)) this.collapsed.delete(p);
+  panelFor(entry) {
+    if (contains(this.root.ref, entry.ref)) return this.root;
+    let candidate = entry;
+    for (let n = entry; n; n = this.byId.get(this.parents.get(n.id) || "")) {
+      if (!contains(n.ref, entry.ref)) continue;
+      candidate = n;
+      if (n.kind === "function") break;
+    }
+    return candidate;
+  }
+  jump(nav, entry, owner) {
+    const { start, end } = entry.ref;
+    nav.jump(start, entry.id === owner.id && entry.kind === "function" ? start : end, false);
+  }
+  locate(entry, target) {
+    if (!this.byId.has(entry.id)) return;
+    ++this.navigationId;
+    if (!target) this.record();
+    const owner = this.panelFor(entry);
+    const next = owner.id === this.root.id ? void 0 : { id: owner.id, url: owner.ref.url };
+    const switchPane = next?.id !== this.panel?.id;
+    const returning = target && target.panel?.id === next?.id && target.panel?.url === next?.url ? target : void 0;
     const old = this.active;
     this.active = entry.id;
+    this.sourceHidden = false;
+    this.collapsed.delete(owner.id);
+    for (let p = this.parents.get(entry.id); p; p = this.parents.get(p)) this.collapsed.delete(p);
+    if (switchPane || !this.nav) {
+      if (switchPane) {
+        this.panel = next;
+        this.position = void 0;
+        this.state = returning?.position || [...this.past].reverse().find((p) => p.panel?.id === next?.id && p.panel?.url === next?.url)?.position;
+      }
+      this.resume = returning;
+      this.pendingJump = !returning || entry.id !== owner.id;
+      if (switchPane || !this.source.querySelector(".co-preview")) this.refresh();
+      else this.renderTree();
+      return;
+    }
     if (!this.list.querySelector('[data-node="' + entry.id + '"]')) this.renderTree();
     else {
       this.list.querySelector('[data-node="' + old + '"]')?.classList.remove("is-active");
       this.list.querySelector('[data-node="' + entry.id + '"]')?.classList.add("is-active");
     }
-    const row = this.list.querySelector('[data-node="' + entry.id + '"]');
-    row?.scrollIntoView?.({ block: "nearest" });
-    if (!contains(this.root.ref, entry.ref)) {
-      new import_obsidian8.Notice("定义在当前函数之外 · " + entry.ref.path + " " + label(entry.ref));
-      return;
-    }
-    this.nav?.jump(entry.ref.start, entry.ref.end, false);
+    this.list.querySelector(".co-reader-item.is-active")?.scrollIntoView?.({ block: "nearest" });
+    this.jump(this.nav, entry, owner);
+    if (returning && this.code) restorePosition(this.code, returning);
   }
   refresh() {
     if (!this.view.dom.isConnected || filePath(this.view) !== this.file) {
@@ -3387,31 +3442,47 @@ var FunctionReader = class extends import_obsidian8.Modal {
       this.close();
       return;
     }
-    const root = rows[at].entry;
-    const same = root.ref.url === this.root.ref.url;
-    if (!same) {
+    const outline = rows[at].entry;
+    const scope = rows.slice(at, at + 1);
+    for (let i = at + 1; i < rows.length && rows[i].block === rows[at].block && rows[i].depth > rows[at].depth; i++) scope.push(rows[i]);
+    const oldEntries = this.byId;
+    this.path = scope.map((row) => row.entry);
+    this.byId = new Map(this.path.map((e) => [e.id, e]));
+    this.parents = new Map(scope.map((r) => [r.entry.id, r.parent]));
+    const same = outline.ref.url === this.root.ref.url;
+    const selected = this.panel && this.byId.get(this.panel.id);
+    const invalid = this.panel && selected?.ref.url !== this.panel.url;
+    const previous = this.position?.() || this.state;
+    const priorPanel = this.panel && oldEntries.get(this.panel.id);
+    if (same && invalid && selected && priorPanel && priorPanel.ref.url === this.panel?.url && contains(selected.ref, priorPanel.ref)) {
+      this.panel = { id: selected.id, url: selected.ref.url };
+      this.state = previous && expandedPosition(previous, priorPanel.ref, selected.ref);
+    } else if (!same || invalid) {
+      const grows = !this.panel && contains(outline.ref, this.root.ref);
+      this.state = grows && previous ? expandedPosition(previous, this.root.ref, outline.ref) : void 0;
       this.past = [];
       this.future = [];
       this.updateButtons();
-      this.collapsed.clear();
-      this.details.clear();
+      if (!same) {
+        this.collapsed.clear();
+        this.details.clear();
+      }
+      this.panel = void 0;
+      this.pendingJump = false;
       this.resume = void 0;
-      this.active = root.id;
+      this.active = outline.id;
       this.sourceHidden = false;
-    }
-    const previous = this.position?.() || this.state;
-    const grows = !same && contains(root.ref, this.root.ref);
-    this.state = same ? previous : grows && previous ? expandedPosition(previous, this.root.ref, root.ref) : void 0;
-    this.root = root;
+    } else this.state = previous;
+    this.root = outline;
+    const root = this.panel && selected || outline;
+    if (!this.byId.has(this.active)) this.active = root.id;
     this.dispose?.();
+    this.dispose = void 0;
     this.nav = void 0;
     this.position = void 0;
     this.code = void 0;
-    const children = descendants(rows, at);
-    const scope = rows.slice(at, at + 1);
-    for (let i = at + 1; i < rows.length && rows[i].block === rows[at].block && rows[i].depth > rows[at].depth; i++) scope.push(rows[i]);
-    this.path = scope.map((row) => row.entry);
-    if (!this.path.some((e) => e.id === this.active)) this.active = root.id;
+    const children = descendants(scope, scope.findIndex((r) => r.entry.id === root.id));
+    const childrenById = new Set(children.map((e) => e.id));
     this.crumbs.replaceChildren();
     this.trail.forEach((frame, i) => {
       const crumb = this.crumbs.createEl("button", { type: "button", cls: "co-crumb", text: frame.entry.title });
@@ -3419,12 +3490,27 @@ var FunctionReader = class extends import_obsidian8.Modal {
       crumb.onclick = () => this.returnTo(i);
       this.crumbs.createSpan({ text: "›" });
     });
+    if (this.panel) {
+      const crumb = this.crumbs.createEl("button", { type: "button", cls: "co-crumb", text: outline.title });
+      crumb.title = "返回 " + outline.title + " · " + label(outline.ref);
+      crumb.onclick = () => {
+        const prior = [...this.past].reverse().find((p) => !p.panel && this.byId.has(p.active));
+        if (!prior) {
+          this.locate(outline);
+          return;
+        }
+        this.record();
+        this.locate(this.byId.get(prior.active), prior);
+      };
+      this.crumbs.createSpan({ text: "›" });
+    }
     this.title = this.crumbs.createEl("strong");
     this.title.textContent = root.title + " · " + root.ref.path + " " + label(root.ref);
-    this.parents = new Map(scope.map((r) => [r.entry.id, r.parent]));
     const branches = new Set(scope.filter((r) => r.hasChildren).map((r) => r.entry.id));
     for (const id of this.collapsed) if (!branches.has(id)) this.collapsed.delete(id);
-    const rootClosed = () => this.sourceHidden || this.collapsed.has(root.id);
+    const ancestry = [];
+    for (let id = root.id; id; id = this.parents.get(id)) ancestry.push(id);
+    const rootClosed = () => this.sourceHidden || ancestry.some((id) => this.collapsed.has(id));
     const initiallyClosed = rootClosed();
     let refreshRanges, toggleRange;
     const updateFolds = () => {
@@ -3438,17 +3524,11 @@ var FunctionReader = class extends import_obsidian8.Modal {
       this.persist();
     };
     const revealRoot = () => {
-      this.collapsed.delete(root.id);
+      for (const id of ancestry) this.collapsed.delete(id);
       this.sourceHidden = false;
       updateFolds();
     };
-    const show = (entry) => {
-      if (rootClosed() && contains(root.ref, entry.ref)) {
-        this.resume = { active: entry.id, line: entry.ref.start, offset: 0, top: 0, left: 0 };
-        this.active = entry.id;
-        revealRoot();
-      } else this.locate(entry);
-    };
+    const show = (entry) => this.locate(entry);
     this.renderTree = () => {
       const orders = this.actions.orders;
       const numbered = orders.settings(orders.scope(this.view)).numbered;
@@ -3473,7 +3553,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
         line.dataset.color = entry.style.color;
         line.style.setProperty("--level", String(row.depth - rows[at].depth));
         line.classList.toggle("is-active", this.active === entry.id);
-        orders.bind(this.view, row, line, line, numbered, root.id);
+        orders.bind(this.view, row, line, line, numbered, outline.id);
         if (row.hasChildren) {
           const arrow = control(line, folded ? "chevron-right" : "chevron-down", folded ? "展开分支" : "收起分支", () => {
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
@@ -3494,12 +3574,14 @@ var FunctionReader = class extends import_obsidian8.Modal {
           };
         };
         if (entry.note) render("co-reader-note", entry.note);
-        const outside = !contains(root.ref, entry.ref);
-        name.title = (outside ? "范围外 · " : "") + entry.ref.path + " " + label(entry.ref);
-        if (outside) name.createSpan({ cls: "co-reader-outside", text: "↗ " + entry.ref.path + " " + label(entry.ref) });
+        name.title = entry.ref.path + " " + label(entry.ref);
+        const parent = row.parent && this.byId.get(row.parent);
+        if (parent && !contains(parent.ref, entry.ref)) {
+          name.createSpan({ cls: "co-reader-outside", text: "↗ " + name.title });
+        }
         if (entry.kind) name.title = kinds[entry.kind].label + " · " + name.title;
         name.onclick = () => {
-          if (entry.kind === "call" || entry.kind === "function" && entry.id !== root.id) void this.follow(entry);
+          if (entry.kind === "call") void this.follow(entry);
           else show(entry);
         };
         if (entry.kind === "call") {
@@ -3507,7 +3589,7 @@ var FunctionReader = class extends import_obsidian8.Modal {
           go.onclick = () => void this.follow(entry);
         }
         const isRoot = entry.id === root.id;
-        if (isRoot || !outside && !rootClosed()) {
+        if (isRoot || childrenById.has(entry.id) && !rootClosed()) {
           const hidden = isRoot ? rootClosed() : folded || hiddenRanges.has(entry.id);
           const source = control(line, "code-xml", hidden ? "展开本节点源码" : "收起本节点源码", () => {
             if (!isRoot) {
@@ -3599,8 +3681,14 @@ var FunctionReader = class extends import_obsidian8.Modal {
         this.code = code;
         this.position = position;
         this.renderTree();
-        if (this.resume) {
-          restorePosition(code, this.resume);
+        const active = this.byId.get(this.active);
+        if (active && contains(root.ref, active.ref)) {
+          if (this.pendingJump) this.jump(nav, active, root);
+          else if (active.id !== root.id) nav.highlight(active.ref.start, active.ref.end);
+        }
+        if (this.pendingJump || this.resume) {
+          this.pendingJump = false;
+          if (this.resume) restorePosition(code, this.resume);
           this.list.querySelector(".is-active")?.scrollIntoView?.({ block: "nearest" });
           this.resume = void 0;
         }
@@ -4573,11 +4661,8 @@ var CodeOutlinePlugin = class extends import_obsidian10.Plugin {
         return [...change, ...add];
       }, id, value.parentId, void 0, true));
       this.placed(view, value, saved);
-      if (saved && this.reader?.view === view) {
-        const parent = tree.byId.get(value.parentId);
-        if (!parent || parent.index < n.index || parent.index > n.index + n.count)
-          new import_obsidian10.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
-      }
+      if (saved && this.reader?.view === view && !this.reader.includesNode(value.parentId))
+        new import_obsidian10.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = this.tree(view).byId.get(id);
         setTimeout(() => {
