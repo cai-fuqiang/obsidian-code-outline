@@ -198,7 +198,7 @@ export function outlineExtension(
       host.dataset.coId = entry.id;
       const body = host.createDiv({cls: "co-body"});
       const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
-      const left = row.createDiv({ cls: "co-left" });
+      const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
       const button = (parent: HTMLElement, cls: string, text: string, title: string, action: () => void): HTMLButtonElement => {
         const b = parent.createEl("button", { cls, text, attr: { type: "button", title, "aria-label": title } });
         b.addEventListener("mousedown", e => e.preventDefault());
@@ -326,6 +326,48 @@ export function outlineExtension(
     ignoreEvent(): boolean { return true; }
   }
 
+  // A native Live Preview callout can extend past the closing detail marker
+  // into the next list item. CM still paints the whole native widget if even
+  // a single character of its range escapes a replacement. Give an outline
+  // containing a callout one continuous replacement, including all newlines.
+  // Other outlines retain per-row viewport rendering.
+  class CalloutOutline extends WidgetType {
+    constructor(readonly items: OutlineWidget[]) { super(); }
+    eq(other: WidgetType): boolean {
+      return other instanceof CalloutOutline && this.items.length === other.items.length &&
+        this.items.every((item,i) => item.eq(other.items[i]));
+    }
+    toDOM(view: EditorView): HTMLElement {
+      const root = document.createElement("div");
+      root.className = "co-callout-outline";
+      for (const item of this.items) root.appendChild(item.toDOM(view));
+      return root;
+    }
+    updateDOM(root: HTMLElement, view: EditorView, previous?: WidgetType): boolean {
+      // Reuse unaffected rows so toggling details does not reset scroll or
+      // discard a pending line annotation in a different source preview.
+      if (!(previous instanceof CalloutOutline) || root.children.length !== previous.items.length) return false;
+      const old = new Map(previous.items.map((item,i) =>
+        [item.row.entry.id, {item, dom:root.children[i] as HTMLElement}]));
+      let next = root.firstElementChild;
+      for (const item of this.items) {
+        const prior = old.get(item.row.entry.id);
+        if (prior && item.eq(prior.item)) {
+          old.delete(item.row.entry.id);
+          if (prior.dom !== next) root.insertBefore(prior.dom,next);
+          next = prior.dom.nextElementSibling;
+        } else {
+          root.insertBefore(item.toDOM(view),next);
+        }
+      }
+      for (const {item,dom} of old.values()) { item.destroy(dom); dom.remove(); }
+      return true;
+    }
+    destroy(root: HTMLElement): void {
+      this.items.forEach((item,i) => item.destroy(root.children[i] as HTMLElement));
+    }
+  }
+
   const parsed = new WeakMap<EditorState["doc"], Entry[]>();
   function entriesFor(state: EditorState) {
     let entries = parsed.get(state.doc);
@@ -340,29 +382,35 @@ export function outlineExtension(
   function decorate(state: EditorState, ui: Omit<ViewState, "decorations">): DecorationSet {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const rows = rowsFor(entriesFor(state), ui.tree);
-    const tools = new Map<string,string>();
-    for (let i = 0; i < rows.length;) {
-      const block = rows[i].block;
-      let detail = false, source = false, folded = false, restore = false;
+    const ranges: Range<Decoration>[] = [];
+    for (let start = 0; start < rows.length;) {
+      const block = rows[start].block;
+      const raw = ui.raw.has(block);
+      let detail = false, source = false, folded = false, restore = false, callout = false;
+      let end = start;
       do {
-        const id = rows[i++].entry.id;
+        const {id,detail:content} = rows[end++].entry;
         detail ||= ui.detail.has(id);
         source ||= ui.source.has(id);
         folded ||= ui.tree.has(id);
         restore ||= ui.lastSource.has(id);
-      } while (rows[i]?.block === block);
-      tools.set(block,[detail ? "details" : "",source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(","));
-    }
-    const ranges: Range<Decoration>[] = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i], entry = row.entry;
-      // Cover a collapsed subtree with its parent's one block. Individual
-      // zero-content widgets would still allocate a DOM node for every child.
-      const raw = ui.raw.has(row.block);
-      if (!raw) while (rows[i + 1]?.hidden) i++;
-      const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id),
-        raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? tools.get(row.block)! : "");
-      ranges.push(Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
+        callout ||= /^\s*>[ \t>]*\[!/m.test(content);
+      } while (rows[end]?.block === block);
+      const toolbar = [detail ? "details" : "",source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(",");
+      const items: OutlineWidget[] = [];
+      for (let i = start; i < end; i++) {
+        const row = rows[i], entry = row.entry;
+        if (!raw) while (rows[i + 1]?.hidden) i++;
+        const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id),
+          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "");
+        if (callout) items.push(widget);
+        else ranges.push(Decoration.replace({block:true,widget}).range(entry.from,rows[i].entry.to));
+      }
+      if (callout) {
+        ranges.push(Decoration.replace({block:true,widget:new CalloutOutline(items)})
+          .range(rows[start].entry.from, rows[end-1].entry.to));
+      }
+      start = end;
     }
     return Decoration.set(ranges, true);
   }

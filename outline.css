@@ -51,6 +51,13 @@
 .co-entry .co-row:hover { background:var(--co-sub); }
 .co-entry .co-row.co-open { background:var(--co-tint); }
 .co-entry .co-left { display:flex; align-items:center; min-width:0; padding-left:min(65%,var(--co-offset)); }
+/* Align each child with the parent guide even when a source panel is open. */
+.co-entry .co-child {position:relative}
+.co-entry .co-child::before {
+  content:""; position:absolute; pointer-events:none; top:50%;
+  left:calc(min(65%,var(--co-offset)) - var(--co-step) + .78em);
+  width:max(4px,calc(var(--co-step) - .62em)); height:1px; background:var(--co-line);
+}
 .co-entry button.co-title {
   font-family:var(--co-mono); font-weight:630; letter-spacing:-.035em; font-size:1.015em;
   line-height:1.35; text-align:left; padding:.26em .24em; word-break:break-word;
