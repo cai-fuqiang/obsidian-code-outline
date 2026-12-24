@@ -11,7 +11,7 @@ import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
 
 type Frame=Destination & {
-  file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>;
+  file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>; sourceHidden:boolean;
   details:Set<string>; past:Bookmark[]; future:Bookmark[]; listTop:number;
 };
 type Actions = {
@@ -53,6 +53,7 @@ export class FunctionReader extends Modal {
   private position?:()=>PreviewPosition;
   private state?:PreviewPosition;
   private collapsed=new Set<string>();
+  private sourceHidden=false;
   private active:string;
   private path:Entry[]=[];
   private width=26;
@@ -68,11 +69,12 @@ export class FunctionReader extends Modal {
     this.origin=view;this.file=filePath(view);
     this.hostApp=app;
     this.storage=readingState(app,view);
-    const saved=this.storage.load(root);
+    const saved=this.storage.load(root,()=>parseEntries(view.state.doc.toString()));
     this.active=saved?.active || root.id;
     this.state=saved?.position;
     this.width=saved?.width || 26;
     this.collapsed=new Set(saved?.collapsed);
+    this.sourceHidden=saved?.sourceHidden===true;
     this.resume=saved;
   }
   onOpen() {
@@ -140,12 +142,14 @@ export class FunctionReader extends Modal {
   private frame():Frame {
     return {view:this.view,file:this.file,entry:this.root,active:this.active,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
-      collapsed:this.collapsed,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
+      collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
   }
 
   private persist() {
-    if(this.code)this.storage.save({...bookmark(this.code,this.active),id:this.root.id,url:this.root.ref.url,
-      width:this.width,collapsed:[...this.collapsed],position:this.position?.()});
+    const mark=this.code ? bookmark(this.code,this.active) : this.resume;
+    this.storage.save({line:mark?.line||0,offset:mark?.offset||0,top:mark?.top||0,left:mark?.left||0,
+      active:this.active,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],
+      sourceHidden:this.sourceHidden,position:this.position?.() || this.state},this.path);
   }
 
   private switchRoot({view,entry}:Destination,prior?:Frame) {
@@ -154,12 +158,13 @@ export class FunctionReader extends Modal {
     this.view=view;this.file=filePath(view);
     this.root=entry;
     this.storage=readingState(this.hostApp,view);
-    const saved=this.storage.load(entry);
+    const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
     this.state=prior?.position||saved?.position;
     this.resume=prior?.mark||saved;
     this.active=prior?.active||saved?.active||entry.id;
     this.collapsed=prior?.collapsed||new Set(saved?.collapsed);
+    this.sourceHidden=prior?.sourceHidden ?? (saved?.sourceHidden===true);
     this.details=prior?.details||new Set();
     this.past=prior?.past||[];this.future=prior?.future||[];
     this.updateButtons();
@@ -254,7 +259,7 @@ export class FunctionReader extends Modal {
     const same=root.ref.url===this.root.ref.url;
     if (!same) {
       this.past=[];this.future=[];this.updateButtons();this.collapsed.clear();
-      this.resume=undefined;this.active=root.id;
+      this.resume=undefined;this.active=root.id;this.sourceHidden=false;
     }
     const previous=this.position?.() || this.state;
     const grows=!same && contains(root.ref,this.root.ref);
@@ -276,13 +281,40 @@ export class FunctionReader extends Modal {
     this.title=this.crumbs.createEl("strong");
     this.title.textContent=root.title+" · "+root.ref.path+" "+label(root.ref);
     this.parents=new Map(scope.map(r=>[r.entry.id,r.parent]));
-    const show=(entry:Entry)=>this.locate(entry);
+    const branches=new Set(scope.filter(r=>r.hasChildren).map(r=>r.entry.id));
+    for (const id of this.collapsed) if (!branches.has(id)) this.collapsed.delete(id);
+    const rootClosed=()=>this.sourceHidden || this.collapsed.has(root.id);
+    const initiallyClosed=rootClosed();
+    let refreshRanges:(()=>void)|undefined, toggleRange:((id:string)=>void)|undefined;
+    const updateFolds=()=>{
+      if (rootClosed() !== initiallyClosed) {
+        if (this.code) this.resume=bookmark(this.code,this.active);
+        this.refresh();
+      } else {
+        refreshRanges?.();
+        this.renderTree();
+      }
+      this.persist();
+    };
+    const revealRoot=()=>{
+      this.collapsed.delete(root.id);
+      this.sourceHidden=false;
+      updateFolds();
+    };
+    const show=(entry:Entry)=>{
+      if (rootClosed() && contains(root.ref,entry.ref)) {
+        this.resume={active:entry.id,line:entry.ref.start,offset:0,top:0,left:0};
+        this.active=entry.id;
+        revealRoot();
+      } else this.locate(entry);
+    };
     this.renderTree=()=>{
       this.unloadNotes();
       const {markdown,unload}=noteRenderer(this.hostApp,this.view);
       this.unloadNotes=unload;
       const top=this.list.scrollTop;
       this.list.replaceChildren();
+      const hiddenRanges=new Set(this.nav?.folds() || this.state?.folded);
       let skip=Infinity;
       for (const row of scope) {
         if (row.depth>skip) continue;
@@ -297,7 +329,7 @@ export class FunctionReader extends Modal {
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
-            this.renderTree();
+            updateFolds();
           });
           arrow.setAttribute("aria-expanded",String(!folded));
         } else line.createSpan({cls:"co-reader-dot"});
@@ -326,6 +358,18 @@ export class FunctionReader extends Modal {
           const go=body.createEl("button",{type:"button",cls:"co-call-target",text:entry.target?"进入定义":"关联定义"});
           go.onclick=()=>void this.follow(entry);
         }
+        const isRoot=entry.id===root.id;
+        if (isRoot || (!outside && !rootClosed())) {
+          const hidden=isRoot ? rootClosed() : folded || hiddenRanges.has(entry.id);
+          const source=control(line,"code-xml",hidden?"展开本节点源码":"收起本节点源码",()=>{
+            if (!isRoot) {toggleRange?.(entry.id);return;}
+            if (hidden) revealRoot();
+            else {this.sourceHidden=true;updateFolds();}
+          });
+          source.addClass("co-source-toggle");
+          source.setAttribute("aria-expanded",String(!hidden));
+          source.disabled=!isRoot && !toggleRange;
+        }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
         if(entry.kind==="call"){
           control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
@@ -346,6 +390,12 @@ export class FunctionReader extends Modal {
       this.list.scrollTop=top;
     };
     this.renderTree();
+    this.source.replaceChildren();
+    if (rootClosed()) {
+      const reopen=this.source.createEl("button",{type:"button",cls:"co-reader-reopen",text:"展开源码 · "+root.title});
+      reopen.onclick=revealRoot;
+      return;
+    }
     const fresh=()=> {
       if (this.view.state.doc.toString()===this.snapshot && !this.view.state.readOnly) return true;
       new Notice("笔记已变化，请重新确认后保存。");return false;
@@ -358,6 +408,12 @@ export class FunctionReader extends Modal {
       },
       ranges:{
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
+        tree:{closed:this.collapsed,expand:ids=>{
+          for(const id of ids) this.collapsed.delete(id);
+          updateFolds();
+        }},
+        controls:(refresh,toggle)=>{refreshRanges=refresh;toggleRange=toggle;},
+        onFold:()=>{this.renderTree();this.persist();},
         locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{
           this.state=position;
@@ -367,6 +423,7 @@ export class FunctionReader extends Modal {
       onJump:()=>this.record(),
       ready:(nav,code,position)=>{
         this.nav=nav;this.code=code;this.position=position;
+        this.renderTree();
         if (this.resume) {
           restorePosition(code,this.resume);
           this.list.querySelector<HTMLElement>(".is-active")?.scrollIntoView?.({block:"nearest"});

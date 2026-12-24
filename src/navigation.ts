@@ -11,14 +11,14 @@ export type Navigation = {
 type Hit = {line:number; col:number; size:number};
 type Options = {
   rows:Map<number,HTMLElement>; ref:Ref; lines:string[]; code:HTMLElement; actions:HTMLElement;
-  folded:Set<string>; refresh?:()=>void;
+  folded:Set<string>; refresh?:(reveal?:boolean)=>void;
   select:(a:number,b:number)=>void; selected:()=>Ref|undefined;
   onJump?:(line:number)=>void;
 };
 
 export function navigation({rows,ref,lines,code,actions,folded,refresh,select,selected,onJump}:Options):Navigation {
   const doc=code.ownerDocument;
-  let focus=ref.start, hits:Hit[]=[], current=-1, prior:Set<string>|undefined;
+  let focus=ref.start, hits:Hit[]=[], current=-1, revealed=false;
   let syntax:ReturnType<typeof scanC>|undefined;
   const scan=()=>syntax ??= scanC(lines);
   const isC=/\.(?:c|h)$/i.test(ref.path);
@@ -71,15 +71,16 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
     }
   }
   function restore() {
-    if (prior) {folded.clear();prior.forEach(id=>folded.add(id));prior=undefined;refresh?.();}
+    if (revealed) {revealed=false;refresh?.();}
   }
   function jump(line:number,end=line,record=true) {
     const row=rows.get(line);
     if (!row) {new Notice("行号超出当前函数范围");return;}
     if (record) onJump?.(line);
     focus=line;
-    if (folded.size && (row.hidden || row.classList.contains("co-folded-code"))) {
-      prior ??= new Set(folded);folded.clear();refresh?.();
+    if (row.hidden || row.classList.contains("co-folded-code")) {
+      // Search temporarily reveals code without mutating the user's folds.
+      revealed=true;refresh?.(true);
     }
     code.querySelectorAll(".co-target").forEach(el=>el.classList.remove("co-target"));
     for(let n=line;n<=Math.min(end,ref.end);n++) rows.get(n)?.classList.add("co-target");
@@ -178,5 +179,5 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
     }
     select(block.start,block.close.line);
   });
-  return {jump,line:()=>focus,restore:close,folds:()=>[...(prior||folded)]};
+  return {jump,line:()=>focus,restore:close,folds:()=>[...folded]};
 }

@@ -9,6 +9,9 @@ export type RangeActions = {
   children: LinkedEntry[];
   inlineOnly: boolean;
   reader?:boolean;
+  onFold?:(ids:string[])=>void;
+  controls?:(refresh:()=>void,toggle:(id:string)=>void)=>void;
+  tree?:{closed:ReadonlySet<string>; expand:(ids:string[])=>void};
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
   locate: (entry: Entry) => void;

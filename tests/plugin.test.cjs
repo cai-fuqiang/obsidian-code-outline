@@ -49,7 +49,7 @@ test('CM6 live preview, independent folds, safe source text, no requests on unop
  assert.equal(d.querySelectorAll('.co-preview-row').length,7);assert.equal(d.querySelector('.co-preview-number').textContent,'1666');
  assert.equal(d.querySelector('img'),null);assert.match(d.querySelector('.co-preview-code').textContent,/<img src/);
  click(d,row(1011)+' .co-title');await tick();assert.equal(d.querySelectorAll('.co-preview-row').length,54);
- click(d,row(1011)+' .co-arrow');await tick();assert.equal(d.querySelectorAll('.co-preview-row').length,47);assert(!d.querySelector(row(1012)));
+ click(d,row(1011)+' .co-arrow');await tick();assert.equal(d.querySelectorAll('.co-preview-row').length,0);assert(!d.querySelector(row(1012)));
  click(d,row(1011)+' .co-arrow');await tick();assert.equal(d.querySelectorAll('.co-preview-row').length,54);
  click(d,row(1012)+' .co-action');assert.match(d.querySelector('.co-detail').textContent,/REF-walk/);
  assert.equal(v.state.doc.toString(),sample);assert.equal(calls,1);

@@ -4,37 +4,46 @@ import type { PreviewPosition } from "./preview";
 import type { Entry } from "./outline";
 
 export type Bookmark = {active:string; line:number; offset:number; top:number; left:number};
-type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; position?:PreviewPosition};
+type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
 const ids=(value:unknown):string[]=>Array.isArray(value) ? value.filter(s=>typeof s==="string") : [];
 const pixel=(v:number)=>Number.isFinite(v)?v:0;
 
 // Store coordinates only. A vault rename or note move invalidates the old key.
-export function readingState(app:App,view:EditorView) {
-  const path=view.state.field(editorInfoField,false)?.file?.path;
+export function noteScope(app:App|undefined,path?:string) {
+  if (!app || !path) return "";
   const adapter=app.vault?.adapter;
   const vault=adapter && "getBasePath" in adapter && typeof adapter.getBasePath==="function"
     ? adapter.getBasePath() : app.vault?.getName?.();
-  const key="code-outline:reader:"+JSON.stringify([vault,path])+":";
+  return JSON.stringify([vault,path]);
+}
+
+export function readingState(app:App,view:EditorView) {
+  const path=view.state.field(editorInfoField,false)?.file?.path;
+  const key="code-outline:reader:"+noteScope(app,path)+":";
   const storage=()=>path ? view.dom.ownerDocument.defaultView?.localStorage : undefined;
   return {
     last() {
       try { return storage()?.getItem(key+"last"); } catch {return null;}
     },
-    load(entry:Entry):Session|undefined {
+    load(entry:Entry,entries:()=>Entry[]):Session|undefined {
       try {
         const s:Session=JSON.parse(storage()?.getItem(key+entry.id)||"null");
         if (s?.id!==entry.id || s.url!==entry.ref.url) return;
         const p=s.position;
-        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed),
+        const urls=s.refs && new Map(entries().map(e=>[e.id,e.ref.url]));
+        const matching=(id:string)=>!urls || (urls.has(id) && urls.get(id)===s.refs?.[id]);
+        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed).filter(matching),
           top:pixel(s.top),left:pixel(s.left),line:pixel(s.line),offset:pixel(s.offset),
-          position:p && {top:pixel(p.top),left:pixel(p.left),folded:ids(p.folded),
+          position:p && {top:pixel(p.top),left:pixel(p.left),folded:ids(p.folded).filter(matching),
             before:Math.max(0,Math.floor(pixel(p.before))),after:Math.max(0,Math.floor(pixel(p.after))),
             contextOpen:p.contextOpen===true}};
       } catch {return;}
     },
-    save(s:Session) {
+    save(s:Session,entries:Entry[]) {
       try {
-        storage()?.setItem(key+s.id,JSON.stringify(s));
+        const hidden=new Set([...s.collapsed,...(s.position?.folded || [])]);
+        const refs=Object.fromEntries(entries.filter(e=>hidden.has(e.id)).map(e=>[e.id,e.ref.url]));
+        storage()?.setItem(key+s.id,JSON.stringify({...s,refs}));
         storage()?.setItem(key+"last",s.id);
       } catch { /* Storage disabled or full. Reading still works. */ }
     },

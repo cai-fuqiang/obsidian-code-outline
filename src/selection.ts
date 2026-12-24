@@ -237,11 +237,17 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
   const marked = new Set<number>();
-  const fold = (change:()=>void) => {
+  const closedByTree = (id:string) => !!tools.tree?.closed.has(id);
+  const fold = (change:()=>void, expand:string[]=[]) => {
     if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
     change();
     refresh();
+    tools.onFold?.([...folded]);
+    if (expand.length) tools.tree?.expand(expand);
   };
+  const toggleRange = (id:string) => fold(()=>{
+    if (!folded.delete(id) && !closedByTree(id)) folded.add(id);
+  },closedByTree(id)?[id]:[]);
   const layout = button(actions,tools.inlineOnly ? "同时显示大纲" : "仅嵌入",()=>{
     if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
     tools.toggleLayout();
@@ -249,18 +255,22 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   layout.hidden=!!tools.reader;
   layout.title = "在源码中展示匹配的子节点，收起源码后恢复原大纲";
   layout.setAttribute("aria-pressed",String(tools.inlineOnly));
-  const all = button(actions,"折叠已分析",()=>fold(()=>{
-    if (folded.size) folded.clear();
-    else tools.children.forEach(child=>folded.add(child.id));
-  }),"co-compact");
-  function refresh() {
+  const all = button(actions,"折叠已分析",()=>{
+    const masked = tools.children.filter(c=>closedByTree(c.id)).map(c=>c.id);
+    fold(()=>{
+      if (folded.size || masked.length) folded.clear();
+      else tools.children.forEach(child=>folded.add(child.id));
+    },masked);
+  },"co-compact");
+  function refresh(reveal=false) {
+    const isClosed = (id:string) => !reveal && (folded.has(id) || closedByTree(id));
     starts.clear();
     const covered = new Set<number>();
     for (const child of tools.children) {
-      const closed = folded.has(child.id);
+      const closed = isClosed(child.id);
       const toggle = headers.get(child.id)!;
       const nested = child.ancestors.some(id=>{
-        const outer=folded.has(id) && linked.get(id);
+        const outer=isClosed(id) && linked.get(id);
         return outer && outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end;
       });
       toggle.parentElement!.hidden = nested;
@@ -275,7 +285,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       if(row.hidden!==hide) row.hidden=hide;
     }
     for (const note of code.querySelectorAll<HTMLElement>(".co-line-note")) note.hidden = covered.has(Number(note.dataset.line));
-    all.textContent = folded.size ? "展开已分析" : "折叠已分析";
+    all.textContent = folded.size || tools.children.some(c=>closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
   }
   const byLength = [...tools.children].sort((a,b) => (a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   for (const child of byLength) {
@@ -317,9 +327,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     chip.dataset.node = child.id;
     chip.style.setProperty("--co-level",String(child.ancestors.length));
     if (style.icon !== "none") setIcon(chip.createSpan(),style.icon);
-    const toggle = button(chip,"",()=>fold(()=>{
-      if (!folded.delete(child.id)) folded.add(child.id);
-    }),"co-embedded-title");
+    const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");
     headers.set(child.id,toggle);
     if (note) chip.createSpan({text:note,cls:"co-embedded-note"});
     if(child.kind==="call" && tools.follow) {
@@ -338,5 +346,6 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     chip.ondblclick = () => tools.edit(child);
   }
   refresh();
+  tools.controls?.(refresh,toggleRange);
   return refresh;
 }

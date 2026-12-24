@@ -1,3 +1,5 @@
+import { noteScope } from "./reading-state";
+import { loadFolds, saveFolds, sectionFolds } from "./folds";
 import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
@@ -128,6 +130,7 @@ export function parseEntries(text: string): Entry[] {
 
 type Toggle = { kind: "source" | "tree" | "detail" | "inline"; id: string };
 type ViewState = {
+  scope: string;
   inline: Set<string>;
   raw: Set<string>;
   lastSource: Set<string>;
@@ -179,6 +182,7 @@ export function outlineExtension(
   const cleanup = new WeakMap<HTMLElement, () => void>();
   class OutlineWidget extends WidgetType {
     constructor(
+      readonly scope: string,
       readonly row: Row,
       readonly sourceOpen: boolean,
       readonly treeClosed: boolean,
@@ -187,11 +191,12 @@ export function outlineExtension(
       readonly toolbarState: string,
       readonly children: LinkedEntry[],
       readonly inlineOnly: boolean,
+      readonly collapsed: ReadonlySet<string>,
     ) { super(); }
     eq(other: OutlineWidget): boolean {
-      return this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
+      return this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
-        return entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
+        return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
           entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
@@ -282,6 +287,10 @@ export function outlineExtension(
       };
       const actions = row.createDiv({ cls: "co-actions" });
       const extras = actions.createDiv({cls:"co-extras"});
+      const sourceButton = button(actions, "co-source-toggle", "",
+        this.sourceOpen ? "收起本节点源码" : "展开本节点源码", () => change("source"));
+      setIcon(sourceButton, "code-xml");
+      sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
       const link = actions.createEl("a", {
         cls: "co-ref", text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" },
@@ -307,10 +316,13 @@ export function outlineExtension(
       if (this.sourceOpen) {
         const saved=positions.get(view)||new Map<string,()=>PreviewPosition>();
         positions.set(view,saved);
-        const key=entry.id+"@"+entry.ref.url;
-        const position=saved.get(key)?.();
+        const sections=sectionFolds(this.scope,entry,this.children);
+        const key=this.scope+"@"+entry.id+"@"+entry.ref.url;
+        const position=saved.get(key)?.() ?? {
+          top:0,left:0,before:0,after:0,contextOpen:false,folded:sections.load(),
+        };
         const preserve = (scroll:PreviewPosition, commit:()=>boolean,next=entry.ref) => {
-          const target=entry.id+"@"+next.url;
+          const target=this.scope+"@"+entry.id+"@"+next.url;
           const last=saved.get(target);
           const position=expandedPosition(scroll,entry.ref,next);
           saved.set(target,()=>position);
@@ -327,7 +339,8 @@ export function outlineExtension(
           ready:(_nav,_code,read)=>{current=read;saved.set(key,read);},
           save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
-            entry, children:this.children, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
+            entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
+            tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
             edit:child=>edit(child,view),
             follow:definition?child=>definition(entry,view,child,false):undefined,
             locate:child=>{
@@ -420,11 +433,15 @@ export function outlineExtension(
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const rows = rowsFor(entriesFor(state), ui.tree);
     const ranges: Range<Decoration>[] = [];
+    const closed = (row:Row) => row.hasChildren && ui.tree.has(row.entry.id);
+    const showSource = (row:Row) => !row.hidden && !closed(row) && ui.source.has(row.entry.id);
+    const collapsed = new Set(rows.filter(closed).map(r=>r.entry.id));
     const linked = new Map<string,LinkedEntry[]>();
     const embedded = new Set<string>();
     if (extract && ui.source.size) {
-      rows.forEach(({entry},index) => {
-        if (embedded.has(entry.id) || !ui.source.has(entry.id)) return;
+      rows.forEach((row,index) => {
+        const {entry}=row;
+        if (embedded.has(entry.id) || !showSource(row)) return;
         const matches = descendants(rows,index);
         linked.set(entry.id,matches);
         if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
@@ -436,10 +453,11 @@ export function outlineExtension(
       let detail = false, source = false, folded = false, restore = false, callout = false;
       let end = start;
       do {
-        const {id,detail:content} = rows[end++].entry;
+        const row = rows[end++];
+        const {id,detail:content} = row.entry;
         detail ||= ui.detail.has(id);
         source ||= ui.source.has(id);
-        folded ||= ui.tree.has(id);
+        folded ||= closed(row);
         restore ||= ui.lastSource.has(id);
         callout ||= /^\s*>[ \t>]*\[!/m.test(content);
       } while (rows[end]?.block === block);
@@ -448,8 +466,8 @@ export function outlineExtension(
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
         if (!raw) while (i+1 < end && (rows[i+1].hidden || embedded.has(rows[i+1].entry.id))) i++;
-        const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id),
-          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "",linked.get(entry.id) || [],ui.inline.has(entry.id));
+        const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
+          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "",linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed);
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(entry.from,rows[i].entry.to));
       }
@@ -462,16 +480,29 @@ export function outlineExtension(
     return Decoration.set(ranges, true);
   }
 
+  const scopeFor = (state:EditorState) => noteScope(app,state.field(editorInfoField,false)?.file?.path);
+  function initial(state:EditorState,scope:string) {
+    const ui = {scope,inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
+      source:new Set<string>(),tree:new Set<string>(),detail:new Set<string>()};
+    loadFolds(scope,entriesFor(state),ui);
+    return ui;
+  }
   const field = StateField.define<ViewState>({
     create(state) {
-      const ui = { inline:new Set<string>(), raw: new Set<string>(), lastSource: new Set<string>(), source: new Set<string>(), tree: new Set<string>(), detail: new Set<string>() };
+      const ui = initial(state,scopeFor(state));
       return { ...ui, decorations: decorate(state, ui) };
     },
     update(value, tr) {
-      let changed = tr.docChanged ||
+      const scope = scopeFor(tr.state);
+      const loading = value.scope !== scope || (tr.docChanged && !tr.startState.doc.length);
+      let changed = loading || tr.docChanged ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
       if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = { inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = loading ? initial(tr.state,scope) : {scope, inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      if (tr.docChanged && ui.tree.size) {
+        // A parent promoted to a leaf has no arrow to reopen it.
+        for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
+      }
       for (const effect of tr.effects) {
         if (effect.is(revealParents)) {
           for (const id of effect.value.slice(1)) { ui.tree.delete(id); ui.inline.delete(id); }
@@ -485,6 +516,7 @@ export function outlineExtension(
           const action = effect.is(blockAction) ? effect.value.action : effect.value;
           const rows = rowsFor(entriesFor(tr.state)).filter(r => !block || r.block === block);
           const remember = rows.some(r => ui.source.has(r.entry.id));
+          const parents = new Map(rows.map(r=>[r.entry.id,r.parent]));
           const restore = rows.some(r => ui.lastSource.has(r.entry.id));
           for (const row of rows) {
             const id = row.entry.id;
@@ -492,7 +524,10 @@ export function outlineExtension(
               case "raw": ui.raw.add(row.block); break;
               case "outline": ui.raw.delete(row.block); break;
               case "restoreSource":
-                if (restore ? ui.lastSource.has(id) : row.first) ui.source.add(id);
+                if (restore ? ui.lastSource.has(id) : row.first) {
+                  ui.source.add(id);
+                  for (let p:string|undefined=id; p; p=parents.get(p)) ui.tree.delete(p);
+                }
                 break;
               case "hideSource":
                 if (remember) {
@@ -510,9 +545,11 @@ export function outlineExtension(
           }
         }
         if (!effect.is(toggle)) continue;
-        if (effect.value.kind === "tree") ui.inline.delete(effect.value.id);
-        const set = ui[effect.value.kind];
-        if (set.has(effect.value.id)) set.delete(effect.value.id); else set.add(effect.value.id);
+        const {kind,id} = effect.value;
+        // A folded node can have a remembered open panel. Explicitly opening it
+        // should reveal the panel in one click, whatever the remembered state.
+        if (kind === "source" && ui.tree.delete(id)) ui.source.add(id);
+        else if (!ui[kind].delete(id)) ui[kind].add(id);
         changed = true;
       }
       if (!changed) return value;
@@ -520,7 +557,13 @@ export function outlineExtension(
     },
     provide: f => EditorView.decorations.from(f, value => value.decorations),
   });
-  return [field, EditorView.atomicRanges.of(view => view.state.field(field).decorations)];
+  const persist = EditorView.updateListener.of(update => {
+    if (!update.transactions.some(tr => tr.effects.some(e =>
+      e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
+    const ui = update.state.field(field);
+    saveFolds(ui.scope,entriesFor(update.state),ui);
+  });
+  return [field, persist, EditorView.atomicRanges.of(view => view.state.field(field).decorations)];
 }
 
 export function noteRenderer(app:App|undefined,view:EditorView) {
