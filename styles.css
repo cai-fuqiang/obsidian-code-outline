@@ -296,6 +296,8 @@
 .co-preview .co-preview-toolbar {flex-wrap:wrap}
 .co-preview .co-preview-actions {flex-wrap:wrap}
 .co-modal label.co-range-confirm {flex-direction:row;align-items:center}
+.co-preview .co-draft {display:flex;gap:.6em;align-items:center;flex-wrap:wrap;padding:.55em;background:var(--co-tint);font-size:.9em}
+.co-preview .co-draft textarea {flex:1;min-width:12em;min-height:4em;resize:vertical;color:var(--co-fg)}
 
 .modal:has(.co-modal) {width:min(690px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
 .co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
@@ -361,8 +363,9 @@
 .co-reader .co-reader-item.is-active {background:var(--co-tint);box-shadow:inset 3px 0 var(--co-accent,var(--co-purple))}
 .co-reader .co-reader-item .co-reader-control,.co-reader .co-reader-dot {flex:none;width:1.5em;height:1.6em}
 .co-reader .co-reader-dot:before {content:"";display:block;margin:.7em auto;border-radius:50%;height:.3em;width:.3em;background:var(--co-mut)}
+.co-reader .co-reader-caption {flex:1;min-width:0;overflow-wrap:anywhere}
 .co-reader .co-reader-name {
-  display:flex;flex-direction:column;align-items:flex-start;flex:1;padding:.15em .12em;
+  display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:.15em .12em;
   gap:.22em;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;
 }
 .co-reader .co-reader-name>span:first-child {font:600 .94em/1.45 var(--co-mono);color:var(--co-accent,var(--co-fg))}
@@ -389,3 +392,9 @@
   .co-reader .co-reader-shell:not(.co-show-tree) :is(.co-reader-list,.co-divider) {display:none}
   .co-reader .co-reader-shell.co-show-tree {grid-template-columns:min(45%,230px) 1px minmax(0,1fr)}
 }
+
+.co-reader .co-reader-detail {padding:.1em .45em;border-left:2px solid var(--co-purple);font-size:.9em;user-select:text;overflow:auto}
+.co-reader .co-reader-note {user-select:text}
+.co-reader :is(.co-reader-detail,.co-reader-note) :is(p,ul,ol,pre,blockquote) {margin-block:.25em}
+.co-reader .co-reader-bar button:disabled {opacity:.35;cursor:default}
+.co-reader .co-reader-item-tools {flex-wrap:wrap;max-width:4.5em}
