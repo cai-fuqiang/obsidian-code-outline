@@ -1,4 +1,4 @@
-import { Kind, kindSelector, kinds } from "./kinds";
+import { Kind, kindSelector, kinds, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Notice, setIcon } from "obsidian";
 import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
@@ -228,8 +228,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   };
 }
 
-// Match descendants by repository, SHA and file.
-// Overlaps keep their own headers, so no linked node becomes unreachable.
+// Use a single, line-aligned annotation column, even when ranges overlap.
+export function annotationColumn(row:HTMLElement) {
+  return row.querySelector<HTMLElement>(".co-annotations") || row.createDiv({cls:"co-annotations"});
+}
+
+function duplicatesCode(title:string,source:string) {
+  const normalized=(s:string)=>s.trim().replace(/^}\s*/,"").replace(/[;{]\s*$/,"").replace(/\s+/g," ").trim();
+  return normalized(title)===normalized(source);
+}
+
+// Keep every overlapping range individually accessible.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
   folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>) {
   if (!tools.children.length) return;
@@ -276,7 +285,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       toggle.parentElement!.hidden = nested;
       if (!nested) starts.add(child.ref.start);
       toggle.setAttribute("aria-expanded",String(!closed));
-      toggle.textContent = (closed ? "▸ " : "▾ ") + child.title + (closed ? " · " + label(child.ref) : "");
+      const caption=toggle.querySelector<HTMLElement>(".co-embedded-label")!;
+      caption.textContent=closed ? child.title+" · "+label(child.ref) : child.title;
+      caption.hidden=!closed && toggle.dataset.repeated==="true";
+      toggle.setAttribute("aria-label",(closed?"展开 ":"折叠 ")+child.title+" · "+label(child.ref)+(child.note?" · "+child.note:""));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line,row] of rows) {
@@ -320,26 +332,32 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       mark.setAttribute("aria-label","定位 " + title);
       mark.ondblclick = () => tools.edit(child);
     }
-    const chip = rows.get(ref.start)!.createSpan({cls:"co-embedded"});
+    const row=rows.get(ref.start)!;
+    const chip = annotationColumn(row).createSpan({cls:"co-embedded"});
     chip.dataset.color = style.color;
     if(child.kind)chip.dataset.kind=child.kind;
     chip.title = (child.kind?kinds[child.kind].label+" · ":"")+child.path + " · " + hint;
     chip.dataset.node = child.id;
-    chip.style.setProperty("--co-level",String(child.ancestors.length));
-    if (style.icon !== "none") setIcon(chip.createSpan(),style.icon);
+    if (style.icon !== "none" && style.icon!==kindStyle(child.kind).icon)
+      setIcon(chip.createSpan({cls:"co-embedded-icon"}),style.icon);
     const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");
     headers.set(child.id,toggle);
-    if (note) chip.createSpan({text:note,cls:"co-embedded-note"});
+    if(note && duplicatesCode(title,row.querySelector(".co-preview-text")?.textContent||""))
+      toggle.dataset.repeated="true";
+    const summary=toggle.createSpan({cls:"co-embedded-summary"});
+    summary.createSpan({cls:"co-embedded-label"});
+    if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
     if(child.kind==="call" && tools.follow) {
       const follow=button(chip,child.target?"进入定义":"关联定义",()=>tools.follow?.(child),"co-call-target");
       follow.title=child.target || "保留调用点，单独关联定义";
       follow.ondblclick=e=>e.stopPropagation();
     }
-    const locate = button(chip,"",()=>tools.locate(child));
+    const actions=chip.createSpan({cls:"co-embedded-actions"});
+    const locate = button(actions,"",()=>tools.locate(child));
     setIcon(locate,"list-tree");
     locate.setAttribute("aria-label","定位子节点 " + title);
     locate.title = "定位子节点";
-    const edit = button(chip,"",()=>tools.edit(child));
+    const edit = button(actions,"",()=>tools.edit(child));
     setIcon(edit,"pencil");
     edit.setAttribute("aria-label","编辑子节点 " + title);
     edit.title = "编辑子节点";

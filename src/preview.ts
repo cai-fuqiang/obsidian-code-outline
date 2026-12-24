@@ -1,7 +1,8 @@
+import { bookmark, restorePosition } from "./reading-state";
 import { navigation, Navigation } from "./navigation";
 import { scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
-import { embedChildren, selectionPanel } from "./selection";
+import { annotationColumn, embedChildren, selectionPanel } from "./selection";
 import type { RangeActions, RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
@@ -88,6 +89,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let prism: PrismLike | null = null;
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
+  let hideAnnotations=false;
   const notes = new Map(annotations?.notes);
   const linkedNotes = new Map<number,Entry[]>();
   for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
@@ -148,7 +150,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     render();
   }
 
-  function renderNote(parent: HTMLElement, line: number, owner?:Entry): void {
+  function renderNote(parent: HTMLElement, row:HTMLElement, line: number, owner?:Entry): void {
     const note = noteAt(line,owner);
     const active = editing?.line === line && editing.owner === owner;
     if (!note && !active) return;
@@ -164,17 +166,20 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         render();
       }
     });
-    parent.appendChild(panel);
+    const inline=ranges && !active;
+    (inline?annotationColumn(row):parent).appendChild(panel);
     panel.dataset.owner = owner?.id || ranges?.entry.id || "";
-    if ((owner || linkedNotes.has(line)) && ranges)
+    const count=Number(notes.has(line))+(linkedNotes.get(line)?.length || 0);
+    if (ranges && (count>1 || active && owner))
       panel.createSpan({cls:"co-note-origin",text:(owner || ranges.entry).title});
     if (!active || !editing) {
       const view = document.createElement("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
-      view.title = "编辑行批注";
-      view.setAttribute("aria-label", "编辑第 " + line + " 行批注");
+      const origin=owner?.title||ranges?.entry.title;
+      view.title = (origin?origin+" · ":"")+"编辑行批注";
+      view.setAttribute("aria-label", "编辑第 " + line + " 行批注"+(origin?" · "+origin:"")+" · "+note);
       view.addEventListener("click", () => beginNote(line,owner));
       panel.appendChild(view);
       return;
@@ -342,6 +347,23 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         top:picker?.scrollTop() ?? code.scrollTop,left:code.scrollLeft,before,after,contextOpen,folded:[...folded],
       })),
     };
+    if(tools && (tools.children.length || notes.size)) {
+      const toggle=iconButton("message-square","隐藏注释",()=>{
+        const mark=bookmark(code,"");
+        hideAnnotations=!hideAnnotations;
+        update();
+        restorePosition(code,mark);
+      });
+      toggle.classList.add("co-toggle-annotations");
+      const update=()=>{
+        code.classList.toggle("co-hide-annotations",hideAnnotations);
+        toggle.title=hideAnnotations?"显示注释":"隐藏注释";
+        toggle.setAttribute("aria-label",toggle.title);
+        toggle.setAttribute("aria-pressed",String(hideAnnotations));
+        obsidian.setIcon(toggle,hideAnnotations?"message-square-off":"message-square");
+      };
+      update();
+    }
     const rows=new Map<number,HTMLElement>();
     // Navigation, embedding and line notes keep their original source boundaries.
     const visible=(before || after) ? new Map<number,HTMLElement>() : rows;
@@ -489,10 +511,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       row.append(number, text);
       code.appendChild(row);
       if (selected && annotations) {
-        renderNote(code, n);
+        renderNote(code,row,n);
         const sources=linkedNotes.get(n) || [];
-        for (const owner of sources) renderNote(code,n,owner);
-        if (editing?.line===n && editing.owner && !sources.includes(editing.owner)) renderNote(code,n,editing.owner);
+        for (const owner of sources) renderNote(code,row,n,owner);
+        if (editing?.line===n && editing.owner && !sources.includes(editing.owner)) renderNote(code,row,n,editing.owner);
       }
     }
     let ready:(()=>void)|undefined;

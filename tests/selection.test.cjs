@@ -326,3 +326,55 @@ test("context Shift selection can be copied and assigned to current node without
   assert(!root().querySelector(".co-embedded"));
   assert(undo(v));assert.equal(tree().text,parent);
 });
+
+test("annotation column deduplicates source titles, keeps descriptions and restores collapsed headers",async t=>{
+  const text=[parent,
+    "  - [fn14()]("+link(14,16)+") 核对父目录 <!-- co-type flow --> ^co-block",
+    "    - [L15]("+link(15)+") 💬 子节点的行批注",
+    "  - [父目录加锁]("+link(14,18)+") 锁顺序 <!-- co-style orange star --> ^co-lock",
+    "  - [fn21()]("+link(21)+") ^co-empty"
+  ].join("\n");
+  const {el,click,root,tree}=await open(t,text);
+  const row=el('.co-preview-row[data-line="14"]');
+  assert.equal(row.querySelectorAll('.co-annotations').length,1);
+  assert.equal(row.querySelectorAll('.co-annotations .co-embedded').length,2);
+  assert.equal(row.querySelector('.co-preview-text').textContent,'fn14();');
+  const block=el('[data-node="co-block"] .co-embedded-title');
+  assert(q(block,'.co-embedded-label').hidden);
+  assert.match(block.getAttribute('aria-label'),/fn14\(\).*核对父目录/);
+  assert(!el('[data-node="co-lock"] .co-embedded-label').hidden);
+  assert(el('[data-node="co-lock"] .co-embedded-icon'));
+  assert(!el('[data-node="co-empty"] .co-embedded-label').hidden);
+  const note=el('.co-preview-row[data-line="15"] .co-annotations .co-line-note');
+  assert.equal(note.dataset.owner,"co-block");
+  assert.equal(note.textContent,"子节点的行批注");
+  assert.equal(root().querySelectorAll('.co-preview-code > .co-line-note').length,0);
+  block.click();
+  assert(!q(block,'.co-embedded-label').hidden);
+  assert.match(block.textContent,/fn14\(\).*L14–16/);
+  assert(note.hidden);
+  click('.co-toggle-annotations');
+  assert(el('.co-preview-code').classList.contains('co-hide-annotations'));
+  assert.equal(el('.co-toggle-annotations').title,'显示注释');
+  assert.equal(block.getAttribute('aria-expanded'),'false');
+  click('.co-toggle-annotations');
+  block.click();
+  assert(q(block,'.co-embedded-label').hidden);assert(!note.hidden);
+  assert.equal(tree().text,text);
+});
+
+test("line notes sharing a row show their owners and editing stays outside the annotation column",async t=>{
+  const text=[parent,lineNote(15),item("branch",14,18,1),"    - [L15]("+link(15)+") 💬 子节点分析"].join("\n");
+  const {el,click,tree}=await open(t,text);
+  const column=el('.co-preview-row[data-line="15"] .co-annotations');
+  assert.equal(column.querySelectorAll('.co-note-origin').length,2);
+  click('[data-owner="co-branch"] .co-line-note-text');
+  const input=el('.co-line-input');
+  assert(!input.closest('.co-annotations'));
+  input.value="更新后的子节点分析";
+  click('.co-toggle-annotations');
+  assert.equal(el('.co-line-input'),input);
+  key(input,'Enter');await tick();
+  assert.equal(tree().byId.get("co-branch").entry.lineNotes.get(15),"更新后的子节点分析");
+  assert.equal(tree().byId.get("co-lookup").entry.lineNotes.get(15),"note 15");
+});
