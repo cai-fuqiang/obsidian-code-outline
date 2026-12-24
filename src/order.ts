@@ -8,7 +8,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"};
+export type OrderRequest=Move|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -93,6 +93,7 @@ export class OrderControls {
           item(label,()=>run({type}));
         popup.addSeparator();
       }
+      item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
       if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));
       const manual=this.settings(this.scope(view)).manual.has(entry.id);
       item(manual?"新子节点改为按源码行号插入":"新子节点改为手动排序",()=>{

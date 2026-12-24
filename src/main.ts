@@ -2,6 +2,8 @@ import { OrderControls, OrderRequest } from "./order";
 import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
 import { VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
 import { IndexModal } from "./index-modal";
+import { TransferService } from "./transfer-service";
+import { TransferModal } from "./transfer-modal";
 import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
@@ -30,9 +32,11 @@ export default class CodeOutlinePlugin extends Plugin {
   private orders!:OrderControls;
   private store = new SourceStore();
   private index!:VaultIndex;
+  private transfers!:TransferService;
 
   onload(): void {
     this.index=new VaultIndex(this.app);
+    this.transfers=new TransferService(this.app);
     if(this.app.vault) {
       this.registerEvent(this.app.vault.on("modify",file=>this.index.invalidate(file.path)));
       this.registerEvent(this.app.vault.on("create",file=>this.index.invalidate(file.path)));
@@ -115,6 +119,16 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
       this.index.clear();
       void this.index.refresh().then(s=>new Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length?`，${s.failed.length} 篇读取失败`:""}`),()=>new Notice("索引重建失败"));
+    }});
+    this.addCommand({id:"transfer-subtree",name:"复制或移动当前源码子树到其他笔记",callback:()=>{
+      const view=active();if(!view)return;
+      const pos=view.state.selection.main.head;
+      const node=this.tree(view).nodes.find(n=>n.entry.from<=pos && pos<=n.entry.to);
+      if(!node){new Notice("请将光标放在源码节点上，或使用节点的右键菜单。");return;}
+      this.transfer(view,node.entry);
+    }});
+    this.addCommand({id:"recover-transfer",name:"恢复上次跨笔记转移",callback:()=>{
+      void this.transfers.recover().then(result=>{this.index.clear();new Notice(result.message+(result.pending.length?"；待恢复笔记："+result.pending.map(e=>e.path).join("、"):""),10000);},e=>new Notice(e instanceof Error?e.message:String(e),10000));
     }});
     this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>openReader(false)});
     this.addCommand({id:"resume-reader",name:"继续上次函数阅读",callback:()=>openReader(true)});
@@ -317,6 +331,11 @@ export default class CodeOutlinePlugin extends Plugin {
     return saved;
   }
 
+  private transfer(view:EditorView,entry:Entry) {
+    if(this.transfers.running||this.transfers.needsRecovery){new Notice("请先完成正在执行的操作或恢复上次转移。");return;}
+    new TransferModal(this.app,view,entry,this.transfers,"copy",()=>this.index.clear()).open();
+  }
+
   private order(view:EditorView,entry:Entry,request:OrderRequest,root?:string) {
     const tree=this.tree(view),n=tree.byId.get(entry.id);
     if(!n || n.entry.from!==entry.from || n.entry.ref.url!==entry.ref.url) {
@@ -325,6 +344,7 @@ export default class CodeOutlinePlugin extends Plugin {
     try {
       switch(request.type) {
         case "edit":return this.edit(view,entry);
+        case "transfer":return this.transfer(view,entry);
         case "chooseBefore":return this.edit(view,entry,{at:"before"});
         case "chooseAfter":return this.edit(view,entry,{at:"after"});
         case "sort": {

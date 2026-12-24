@@ -342,6 +342,41 @@ export class OutlineTree {
     return this.relocate(n,parent,gap,updated+this.text.slice(e.to,n.end));
   }
 
+  /** The transfer planner works on the exact Markdown, not serialized nodes. */
+  exportSubtree(id:string) {
+    const n=this.target(id);
+    if(!n)throw Error("请选择源码节点。");
+    this.writable(n);
+    this.checkBoundary(n);
+    if(this.text.includes("\r"))throw Error("源笔记包含 CRLF，请先转换为 LF 再转移子树。");
+    const nodes=this.nodes.slice(n.index,n.index+n.count+1);
+    for(const child of nodes)this.writable(child);
+    return {root:n,nodes,text:this.text.slice(n.entry.from,n.end),remove:this.removeRange(n)};
+  }
+
+  insertSubtree(content:string,indent:string,title:string,anchorId?:string,asChild=false):{change:Change;parentId:string} {
+    if(this.text.includes("\r"))throw Error("目标笔记包含 CRLF，请先转换为 LF 再转移子树。");
+    const anchor=this.target(anchorId||"");
+    if(anchor) {
+      this.writable(anchor);
+      if(asChild) {
+        this.checkBoundary(anchor);
+        const gap=anchor.end+1;
+        this.checkGap(anchor.block,gap);
+        return {change:this.insertAt(gap,retab(content,indent,this.childIndent(anchor))),parentId:anchor.entry.id};
+      }
+      const root=this.root(anchor);
+      const sibling=this.siblings(root.block,undefined).at(-1)!;
+      this.writable(sibling);this.checkBoundary(sibling);
+      const gap=sibling.end+1;
+      this.checkGap(root.block,gap);
+      return {change:this.insertAt(gap,retab(content,indent,root.entry.indent)),parentId:""};
+    }
+    const moved=retab(content,indent,"");
+    const prefix=!this.text||this.text.endsWith("\n\n")?"":this.text.endsWith("\n")?"\n":"\n\n";
+    return {change:{from:this.text.length,to:this.text.length,insert:prefix+FORMAT_MARKER+"\n"+heading(title)+"\n"+moved+"\n"},parentId:""};
+  }
+
   remove(n: Node, subtree: boolean): Change[] {
     this.writable(n);
     this.checkBoundary(n);
