@@ -1,7 +1,8 @@
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import { editorLivePreviewField, setIcon } from "obsidian";
+import { parseStyle, Style } from "./style";
+import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { Ref, SourceStore, parseRef } from "./source";
 import { renderPreview, PreviewPosition } from "./preview";
 
@@ -9,6 +10,7 @@ export type Entry = {
   id: string;
   title: string;
   note: string;
+  style: Style;
   detail: string;
   lineNotes: Map<number,string>;
   ref: Ref;
@@ -28,11 +30,26 @@ export function literalLines(text: string): Set<number> {
   const skip = new Set<number>();
   let fence: string | undefined;
   let yaml = false;
-  for (const [i, line] of text.split("\n").entries()) {
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (skip.has(i)) continue;
     if (i === 0 && line.trim() === "---") yaml = true;
     if (yaml) {
       skip.add(i);
       if (i > 0 && /^(---|\.\.\.)\s*$/.test(line)) yaml = false;
+      continue;
+    }
+    if (!fence && /^\s+<!-- co-detail -->\s*$/.test(line)) {
+      const indent = line.slice(0,line.indexOf("<"));
+      const end = indent + "<!-- /co-detail -->";
+      // A damaged marker must not hide the rest of the document.
+      for (let j=i+1; j<lines.length; j++) {
+        if (lines[j].trimEnd() === end) {
+          for (let k=i; k<=j; k++) skip.add(k);
+          break;
+        }
+        if (lines[j].trim() && !lines[j].startsWith(indent)) break;
+      }
       continue;
     }
     const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
@@ -68,12 +85,26 @@ export function parseEntries(text: string): Entry[] {
     if (!ref) continue;
     ids.add(m[5]);
     const entry: Entry = {
-      id: m[5], title: m[2].replace(/\\([\[\]\\])/g, "$1"), note: (m[4] || "").trim(), detail: "",
+      id: m[5], title: m[2].replace(/\\([\[\]\\])/g, "$1"), ...parseStyle((m[4] || "").trim()), detail: "",
       ref, lineNotes:new Map(), indent: m[1], from: line.from, to: line.to,
     };
     const details: string[] = [];
     let detailIndent: string | undefined;
     let j = i + 1;
+    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j]?.text || "");
+    if (begin && width(begin[1]) > width(entry.indent)) {
+      const end = begin[1] + "<!-- /co-detail -->";
+      let k = j + 1;
+      for (; k < lines.length && lines[k].text.trimEnd() !== end; k++) {
+        if (lines[k].text && !lines[k].text.startsWith(begin[1])) break;
+      }
+      if (lines[k]?.text.trimEnd() === end) {
+        detailIndent = begin[1];
+        for (let n=j+1; n<k; n++) details.push(lines[n].text.slice(begin[1].length));
+        entry.to = lines[k].to;
+        j = k + 1;
+      }
+    }
     for (; j < lines.length; j++) {
       const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j].text);
       if (!child || skip.has(j) || width(child[1]) <= width(entry.indent) ||
@@ -81,6 +112,7 @@ export function parseEntries(text: string): Entry[] {
           /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
       detailIndent = child[1];
       const annotation = readAnnotation(child[2],ref);
+      if (begin && !annotation) break;
       if (annotation && !entry.lineNotes.has(annotation[0])) entry.lineNotes.set(...annotation);
       else details.push(child[2]);
       entry.to = lines[j].to;
@@ -94,7 +126,7 @@ export function parseEntries(text: string): Entry[] {
 
 type Toggle = { kind: "source" | "tree" | "detail"; id: string };
 type ViewState = {
-  raw: boolean;
+  raw: Set<string>;
   lastSource: Set<string>;
   source: Set<string>;
   tree: Set<string>;
@@ -105,19 +137,21 @@ const toggle = StateEffect.define<Toggle>();
 export const revealParents = StateEffect.define<string[]>();
 export const allRows = StateEffect.define<"raw" | "outline" | "restoreSource" | "hideSource" | "expand" | "fold" | "details" | "hideDetails">();
 
-type Row = { first: boolean; entry: Entry; depth: number; parent?: string; hasChildren: boolean; hidden: boolean };
+const blockAction = StateEffect.define<{block:string; action:Parameters<typeof allRows.of>[0]}>();
+type Row = { block:string; first: boolean; entry: Entry; depth: number; parent?: string; hasChildren: boolean; hidden: boolean };
 export function rowsFor(entries: Entry[], folded: Set<string> = new Set()): Row[] {
   const rows: Row[] = [];
   const stack: Row[] = [];
   for (const entry of entries) {
     const prev = rows[rows.length - 1];
     // A blank line or unrelated Markdown ends the structured list.
-    if (prev && entry.from > prev.entry.to + 1) stack.length = 0;
+    const first = !prev || entry.from > prev.entry.to + 1;
+    if (first) stack.length = 0;
     while (stack.length && width(stack[stack.length - 1].entry.indent) >= width(entry.indent)) stack.pop();
     const parent = stack[stack.length - 1];
     if (parent) parent.hasChildren = true;
     const row: Row = {
-      first: rows.length === 0, entry, depth: stack.length, parent: parent?.entry.id,
+      block:first ? entry.id : prev.block, first, entry, depth: stack.length, parent: parent?.entry.id,
       hasChildren: false, hidden: !!parent && (parent.hidden || folded.has(parent.entry.id)),
     };
     rows.push(row);
@@ -129,9 +163,10 @@ export function rowsFor(entries: Entry[], folded: Set<string> = new Set()): Row[
 export function outlineExtension(
   store: SourceStore,
   edit: (entry: Entry, view: EditorView) => void,
-  add: (view: EditorView, after?: Entry, top?: boolean) => void,
+  add: (view: EditorView, after?: Entry, top?: boolean, separate?:boolean) => void,
   remove?: (entry: Entry, view: EditorView) => void,
   annotate?: (entry: Entry, view: EditorView, line: number, text: string) => boolean,
+  app?: App,
 ): Extension {
   const positions = new WeakMap<EditorView, {id:string; position:PreviewPosition}>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -146,6 +181,7 @@ export function outlineExtension(
     ) { super(); }
     eq(other: OutlineWidget): boolean {
       return this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
+        this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
         this.row.first === other.row.first && this.row.entry.id === other.row.entry.id &&
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
         this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note &&
@@ -181,7 +217,7 @@ export function outlineExtension(
           return b;
         };
         const select = (action: Parameters<typeof allRows.of>[0]) => () =>
-          view.dispatch({effects: allRows.of(action)});
+          view.dispatch({effects: blockAction.of({block:this.row.block,action})});
         tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({cls:"co-spacer"});
@@ -193,6 +229,7 @@ export function outlineExtension(
           toolbar.createSpan({cls:"co-separator"});
           tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
         }
+        tool("新建独立大纲", "list-plus", () => add(view, entry, true, true), "co-new-outline");
         tool("添加源码", "plus", () => add(view, entry, true), "co-new");
       }
       if (this.markdown !== null) {
@@ -211,12 +248,39 @@ export function outlineExtension(
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else left.createSpan({ cls: "co-dot" });
+      left.dataset.color = entry.style.color;
+      if (entry.style.icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),entry.style.icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
-      const note = button(row, "co-note", entry.note || "添加注释", "双击编辑注释", () => {});
-      note.addEventListener("dblclick", e => { e.preventDefault(); e.stopPropagation(); edit(entry, view); });
-      note.addEventListener("click", e => { if (e.detail === 0) edit(entry, view); });
+      const sourcePath = view.state.field(editorInfoField,false)?.file?.path || "";
+      let component: Component | undefined;
+      const markdown = (el:HTMLElement, text:string) => {
+        if (!app || !text) { el.textContent = text; return; }
+        if (!component) { component = new Component(); component.load(); }
+        el.addClass("markdown-rendered");
+        void MarkdownRenderer.render(app,text,el,sourcePath,component).catch(() => {
+          el.textContent = text;
+        });
+        el.addEventListener("click", e => {
+          const link = (e.target as Element).closest<HTMLElement>("a.internal-link");
+          const href = link?.dataset.href || link?.getAttribute("href");
+          if (!href || e.defaultPrevented) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void app.workspace.openLinkText(href,sourcePath,e.metaKey || e.ctrlKey);
+        });
+      };
+      const editOnDoubleClick = (el:HTMLElement) => el.addEventListener("dblclick", e => {
+        if ((e.target as Element).closest("a,button,input")) return;
+        e.preventDefault(); e.stopPropagation(); edit(entry,view);
+      });
+      const note = row.createDiv({cls:"co-note",attr:{tabindex:"0",title:"双击编辑注释"}});
+      if (entry.note) markdown(note,entry.note); else note.textContent = "添加注释";
+      editOnDoubleClick(note);
+      note.onkeydown = e => {
+        if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(entry,view);}
+      };
       const actions = row.createDiv({ cls: "co-actions" });
       const extras = actions.createDiv({cls:"co-extras"});
       const link = actions.createEl("a", {
@@ -233,23 +297,26 @@ export function outlineExtension(
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
+      let dispose: (() => void) | undefined;
       if (this.sourceOpen) {
         const last = positions.get(view);
         const position = last?.id === entry.id ? last.position : undefined;
         if (position) positions.delete(view);
-        cleanup.set(host, renderPreview(body, entry.ref, store, undefined, () => edit(entry, view), {
+        dispose = renderPreview(body, entry.ref, store, undefined, () => edit(entry, view), {
           notes:entry.lineNotes, position,
           save:(line,text,scroll) => {
             positions.set(view,{id:entry.id,position:scroll});
             try { return annotate?.(entry,view,line,text) ?? false; }
             finally { positions.delete(view); }
           },
-        }));
+        });
       }
       if (this.detailOpen && entry.detail) {
-        const detail = body.createDiv({ cls: "co-detail", text: entry.detail });
-        detail.addEventListener("dblclick", () => edit(entry, view));
+        const detail = body.createDiv({ cls: "co-detail" });
+        markdown(detail, entry.detail);
+        editOnDoubleClick(detail);
       }
+      cleanup.set(host, () => { dispose?.(); component?.unload(); });
       return host;
     }
     destroy(dom: HTMLElement): void {
@@ -272,17 +339,29 @@ export function outlineExtension(
 
   function decorate(state: EditorState, ui: Omit<ViewState, "decorations">): DecorationSet {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
-    const rows = rowsFor(entriesFor(state), ui.raw ? new Set() : ui.tree);
-    const toolbarState = [ui.detail.size ? "details" : "", ui.source.size ? "open" : "",
-      ui.tree.size ? "folded" : "", ui.lastSource.size ? "restore" : ""].join(",");
+    const rows = rowsFor(entriesFor(state), ui.tree);
+    const tools = new Map<string,string>();
+    for (let i = 0; i < rows.length;) {
+      const block = rows[i].block;
+      let detail = false, source = false, folded = false, restore = false;
+      do {
+        const id = rows[i++].entry.id;
+        detail ||= ui.detail.has(id);
+        source ||= ui.source.has(id);
+        folded ||= ui.tree.has(id);
+        restore ||= ui.lastSource.has(id);
+      } while (rows[i]?.block === block);
+      tools.set(block,[detail ? "details" : "",source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(","));
+    }
     const ranges: Range<Decoration>[] = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i], entry = row.entry;
       // Cover a collapsed subtree with its parent's one block. Individual
       // zero-content widgets would still allocate a DOM node for every child.
-      while (rows[i + 1]?.hidden) i++;
+      const raw = ui.raw.has(row.block);
+      if (!raw) while (rows[i + 1]?.hidden) i++;
       const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id),
-        ui.raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbarState : "");
+        raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? tools.get(row.block)! : "");
       ranges.push(Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
     }
     return Decoration.set(ranges, true);
@@ -290,40 +369,49 @@ export function outlineExtension(
 
   const field = StateField.define<ViewState>({
     create(state) {
-      const ui = { raw: false, lastSource: new Set<string>(), source: new Set<string>(), tree: new Set<string>(), detail: new Set<string>() };
+      const ui = { raw: new Set<string>(), lastSource: new Set<string>(), source: new Set<string>(), tree: new Set<string>(), detail: new Set<string>() };
       return { ...ui, decorations: decorate(state, ui) };
     },
     update(value, tr) {
       let changed = tr.docChanged ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
-      if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(revealParents))) return value;
-      const ui = { raw: value.raw, lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      const ui = { raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       for (const effect of tr.effects) {
         if (effect.is(revealParents)) {
-          for (const id of effect.value) ui.tree.delete(id);
-          ui.raw = false;
+          for (const id of effect.value.slice(1)) ui.tree.delete(id);
+          const block = rowsFor(entriesFor(tr.state)).find(r => effect.value[0] === r.entry.id)?.block;
+          if (block) ui.raw.delete(block);
           changed = true;
         }
-        if (effect.is(allRows)) {
+        if (effect.is(allRows) || effect.is(blockAction)) {
           changed = true;
-          switch (effect.value) {
-            case "raw": ui.raw = true; break;
-            case "outline": ui.raw = false; break;
-            case "restoreSource": {
-              const entries = entriesFor(tr.state);
-              ui.source = new Set(entries.filter(e => ui.lastSource.has(e.id)).map(e => e.id));
-              if (!ui.source.size && entries.length) ui.source.add(entries[0].id);
-              break;
+          const block = effect.is(blockAction) ? effect.value.block : undefined;
+          const action = effect.is(blockAction) ? effect.value.action : effect.value;
+          const rows = rowsFor(entriesFor(tr.state)).filter(r => !block || r.block === block);
+          const remember = rows.some(r => ui.source.has(r.entry.id));
+          const restore = rows.some(r => ui.lastSource.has(r.entry.id));
+          for (const row of rows) {
+            const id = row.entry.id;
+            switch (action) {
+              case "raw": ui.raw.add(row.block); break;
+              case "outline": ui.raw.delete(row.block); break;
+              case "restoreSource":
+                if (restore ? ui.lastSource.has(id) : row.first) ui.source.add(id);
+                break;
+              case "hideSource":
+                if (remember) {
+                  if (ui.source.has(id)) ui.lastSource.add(id); else ui.lastSource.delete(id);
+                }
+                ui.source.delete(id);
+                break;
+              case "expand": ui.tree.delete(id); break;
+              case "fold":
+                if (!row.depth && row.hasChildren) ui.tree.add(id); else ui.tree.delete(id);
+                break;
+              case "details": if (row.entry.detail) ui.detail.add(id); break;
+              case "hideDetails": ui.detail.delete(id); break;
             }
-            case "hideSource":
-              if (ui.source.size) ui.lastSource = new Set(ui.source);
-              ui.source.clear();
-              break;
-            case "expand": ui.tree.clear(); break;
-            case "fold": ui.tree = new Set(rowsFor(entriesFor(tr.state), new Set())
-              .filter(r => r.depth === 0 && r.hasChildren).map(r => r.entry.id)); break;
-            case "details": ui.detail = new Set(entriesFor(tr.state).filter(e => e.detail).map(e => e.id)); break;
-            case "hideDetails": ui.detail.clear(); break;
           }
         }
         if (!effect.is(toggle)) continue;

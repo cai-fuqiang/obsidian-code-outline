@@ -1,9 +1,10 @@
 import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
-import { Modal, Notice, App } from "obsidian";
+import { colors, icons, plain, Style } from "./style";
+import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = { ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = { style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
@@ -15,7 +16,7 @@ export class OutlineModal extends Modal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void) {
+    private remove?: () => void, private newBlock = false) {
     super(app);
   }
 
@@ -24,22 +25,39 @@ export class OutlineModal extends Modal {
     const root = this.contentEl;
     root.empty();
     root.addClass("co-modal");
-    root.createEl("h2", { text: this.editing ? "编辑源码注释" : "添加源码" });
+    root.createEl("h2", { text: this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
     const form = root.createEl("form");
     const field = (label: string) => {
       const row = form.createDiv({ cls: "co-form-field" });
       return row.createEl("label", { text: label });
     };
-    const url = field("GitHub 固定行链接").createEl("input", { type: "text" });
-    url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1-L5";
+    const url = field("GitHub 永久链接 · 从一行开始").createEl("input", { type: "text" });
+    url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
+    const preview = form.createDiv({ cls: "co-form-preview" });
     const title = field("标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
     this.manualTitle = !!title.value;
     title.placeholder = "根据源码自动建议";
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
-    note.placeholder = "一句话说明";
+    note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
+    const style = {...(this.initial.style || plain)};
+    const controls = form.createDiv({cls:"co-style-controls"});
+    for (const kind of ["color","icon"] as const) {
+      const group = controls.createDiv({cls:"co-choice"});
+      group.createSpan({text:kind === "color" ? "颜色" : "图标"});
+      for (const [key,label] of Object.entries(kind === "color" ? colors : icons)) {
+        const option = group.createEl("button",{type:"button",attr:{title:label,"aria-label":label}});
+        option.setAttribute("aria-pressed",String(style[kind] === key));
+        if (kind === "color") option.createSpan({cls:"co-swatch"}).dataset.color = key;
+        else setIcon(option,key === "none" ? "minus" : key);
+        option.onclick = () => {
+          Object.assign(style,{[kind]:key});
+          group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",String(b === option)));
+        };
+      }
+    }
     let search: HTMLInputElement | undefined;
     if (this.parents.length > 12) {
       search = field("搜索父节点").createEl("input", { type: "search" });
@@ -79,11 +97,10 @@ export class OutlineModal extends Modal {
     search?.addEventListener("input", fillParents);
     fillParents();
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
-    const detail = field("详细注释").createEl("textarea");
+    const detail = field("详细注释 · Markdown").createEl("textarea");
     detail.value = this.initial.detail || "";
     detail.rows = 3;
-    detail.placeholder = "每行保存为一条子列表注释";
-    const preview = form.createDiv({ cls: "co-form-preview" });
+    detail.placeholder = "可使用列表、引用、代码块和 Obsidian 标注";
     const feedback = form.createDiv({cls:"co-parent-help"});
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
@@ -102,15 +119,24 @@ export class OutlineModal extends Modal {
         preview.createDiv({cls:"co-parent-help",text:"已有行批注绑定到原文件和行号。请恢复原链接，或先删除超出新区间的批注。"});
         return;
       }
-      const current = ref.url;
+      let current = ref.url;
       this.disposePreview = renderPreview(preview, ref, this.store, suggestion => {
         if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) title.value = suggestion;
       }, undefined, {
         notes,
+        selectRange: next => {
+          if (parseRef(url.value.trim())?.url !== current) return false;
+          if (!compatible(next)) {
+            new Notice("选区需包含已有行批注，请先删除范围外的批注。");
+            return false;
+          }
+          current = this.previewUrl = url.value = next.url;
+          return true;
+        },
         save:(line, text) => {
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (text) {
-            try { encodeAnnotation(ref,line,text); } catch (e) { new Notice(String(e)); return false; }
+            try { encodeAnnotation(parseRef(current)!,line,text); } catch (e) { new Notice(String(e)); return false; }
             noteSource = current;
             notes.set(line,text);
           } else notes.delete(line);
@@ -152,11 +178,11 @@ export class OutlineModal extends Modal {
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
       if (this.previewUrl !== ref.url) updatePreview();
       if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
-      if (/\^co-[\w-]+\s*$/.test(note.value) || /\^[\w-]+\s*$/m.test(detail.value) || /^\s*\[[ xX-]\]\s/m.test(detail.value)) {
-        new Notice("请将任务和独立块 ID 放在节点注释之外"); return;
+      if (/<!-- co-style /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
+        new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, title: title.value.trim(), note: note.value.trim(),
-        detail: detail.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join("\n"),
+      const value: FormValue = { ref, style, title: title.value.trim(), note: note.value.trim(),
+        detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();
     };

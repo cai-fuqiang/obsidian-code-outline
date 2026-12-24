@@ -1,3 +1,4 @@
+import { styleMarker } from "./style";
 import { encodeAnnotation, readAnnotation, sameNotes } from "./annotations";
 import { Entry, parseEntries, rowsFor, width } from "./outline";
 import type { FormValue, ParentOption } from "./modal";
@@ -5,6 +6,7 @@ import type { FormValue, ParentOption } from "./modal";
 type Change = { from: number; to: number; insert: string };
 type Line = { from: number; to: number; text: string };
 type Node = {
+  block: string;
   entry: Entry;
   parent?: Node;
   depth: number;
@@ -17,6 +19,7 @@ type Node = {
 function retab(text: string, old: string, next: string): string {
   if (old === next) return text;
   return text.split("\n").map(line => {
+    if (!line) return "";
     if (!line.startsWith(old)) throw Error("缩进不一致，请先在源码模式整理这段列表。");
     return next + line.slice(old.length);
   }).join("\n");
@@ -26,17 +29,21 @@ function nodeText(value: FormValue, id: string, indent: string, original?: strin
   const title = value.title.replace(/[\\[\]]/g, "\\$&");
   const bullet = original?.match(/^\s*([-*+])\s+/)?.[1] || "-";
   const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const unchanged = current && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url;
+  const unchanged = current && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url &&
+    styleMarker(value.style) === styleMarker(current.style);
   const header = unchanged ? oldHeader : indent + bullet + " [" + title + "](" + value.ref.url + ")" +
-    (value.note ? " " + value.note : "") + " ^" + id;
+    (value.note ? " " + value.note : "") + styleMarker(value.style) + " ^" + id;
   const notes = value.lineNotes;
   if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
     return [header, ...oldDetails].join("\n");
   const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("\t") ? "\t" : "  ");
   const prefix = childIndent + "- ";
   const details = value.detail === current?.detail
-    ? oldDetails.filter(s => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""),value.ref))
-    : (value.detail ? value.detail.split("\n").map(s => prefix+s) : []);
+    ? oldDetails[0]?.trim() === "<!-- co-detail -->"
+      ? oldDetails.slice(0,oldDetails.findIndex(line => line.trim() === "<!-- /co-detail -->")+1)
+      : oldDetails.filter(s => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""),value.ref))
+    : value.detail ? ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"]
+      .map(line => line ? childIndent + line : "") : [];
   const annotations = [...notes].sort(([a],[b])=>a-b)
     .map(([line,text]) => prefix + encodeAnnotation(value.ref,line,text));
   return [header,...details,...annotations].join("\n");
@@ -50,7 +57,7 @@ export class OutlineTree {
   constructor(readonly text: string) {
     for (const row of rowsFor(parseEntries(text))) {
       const parent = row.parent ? this.byId.get(row.parent) : undefined;
-      const n: Node = {entry:row.entry, parent, depth:row.depth, index:this.nodes.length, end:row.entry.to, count:0};
+      const n: Node = {block:row.block,entry:row.entry, parent, depth:row.depth, index:this.nodes.length, end:row.entry.to, count:0};
       this.nodes.push(n);
       this.byId.set(row.entry.id,n);
       if (parent) parent.firstChild ??= n;
@@ -64,10 +71,11 @@ export class OutlineTree {
     }
   }
 
-  parents(exclude?: Node): ParentOption[] {
+  parents(exclude?: Node, block = exclude?.block): ParentOption[] {
     const names: string[] = [];
     const result: ParentOption[] = [];
     for (const n of this.nodes) {
+      if (block && block !== n.block) continue;
       if (exclude && n.index >= exclude.index && n.index <= exclude.index + exclude.count) continue;
       names.length = n.depth;
       names.push(n.entry.title);
@@ -111,7 +119,17 @@ export class OutlineTree {
     return node;
   }
 
-  add(value: FormValue, id: string, line: Line, anchor?: Node): Change[] {
+  add(value: FormValue, id: string, line: Line, anchor?: Node, separate = false): Change[] {
+    if (separate) {
+      const last = anchor && this.nodes.filter(n => n.block === anchor.block).at(-1);
+      const blank = !last && !line.text.trim();
+      const from = last?.end ?? (blank ? line.from : line.to);
+      const to = last?.end ?? line.to;
+      const before = this.text.slice(0,from), after = this.text.slice(to);
+      const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+      return [{from,to,insert:left + nodeText(value,id,"") + right}];
+    }
     const parent = this.target(value.parentId);
     // Selecting the anchor's own parent means "insert next sibling".
     const sibling = anchor && anchor.parent === parent;
@@ -127,6 +145,7 @@ export class OutlineTree {
 
   edit(n: Node, value: FormValue): Change[] {
     const parent = this.target(value.parentId), e = n.entry;
+    if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
       throw Error("不能将节点移到自身或其子节点下。");
     const updated = nodeText(value,e.id,e.indent,this.text.slice(e.from,e.to),e);

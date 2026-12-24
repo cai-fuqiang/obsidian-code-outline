@@ -1,5 +1,5 @@
 import * as obsidian from "obsidian";
-import { Ref, SourceStore, snippet, suggestTitle } from "./source";
+import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
 type PrismLike = {
   languages: Record<string, unknown>;
@@ -30,6 +30,7 @@ export type PreviewPosition = { top:number; left:number; before:number; after:nu
 type LineEditor = {
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
+  selectRange?: (next: Ref) => boolean;
   save: (line:number, text:string, position:PreviewPosition) => boolean;
 };
 
@@ -40,6 +41,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let alive = true;
   let lines: string[] = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
+  const choose = annotations?.selectRange;
+  let anchor = ref.start;
+  if (choose) { before = 5; after = 24; }
   let prism: PrismLike | null = null;
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
@@ -166,6 +170,24 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
   }
 
+  function select(start: number, end: number): void {
+    if (!choose) return;
+    if (editing) {
+      new obsidian.Notice("请先保存或取消行批注。");
+      return;
+    }
+    const lo = Math.min(start,end), hi = Math.max(start,end);
+    const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
+    if (!next || !choose(next)) return;
+    // Keep the current viewport stable while changing either boundary.
+    before += lo - ref.start;
+    after += ref.end - hi;
+    ref = next;
+    anchor = start;
+    onTitle?.(suggestTitle(lines, ref));
+    render();
+  }
+
   function render(): void {
     if (!alive) return;
     const previous = root.querySelector<HTMLElement>(".co-preview-code");
@@ -226,6 +248,15 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     button(context, "跳转行", () => {
       root.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
     });
+    if (choose) {
+      const picker = root.createDiv({cls:"co-picker"});
+      const range = picker.createSpan({cls:"co-selected-range"});
+      range.setAttribute("aria-live","polite");
+      range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
+      picker.createSpan({text:"点击结束行 · 拖动行号或 Shift 扩选"});
+      button(picker, "上方 +30", () => { before += 30; render(); }).disabled = ref.start - before <= 1;
+      button(picker, "下方 +30", () => { after += 30; render(); }).disabled = ref.end + after >= lines.length;
+    }
     root.appendChild(status);
     const code = document.createElement("div");
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
@@ -265,6 +296,32 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         visit(tokenRoot, []);
       } catch { fragments.length = 0; }
     }
+    let drag: {start:number; end:number} | undefined;
+    if (choose) {
+      const paint = (a:number,b:number) => {
+        code.querySelectorAll<HTMLElement>(".co-preview-row").forEach(row => {
+          const n = Number(row.dataset.line);
+          row.classList.toggle("co-preview-selected", n >= Math.min(a,b) && n <= Math.max(a,b));
+        });
+      };
+      code.onpointermove = event => {
+        if (!drag) return;
+        const row = document.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>(".co-preview-row");
+        if (row && code.contains(row) && Number(row.dataset.line) !== drag.end) {
+          drag.end = Number(row.dataset.line);
+          paint(drag.start,drag.end);
+        }
+      };
+      code.onpointercancel = () => { drag = undefined; paint(ref.start,ref.end); };
+      code.onpointerup = () => {
+        const span = drag;
+        drag = undefined;
+        if (span && span.start !== span.end) {
+          paint(ref.start,ref.end);
+          select(span.start,span.end);
+        }
+      };
+    }
     for (let n = first; n <= last; n++) {
       const row = document.createElement("div");
       row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
@@ -290,6 +347,30 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       number.href = ref.url.split("#")[0] + "#L" + n;
       number.target = "_blank";
       number.rel = "noopener noreferrer";
+      if (choose) {
+        number.draggable = false;
+        number.title = "选择第 " + n + " 行";
+        number.setAttribute("role","button");
+        number.setAttribute("aria-pressed",String(selected));
+        number.onpointerdown = e => {
+          if (e.button !== 0) return;
+          drag = {start:n,end:n};
+          number.setPointerCapture(e.pointerId);
+        };
+        number.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          // A completed drag replaced this row before the click event.
+          if (root.contains(number)) select(e.shiftKey || ref.start === ref.end ? anchor : n,n);
+        };
+        number.onkeydown = e => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            select(e.shiftKey || ref.start === ref.end ? anchor : n,n);
+            root.querySelector<HTMLElement>('[data-line="' + n + '"] .co-preview-number')?.focus();
+          }
+        };
+      }
       const text = fragments[n - first] || document.createElement("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
@@ -297,7 +378,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       code.appendChild(row);
       if (selected && annotations) renderNote(code, n);
     }
-    code.scrollTop = scrollTop;
+    const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);
+    const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;
+    code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst-first)*height : 0);
     code.scrollLeft = scrollLeft;
   }
 

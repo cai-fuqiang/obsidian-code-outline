@@ -19,3 +19,20 @@
 .co-modal .co-delete-choice {display:flex;flex-direction:row;gap:.65em;align-items:center;cursor:pointer}
 .co-delete-modal p {overflow-wrap:anywhere}
 .co-modal .co-parent-path,.co-modal .co-parent-help {color:var(--co-mut)}
+.modal:has(.co-modal:not(.co-delete-modal)) {width:min(800px,94vw)}
+.co-modal .co-preview-code {max-height:29vh}
+.co-modal .co-picker,.co-modal .co-style-controls,.co-modal .co-choice {display:flex;align-items:center;flex-wrap:wrap;gap:.35em}
+.co-modal .co-picker {background:var(--co-bg);padding:.4em .85em;color:var(--co-soft);font-size:.86em;border-bottom:1px solid var(--co-line)}
+.co-modal .co-selected-range {font:600 1em var(--co-mono);color:var(--co-purple);margin-right:.45em}
+.co-modal .co-picker button:first-of-type {margin-left:auto}
+.co-modal .co-picker button.co-preview-button {font-size:.95em}
+.co-modal .co-preview-selected,.co-modal .co-preview-selected a.co-preview-number {background:var(--co-tint);color:var(--co-purple)}
+.co-modal .co-preview-selected code.co-preview-text {color:var(--co-fg)}
+.co-modal a.co-preview-number {touch-action:none;cursor:pointer}
+.co-modal .co-style-controls {gap:.5em 1.75em;margin-top:.9em;font-size:.9em}
+.co-modal .co-choice > span {margin-right:.4em;font-weight:550}
+.co-modal .co-choice button {display:grid;place-items:center;background:none;padding:0;box-shadow:none;color:var(--co-soft);width:1.9em;height:1.9em;border-radius:6px}
+.co-modal .co-choice svg {width:1.1em;height:1.1em}
+.co-modal .co-choice button:hover {background:var(--co-hover)}
+.co-modal .co-choice button[aria-pressed=true] {background:var(--co-tint);outline:1px solid var(--co-purple);color:var(--co-purple)}
+.co-modal .co-swatch {border-radius:50%;height:1em;width:1em;background:var(--co-accent,var(--co-fg))}

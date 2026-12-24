@@ -23,9 +23,9 @@ export default class CodeOutlinePlugin extends Plugin {
 
   onload(): void {
     this.registerEditorExtension([
-      outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top) => this.add(view, after, undefined, top ? "" : undefined),
+      outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
-        (entry,view,line,text) => this.annotate(view,entry,line,text)),
+        (entry,view,line,text) => this.annotate(view,entry,line,text), this.app),
       EditorView.domEventHandlers({
         paste: (event, view) => {
           if (!view.state.field(editorLivePreviewField, false)) return false;
@@ -59,6 +59,10 @@ export default class CodeOutlinePlugin extends Plugin {
     ] as const) {
       this.addCommand({ id, name, callback: () => active()?.dispatch({effects: allRows.of(action)}) });
     }
+    this.addCommand({id:"new-outline",name:"新建独立大纲",callback:() => {
+      const view = active();
+      if (view) this.add(view,undefined,undefined,"",true);
+    }});
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
@@ -98,7 +102,7 @@ export default class CodeOutlinePlugin extends Plugin {
       for (let parent = focus?.parent; parent; parent = parent.parent) ancestors.push(parent.entry.id);
       view.dispatch({
         changes:edits,
-        effects:focus && !lineEdit ? [revealParents.of(ancestors), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
+        effects:focus && !lineEdit ? [revealParents.of([id,...ancestors]), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
         annotations:[Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), isolateHistory.of("full")]
       });
       return true;
@@ -126,8 +130,8 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = new OutlineTree(view.state.doc.toString());
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
-    const {ref,title,note,detail,id,lineNotes} = n.entry;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,parentId:n.parent?.entry.id || ""},
+    const {ref,title,note,detail,id,lineNotes,style} = n.entry;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
       value => this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); }
@@ -143,7 +147,7 @@ export default class CodeOutlinePlugin extends Plugin {
     ).open();
   }
 
-  private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string): void {
+  private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string, separate = false): void {
     const tree = new OutlineTree(view.state.doc.toString());
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
@@ -152,14 +156,19 @@ export default class CodeOutlinePlugin extends Plugin {
     if (after && target?.entry.from !== after.from) { new Notice("节点已变化，请重新添加"); return; }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
     const parentId = preferredParent ?? target?.entry.id ?? "";
-    new OutlineModal(this.app,this.store,{ref:ref || undefined,parentId},false,tree.parents(),(value,again)=>{
+    const previous = tree.nodes.find(n => n.end + 1 === line.from);
+    const nextBlock = tree.nodes.find(n => n.entry.from === line.to + 1);
+    // Never consume the only blank line separating two existing outlines.
+    if (!target && previous && nextBlock && previous.block !== nextBlock.block) separate = true;
+    const block = target?.block ?? previous?.block ?? nextBlock?.block;
+    new OutlineModal(this.app,this.store,{ref:ref || undefined,parentId},false,separate || !block ? [] : tree.parents(undefined,block),(value,again)=>{
       const id = freshId(tree.byId);
-      if (!this.commit(view,tree,()=>tree.add(value,id,line,target),id,value.parentId)) return false;
+      if (!this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId)) return false;
       if (again) {
         const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
-    }).open();
+    },undefined,separate).open();
   }
 }

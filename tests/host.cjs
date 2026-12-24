@@ -30,6 +30,11 @@ const editorLivePreviewField=StateField.define({create:()=>true, update:(v,tr)=>
 const host={
   editorLivePreviewField,
   editorInfoField:StateField.define({create:()=>({file:{path:'Sample.md'}}),update:v=>v}),
+  Component:class{load(){} unload(){}},
+  MarkdownRenderer:{async render(_app,md,el,path){
+    el.dataset.sourcePath=path;
+    el.textContent=md;
+  }},
   Notice:class{constructor(text){warnings.push(text)}},
   Modal:class{
     contentEl=document.createElement('div');
