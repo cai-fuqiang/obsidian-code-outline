@@ -66,3 +66,22 @@
 .co-index-result-row {display:flex;align-items:stretch;gap:6px;}
 .co-index-result-row .co-index-result {flex:1;min-width:0;}
 .co-index-result-row .co-index-mark {align-self:center;flex:none;font-size:.82em;}
+
+/* v0.6 version preview: a single scrollable diff with immutable line numbers. */
+.modal:has(.co-version-modal) {width:min(94vw,1050px);max-width:none;max-height:90vh;overflow:auto;}
+.co-version-modal {display:flex;flex-direction:column;gap:.6em;}
+.co-version-modal :is(.co-version-result,.co-version-body,.co-version-nodes) {display:flex;flex-direction:column;gap:.55em;}
+.co-version-modal :is(.co-version-target,.co-version-candidates,.co-version-range) {width:100%;}
+.co-version-modal .co-version-diff {max-height:38vh;overflow:auto;border:1px solid var(--background-modifier-border);border-radius:5px;font-family:var(--font-monospace);}
+.co-version-modal .co-version-diff-row {display:grid;grid-template-columns:4.2em 4.2em 1em max-content;gap:.4em;min-width:max-content;padding:.1em .45em;font-size:.85em;white-space:pre;}
+.co-version-modal .co-version-diff-row > span {color:var(--text-muted);text-align:right;}
+.co-version-modal .co-version-diff-row > code {white-space:pre;background:none;padding:0;color:var(--text-normal);}
+.co-version-modal .co-diff-add {background:color-mix(in srgb,var(--color-green,#38a169) 16%,transparent);}
+.co-version-modal .co-diff-remove {background:color-mix(in srgb,var(--color-red,#d65353) 16%,transparent);}
+.co-version-modal .co-version-node {border:1px solid var(--background-modifier-border);border-radius:5px;padding:.55em;display:flex;flex-direction:column;gap:.3em;}
+.co-version-modal .co-version-annotation {border-top:1px solid var(--background-modifier-border);margin-top:.4em;padding:.4em 0;display:grid;gap:.25em;}
+.co-version-modal :is(.co-migrate-range,.co-migrate-line) {width:min(100%,16em);}
+.co-version-modal .co-version-locator {display:grid;gap:.3em;}
+.co-version-modal .co-version-hits {max-height:14vh;overflow:auto;display:grid;gap:.15em;}
+.co-version-modal .co-version-hits button {text-align:left;justify-content:flex-start;white-space:normal;height:auto;}
+.co-version-modal :is(.co-version-old-line,.co-version-new-line) {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85em;}

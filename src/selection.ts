@@ -1,5 +1,5 @@
 import { Kind, kindSelector, kinds } from "./kinds";
-import { callName, flowAt } from "./structure";
+import { callName, flowAt, supportsStructure } from "./structure";
 import { Notice, setIcon } from "obsidian";
 import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
 import type { Ref } from "./source";
@@ -58,9 +58,9 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const area=relation(source.ref,selection);
     if(area==="overlap") {new Notice("请先选择归属，再选择节点类型。");return;}
     const mode=area==="inside"?"child":"sibling";
-    if(kind==="flow" && selection.start===selection.end && /\.(?:c|h)$/i.test(selection.path)) {
+    if(kind==="flow" && selection.start===selection.end && supportsStructure(selection.path)) {
       const {start}=selection;
-      const flow=flowAt(lines,start);
+      const flow=flowAt(lines,start,selection.path);
       if(flow && rows.has(flow.end) && relation(source.ref,fileRange(source.ref,start,flow.end))===area) {
         select(start,flow.end);
         startQuick(mode,kind,flow.title,flow.end!==start);
@@ -117,7 +117,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       let previous="";
       const suggest=()=>{
         if(title.value && title.value!==previous)return;
-        const name=type.value==="call" && callName(lines,ref.start,ref.end);
+        const name=type.value==="call" && callName(lines,ref.start,ref.end,ref.path);
         previous=name ? name+"()" : type.value==="flow" ?
           suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
         title.value=previous;

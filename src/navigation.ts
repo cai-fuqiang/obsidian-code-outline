@@ -1,6 +1,6 @@
 import { Notice, setIcon } from "obsidian";
 import type { Ref } from "./source";
-import { scanC } from "./structure";
+import { scanSource, supportsStructure } from "./structure";
 
 export type Navigation = {
   jump:(line:number,end?:number,record?:boolean)=>void;
@@ -20,9 +20,9 @@ type Options = {
 export function navigation({rows,ref,lines,code,actions,folded,refresh,select,selected,onJump}:Options):Navigation {
   const doc=code.ownerDocument;
   let focus=ref.start, hits:Hit[]=[], current=-1, revealed=false;
-  let syntax:ReturnType<typeof scanC>|undefined;
-  const scan=()=>syntax ??= scanC(lines);
-  const isC=/\.(?:c|h)$/i.test(ref.path);
+  let syntax:ReturnType<typeof scanSource>|undefined;
+  const scan=()=>syntax ??= scanSource(lines,ref.path);
+  const isC=supportsStructure(ref.path);
   const tools=doc.createElement("div");
   tools.className="co-search";tools.hidden=true;
   code.before(tools);

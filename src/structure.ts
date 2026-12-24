@@ -1,3 +1,4 @@
+import { scanRust, rustFlowAt } from "./rust-structure";
 // Lightweight C delimiter scan. Preserve UTF-16 column offsets for DOM highlighting.
 type Point = {line:number; column:number};
 type Pair = {open:Point; close:Point; start:number; functionBody:boolean; uncertain:boolean};
@@ -61,7 +62,8 @@ export function scanC(lines:string[]) {
 }
 
 // Only propose contiguous whole lines. A manual multi-line selection always wins.
-export function flowAt(lines:string[],line:number) {
+export function flowAt(lines:string[],line:number,path="") {
+  if(/\.rs$/i.test(path))return rustFlowAt(lines,line);
   const {clean,pairs}=scanC(lines);
   const text=clean[line-1]||"";
   const start=/^\s*(?:}\s*)?(else\s+if|if|else|switch|while|for|case|default)\b/.exec(text);
@@ -118,14 +120,15 @@ export function flowAt(lines:string[],line:number) {
   }
 }
 
-export function callName(lines:string[],first:number,last:number) {
-  const text=scanC(lines).clean.slice(first-1,last).join(" ");
+export function callName(lines:string[],first:number,last:number,path="") {
+  const text=scanSource(lines,path).clean.slice(first-1,last).join(" ");
   const match=Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g))
     .find(m=>!/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
   return match?.[1];
 }
 
-export function localFunctions(lines:string[],name:string) {
+export function localFunctions(lines:string[],name:string,path="") {
+  if(/\.rs$/i.test(path))return scanRust(lines).pairs.filter(p=>p.functionBody&&!p.uncertain&&p.name===name).map(p=>({start:p.start,end:p.close.line}));
   if(!/^[a-zA-Z_]\w*$/.test(name))return [];
   const {clean,pairs}=scanC(lines);
   return pairs.filter(p=>{
@@ -134,3 +137,6 @@ export function localFunctions(lines:string[],name:string) {
     return /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1]===name;
   }).map(p=>({start:p.start,end:p.close.line}));
 }
+
+export function supportsStructure(path:string){return /\.(?:c|h|rs)$/i.test(path);}
+export function scanSource(lines:string[],path:string){return /\.rs$/i.test(path)?scanRust(lines):scanC(lines);}

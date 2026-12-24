@@ -24,6 +24,7 @@ type Actions = {
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
   status?:(entry:Entry)=>void;
+  version?:(entry:Entry)=>void;
   chooseComparison?:()=>void;
   compareEdit?:(view:EditorView,entry:Entry)=>void;
   compareStatus?:(view:EditorView,entry:Entry)=>void;
@@ -129,6 +130,7 @@ export class FunctionReader extends Modal {
       this.compareButton=control(bar,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
       this.compareButton.setAttribute("aria-pressed","false");
     }
+    if(this.actions.version)control(bar,"git-compare","对比源码版本",()=>this.actions.version?.(this.byId.get(this.panel?.id||this.active)||this.root));
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
     control(bar,"x","退出阅读",()=>this.close());

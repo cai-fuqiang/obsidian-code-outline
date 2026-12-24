@@ -72,6 +72,7 @@ export function outlineExtension(
   orders?:OrderControls,
   references?: (entry:Entry,view:EditorView)=>void,
   status?: (entry:Entry,view:EditorView)=>void,
+  version?: (entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -241,6 +242,7 @@ export function outlineExtension(
       if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if(version)setIcon(button(extras,"co-action co-version","","对比源码版本",()=>version(entry,view)),"git-compare");
       if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose: (() => void) | undefined;

@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { targetParts } from "./kinds";
 import { Entry, parseEntries } from "./outline";
 import { fileRange, label } from "./ranges";
-import { localFunctions } from "./structure";
+import { localFunctions, supportsStructure } from "./structure";
 import { parseRef, Ref, SourceStore } from "./source";
 import { IndexModal } from "./index-modal";
 import { definitionNode, VaultIndex } from "./vault-index";
@@ -115,7 +115,7 @@ export class DefinitionModal extends Modal {
     };
     const submit=(action:LinkAction)=>{if(this.apply(action))this.close();};
     if(call.target)button("解除关联","co-unlink",()=>submit({type:"clear"}));
-    if(/\.(c|h)$/i.test(call.ref.path)) {
+    if(supportsStructure(call.ref.path)) {
       const lookup=button("查找同文件定义","co-local-definition",async()=>{
         lookup.disabled=true;
         const previous=input.value;
@@ -123,7 +123,7 @@ export class DefinitionModal extends Modal {
           const name=/^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(call.title)?.[1];
           const lines=await this.store.get(call.ref);
           if(!this.live || input.value!==previous)return;
-          const found=name?localFunctions(lines,name):[];
+          const found=name?localFunctions(lines,name,call.ref.path):[];
           if(found.length!==1) {
             info.textContent="未找到唯一、明确的同文件定义。请粘贴永久链接或选择已有节点。";return;
           }

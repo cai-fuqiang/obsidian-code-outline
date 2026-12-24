@@ -1,3 +1,5 @@
+import { VersionModal } from "./version-modal";
+import { versionCopy } from "./version-copy";
 import { OrderControls, OrderRequest } from "./order";
 import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
 import { VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
@@ -55,7 +57,7 @@ export default class CodeOutlinePlugin extends Plugin {
           else void this.read(view,owner).follow(entry);
         },
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
-        (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry)),
+        (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) this.reader?.editorChanged(update.view);
       }),
@@ -136,6 +138,11 @@ export default class CodeOutlinePlugin extends Plugin {
       if(!node){new Notice("请将光标放在源码节点上，或使用节点的右键菜单。");return;}
       this.transfer(view,node.entry);
     }});
+    this.addCommand({id:"compare-version",name:"对比源码版本并迁移分析",callback:()=>{
+      const view=active();if(!view)return;
+      const pos=view.state.selection.main.head,node=this.tree(view).nodes.find(n=>n.entry.from<=pos&&pos<=n.entry.to);
+      if(node)this.version(view,node.entry);else new Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
+    }});
     this.addCommand({id:"recover-transfer",name:"恢复上次跨笔记转移",callback:()=>{
       void this.transfers.recover().then(result=>{this.index.clear();new Notice(result.message+(result.pending.length?"；待恢复笔记："+result.pending.map(e=>e.path).join("、"):""),10000);},e=>new Notice(e instanceof Error?e.message:String(e),10000));
     }});
@@ -210,6 +217,7 @@ export default class CodeOutlinePlugin extends Plugin {
       link:target=>this.linkDefinition(reader.view,target),
       references:target=>this.references(reader.view,target),
       status:target=>this.changeStatus(reader.view,target),
+      version:target=>this.version(reader.view,target),
       chooseComparison:()=>this.chooseComparison(reader),
       compareEdit:(view,target)=>this.edit(view,target),
       compareStatus:(view,target)=>this.changeStatus(view,target),
@@ -330,6 +338,20 @@ export default class CodeOutlinePlugin extends Plugin {
     if (!more) return save(initial,false);
     new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).open();
     return true;
+  }
+
+  private version(view:EditorView,entry:Entry) {
+    try {
+      const tree=this.tree(view),exported=tree.exportSubtree(entry.id),file=filePath(view);
+      if(exported.root.entry.ref.url!==entry.ref.url)throw Error("节点已变化，请重新选择。");
+      new VersionModal(this.app,this.store,exported.nodes.map(n=>({entry:n.entry,depth:n.depth-exported.root.depth})),choices=>{
+        if(filePath(view)!==file||!this.unchanged(view,tree.text))return false;
+        const plan=versionCopy(tree,entry.id,choices);
+        const saved=this.commit(view,tree,()=>[plan.change],plan.id,"",undefined,true,plan.parents);
+        if(saved){this.index.clear();new Notice("已新建迁移大纲，原分析保持不变。");}
+        return saved;
+      }).open();
+    } catch(e){new Notice(e instanceof Error?e.message:String(e));}
   }
 
   private changeStatus(view:EditorView,entry:Entry,after?:()=>void) {

@@ -1,5 +1,5 @@
 import { navigation, Navigation } from "./navigation";
-import { scanC } from "./structure";
+import { scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { embedChildren, selectionPanel } from "./selection";
 import type { RangeActions, RangeDraft } from "./ranges";
@@ -322,9 +322,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       range.setAttribute("aria-live","polite");
       range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
       picker.createSpan({text:"点击结束行 · 拖动行号或 Shift 扩选"});
-      if (/\.(?:h|c)$/i.test(ref.path)) {
+      if (supportsStructure(ref.path)) {
         button(picker,"选择当前函数",()=>{
-          const fn=scanC(lines).functionAt(ref.start);
+          const fn=scanSource(lines,ref.path).functionAt(ref.start);
           if (!fn) {new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");return;}
           select(fn.start,fn.close.line,true);
         }).classList.add("co-select-function");
