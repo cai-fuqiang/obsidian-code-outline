@@ -137,7 +137,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     else if (!editing && e.key.toLowerCase() === "n") { e.preventDefault(); annotate(); }
   };
   return {
-    paint, reset, select,
+    paint, reset, select, selected:()=>selection,
     click:(n:number,shift:boolean) => select(selection && (shift || selection.start === selection.end) ? anchor : n,n),
     busy:()=>editing,
     active:()=>!!selection,
@@ -247,4 +247,5 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     chip.ondblclick = () => tools.edit(child);
   }
   refresh();
+  return refresh;
 }

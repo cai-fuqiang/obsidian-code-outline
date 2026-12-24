@@ -1,3 +1,5 @@
+import { navigation, Navigation } from "./navigation";
+import { scanC } from "./structure";
 import type { Entry } from "./outline";
 import { embedChildren, selectionPanel } from "./selection";
 import type { RangeActions, RangeDraft } from "./ranges";
@@ -34,6 +36,8 @@ type LineEditor = {
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
+  ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition)=>void;
+  onJump?: (line:number)=>void;
   selectRange?: (next: Ref) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
@@ -213,8 +217,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
     if (!next || !choose(next)) return;
     // Keep the current viewport stable while changing either boundary.
-    before += lo - ref.start;
-    after += ref.end - hi;
+    before = Math.max(0,before + lo - ref.start);
+    after = Math.max(0,after + ref.end - hi);
     ref = next;
     anchor = start;
     onTitle?.(suggestTitle(lines, ref));
@@ -288,6 +292,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       range.setAttribute("aria-live","polite");
       range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
       picker.createSpan({text:"点击结束行 · 拖动行号或 Shift 扩选"});
+      if (/\.(?:h|c)$/i.test(ref.path)) {
+        button(picker,"选择当前函数",()=>{
+          const fn=scanC(lines).functionAt(ref.start);
+          if (!fn) {new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");return;}
+          select(fn.start,fn.close.line);
+        }).classList.add("co-select-function");
+      }
       button(picker, "上方 +30", () => { before += 30; render(); }).disabled = ref.start - before <= 1;
       button(picker, "下方 +30", () => { after += 30; render(); }).disabled = ref.end + after >= lines.length;
     }
@@ -446,7 +457,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         if (editing?.line===n && editing.owner && !sources.includes(editing.owner)) renderNote(code,n,editing.owner);
       }
     }
-    if (tools) embedChildren(code,actions,tools,folded,()=>!!editing || !!picker?.active());
+    if (tools && picker) {
+      const active=picker;
+      const refresh=embedChildren(code,actions,tools,folded,()=>!!editing || active.active());
+      const nav=navigation({code,actions,lines,ref,folded,refresh,selected:active.selected,onJump:annotations?.onJump,
+        select:(a,b)=>{if (!editing) active.select(a,b);}});
+      annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:[...folded]}));
+    }
     const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);
     const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;
     code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst-first)*height : 0);
@@ -471,7 +488,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (loadPrism) {
         try {
           prism = await loadPrism();
-          if (alive && revision === current && !editing && !picker?.active()) render();
+          if (alive && revision === current && !editing && !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
         } catch { /* Plain text remains available. */ }
       }
     } catch (error) {

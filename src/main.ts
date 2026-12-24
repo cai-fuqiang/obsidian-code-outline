@@ -184,7 +184,8 @@ export default class CodeOutlinePlugin extends Plugin {
     new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
       value => this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId),
-      () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); }
+      () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
+      tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
     ).open();
   }
 

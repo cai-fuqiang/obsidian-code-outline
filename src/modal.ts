@@ -1,3 +1,4 @@
+import { contains, label } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
 import { colors, icons, plain, Style } from "./style";
 import { Modal, Notice, App, setIcon } from "obsidian";
@@ -16,7 +17,7 @@ export class OutlineModal extends Modal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false) {
+    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = []) {
     super(app);
   }
 
@@ -102,12 +103,28 @@ export class OutlineModal extends Modal {
     detail.rows = 3;
     detail.placeholder = "可使用列表、引用、代码块和 Obsidian 标注";
     const feedback = form.createDiv({cls:"co-parent-help"});
+    const diff=form.createDiv({cls:"co-parent-help"});
+    const confirmRange=form.createEl("label",{cls:"co-range-confirm"});
+    const confirmBox=confirmRange.createEl("input",{type:"checkbox"});
+    confirmRange.createSpan({text:"确认调整范围。下列子节点将保留原链接和层级。"});
+    const affected=form.createDiv({cls:"co-parent-help"});
+    const review = (next:Ref|null) => {
+      const previous=this.initial.ref;
+      const excluded=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
+      diff.textContent=previous && next && previous.url!==next.url ? "范围变化  "+label(previous)+" → "+label(next) : "";
+      if (confirmRange.dataset.url!==next?.url) confirmBox.checked=false;
+      confirmRange.dataset.url=next?.url || "";
+      confirmRange.hidden=!excluded.length;
+      affected.textContent=excluded.map(e=>e.title+" "+label(e.ref)).join("、");
+    };
+    review(this.initial.ref || null);
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
+      review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
       this.disposePreview?.();
       this.disposePreview = undefined;
@@ -127,9 +144,10 @@ export class OutlineModal extends Modal {
         selectRange: next => {
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
-            new Notice("选区需包含已有行批注，请先删除范围外的批注。");
+            new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");
             return false;
           }
+          review(next);
           current = this.previewUrl = url.value = next.url;
           return true;
         },
@@ -177,6 +195,8 @@ export class OutlineModal extends Modal {
       }
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
       if (this.previewUrl !== ref.url) updatePreview();
+      review(ref);
+      if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
       if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
       if (/<!-- co-style /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
