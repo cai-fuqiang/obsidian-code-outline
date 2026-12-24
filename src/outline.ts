@@ -69,6 +69,7 @@ export function outlineExtension(
   definition?: (owner:Entry,view:EditorView,call:Entry,link:boolean)=>void,
   rename?: (entry:Entry,view:EditorView,title:string)=>void,
   orders?:OrderControls,
+  references?: (entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -230,6 +231,7 @@ export function outlineExtension(
         go.title=entry.target?"进入定义 · "+entry.target:"关联已有节点或粘贴函数定义";
         if(entry.target)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
       }
+      if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");

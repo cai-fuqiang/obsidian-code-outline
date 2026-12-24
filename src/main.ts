@@ -1,5 +1,7 @@
 import { OrderControls, OrderRequest } from "./order";
-import { DefinitionModal } from "./definitions";
+import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
+import { VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
+import { IndexModal } from "./index-modal";
 import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
@@ -10,7 +12,7 @@ import { allRows, Entry, literalLines, outlineExtension, revealParents } from ".
 import { OutlineTree, Placement } from "./tree";
 import { contains, expanded, RangeDraft, sameFile } from "./ranges";
 import { DeleteModal, OutlineModal, OutlineTitleModal, FormValue } from "./modal";
-import { parseRef, SourceStore } from "./source";
+import { parseRef, SourceStore, type Ref } from "./source";
 
 function freshId(used: ReadonlyMap<string, unknown>): string {
   let id: string;
@@ -27,8 +29,16 @@ export default class CodeOutlinePlugin extends Plugin {
   private reader?:FunctionReader;
   private orders!:OrderControls;
   private store = new SourceStore();
+  private index!:VaultIndex;
 
   onload(): void {
+    this.index=new VaultIndex(this.app);
+    if(this.app.vault) {
+      this.registerEvent(this.app.vault.on("modify",file=>this.index.invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("create",file=>this.index.invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("delete",file=>this.index.invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("rename",(file,old)=>{this.index.invalidate(old);this.index.invalidate(file.path);}));
+    }
     this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
     this.registerEditorExtension([
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
@@ -40,7 +50,8 @@ export default class CodeOutlinePlugin extends Plugin {
           if(link || !entry.target)this.linkDefinition(view,entry);
           else void this.read(view,owner).follow(entry);
         },
-        (entry,view,title)=>this.renameOutline(entry,view,title),this.orders),
+        (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
+        (entry,view)=>this.references(view,entry)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
       }),
@@ -96,6 +107,15 @@ export default class CodeOutlinePlugin extends Plugin {
         tree.nodes.find(n=>n.entry.from>=pos) || tree.nodes.at(-1);
       if(node)this.read(view,node.entry);else new Notice("请先添加源码节点。");
     };
+    this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>{
+      const md=this.app.workspace.getActiveViewOfType(MarkdownView);
+      const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
+      new IndexModal(this.app,"全库源码节点搜索",()=>this.index.refresh(view),node=>this.openIndexed(node,view)).open();
+    }});
+    this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
+      this.index.clear();
+      void this.index.refresh().then(s=>new Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length?`，${s.failed.length} 篇读取失败`:""}`),()=>new Notice("索引重建失败"));
+    }});
     this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>openReader(false)});
     this.addCommand({id:"resume-reader",name:"继续上次函数阅读",callback:()=>openReader(true)});
     this.addRibbonIcon("list-tree", "添加源码", open);
@@ -103,6 +123,28 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
       void this.store.clear().then(() => new Notice("源码缓存已清除"), () => new Notice("本地缓存清除失败，请重试"));
     } });
+  }
+
+  private async duplicates(view:EditorView,ref:Ref) {
+    return (await this.index.refresh(view)).nodes.filter(n=>definitionNode(n.entry) && identicalRange(n.entry.ref,ref)).map(n=>({path:n.path,title:n.entry.title}));
+  }
+
+  private async openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {
+    const destination=await resolveIndexedNode(this.app,node.path,node.entry.id,source);
+    if(destination.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
+    if(within && this.reader===within)within.openDestination(destination);
+    else this.read(destination.view,destination.entry);
+  }
+
+  private references(view:EditorView,entry:Entry) {
+    const path=filePath(view);
+    const within=this.reader?.view===view?this.reader:undefined;
+    new IndexModal(this.app,"引用此分析的调用点 · "+entry.title,async()=>{
+      const current=this.tree(view).byId.get(entry.id)?.entry;
+      if(!current || !definitionNode(current) || current.ref.url!==entry.ref.url)throw Error("定义节点已变化，请重新选择。");
+      const snapshot=await this.index.refresh(view);
+      return {...snapshot,nodes:this.index.incoming(snapshot,path,entry.id)};
+    },node=>this.openIndexed(node,view,within)).open();
   }
 
   private linkDefinition(view:EditorView,entry:Entry) {
@@ -124,9 +166,9 @@ export default class CodeOutlinePlugin extends Plugin {
         if(value.kind!=="function"){new Notice("请保持节点类型为函数定义。");return false;}
         const id=freshId(tree.byId);
         return this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
-      },undefined,false,[],true).open();
+      },undefined,false,[],true,ref=>this.duplicates(view,ref)).open();
       return true;
-    }).open();
+    },this.index,view).open();
   }
 
   private read(view:EditorView,entry:Entry):FunctionReader {
@@ -134,6 +176,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
       orders:this.orders,
       link:target=>this.linkDefinition(reader.view,target),
+      references:target=>this.references(reader.view,target),
       edit:target=>this.edit(reader.view,target),
       remove:target=>this.remove(reader.view,target),
       annotate:(owner,line,text)=>this.annotate(reader.view,owner,line,text),
@@ -143,7 +186,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.reader=reader;reader.open();return reader;
   }
 
-  onunload(): void { this.reader?.close(); this.store.close(); }
+  onunload(): void { this.reader?.close(); this.index?.clear(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
@@ -370,6 +413,6 @@ export default class CodeOutlinePlugin extends Plugin {
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
-    },undefined,separate || !block).open();
+    },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref)).open();
   }
 }

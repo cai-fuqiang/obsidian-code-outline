@@ -19,7 +19,8 @@ export class OutlineModal extends Modal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false) {
+    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false,
+    private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>) {
     super(app);
   }
 
@@ -54,6 +55,20 @@ export class OutlineModal extends Modal {
     const type=kindSelector(typeRow,kind,"co-type");
     type.disabled=this.defining;
     const linked=typeRow.createSpan({cls:"co-link-status"});
+    const duplicates=this.findDuplicates && !this.editing?form.createDiv({cls:"co-parent-help co-duplicate-hint"}):undefined;
+    let duplicateToken=0;
+    const checkDuplicates=()=>{
+      if(!duplicates||!this.findDuplicates)return;
+      const token=++duplicateToken,ref=parseRef(url.value.trim());
+      duplicates.textContent="";duplicates.hidden=true;
+      if(kind!=="function"||!ref)return;
+      void this.findDuplicates(ref).then(items=>{
+        if(!this.alive||token!==duplicateToken||kind!=="function"||ref.url!==parseRef(url.value.trim())?.url)return;
+        if(!items.length)return;
+        duplicates.hidden=false;
+        duplicates.textContent=`已有 ${items.length} 份相同源码区间的分析：${items.slice(0,3).map(n=>n.path+" · "+n.title).join("、")}。可通过全库源码节点搜索复用；也可继续创建独立分析。`;
+      },()=>{});
+    };
     const updateKind=(next?:Kind)=>{
       const old=kindStyle(kind),fresh=kindStyle(next);
       if(style.color===old.color)style.color=fresh.color;
@@ -63,6 +78,7 @@ export class OutlineModal extends Modal {
         button.setAttribute("aria-pressed",String(button.dataset.choice===style[button.dataset.group as keyof Style]));
       linked.textContent=this.initial.target ? (kind==="call"?"已关联 "+this.initial.target:"保存后将解除关联，定义节点保留") :
         kind==="call"?"保存调用点后可关联定义":"";
+      checkDuplicates();
     };
     type.onchange=()=>updateKind(type.value as Kind || undefined);
     const controls = form.createDiv({cls:"co-style-controls"});
@@ -181,6 +197,7 @@ export class OutlineModal extends Modal {
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
+      checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
       this.disposePreview?.();
@@ -207,6 +224,7 @@ export class OutlineModal extends Modal {
           if(whole && !kind)updateKind("function");
           review(next);
           current = this.previewUrl = url.value = next.url;
+          checkDuplicates();
           return true;
         },
         save:(line, text) => {

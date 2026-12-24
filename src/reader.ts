@@ -20,6 +20,7 @@ type Frame=Destination & {
 type Actions = {
   orders:OrderControls;
   link:(entry:Entry)=>void;
+  references?:(entry:Entry)=>void;
   edit:(entry:Entry)=>void;
   remove:(entry:Entry)=>void;
   annotate:(owner:Entry,line:number,text:string)=>boolean;
@@ -202,6 +203,17 @@ export class FunctionReader extends Modal {
     this.switchRoot({view,entry},prior);
   }
 
+  /** Reverse references enter the selected call site, not the function it calls. */
+  openDestination(dest:Destination) {
+    if(!this.live)return;
+    ++this.navigationId;
+    if(dest.view===this.view && dest.entry.id===this.root.id){this.locate(this.root);return;}
+    const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
+    if(index>=0){this.returnTo(index);return;}
+    this.trail.push(this.frame());
+    this.switchRoot(dest);
+  }
+
   async follow(call:Entry) {
     if(!this.live || !this.byId.has(call.id))return;
     if(call.kind==="call" && !call.target) {this.actions.link(call);return;}
@@ -210,13 +222,7 @@ export class FunctionReader extends Modal {
     try {
       const dest=call.kind==="call" ? await resolveTarget(this.hostApp,this.view,call.target!) : {view:this.view,entry:call};
       if(!this.live || token!==this.navigationId || this.view.state.doc.toString()!==snapshot)return;
-      if(dest.view===this.view && dest.entry.id===this.root.id) {
-        this.locate(this.root);return;
-      }
-      const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
-      if(index>=0){this.returnTo(index);return;}
-      this.trail.push(this.frame());
-      this.switchRoot(dest);
+      this.openDestination(dest);
     } catch(error) {
       if(this.live && token===this.navigationId)new Notice(error instanceof Error?error.message:"无法进入函数定义，请检查关联。");
     }
@@ -474,6 +480,7 @@ export class FunctionReader extends Modal {
           control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
           if(entry.target)control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
         }
+        if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         if(entry.detail) {
           const expanded=this.details.has(entry.id);
           const toggle=control(line,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{

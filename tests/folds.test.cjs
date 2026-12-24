@@ -24,7 +24,7 @@ function setup(t) {
   async function load(text=doc,path="A.md",vault="test") {
     close();
     plugin=new api.Plugin();
-    plugin.app.vault={getName:()=>vault};
+    plugin.app.vault={getName:()=>vault,on:()=>({}),getMarkdownFiles:()=>[]};
     plugin.onload();
     view=mount(text,plugin.extension,path);
     await tick();

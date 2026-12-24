@@ -1,18 +1,46 @@
-import { App, editorInfoField, MarkdownView, Modal, Notice } from "obsidian";
+import { App, editorInfoField, MarkdownView, Modal, Notice, TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { targetParts } from "./kinds";
 import { Entry, parseEntries } from "./outline";
 import { fileRange, label } from "./ranges";
 import { localFunctions } from "./structure";
 import { parseRef, Ref, SourceStore } from "./source";
+import { IndexModal } from "./index-modal";
+import { definitionNode, VaultIndex } from "./vault-index";
 
 export function filePath(view:EditorView) {
   return view.state.field(editorInfoField,false)?.file?.path || "";
 }
-function canDefine(entry:Entry) {return !entry.kind || entry.kind==="function";}
+const canDefine=definitionNode;
 export type Destination={view:EditorView; entry:Entry};
 
 // Resolve by stable block ID, never by matching titles or by line number.
+async function editorForFile(app:App,file:TFile,source?:EditorView):Promise<EditorView> {
+  if(source && filePath(source)===file.path && source.dom.isConnected)return source;
+  const find=(editor:unknown)=>(editor as {cm?:EditorView})?.cm;
+  const existing=app.workspace.getLeavesOfType("markdown").map(l=>l.view as MarkdownView)
+    .find(v=>v.file?.path===file.path && v.getMode()==="source" && find(v.editor)?.dom.isConnected);
+  let cm=find(existing?.editor);
+  if(!cm) {
+    const leaf=app.workspace.getLeaf("tab");
+    await leaf.openFile(file,{active:false,state:{mode:"source"}});
+    cm=find((leaf.view as MarkdownView).editor);
+  }
+  if(!cm || !cm.dom.isConnected || filePath(cm)!==file.path)
+    throw Error("请在编辑视图打开关联笔记后重试。");
+  return cm;
+}
+export async function resolveIndexedNode(app:App,path:string,id:string,source?:EditorView):Promise<Destination> {
+  let view=source;
+  if(!view || filePath(view)!==path || !view.dom.isConnected){
+    const file=app.vault.getFileByPath(path);
+    if(!file || file.extension!=="md")throw Error("笔记已移动或删除，请重新搜索。");
+    view=await editorForFile(app,file,source);
+  }
+  const entry=parseEntries(view.state.doc.toString()).find(e=>e.id===id);
+  if(!entry)throw Error("节点已删除或块 ID 已改变，请重新搜索。");
+  return {view,entry};
+}
 export async function resolveTarget(app:App,source:EditorView,target:string):Promise<Destination> {
   const link=targetParts(target);
   if(!link)throw Error("函数定义引用无效，请重新关联。");
@@ -21,20 +49,7 @@ export async function resolveTarget(app:App,source:EditorView,target:string):Pro
   if(link.file) {
     const file=app.metadataCache.getFirstLinkpathDest(link.file,path);
     if(!file || file.extension!=="md")throw Error("没有找到关联笔记，请重新关联。");
-    if(file.path!==path) {
-      const find=(editor:unknown)=>(editor as {cm?:EditorView})?.cm;
-      const existing=app.workspace.getLeavesOfType("markdown").map(l=>l.view as MarkdownView)
-        .find(v=>v.file?.path===file.path && v.getMode()==="source" && find(v.editor)?.dom.isConnected);
-      let cm=find(existing?.editor);
-      if(!cm) {
-        const leaf=app.workspace.getLeaf("tab");
-        await leaf.openFile(file,{active:false,state:{mode:"source"}});
-        cm=find((leaf.view as MarkdownView).editor);
-      }
-      if(!cm || !cm.dom.isConnected || filePath(cm)!==file.path)
-        throw Error("请在编辑视图打开关联笔记后重试。");
-      view=cm;
-    }
+    view=await editorForFile(app,file,source);
   }
   const entry=parseEntries(view.state.doc.toString()).find(e=>e.id===link.id);
   if(!entry)throw Error("定义节点已删除或块 ID 已改变，请重新关联。");
@@ -46,7 +61,7 @@ type LinkAction={type:"existing";target:string}|{type:"new";ref:Ref}|{type:"clea
 export class DefinitionModal extends Modal {
   private live=false;
   constructor(app:App,private store:SourceStore,private call:Entry,private entries:Entry[],
-    private apply:(action:LinkAction)=>boolean) {super(app);}
+    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView) {super(app);}
   onOpen() {
     this.live=true;
     const root=this.contentEl;
@@ -72,6 +87,27 @@ export class DefinitionModal extends Modal {
     input.oninput=()=>{select.value="";update();};
     select.onchange=()=>{input.value=select.value?"[[#^"+select.value+"]]":"";update();};
     update();
+    if(this.index && this.view) {
+      const index=this.index,view=this.view;
+      const browse=root.createEl("button",{type:"button",cls:"co-global-definition",text:"在所有笔记中查找已有定义"});
+      browse.onclick=()=>{
+        const draft=parseRef(input.value.trim());
+        new IndexModal(this.app,"查找已有函数定义",async()=>{
+          const snapshot=await index.refresh(view);
+          return {...snapshot,nodes:snapshot.nodes.filter(n=>!(n.path===filePath(view) && n.entry.id===call.id))};
+        },async node=>{
+          if(!this.live)throw Error("关联窗口已关闭");
+          const latest=await index.refresh(view);
+          if(!this.live)throw Error("关联窗口已关闭");
+          const current=latest.nodes.find(n=>n.path===node.path && n.entry.id===node.entry.id && n.entry.ref.url===node.entry.ref.url && canDefine(n.entry));
+          if(!current)throw Error("定义已变化，请重新搜索");
+          const target=index.target(current,filePath(view));
+          if(!target)throw Error("无法建立可靠的笔记块引用，请检查笔记路径");
+          select.value="";input.value="[["+target+"]]";update();
+          info.textContent="已选择 "+node.path+" · "+node.entry.title+"，点击继续保存关联。";
+        },draft?.url||call.title,true).open();
+      };
+    }
     const actions=root.createDiv({cls:"co-form-actions"});
     const button=(text:string,cls:string,run:()=>void)=>{
       const b=actions.createEl("button",{type:"button",cls,text});

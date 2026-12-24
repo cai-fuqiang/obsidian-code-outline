@@ -41,3 +41,13 @@
 .co-modal .co-link-status {font-size:.9em;overflow-wrap:anywhere;color:var(--co-soft)}
 .co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
 .modal:has(.co-title-modal) {width:min(430px,94vw)}
+
+/* Vault index: bounded, keyboard navigable list. */
+.co-index-modal .co-index-search { width:100%; margin-bottom:8px; }
+.co-index-results { max-height:55vh; overflow-y:auto; display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+.co-index-results .co-index-result { height:auto; min-height:58px; display:flex; flex-direction:column; align-items:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; background:var(--background-secondary); color:var(--text-normal); }
+.co-index-result:hover,.co-index-result:focus-visible { background:var(--background-modifier-hover); }
+.co-index-title { font-weight:600; }
+.co-index-meta,.co-index-note { color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.co-index-modal .co-index-filter { width:100%; margin-bottom:8px; }
+.co-duplicate-hint:not([hidden]) { overflow-wrap:anywhere; color:var(--text-accent); margin-bottom:6px; }

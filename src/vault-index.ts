@@ -1,0 +1,90 @@
+import type { App } from "obsidian";
+import type { EditorView } from "@codemirror/view";
+import { editorInfoField } from "obsidian";
+import { parseEntries, type Entry } from "./formats";
+import { targetParts } from "./kinds";
+import type { Ref } from "./source";
+
+export type IndexedNode = { path:string; entry:Entry };
+export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[] };
+type CachedNote = { stamp:string; entries:Entry[] };
+const norm=(s:string)=>s.toLowerCase();
+export function definitionNode(entry:Entry) {return !entry.kind || entry.kind==="function";}
+export function identicalRange(a:Ref,b:Ref) {
+  return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end;
+}
+export function identicalSource(a:Entry,b:Entry) {return identicalRange(a.ref,b.ref);}
+export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) {
+  const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
+  return nodes.filter(({path,entry})=>{
+    if(definitions && !definitionNode(entry))return false;
+    const corpus=norm([path,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+    return terms.every(term=>corpus.includes(term));
+  });
+}
+export function incomingNodes(nodes:IndexedNode[],path:string,id:string,resolve:(link:string,source:string)=>string|undefined) {
+  return nodes.filter(node=>{
+    const parts=node.entry.kind==="call" && node.entry.target && targetParts(node.entry.target);
+    return !!parts && parts.id===id && (parts.file?resolve(parts.file,node.path):node.path)===path;
+  });
+}
+
+/** Disposable in-memory cache; only Markdown is authoritative. No source downloads. */
+export class VaultIndex {
+  private cache=new Map<string,CachedNote>();
+  private generation=0;
+  private tail:Promise<unknown>=Promise.resolve();
+  constructor(private app:App){}
+  invalidate(path:string) {this.cache.delete(path);this.generation++;}
+  clear(){this.cache.clear();this.generation++;}
+  refresh(current?:EditorView):Promise<IndexSnapshot> {
+    const task=this.tail.then(()=>this.read(current));
+    this.tail=task.catch(()=>{});
+    return task;
+  }
+  private async read(current?:EditorView):Promise<IndexSnapshot> {
+    const result:IndexSnapshot={nodes:[],failed:[]};
+    const live=new Map<string,string>();
+    const capture=(cm?:EditorView)=>{
+      const path=cm?.state.field(editorInfoField,false)?.file?.path;
+      if(path && cm?.dom.isConnected)live.set(path,cm.state.doc.toString());
+    };
+    for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]) {
+      capture((leaf.view as unknown as {editor?:{cm?:EditorView}}).editor?.cm);
+    }
+    capture(current);
+    const files=this.app.vault?.getMarkdownFiles()||[];
+    const present=new Set(files.map(f=>f.path));
+    for(const path of this.cache.keys())if(!present.has(path))this.cache.delete(path);
+    for(const file of files) {
+      const path=file.path;
+      const append=(entries:Entry[])=>{for(const entry of entries)result.nodes.push({path,entry});};
+      if(live.has(path)){append(parseEntries(live.get(path)!));live.delete(path);continue;}
+      const stamp=`${file.stat.mtime}:${file.stat.size}`;
+      const cached=this.cache.get(path);
+      if(cached?.stamp===stamp){append(cached.entries);continue;}
+      const generation=this.generation;
+      try {
+        const entries=parseEntries(await this.app.vault.cachedRead(file));
+        if(generation===this.generation){this.cache.set(path,{stamp,entries});}
+        append(entries);
+      } catch {result.failed.push(path);this.cache.delete(path);}
+    }
+    for(const [path,text] of live)for(const entry of parseEntries(text))result.nodes.push({path,entry});
+    return result;
+  }
+  incoming(snapshot:IndexSnapshot,path:string,id:string) {
+    return incomingNodes(snapshot.nodes,path,id,(link,from)=>this.app.metadataCache?.getFirstLinkpathDest(link,from)?.path);
+  }
+  /** Use an unambiguous full native link path, verifying it with the host. */
+  target(node:IndexedNode,from:string):string|undefined {
+    if(node.path===from)return "#^"+node.entry.id;
+    const file=this.app.vault?.getFileByPath(node.path);
+    if(!file)return;
+    const full=node.path.replace(/\.md$/i,"");
+    for(const candidate of [full,node.path]) {
+      if(!targetParts(candidate+"#^"+node.entry.id))continue;
+      if(this.app.metadataCache?.getFirstLinkpathDest(candidate,from)?.path===node.path)return candidate+"#^"+node.entry.id;
+    }
+  }
+}
