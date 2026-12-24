@@ -1,11 +1,12 @@
+import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
-import { colors, icons, plain, Style } from "./style";
+import { colors, icons, Style } from "./style";
 import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = { style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
@@ -17,7 +18,7 @@ export class OutlineModal extends Modal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = []) {
+    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false) {
     super(app);
   }
 
@@ -26,7 +27,7 @@ export class OutlineModal extends Modal {
     const root = this.contentEl;
     root.empty();
     root.addClass("co-modal");
-    root.createEl("h2", { text: this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
+    root.createEl("h2", { text: this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
     const form = root.createEl("form");
     const field = (label: string) => {
       const row = form.createDiv({ cls: "co-form-field" });
@@ -43,13 +44,31 @@ export class OutlineModal extends Modal {
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
     note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
-    const style = {...(this.initial.style || plain)};
+    let kind=this.initial.kind;
+    const style = {...(this.initial.style || kindStyle(kind))};
+    const typeRow=form.createDiv({cls:"co-type-row"});
+    typeRow.createSpan({text:"节点类型"});
+    const type=kindSelector(typeRow,kind,"co-type");
+    type.disabled=this.defining;
+    const linked=typeRow.createSpan({cls:"co-link-status"});
+    const updateKind=(next?:Kind)=>{
+      const old=kindStyle(kind),fresh=kindStyle(next);
+      if(style.color===old.color)style.color=fresh.color;
+      if(style.icon===old.icon)style.icon=fresh.icon;
+      kind=next;type.value=kind||"";
+      for(const button of controls.querySelectorAll<HTMLElement>("button[data-choice]"))
+        button.setAttribute("aria-pressed",String(button.dataset.choice===style[button.dataset.group as keyof Style]));
+      linked.textContent=this.initial.target ? (kind==="call"?"已关联 "+this.initial.target:"保存后将解除关联，定义节点保留") :
+        kind==="call"?"保存调用点后可关联定义":"";
+    };
+    type.onchange=()=>updateKind(type.value as Kind || undefined);
     const controls = form.createDiv({cls:"co-style-controls"});
     for (const kind of ["color","icon"] as const) {
       const group = controls.createDiv({cls:"co-choice"});
       group.createSpan({text:kind === "color" ? "颜色" : "图标"});
       for (const [key,label] of Object.entries(kind === "color" ? colors : icons)) {
         const option = group.createEl("button",{type:"button",attr:{title:label,"aria-label":label}});
+        option.dataset.choice=key;option.dataset.group=kind;
         option.setAttribute("aria-pressed",String(style[kind] === key));
         if (kind === "color") option.createSpan({cls:"co-swatch"}).dataset.color = key;
         else setIcon(option,key === "none" ? "minus" : key);
@@ -59,6 +78,7 @@ export class OutlineModal extends Modal {
         };
       }
     }
+    updateKind(kind);
     let search: HTMLInputElement | undefined;
     if (this.parents.length > 12) {
       search = field("搜索父节点").createEl("input", { type: "search" });
@@ -97,6 +117,7 @@ export class OutlineModal extends Modal {
     });
     search?.addEventListener("input", fillParents);
     fillParents();
+    form.append(typeRow,controls);
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
     const detail = field("详细注释 · Markdown").createEl("textarea");
     detail.value = this.initial.detail || "";
@@ -141,12 +162,13 @@ export class OutlineModal extends Modal {
         if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) title.value = suggestion;
       }, undefined, {
         notes,
-        selectRange: next => {
+        selectRange: (next,whole) => {
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
             new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");
             return false;
           }
+          if(whole && !kind)updateKind("function");
           review(next);
           current = this.previewUrl = url.value = next.url;
           return true;
@@ -179,7 +201,7 @@ export class OutlineModal extends Modal {
     }
     const cancel = actions.createEl("button", { text: "取消", type: "button" });
     cancel.onclick = () => this.close();
-    if (!this.editing) {
+    if (!this.editing && !this.defining) {
       const next = actions.createEl("button", { text: "保存并继续", type: "button" });
       next.onclick = () => submit(true);
     }
@@ -198,10 +220,10 @@ export class OutlineModal extends Modal {
       review(ref);
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
       if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
-      if (/<!-- co-style /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
+      if (/<!-- co-(?:style|type) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, style, title: title.value.trim(), note: note.value.trim(),
+      const value: FormValue = { ref, style, kind,target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();

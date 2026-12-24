@@ -47,7 +47,7 @@ type LineEditor = {
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
   ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition)=>void;
   onJump?: (line:number)=>void;
-  selectRange?: (next: Ref) => boolean;
+  selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
 
@@ -237,7 +237,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
   }
 
-  function select(start: number, end: number): void {
+  function select(start: number, end: number, whole=false): void {
     if (!choose) return;
     if (editing) {
       new obsidian.Notice("请先保存或取消行批注。");
@@ -245,7 +245,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
     const lo = Math.min(start,end), hi = Math.max(start,end);
     const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
-    if (!next || !choose(next)) return;
+    if (!next || !choose(next,whole)) return;
     // Keep the current viewport stable while changing either boundary.
     before = Math.max(0,before + lo - ref.start);
     after = Math.max(0,after + ref.end - hi);
@@ -326,7 +326,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         button(picker,"选择当前函数",()=>{
           const fn=scanC(lines).functionAt(ref.start);
           if (!fn) {new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");return;}
-          select(fn.start,fn.close.line);
+          select(fn.start,fn.close.line,true);
         }).classList.add("co-select-function");
       }
       button(picker, "上方 +30", () => { before += 30; render(); }).disabled = ref.start - before <= 1;

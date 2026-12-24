@@ -1,8 +1,9 @@
+import type { Kind } from "./kinds";
 import { Ref } from "./source";
 import type { Entry } from "./outline";
 
 export type RangeMode = "child" | "sibling" | "split" | "expand" | "choose";
-export type RangeDraft = { parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
+export type RangeDraft = { kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
   children: LinkedEntry[];
@@ -11,6 +12,7 @@ export type RangeActions = {
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
   locate: (entry: Entry) => void;
+  follow?: (entry:Entry)=>void;
   apply: (draft: RangeDraft, more: boolean) => boolean;
 };
 

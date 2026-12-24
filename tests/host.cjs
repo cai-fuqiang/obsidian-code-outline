@@ -59,8 +59,8 @@ function load(src){
  new Function('module','exports','require',out.outputFiles[0].text)(mod,mod.exports,name=>name==='obsidian'?host:require(name));return mod.exports
 }
 const api=load('export * from "./src/structure";export * from "./src/tree";export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
-function mount(doc,ext) {
- const view=new EditorView({parent:document.body,state:EditorState.create({doc,extensions:[editorLivePreviewField,host.editorInfoField,history(),ext]})});
+function mount(doc,ext,path='Sample.md') {
+ const view=new EditorView({parent:document.body,state:EditorState.create({doc,extensions:[editorLivePreviewField,host.editorInfoField.init(()=>({file:{path}})),history(),ext]})});
  return view;
 }
 module.exports={api,host,window,warnings,setLive,mount,undo,redo,tick:()=>new Promise(res=>setTimeout(res,5))};

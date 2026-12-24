@@ -1,3 +1,5 @@
+import { Kind, kindSelector, kinds } from "./kinds";
+import { callName, flowAt } from "./structure";
 import { Notice, setIcon } from "obsidian";
 import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
 import type { Ref } from "./source";
@@ -17,6 +19,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   let selection: Ref | undefined;
   let anchor = 0;
   let editing = false;
+  let adjustment:{title:string;note:string}|undefined;
   let initialTop = 0;
   function showPanel() {
     const bottom = panel.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
@@ -39,6 +42,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   function reset() {
     if (selection) code.scrollTop = initialTop;
     selection = undefined;
+    adjustment=undefined;
     editing = false;
     panel.replaceChildren();
     paint(0,0);
@@ -49,13 +53,30 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     reset();
     beginNote(line);
   }
-  function start(mode:RangeMode) {
+  function typed(kind:Kind) {
+    if(!selection || editing)return;
+    const area=relation(source.ref,selection);
+    if(area==="overlap") {new Notice("请先选择归属，再选择节点类型。");return;}
+    const mode=area==="inside"?"child":"sibling";
+    if(kind==="flow" && selection.start===selection.end && /\.(?:c|h)$/i.test(selection.path)) {
+      const {start}=selection;
+      const flow=flowAt(lines,start);
+      if(flow && rows.has(flow.end) && relation(source.ref,fileRange(source.ref,start,flow.end))===area) {
+        select(start,flow.end);
+        startQuick(mode,kind,flow.title,flow.end!==start);
+        return;
+      }
+      new Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
+    }
+    startQuick(mode,kind);
+  }
+  function startQuick(mode:RangeMode,initial:Kind="block",suggested="",proposed=false) {
     const ref = selection;
     if (!ref) return;
     const inside=relation(source.ref,ref)==="inside";
     if (!inside && (mode==="child" || mode==="split")) return;
     if (mode==="choose") {
-      if (tools.apply({mode,ref,title:label(ref),note:""},true)) reset();
+      if (tools.apply({mode,ref,kind:initial,title:label(ref),note:""},true)) reset();
       return;
     }
     const split = mode === "split";
@@ -88,9 +109,21 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       }
       parent.value = id;
     }
+    const type=split ? undefined : kindSelector(panel,initial,"co-quick-kind");
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
     if (split) title.value = source.title;
+    if (type) {
+      let previous="";
+      const suggest=()=>{
+        if(title.value && title.value!==previous)return;
+        const name=type.value==="call" && callName(lines,ref.start,ref.end);
+        previous=name ? name+"()" : type.value==="flow" ?
+          suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
+        title.value=previous;
+      };
+      type.onchange=suggest;suggest();
+    }
     button(panel,"取首行",() => {
       title.value = lines[ref.start-1].trim().slice(0,120);
       note.focus({preventScroll:true});
@@ -98,9 +131,16 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const note = panel.createEl("input",{type:"text",cls:"co-quick-note",attr:{"aria-label":"简注"}});
     note.placeholder = "简注 · Enter 保存";
     if (split) note.value = source.note;
+    if(adjustment) {
+      title.value=adjustment.title;note.value=adjustment.note;adjustment=undefined;
+    }
+    if(proposed)button(panel,"调整选区",()=>{
+      adjustment={title:title.value,note:note.value};
+      editing=false;select(ref.start,ref.start);
+    },"co-adjust-flow").title="回到起始行，点击新的结束行";
     const save = (more:boolean) => {
       if (parent && !parent.value) { new Notice("请选择父节点"); parent.focus(); return; }
-      const ok = tools.apply({mode,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
+      const ok = tools.apply({mode,kind:type?.value as Kind || undefined,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
       if (ok) reset();
     };
     if (!split && mode!=="expand") button(panel,"更多",()=>save(true),"co-quick-more");
@@ -122,15 +162,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     panel.createSpan({cls:"co-range-label",text:label(ref)});
     for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
     if (kind==="inside") {
-      button(panel,"＋ 子节点",()=>start("child"),"co-extract").title = "Enter · 保留当前源码";
+      button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
+      button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
+      button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
     } else {
       panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属"});
     }
-    button(panel,"＋ 同级节点",()=>start("sibling"),"co-peer").title = "Shift + Enter";
-    if (kind!=="inside") button(panel,"扩展父节点并添加子节点",()=>start("expand"),"co-expand-child");
-    button(panel,"指定父节点",()=>start("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
+    button(panel,"＋ 同级节点",()=>startQuick("sibling"),"co-peer").title = "Shift + Enter";
+    if (kind!=="inside") button(panel,"扩展父节点并添加子节点",()=>startQuick("expand"),"co-expand-child");
+    button(panel,"指定父节点",()=>startQuick("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
     if (kind==="inside") {
-      const split = button(panel,"拆分",()=>start("split"),"co-split");
+      const split = button(panel,"拆分",()=>startQuick("split"),"co-split");
       split.disabled = ref.url === source.ref.url;
       split.title = "S · 将原区间分成连续的同级节点";
       button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
@@ -158,16 +200,20 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       if (editing) panel.querySelector<HTMLButtonElement>(".co-quick-save")?.click();
       else if (selection) {
         const kind=relation(source.ref,selection);
-        if (e.shiftKey || kind==="outside") start("sibling");
-        else if (kind==="inside") start("child");
+        if (e.shiftKey || kind==="outside") startQuick("sibling");
+        else if (kind==="inside") startQuick("child");
         else new Notice("选区跨越边界，请先选择添加方式。");
       }
-    } else if (!editing && e.key.toLowerCase() === "s") { e.preventDefault(); start("split"); }
+    } else if (!editing && /^[bfc]$/i.test(e.key)) {
+      e.preventDefault();
+      typed(e.key.toLowerCase()==="b"?"block":e.key.toLowerCase()==="f"?"flow":"call");
+    } else if (!editing && e.key.toLowerCase() === "s") { e.preventDefault(); startQuick("split"); }
     else if (!editing && e.key.toLowerCase() === "n") { e.preventDefault(); annotate(); }
   };
   return {
     paint, reset, select, selected:()=>selection,
     draft:()=>{
+      if(adjustment)return [adjustment.title,adjustment.note].filter(Boolean).join("\n");
       const title=panel.querySelector<HTMLInputElement>(".co-quick-title")?.value;
       const note=panel.querySelector<HTMLInputElement>(".co-quick-note")?.value;
       if (!editing || !selection || (!title && !note)) return;
@@ -266,7 +312,8 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }
     const chip = rows.get(ref.start)!.createSpan({cls:"co-embedded"});
     chip.dataset.color = style.color;
-    chip.title = child.path + " · " + hint;
+    if(child.kind)chip.dataset.kind=child.kind;
+    chip.title = (child.kind?kinds[child.kind].label+" · ":"")+child.path + " · " + hint;
     chip.dataset.node = child.id;
     chip.style.setProperty("--co-level",String(child.ancestors.length));
     if (style.icon !== "none") setIcon(chip.createSpan(),style.icon);
@@ -275,6 +322,11 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }),"co-embedded-title");
     headers.set(child.id,toggle);
     if (note) chip.createSpan({text:note,cls:"co-embedded-note"});
+    if(child.kind==="call" && tools.follow) {
+      const follow=button(chip,child.target?"进入定义":"关联定义",()=>tools.follow?.(child),"co-call-target");
+      follow.title=child.target || "保留调用点，单独关联定义";
+      follow.ondblclick=e=>e.stopPropagation();
+    }
     const locate = button(chip,"",()=>tools.locate(child));
     setIcon(locate,"list-tree");
     locate.setAttribute("aria-label","定位子节点 " + title);

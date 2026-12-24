@@ -1,3 +1,5 @@
+import { Destination, filePath, resolveTarget } from "./definitions";
+import { kinds } from "./kinds";
 import { readingState, bookmark, restorePosition, Bookmark } from "./reading-state";
 import { App, Modal, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
@@ -8,7 +10,12 @@ import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
 
+type Frame=Destination & {
+  file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>;
+  details:Set<string>; past:Bookmark[]; future:Bookmark[]; listTop:number;
+};
 type Actions = {
+  link:(entry:Entry)=>void;
   edit:(entry:Entry)=>void;
   remove:(entry:Entry)=>void;
   annotate:(owner:Entry,line:number,text:string)=>boolean;
@@ -24,6 +31,11 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 
 export class FunctionReader extends Modal {
   private live=false;
+  private trail:Frame[]=[];
+  private crumbs!:HTMLElement;
+  private origin:EditorView;
+  private file:string;
+  private navigationId=0;
   private storage:ReturnType<typeof readingState>;
   private resume?:Bookmark;
   private past:Bookmark[]=[];
@@ -51,8 +63,9 @@ export class FunctionReader extends Modal {
   private details=new Set<string>();
   private parents=new Map<string,string|undefined>();
   private hostApp:App;
-  constructor(app:App,readonly view:EditorView,private store:SourceStore,private root:Entry,private actions:Actions) {
+  constructor(app:App,public view:EditorView,private store:SourceStore,private root:Entry,private actions:Actions) {
     super(app);
+    this.origin=view;this.file=filePath(view);
     this.hostApp=app;
     this.storage=readingState(app,view);
     const saved=this.storage.load(root);
@@ -69,7 +82,7 @@ export class FunctionReader extends Modal {
     const host=this.contentEl;
     host.addClass("co-reader","co-entry");
     const bar=host.createDiv({cls:"co-reader-bar"});
-    this.title=bar.createEl("strong");
+    this.crumbs=bar.createDiv({cls:"co-crumbs"});
     const toggle=control(bar,"panel-left","切换大纲",()=>{
       const visible=this.list.ownerDocument.defaultView?.getComputedStyle(this.list).display!=="none";
       this.shell.classList.toggle("co-hide-tree",visible);
@@ -77,9 +90,9 @@ export class FunctionReader extends Modal {
     });
     bar.prepend(toggle);
     bar.createSpan({cls:"co-spacer"});
-    const back=control(bar,"arrow-left","后退",()=>this.travel(this.past,this.future));
+    const back=control(bar,"arrow-left","后退",()=>this.past.length ? this.travel(this.past,this.future) : this.returnTo(this.trail.length-1));
     const forward=control(bar,"arrow-right","前进",()=>this.travel(this.future,this.past));
-    this.updateButtons=()=>{back.disabled=!this.past.length;forward.disabled=!this.future.length;};
+    this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length;};
     this.updateButtons();
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
@@ -122,6 +135,68 @@ export class FunctionReader extends Modal {
       }
     };
     this.refresh();
+  }
+
+  private frame():Frame {
+    return {view:this.view,file:this.file,entry:this.root,active:this.active,
+      mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
+      collapsed:this.collapsed,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
+  }
+
+  private persist() {
+    if(this.code)this.storage.save({...bookmark(this.code,this.active),id:this.root.id,url:this.root.ref.url,
+      width:this.width,collapsed:[...this.collapsed],position:this.position?.()});
+  }
+
+  private switchRoot({view,entry}:Destination,prior?:Frame) {
+    this.persist();
+    this.dispose?.();this.dispose=undefined;this.position=undefined;this.code=undefined;this.nav=undefined;
+    this.view=view;this.file=filePath(view);
+    this.root=entry;
+    this.storage=readingState(this.hostApp,view);
+    const saved=this.storage.load(entry);
+    if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
+    this.state=prior?.position||saved?.position;
+    this.resume=prior?.mark||saved;
+    this.active=prior?.active||saved?.active||entry.id;
+    this.collapsed=prior?.collapsed||new Set(saved?.collapsed);
+    this.details=prior?.details||new Set();
+    this.past=prior?.past||[];this.future=prior?.future||[];
+    this.updateButtons();
+    this.refresh();
+    this.list.scrollTop=prior?.listTop||0;
+  }
+
+  private returnTo(index:number) {
+    ++this.navigationId;
+    const prior=this.trail[index];
+    if(!prior)return;
+    const {view,file}=prior;
+    const entry=view.dom.isConnected && filePath(view)===file &&
+      parseEntries(view.state.doc.toString()).find(n=>n.id===prior.entry.id);
+    if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}
+    this.trail.length=index;
+    this.switchRoot({view,entry},prior);
+  }
+
+  async follow(call:Entry) {
+    if(!this.live || !this.path.some(e=>e.id===call.id))return;
+    if(call.kind==="call" && !call.target) {this.actions.link(call);return;}
+    const token=++this.navigationId;
+    const snapshot=this.snapshot;
+    try {
+      const dest=call.kind==="call" ? await resolveTarget(this.hostApp,this.view,call.target!) : {view:this.view,entry:call};
+      if(!this.live || token!==this.navigationId || this.view.state.doc.toString()!==snapshot)return;
+      if(dest.view===this.view && dest.entry.id===this.root.id) {
+        this.locate(this.root);return;
+      }
+      const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
+      if(index>=0){this.returnTo(index);return;}
+      this.trail.push(this.frame());
+      this.switchRoot(dest);
+    } catch(error) {
+      if(this.live && token===this.navigationId)new Notice(error instanceof Error?error.message:"无法进入函数定义，请检查关联。");
+    }
   }
 
   changed() {
@@ -170,7 +245,7 @@ export class FunctionReader extends Modal {
   }
 
   private refresh() {
-    if (!this.view.dom.isConnected) { this.close();return; }
+    if (!this.view.dom.isConnected || filePath(this.view)!==this.file) { this.close();return; }
     this.snapshot=this.view.state.doc.toString();
     const rows=rowsFor(parseEntries(this.snapshot));
     const at=rows.findIndex(r=>r.entry.id===this.root.id);
@@ -191,6 +266,14 @@ export class FunctionReader extends Modal {
     for(let i=at+1;i<rows.length && rows[i].block===rows[at].block && rows[i].depth>rows[at].depth;i++) scope.push(rows[i]);
     this.path=scope.map(row=>row.entry);
     if (!this.path.some(e=>e.id===this.active)) this.active=root.id;
+    this.crumbs.replaceChildren();
+    this.trail.forEach((frame,i)=>{
+      const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:frame.entry.title});
+      crumb.title=frame.file+" · "+label(frame.entry.ref);
+      crumb.onclick=()=>this.returnTo(i);
+      this.crumbs.createSpan({text:"›"});
+    });
+    this.title=this.crumbs.createEl("strong");
     this.title.textContent=root.title+" · "+root.ref.path+" "+label(root.ref);
     this.parents=new Map(scope.map(r=>[r.entry.id,r.parent]));
     const show=(entry:Entry)=>this.locate(entry);
@@ -207,6 +290,7 @@ export class FunctionReader extends Modal {
         const folded=this.collapsed.has(entry.id);
         skip=folded ? row.depth : Infinity;
         const line=this.list.createDiv({cls:"co-reader-item"});
+        if(entry.kind)line.dataset.kind=entry.kind;
         line.dataset.node=entry.id;line.dataset.color=entry.style.color;
         line.style.setProperty("--level",String(row.depth-rows[at].depth));
         line.classList.toggle("is-active",this.active===entry.id);
@@ -233,8 +317,20 @@ export class FunctionReader extends Modal {
         const outside=!contains(root.ref,entry.ref);
         name.title=(outside?"范围外 · ":"")+entry.ref.path+" "+label(entry.ref);
         if (outside) name.createSpan({cls:"co-reader-outside",text:"↗ "+entry.ref.path+" "+label(entry.ref)});
-        name.onclick=()=>show(entry);
+        if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
+        name.onclick=()=>{
+          if(entry.kind==="call" || (entry.kind==="function" && entry.id!==root.id))void this.follow(entry);
+          else show(entry);
+        };
+        if(entry.kind==="call") {
+          const go=body.createEl("button",{type:"button",cls:"co-call-target",text:entry.target?"进入定义":"关联定义"});
+          go.onclick=()=>void this.follow(entry);
+        }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
+        if(entry.kind==="call"){
+          control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
+          if(entry.target)control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
+        }
         if(entry.detail) {
           const expanded=this.details.has(entry.id);
           const toggle=control(actions,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{
@@ -262,7 +358,7 @@ export class FunctionReader extends Modal {
       },
       ranges:{
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
-        locate:show,edit:this.actions.edit,
+        locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{
           this.state=position;
           return fresh() && this.actions.apply(root,draft,more);
@@ -282,16 +378,15 @@ export class FunctionReader extends Modal {
 
   onClose() {
     this.live=false;
-    if(this.code) this.storage.save({...bookmark(this.code,this.active),
-      id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],position:this.position?.()});
+    this.persist();
     this.dispose?.();
     this.unloadNotes();
     this.actions.closed();
     this.contentEl.empty();
-    if(this.view.dom.isConnected) {
-      this.view.focus();
-      this.view.scrollDOM.scrollTop=this.returnTop;
-      this.view.scrollDOM.scrollLeft=this.returnLeft;
+    if(this.origin.dom.isConnected) {
+      this.origin.focus();
+      this.origin.scrollDOM.scrollTop=this.returnTop;
+      this.origin.scrollDOM.scrollLeft=this.returnLeft;
     }
   }
 }

@@ -1,3 +1,4 @@
+import { DefinitionModal } from "./definitions";
 import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
@@ -31,7 +32,11 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry, view) => this.remove(view, entry),
         (entry,view,line,text) => this.annotate(view,entry,line,text), this.app,
         (entry,view,draft,more,preserve) => this.fromSelection(view,entry,draft,more,preserve),
-        (entry,view)=>this.read(view,entry)),
+        (entry,view)=>this.read(view,entry),
+        (owner,view,entry,link)=>{
+          if(link || !entry.target)this.linkDefinition(view,entry);
+          else void this.read(view,owner).follow(entry);
+        }),
       EditorView.updateListener.of(update=>{
         if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
       }),
@@ -92,16 +97,41 @@ export default class CodeOutlinePlugin extends Plugin {
     } });
   }
 
-  private read(view:EditorView,entry:Entry) {
+  private linkDefinition(view:EditorView,entry:Entry) {
+    const tree=new OutlineTree(view.state.doc.toString());
+    const n=tree.byId.get(entry.id);
+    if(!n || n.entry.kind!=="call" || n.entry.ref.url!==entry.ref.url || n.entry.target!==entry.target) {
+      new Notice("调用点已变化，请重新选择。");return;
+    }
+    const call=n.entry,parentId=n.parent?.entry.id||"";
+    const link=(target?:string)=>tree.edit(n,{...call,target,parentId});
+    new DefinitionModal(this.app,this.store,call,tree.nodes.map(n=>n.entry),action=>{
+      if(!this.unchanged(view,tree.text))return false;
+      if(action.type!=="new") {
+        return this.commit(view,tree,()=>link(action.type==="existing"?action.target:undefined),call.id,parentId,undefined,true);
+      }
+      const line=view.state.doc.lineAt(call.from);
+      const initial:FormValue={ref:action.ref,parentId:call.id,title:call.title,kind:"function",note:"",detail:"",lineNotes:new Map()};
+      new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),value=>{
+        if(value.kind!=="function"){new Notice("请保持节点类型为函数定义。");return false;}
+        const id=freshId(tree.byId);
+        return this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true);
+      },undefined,false,[],true).open();
+      return true;
+    }).open();
+  }
+
+  private read(view:EditorView,entry:Entry):FunctionReader {
     this.reader?.close();
-    const reader=new FunctionReader(this.app,view,this.store,entry,{
-      edit:target=>this.edit(view,target),
-      remove:target=>this.remove(view,target),
-      annotate:(owner,line,text)=>this.annotate(view,owner,line,text),
-      apply:(owner,draft,more)=>this.fromSelection(view,owner,draft,more,commit=>commit()),
+    const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
+      link:target=>this.linkDefinition(reader.view,target),
+      edit:target=>this.edit(reader.view,target),
+      remove:target=>this.remove(reader.view,target),
+      annotate:(owner,line,text)=>this.annotate(reader.view,owner,line,text),
+      apply:(owner,draft,more)=>this.fromSelection(reader.view,owner,draft,more,commit=>commit()),
       closed:()=>{if(this.reader===reader)this.reader=undefined;},
     });
-    this.reader=reader;reader.open();
+    this.reader=reader;reader.open();return reader;
   }
 
   onunload(): void { this.reader?.close(); this.store.close(); }
@@ -156,7 +186,7 @@ export default class CodeOutlinePlugin extends Plugin {
       new Notice("源码节点已变化，请重新选择。");
       return false;
     }
-    if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || draft.note.includes("<!-- co-style ")) {
+    if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type) /.test(draft.note)) {
       new Notice("请填写单行标题和简注，避免使用保留的样式标记。"); return false;
     }
     const used = new Map<string,unknown>(tree.byId);
@@ -179,7 +209,7 @@ export default class CodeOutlinePlugin extends Plugin {
         new Notice("父节点范围已改变，请重新选择。"); return false;
       }
     }
-    const initial: FormValue = {parentId,ref:draft.ref,title:draft.title,note:draft.note,detail:"",lineNotes:new Map()};
+    const initial: FormValue = {kind:draft.kind,parentId,ref:draft.ref,title:draft.title,note:draft.note,detail:"",lineNotes:new Map()};
     const save = (value:FormValue, again:boolean) => {
       if (!this.unchanged(view,tree.text)) return false;
       const id = allocate();
@@ -226,8 +256,8 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = new OutlineTree(view.state.doc.toString());
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
-    const {ref,title,note,detail,id,lineNotes,style} = n.entry;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,parentId:n.parent?.entry.id || ""},
+    const {ref,title,note,detail,id,lineNotes,style,kind,target} = n.entry;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
       value => this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,

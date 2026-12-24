@@ -50,7 +50,37 @@ async function read(start,end,branches) {
     console.log(start,end,nodes().map(n=>n.entry.title),requests,"request");
   } finally {plugin.onunload();v.destroy();}
 }
+async function callChain() {
+  let requests=0;
+  host.requestUrl=async()=>{requests++;return {status:200,text:raw}};
+  const doc=require("node:fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+  const plugin=new api.Plugin();plugin.onload();
+  const v=mount(doc,plugin.extension);
+  try {
+    click(".co-read");await tick();
+    for(const [id,number,fn] of [["co-more",2418,"walk_component"],["co-fast-call",2049,"lookup_fast"]]) {
+      assert(q('.co-reader .co-preview-row[data-line="'+number+'"] .co-preview-text').textContent.includes(fn+"("));
+      act('[data-node="'+id+'"] .co-call-target');await tick();
+      assert(q(".co-crumbs strong").textContent.includes(fn));
+    }
+    act('[data-line="1686"] .co-preview-number');act(".co-flow");
+    assert.equal(q(".co-quick-title").value,"if (status == -ECHILD)");
+    assert.equal(document.querySelectorAll(".co-picked").length,3);
+    q(".co-quick-title").dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    act('[data-line="1667"] .co-preview-number');act(".co-call");
+    assert.equal(q(".co-quick-title").value,"__d_lookup_rcu()");
+    act(".co-quick-save");await tick();
+    const added=api.parseEntries(v.state.doc.toString()).find(e=>e.ref.start===1667);
+    assert.equal(added.kind,"call");assert.equal(added.target,undefined);
+    act('[title="撤销笔记修改"]');await tick();
+    act(".co-crumb");await tick();assert(q('.co-reader [data-line="2418"]'));
+    assert.equal(v.state.doc.toString(),doc);
+    assert.equal(requests,1);
+    console.log("VFS call chain, flow and call capture, undo and return verified");
+  } finally {plugin.onunload();v.destroy();}
+}
 (async()=>{
+  await callChain();
   await read(1656,1702,[[1681,1688,"d_revalidate()"],[1682,1683,"if (likely(status > 0))"]]);
   await read(2343,2436,[[2360,2435,"for (;;)"],[2373,2393,"switch (lastword)"],[2374,2377,"LAST_DOTDOT"]]);
   await read(2036,2060,[]);

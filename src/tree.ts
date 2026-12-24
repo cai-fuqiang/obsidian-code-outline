@@ -1,3 +1,4 @@
+import { kindStyle, typeMarker } from "./kinds";
 import { contains, label, RangeDraft, sections } from "./ranges";
 import { styleMarker } from "./style";
 import { encodeAnnotation, readAnnotation, sameNotes } from "./annotations";
@@ -30,10 +31,12 @@ function nodeText(value: FormValue, id: string, indent: string, original?: strin
   const title = value.title.replace(/[\\[\]]/g, "\\$&");
   const bullet = original?.match(/^\s*([-*+])\s+/)?.[1] || "-";
   const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const unchanged = current && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url &&
-    styleMarker(value.style) === styleMarker(current.style);
+  const style=value.style || kindStyle(value.kind);
+  const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind));
+  const unchanged = current && current.kind===value.kind && current.target===value.target && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url &&
+    styleMarker(style) === styleMarker(current.style);
   const header = unchanged ? oldHeader : indent + bullet + " [" + title + "](" + value.ref.url + ")" +
-    (value.note ? " " + value.note : "") + styleMarker(value.style) + " ^" + id;
+    (value.note ? " " + value.note : "") + (custom?styleMarker(style,true):"") + typeMarker(value) + " ^" + id;
   const notes = value.lineNotes;
   if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
     return [header, ...oldDetails].join("\n");

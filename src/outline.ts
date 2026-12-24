@@ -2,12 +2,13 @@ import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import { parseStyle, Style } from "./style";
+import { parseHeader, Semantics, kinds } from "./kinds";
+import { Style } from "./style";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { Ref, SourceStore, parseRef } from "./source";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
-export type Entry = {
+export type Entry = Semantics & {
   id: string;
   title: string;
   note: string;
@@ -86,7 +87,7 @@ export function parseEntries(text: string): Entry[] {
     if (!ref) continue;
     ids.add(m[5]);
     const entry: Entry = {
-      id: m[5], title: m[2].replace(/\\([\[\]\\])/g, "$1"), ...parseStyle((m[4] || "").trim()), detail: "",
+      id: m[5], title: m[2].replace(/\\([\[\]\\])/g, "$1"), ...parseHeader((m[4] || "").trim()), detail: "",
       ref, lineNotes:new Map(), indent: m[1], from: line.from, to: line.to,
     };
     const details: string[] = [];
@@ -172,6 +173,7 @@ export function outlineExtension(
   extract?: (entry:Entry, view:EditorView, draft:RangeDraft, more:boolean,
     preserve:(commit:()=>boolean)=>boolean) => boolean,
   read?: (entry:Entry,view:EditorView)=>void,
+  definition?: (owner:Entry,view:EditorView,call:Entry,link:boolean)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -189,10 +191,11 @@ export function outlineExtension(
     eq(other: OutlineWidget): boolean {
       return this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
-        return entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
+        return entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
           entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
+        this.row.entry.kind===other.row.entry.kind && this.row.entry.target===other.row.entry.target &&
         this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
         this.row.first === other.row.first && this.row.entry.id === other.row.entry.id &&
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
@@ -260,6 +263,7 @@ export function outlineExtension(
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else left.createSpan({ cls: "co-dot" });
+      if(entry.kind) {left.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
       left.dataset.color = entry.style.color;
       if (entry.style.icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),entry.style.icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
@@ -284,6 +288,12 @@ export function outlineExtension(
       });
       setIcon(link.createSpan(), "arrow-up-right");
       link.addEventListener("click", e => e.stopPropagation());
+      if (entry.kind==="call" && definition) {
+        const action=entry.target?"进入定义":"关联定义";
+        const go=button(left,"co-call-target",action,action,()=>definition(entry,view,entry,false));
+        go.title=entry.target?"进入定义 · "+entry.target:"关联已有节点或粘贴函数定义";
+        if(entry.target)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
+      }
       if (entry.detail) {
         const detail = button(extras, "co-action", "≡", this.detailOpen ? "隐藏详情" : "显示详情", () => change("detail"));
         setIcon(detail, "message-square-text");
@@ -319,6 +329,7 @@ export function outlineExtension(
           ranges:extract ? {
             entry, children:this.children, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             edit:child=>edit(child,view),
+            follow:definition?child=>definition(entry,view,child,false):undefined,
             locate:child=>{
               view.dispatch({effects:[revealParents.of([child.id,...this.children.find(e=>e.id===child.id)?.ancestors || [entry.id]]),
                 EditorView.scrollIntoView(child.from,{y:"center"})]});
