@@ -1,0 +1,71 @@
+import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
+import { parseStyle, Style, styleMarker } from "../../style";
+import type { FormValue } from "../../modal";
+import type { Entry } from "../model";
+
+export const heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>https:\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
+const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^\[\]|]+)\|函数定义\]\])?/g;
+
+// Keep the exact suffix (including separators) around a changed note. Only
+// complete trailing metadata tokens belong to the plugin.
+function parts(body:string) {
+  const tokens=Array.from(body.matchAll(metadata));
+  let start=body.length, first=tokens.length;
+  while(first>0) {
+    const t=tokens[first-1];
+    if(t.index!+t[0].length!==start) break;
+    start=t.index!;
+    first--;
+  }
+  return {rawNote:body.slice(0,start),tokens:tokens.slice(first)};
+}
+
+export function parseMetadata(body:string) {
+  const {rawNote,tokens}=parts(body);
+  let kind:Kind|undefined, target:string|undefined, style:Style|undefined;
+  const unknownMetadata:string[]=[];
+  let unsafeMetadata=/<!--\s*co-/.test(rawNote);
+  for (const [raw,key,payload,link] of tokens) {
+    const value=payload.trim();
+    if(key==="type") {
+      if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
+      else {kind=value as Kind;target=link;}
+    } else if(key==="style") {
+      const parsed=parseStyle(raw.trim());
+      if (style || parsed.note || link) unsafeMetadata=true;
+      else style=parsed.style;
+    } else {
+      if(link) unsafeMetadata=true;
+      unknownMetadata.push(raw.trimStart());
+    }
+  }
+  return {kind,target,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+}
+
+export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
+  if (current?.unsafeMetadata || /<!--\s*co-/.test(value.note))
+    throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  const title=value.title.replace(/[\\[\]]/g,"\\$&");
+  const style=value.style || kindStyle(value.kind);
+  const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind)) ? styleMarker(style,true) : "";
+  const type=typeMarker(value);
+  const note=value.note ? " "+value.note : "";
+  if (!current || !original)
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+" ^"+id;
+
+  const old=heading.exec(original)?.groups;
+  if (!old || old.id!==id) throw Error("节点格式已变化，无法安全写回。");
+  const {rawNote,tokens}=parts(old.body);
+  const keepType=value.kind===current.kind && value.target===current.target;
+  const keepStyle=value.kind===current.kind && styleMarker(style)===styleMarker(current.style);
+  let body=value.note===current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0]||" ")+value.note : "";
+  if (!keepStyle && !tokens.some(t=>t[1]==="style")) body+=custom;
+  for(const [raw,key] of tokens) {
+    if(key==="type" && !keepType) body+=type;
+    else if(key==="style" && !keepStyle) body+=custom;
+    else body+=raw;
+  }
+  if (!keepType && !tokens.some(t=>t[1]==="type")) body+=type;
+  const url=current.ref.url===value.ref.url ? old.url : value.ref.url;
+  return old.start+(value.title===current.title ? old.title : title)+"]("+url+")"+body+old.end;
+}

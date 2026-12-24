@@ -1,8 +1,6 @@
-import { kindStyle, typeMarker } from "./kinds";
+import { nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
+import { rowsFor } from "./outline";
 import { contains, label, RangeDraft, sections } from "./ranges";
-import { styleMarker } from "./style";
-import { encodeAnnotation, readAnnotation, sameNotes } from "./annotations";
-import { Entry, parseEntries, rowsFor, width } from "./outline";
 import type { FormValue, ParentOption } from "./modal";
 
 type Change = { from: number; to: number; insert: string };
@@ -27,39 +25,19 @@ function retab(text: string, old: string, next: string): string {
   }).join("\n");
 }
 
-function nodeText(value: FormValue, id: string, indent: string, original?: string, current?: Entry): string {
-  const title = value.title.replace(/[\\[\]]/g, "\\$&");
-  const bullet = original?.match(/^\s*([-*+])\s+/)?.[1] || "-";
-  const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const style=value.style || kindStyle(value.kind);
-  const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind));
-  const unchanged = current && current.kind===value.kind && current.target===value.target && value.title === current.title && value.note === current.note && value.ref.url === current.ref.url &&
-    styleMarker(style) === styleMarker(current.style);
-  const header = unchanged ? oldHeader : indent + bullet + " [" + title + "](" + value.ref.url + ")" +
-    (value.note ? " " + value.note : "") + (custom?styleMarker(style,true):"") + typeMarker(value) + " ^" + id;
-  const notes = value.lineNotes;
-  if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
-    return [header, ...oldDetails].join("\n");
-  const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("\t") ? "\t" : "  ");
-  const prefix = childIndent + "- ";
-  const details = value.detail === current?.detail
-    ? oldDetails[0]?.trim() === "<!-- co-detail -->"
-      ? oldDetails.slice(0,oldDetails.findIndex(line => line.trim() === "<!-- /co-detail -->")+1)
-      : oldDetails.filter(s => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""),current.ref))
-    : value.detail ? ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"]
-      .map(line => line ? childIndent + line : "") : [];
-  const annotations = [...notes].sort(([a],[b])=>a-b)
-    .map(([line,text]) => prefix + encodeAnnotation(value.ref,line,text));
-  return [header,...details,...annotations].join("\n");
-}
-
 /** The editor and mutation code share exactly the same contiguous-list boundaries. */
 export class OutlineTree {
   readonly nodes: Node[] = [];
   readonly byId = new Map<string, Node>();
 
+  readonly markers: Marker[];
+  private unsafe = new Set<string>();
+
   constructor(readonly text: string) {
-    for (const row of rowsFor(parseEntries(text))) {
+    const note=scanNote(text);
+    this.markers=note.markers;
+    for (const row of rowsFor(parseScanned(note))) {
+      if (row.entry.unsafeMetadata) this.unsafe.add(row.block);
       const parent = row.parent ? this.byId.get(row.parent) : undefined;
       const n: Node = {block:row.block,entry:row.entry, parent, depth:row.depth, index:this.nodes.length, end:row.entry.to, count:0};
       this.nodes.push(n);
@@ -73,6 +51,37 @@ export class OutlineTree {
         n.parent.count += n.count + 1;
       }
     }
+  }
+
+  blocked(pos:number) {
+    return blockedAt(this.markers,pos);
+  }
+
+  private writable(n:Node) {
+    if (this.byId.get(n.entry.id)!==n || this.unsafe.has(n.block))
+      throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  }
+
+  formatReport() {
+    const roots=new Set(this.nodes.filter(n=>n.entry.id===n.block).map(n=>n.entry.from));
+    const explicit=this.markers.filter(m=>m.supported && m.first!==undefined && roots.has(m.first)).length;
+    const total=new Set(this.nodes.map(n=>n.block)).size;
+    const lines=["Format 1 大纲 "+total+" 个，其中未标记 "+Math.max(0,total-explicit)+" 个。"];
+    for (const m of this.markers) {
+      if(!m.supported) lines.push("第 "+m.line+" 行 · "+(m.version?"不支持格式 "+m.version:"格式标记异常")+"，插件已禁止写入。");
+      else if(m.first===undefined || !roots.has(m.first)) lines.push("第 "+m.line+" 行 · 格式标记后没有可识别的大纲。");
+    }
+    if (this.unsafe.size) lines.push(this.unsafe.size+" 个大纲存在无法安全写回的元数据。");
+    return lines.join("\n");
+  }
+
+  // An edit in a neighboring block must not change the text or boundaries
+  // of any protected list (including a version that uses unfamiliar syntax).
+  verifyProtected(next:OutlineTree) {
+    const frozen=(tree:OutlineTree)=>tree.markers.filter(m=>!m.supported).map(m=>tree.text.slice(m.from,m.to));
+    const before=frozen(this), after=frozen(next);
+    if(before.length!==after.length || before.some((text,i)=>text!==after[i]))
+      throw Error("操作会影响未知格式的大纲，已取消。");
   }
 
   parents(exclude?: Node, block = exclude?.block): ParentOption[] {
@@ -111,7 +120,9 @@ export class OutlineTree {
   }
 
   private removeRange(n: Node): Change {
-    const start = n.entry.from, end = n.end;
+    const last = this.nodes[n.index+n.count+1]?.block!==n.block;
+    const marker = last && n.block===n.entry.id && this.markers.find(m=>m.supported && m.first===n.entry.from);
+    const start = marker ? marker.from : n.entry.from, end = n.end;
     if (this.text[end] === "\n") return {from:start, to:end+1, insert:""};
     return {from:Math.max(0,start-1),to:end,insert:""};
   }
@@ -124,6 +135,8 @@ export class OutlineTree {
   }
 
   add(value: FormValue, id: string, line: Line, anchor?: Node, separate = false): Change[] {
+    if (anchor) this.writable(anchor);
+    else if(this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
     if (separate) {
       const last = anchor && this.nodes.filter(n => n.block === anchor.block).at(-1);
       const blank = !last && !line.text.trim();
@@ -132,9 +145,10 @@ export class OutlineTree {
       const before = this.text.slice(0,from), after = this.text.slice(to);
       const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
       const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
-      return [{from,to,insert:left + nodeText(value,id,"") + right}];
+      return [{from,to,insert:left + FORMAT_MARKER + "\n" + nodeText(value,id,"") + right}];
     }
     const parent = this.target(value.parentId);
+    if (parent) this.writable(parent);
     // Selecting the anchor's own parent means "insert next sibling".
     const sibling = anchor && anchor.parent === parent;
     const after = sibling ? anchor : parent || (anchor && this.root(anchor));
@@ -144,10 +158,14 @@ export class OutlineTree {
       return [{from:after.end,to:after.end,insert:"\n" + nodeText(value,id,indent)}];
     }
     const blank = !line.text.trim();
-    return [{from:blank ? line.from : line.to, to:line.to, insert:(blank ? "" : "\n") + nodeText(value,id,"")}];
+    const adjacent = this.nodes.find(n=>(blank && n.entry.to+1===line.from) || n.entry.from===line.to+1);
+    if (adjacent) this.writable(adjacent);
+    const prefix = adjacent ? "" : FORMAT_MARKER+"\n";
+    return [{from:blank ? line.from : line.to, to:line.to, insert:(blank ? "" : "\n") + prefix + nodeText(value,id,"")}];
   }
 
   split(n: Node, draft: RangeDraft, allocate: () => string) {
+    this.writable(n);
     this.checkBoundary(n);
     const e = n.entry;
     const parts = sections(e.ref,draft.ref).map(ref => ({
@@ -181,6 +199,7 @@ export class OutlineTree {
   }
 
   edit(n: Node, value: FormValue): Change[] {
+    this.writable(n);
     const parent = this.target(value.parentId), e = n.entry;
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
@@ -199,6 +218,7 @@ export class OutlineTree {
   }
 
   remove(n: Node, subtree: boolean): Change[] {
+    this.writable(n);
     this.checkBoundary(n);
     if (subtree || !n.firstChild) return [this.removeRange(n)];
     const promoted = this.text.slice(n.firstChild.entry.from,n.end);

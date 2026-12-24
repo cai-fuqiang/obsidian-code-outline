@@ -182,3 +182,17 @@ test("a late request cannot resurrect a collapsed node or change its stored stat
   click(row("walk")+".co-arrow");await tick();
   assert(open("walk"));assert.equal(document.querySelectorAll(".co-preview-row").length,20);
 });
+
+test("legacy UI storage loads without a rewrite and new empty state shadows it",async t=>{
+  const {load,storage}=setup(t);
+  const old='code-outline:outline:["test","A.md"]';
+  const payload=JSON.stringify([["co-leaf",base+"4-L7","source"]]);
+  storage.set(old,payload);
+  storage.set(old.replace("outline:outline","outline:v2:outline"),"future");
+  await load(); assert(open("leaf"));assert.equal(storage.size,2);
+  click(row("leaf")+toggle);
+  assert.equal(storage.get(old),payload);
+  assert.equal(storage.get(old.replace("outline:outline","outline:v1:outline")),"[]");
+  await load();assert(!open("leaf"));
+  assert.equal(storage.get(old.replace("outline:outline","outline:v2:outline")),"future");
+});

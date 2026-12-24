@@ -54,6 +54,8 @@ function splitSource(text: string): string[] {
   return text.replace(/\r?\n$/, "").split(/\r?\n/);
 }
 
+const SOURCE_DB_VERSION = 1;
+
 export class SourceStore {
   private memory = new Map<string, string>();
   private pending = new Map<string, Promise<string[]>>();
@@ -69,7 +71,7 @@ export class SourceStore {
     if (!this.db) this.db = new Promise(resolve => {
       try {
         if (typeof indexedDB === "undefined") { resolve(null); return; }
-        const req = indexedDB.open("code-outline-sources", 1);
+        const req = indexedDB.open("code-outline-sources", SOURCE_DB_VERSION);
         req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("files")) req.result.createObjectStore("files", { keyPath: "key" }); };
         req.onsuccess = () => { req.result.onversionchange = () => { req.result.close(); this.db = null; }; resolve(req.result); };
         req.onerror = () => resolve(null);

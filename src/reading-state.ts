@@ -1,3 +1,4 @@
+import { readState, writeState } from "./local-state";
 import { App, editorInfoField } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import type { PreviewPosition } from "./preview";
@@ -19,15 +20,15 @@ export function noteScope(app:App|undefined,path?:string) {
 
 export function readingState(app:App,view:EditorView) {
   const path=view.state.field(editorInfoField,false)?.file?.path;
-  const key="code-outline:reader:"+noteScope(app,path)+":";
+  const key="reader:"+noteScope(app,path)+":";
   const storage=()=>path ? view.dom.ownerDocument.defaultView?.localStorage : undefined;
   return {
     last() {
-      try { return storage()?.getItem(key+"last"); } catch {return null;}
+      try { return readState(storage(),key+"last"); } catch {return null;}
     },
     load(entry:Entry,entries:()=>Entry[]):Session|undefined {
       try {
-        const s:Session=JSON.parse(storage()?.getItem(key+entry.id)||"null");
+        const s:Session=JSON.parse(readState(storage(),key+entry.id)||"null");
         if (s?.id!==entry.id || s.url!==entry.ref.url) return;
         const p=s.position;
         const urls=s.refs && new Map(entries().map(e=>[e.id,e.ref.url]));
@@ -43,8 +44,8 @@ export function readingState(app:App,view:EditorView) {
       try {
         const hidden=new Set([...s.collapsed,...(s.position?.folded || [])]);
         const refs=Object.fromEntries(entries.filter(e=>hidden.has(e.id)).map(e=>[e.id,e.ref.url]));
-        storage()?.setItem(key+s.id,JSON.stringify({...s,refs}));
-        storage()?.setItem(key+"last",s.id);
+        writeState(storage(),key+s.id,JSON.stringify({...s,refs}));
+        writeState(storage(),key+"last",s.id);
       } catch { /* Storage disabled or full. Reading still works. */ }
     },
   };

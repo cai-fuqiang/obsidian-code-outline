@@ -1,132 +1,16 @@
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
 import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
-import { readAnnotation, sameNotes } from "./annotations";
+import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import { parseHeader, Semantics, kinds } from "./kinds";
-import { Style } from "./style";
+import { kinds } from "./kinds";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
-import { Ref, SourceStore, parseRef } from "./source";
+import { SourceStore } from "./source";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
-export type Entry = Semantics & {
-  id: string;
-  title: string;
-  note: string;
-  style: Style;
-  detail: string;
-  lineNotes: Map<number,string>;
-  ref: Ref;
-  indent: string;
-  from: number;
-  to: number;
-};
-
-export const width = (s: string): number => {
-  let n = 0;
-  for (const ch of s) n += ch === "\t" ? 4 - n % 4 : 1;
-  return n;
-};
-
-// Ignore frontmatter and fenced examples in both the parser and paste handler.
-export function literalLines(text: string): Set<number> {
-  const skip = new Set<number>();
-  let fence: string | undefined;
-  let yaml = false;
-  const lines = text.split("\n");
-  for (const [i, line] of lines.entries()) {
-    if (skip.has(i)) continue;
-    if (i === 0 && line.trim() === "---") yaml = true;
-    if (yaml) {
-      skip.add(i);
-      if (i > 0 && /^(---|\.\.\.)\s*$/.test(line)) yaml = false;
-      continue;
-    }
-    if (!fence && /^\s+<!-- co-detail -->\s*$/.test(line)) {
-      const indent = line.slice(0,line.indexOf("<"));
-      const end = indent + "<!-- /co-detail -->";
-      // A damaged marker must not hide the rest of the document.
-      for (let j=i+1; j<lines.length; j++) {
-        if (lines[j].trimEnd() === end) {
-          for (let k=i; k<=j; k++) skip.add(k);
-          break;
-        }
-        if (lines[j].trim() && !lines[j].startsWith(indent)) break;
-      }
-      continue;
-    }
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      skip.add(i);
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
-    } else if (marker) {
-      fence = marker[1];
-      skip.add(i);
-    }
-  }
-  return skip;
-}
-
-/** Parse only complete, identified list items. Offsets refer to the original text. */
-export function parseEntries(text: string): Entry[] {
-  const lines: { text: string; from: number; to: number }[] = [];
-  let pos = 0;
-  for (const raw of text.split("\n")) {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    lines.push({ text: line, from: pos, to: pos + line.length });
-    pos += raw.length + 1;
-  }
-  const entries: Entry[] = [];
-  const ids = new Set<string>();
-  const skip = literalLines(text);
-  for (let i = 0; i < lines.length; i++) {
-    if (skip.has(i)) continue;
-    const line = lines[i];
-    const m = /^(\s*)[-*+]\s+\[((?:\\.|[^\]\\\n])+)\]\((https:\/\/[^\s)]+)\)(?:\s+(.*?))?\s+\^(co-[A-Za-z0-9-]+)\s*$/.exec(line.text);
-    if (!m || ids.has(m[5])) continue;
-    const ref = parseRef(m[3]);
-    if (!ref) continue;
-    ids.add(m[5]);
-    const entry: Entry = {
-      id: m[5], title: m[2].replace(/\\([\[\]\\])/g, "$1"), ...parseHeader((m[4] || "").trim()), detail: "",
-      ref, lineNotes:new Map(), indent: m[1], from: line.from, to: line.to,
-    };
-    const details: string[] = [];
-    let detailIndent: string | undefined;
-    let j = i + 1;
-    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j]?.text || "");
-    if (begin && width(begin[1]) > width(entry.indent)) {
-      const end = begin[1] + "<!-- /co-detail -->";
-      let k = j + 1;
-      for (; k < lines.length && lines[k].text.trimEnd() !== end; k++) {
-        if (lines[k].text && !lines[k].text.startsWith(begin[1])) break;
-      }
-      if (lines[k]?.text.trimEnd() === end) {
-        detailIndent = begin[1];
-        for (let n=j+1; n<k; n++) details.push(lines[n].text.slice(begin[1].length));
-        entry.to = lines[k].to;
-        j = k + 1;
-      }
-    }
-    for (; j < lines.length; j++) {
-      const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j].text);
-      if (!child || skip.has(j) || width(child[1]) <= width(entry.indent) ||
-          (detailIndent !== undefined && detailIndent !== child[1]) ||
-          /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
-      detailIndent = child[1];
-      const annotation = readAnnotation(child[2],ref);
-      if (begin && !annotation) break;
-      if (annotation && !entry.lineNotes.has(annotation[0])) entry.lineNotes.set(...annotation);
-      else details.push(child[2]);
-      entry.to = lines[j].to;
-    }
-    entry.detail = details.join("\n");
-    entries.push(entry);
-    i = j - 1;
-  }
-  return entries;
-}
+import { Entry, Marker, scanNote, parseScanned, width } from "./formats";
+export { Entry, literalLines, parseEntries, width } from "./formats";
 
 type Toggle = { kind: "source" | "tree" | "detail" | "inline"; id: string };
 type ViewState = {
@@ -418,21 +302,40 @@ export function outlineExtension(
     }
   }
 
-  const parsed = new WeakMap<EditorState["doc"], Entry[]>();
-  function entriesFor(state: EditorState) {
-    let entries = parsed.get(state.doc);
-    if (!entries) {
-      const text = state.doc.toString();
-      entries = text.includes("^co-") ? parseEntries(text) : [];
-      parsed.set(state.doc, entries);
+  class FormatWarning extends WidgetType {
+    constructor(readonly version?:string) {super();}
+    eq(other:FormatWarning) {return other.version===this.version;}
+    toDOM() {
+      const span=document.createElement("span");
+      span.className="co-format-warning";
+      span.textContent="Code Outline · "+(this.version ? "不支持格式 "+this.version : "格式标记异常")+"，插件只读";
+      return span;
     }
-    return entries;
   }
+  const parsed = new WeakMap<EditorState["doc"], {entries:Entry[];markers:Marker[]}>();
+  function snapshot(state: EditorState) {
+    let result=parsed.get(state.doc);
+    if (!result) {
+      const text=state.doc.toString();
+      const note=text.includes("^co-") || /code-outline/i.test(text) ? scanNote(text) : undefined;
+      result=note ? {entries:parseScanned(note),markers:note.markers} : {entries:[],markers:[]};
+      parsed.set(state.doc,result);
+    }
+    return result;
+  }
+  const entriesFor=(state:EditorState)=>snapshot(state).entries;
 
   function decorate(state: EditorState, ui: Omit<ViewState, "decorations">): DecorationSet {
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
-    const rows = rowsFor(entriesFor(state), ui.tree);
+    const {entries,markers}=snapshot(state);
+    const rows = rowsFor(entries, ui.tree);
     const ranges: Range<Decoration>[] = [];
+    const starts=new Map<number,number>();
+    for (const m of markers) {
+      if (!m.supported) {
+        ranges.push(Decoration.widget({widget:new FormatWarning(m.version),side:1}).range(m.headerEnd));
+      } else if (m.first!==undefined) starts.set(m.first,m.from);
+    }
     const closed = (row:Row) => row.hasChildren && ui.tree.has(row.entry.id);
     const showSource = (row:Row) => !row.hidden && !closed(row) && ui.source.has(row.entry.id);
     const collapsed = new Set(rows.filter(closed).map(r=>r.entry.id));
@@ -466,14 +369,15 @@ export function outlineExtension(
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
         if (!raw) while (i+1 < end && (rows[i+1].hidden || embedded.has(rows[i+1].entry.id))) i++;
+        const from=starts.get(entry.from) ?? entry.from;
         const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
-          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "",linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed);
+          raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed);
         if (callout) items.push(widget);
-        else ranges.push(Decoration.replace({block:true,widget}).range(entry.from,rows[i].entry.to));
+        else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
       if (callout) {
         ranges.push(Decoration.replace({block:true,widget:new CalloutOutline(items)})
-          .range(rows[start].entry.from, rows[end-1].entry.to));
+          .range(starts.get(rows[start].entry.from) ?? rows[start].entry.from, rows[end-1].entry.to));
       }
       start = end;
     }

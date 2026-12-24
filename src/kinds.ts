@@ -1,4 +1,4 @@
-import { parseStyle, plain, Style } from "./style";
+import { plain, Style } from "./style";
 
 export const kinds={
   function:{label:"函数定义",color:"purple",icon:"square-function"},
@@ -31,12 +31,4 @@ export function typeMarker({kind,target}:Semantics) {
   if(!kind)return "";
   if(target && (kind!=="call" || !targetParts(target)))throw Error("函数定义引用无效");
   return " <!-- co-type "+kind+" -->"+(target?" [["+target+"|函数定义]]":"");
-}
-export function parseHeader(body:string):Semantics & {note:string;style:Style} {
-  const match=/(?:^| )<!-- co-type (function|block|flow|call) -->(?: \[\[([^\[\]|]+)\|函数定义\]\])?$/.exec(body);
-  if(!match || (match[2] && (match[1]!=="call" || !targetParts(match[2]))))return parseStyle(body);
-  const kind=match[1] as Kind;
-  const rest=body.slice(0,match.index);
-  const {note,style}=parseStyle(rest);
-  return {kind,target:match[2],note,style:note===rest?kindStyle(kind):style};
 }

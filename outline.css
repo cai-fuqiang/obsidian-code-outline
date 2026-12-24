@@ -139,3 +139,4 @@
 .co-entry .co-detail :is(p,ul,ol,pre,blockquote) {margin-block:.35em}
 .co-entry .co-detail pre {overflow:auto;max-width:100%}
 .co-entry .co-detail,.co-entry .co-note {user-select:text}
+.co-format-warning {margin-inline-start:.5em; color:var(--text-warning); font-size:.85em; user-select:none}

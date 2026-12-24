@@ -1,0 +1,23 @@
+# VFS Path Walk
+
+- [link_path_walk()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2343-L2436) 逐级解析路径，留下最后一个分量 ^co-1001
+  - [for (;;)](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2360-L2435) 遍历路径组件 ^co-1002
+    - [may_lookup()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2365-L2368) 检查目录搜索权限 ^co-1003
+    - [hash_name()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2370-L2371) 计算文件名哈希 ^co-1004
+    - [switch (lastword)](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2373-L2393) 区分普通名称、点和双点 ^co-1005
+      - [LAST_DOTDOT](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2374-L2377) 标记父目录，设置 ND_JUMPED ^co-1006
+      - [LAST_DOT](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2379-L2381) 标记当前目录 ^co-1007
+      - [LAST_NORM](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2383-L2392) 普通名称，按需调用 d_hash ^co-1008
+    - [walk_component()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2036-L2060) 查找路径组件 ^co-1009
+      - [handle_dots()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2044-L2048) 单独处理 . 和 .. ^co-1010
+      - [lookup_fast()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1656-L1702) 优先查找 dcache ^co-1011
+        - [if (LOOKUP_RCU)](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1666-L1672) 在 RCU 模式下查找 ^co-1012
+          - 未命中时先尝试转为 REF-walk。成功则返回 NULL，失败才返回 -ECHILD。
+        - [read_seqcount_retry()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1678-L1679) 检查父目录在查找期间是否变化 ^co-1013
+        - [d_revalidate()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1681-L1688) 验证缓存项，必要时退出 RCU 再试 ^co-1014
+          - 第一次返回 -ECHILD 时，先尝试稳定当前路径和候选 dentry，再在非 RCU 模式下重试。
+        - [else · REF-walk](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1689-L1694) 持有引用查找并验证 dentry ^co-1015
+      - [if (IS_ERR(dentry))](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2050-L2051) 直接返回错误，包括 -ECHILD ^co-1019
+      - [lookup_slow()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2052-L2056) 快路径返回 NULL 才走慢路径 ^co-1016
+      - [step_into()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2059) 进入路径组件 ^co-1017
+    - [if (unlikely(link))](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L2420-L2427) 处理错误或继续跟随符号链接 ^co-1018

@@ -77,6 +77,10 @@ export default class CodeOutlinePlugin extends Plugin {
       const view = active();
       if (view) this.add(view,undefined,undefined,"",true);
     }});
+    this.addCommand({id:"check-format",name:"检查笔记格式版本",callback:()=>{
+      const view=active();
+      if (view) new Notice(new OutlineTree(view.state.doc.toString()).formatReport(),10000);
+    }});
     const openReader=(resume:boolean)=>{
       const view=active();if(!view)return;
       const tree=new OutlineTree(view.state.doc.toString());
@@ -148,11 +152,17 @@ export default class CodeOutlinePlugin extends Plugin {
     try {
       const edits = view.state.changes(build());
       const next = new OutlineTree(edits.apply(view.state.doc).toString());
+      tree.verifyProtected(next);
       const current = tree.byId.get(id);
       const expected = new Map<string,string>();
       for (const node of tree.nodes) {
         if (deleting && current && (node === current ||
             (deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count))) continue;
+        const retained=next.byId.get(node.entry.id)?.entry;
+        if (retained && (retained.unknownMetadata.length!==node.entry.unknownMetadata.length ||
+          retained.unknownMetadata.some((raw,i)=>raw!==node.entry.unknownMetadata[i]))) {
+          throw Error("操作会改变未知元数据，已取消。");
+        }
         const parent = deleting === "only" && node.parent === current ? current?.parent : node.parent;
         expected.set(node.entry.id, parent?.entry.id || "");
       }
@@ -279,12 +289,15 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = new OutlineTree(view.state.doc.toString());
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
+    if (!after && tree.blocked(line.from)) {
+      new Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");return;
+    }
     const target = after ? tree.byId.get(after.id) :
       (!pastedUrl ? tree.nodes.find(n=>n.entry.from <= line.from && n.entry.to >= line.from) : undefined);
     if (after && target?.entry.from !== after.from) { new Notice("节点已变化，请重新添加"); return; }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
     const parentId = preferredParent ?? target?.entry.id ?? "";
-    const previous = tree.nodes.find(n => n.end + 1 === line.from);
+    const previous = !line.text.trim() ? tree.nodes.find(n => n.end + 1 === line.from) : undefined;
     const nextBlock = tree.nodes.find(n => n.entry.from === line.to + 1);
     // Never consume the only blank line separating two existing outlines.
     if (!target && previous && nextBlock && previous.block !== nextBlock.block) separate = true;
