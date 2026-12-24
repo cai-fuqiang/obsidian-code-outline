@@ -1623,6 +1623,177 @@ var import_state2 = require("@codemirror/state");
 var import_view = require("@codemirror/view");
 var import_obsidian7 = require("obsidian");
 
+// src/annotation-display.ts
+function initialMode(host) {
+  try {
+    return readState(host.ownerDocument.defaultView?.localStorage, "annotation-mode") === "simple" ? "simple" : "detailed";
+  } catch {
+    return "detailed";
+  }
+}
+function modeSwitch(actions, code, mode, onChange) {
+  const group = actions.createDiv({ cls: "co-annotation-mode", attr: { role: "group", "aria-label": "注释显示模式" } });
+  const buttons = /* @__PURE__ */ new Map();
+  const update = (value) => {
+    code.dataset.annotationMode = value;
+    buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(k === value)));
+  };
+  for (const [id, text] of [["simple", "简洁"], ["detailed", "详细"]]) {
+    const b = group.createEl("button", { type: "button", text });
+    buttons.set(id, b);
+    b.onclick = (event) => {
+      event.stopPropagation();
+      if (code.dataset.annotationMode === id) return;
+      const mark = bookmark(code, "");
+      update(id);
+      onChange(id);
+      restorePosition(code, mark);
+      try {
+        writeState(code.ownerDocument.defaultView?.localStorage, "annotation-mode", id);
+      } catch {
+      }
+    };
+  }
+  update(mode);
+  return group;
+}
+function annotationHover(root, code, tools, renderer) {
+  const doc = root.ownerDocument;
+  const entries = new Map([tools.entry, ...tools.children].map((e) => [e.id, e]));
+  const trigger = (node) => {
+    const el = node;
+    if (!el?.closest || el.closest(".co-embedded-actions,.co-call-target")) return null;
+    return el.closest(".co-embedded,.co-line-note-text,.co-track");
+  };
+  let card, anchor;
+  let timer;
+  let release, observer;
+  const close = () => {
+    clearTimeout(timer);
+    observer?.disconnect();
+    observer = void 0;
+    release?.();
+    release = void 0;
+    card?.remove();
+    card = void 0;
+    anchor = void 0;
+    doc.removeEventListener("keydown", escape, true);
+  };
+  function escape(e) {
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  }
+  const leave = () => {
+    clearTimeout(timer);
+    timer = setTimeout(close, 180);
+  };
+  const show = (target) => {
+    if (!target.isConnected || target.closest("[hidden]")) return;
+    const owner = target.closest(".co-embedded,.co-line-note,.co-track");
+    const entry = entries.get(owner?.dataset.node || owner?.dataset.owner || "");
+    if (!entry) return;
+    close();
+    anchor = target;
+    const panel = card = root.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
+    panel.dataset.color = entry.style.color;
+    const meta = panel.createDiv({ cls: "co-annotation-meta" });
+    meta.createSpan({ text: entry.kind ? kinds[entry.kind].label : "普通节点" });
+    meta.createSpan({ text: label(entry.ref) });
+    if (entry.status) styleStatus(meta.createSpan(), entry.status);
+    const render = renderer?.();
+    release = render?.unload;
+    const section = (cls, text) => {
+      const part = panel.createDiv({ cls });
+      if (render) render.markdown(part, text);
+      else part.textContent = text;
+    };
+    if (entry.note) section("co-annotation-brief", entry.note);
+    if (entry.detail) section("co-annotation-detail", entry.detail);
+    if (entry.lineNotes.size) {
+      const list = panel.createDiv({ cls: "co-annotation-lines" });
+      const line = Number(owner?.closest("[data-line]")?.dataset.line);
+      for (const [n, note] of [...entry.lineNotes].sort(([a], [b]) => a - b)) {
+        const row = list.createDiv();
+        if (n === line) row.classList.add("is-current");
+        row.createSpan({ text: "L" + n });
+        row.createSpan({ text: note });
+      }
+    }
+    if (entry.target) panel.createDiv({ cls: "co-annotation-link", text: "关联定义 · " + entry.target });
+    if (!entry.note && !entry.detail && !entry.lineNotes.size && !entry.target)
+      panel.createDiv({ cls: "co-annotation-link", text: entry.ref.path + " · " + entry.ref.sha.slice(0, 8) });
+    panel.onmouseenter = () => clearTimeout(timer);
+    panel.onmouseleave = leave;
+    panel.addEventListener("focusin", () => clearTimeout(timer));
+    panel.addEventListener("focusout", leave);
+    panel.tabIndex = 0;
+    let topLayer = false;
+    if (typeof panel.showPopover === "function") {
+      panel.setAttribute("popover", "manual");
+      try {
+        panel.showPopover();
+        topLayer = true;
+      } catch {
+        panel.removeAttribute("popover");
+      }
+    }
+    const position = () => {
+      if (!panel.isConnected) return;
+      const rect = target.getBoundingClientRect();
+      const box = root.getBoundingClientRect();
+      const left = topLayer ? 0 : box.left, top = topLayer ? 0 : box.top;
+      const width2 = topLayer ? doc.documentElement.clientWidth : box.width;
+      const height = topLayer ? doc.documentElement.clientHeight : box.height;
+      const below = height - rect.bottom + top, above = rect.top - top;
+      const down = below >= Math.min(340, panel.scrollHeight + 12) || below >= above;
+      panel.style.maxHeight = Math.max(72, Math.min(410, (down ? below : above) - 14)) + "px";
+      panel.style.left = Math.max(6, Math.min(rect.left - left, width2 - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(4, down ? rect.bottom - top + 5 : rect.top - top - panel.offsetHeight - 5) + "px";
+    };
+    position();
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(position);
+      observer.observe(panel);
+    }
+    doc.addEventListener("keydown", escape, true);
+  };
+  const enter = (event) => {
+    const target = trigger(event.target);
+    if (!target) return;
+    clearTimeout(timer);
+    if (anchor === target) return;
+    close();
+    if (event.type === "focusin") show(target);
+    else timer = setTimeout(() => show(target), 240);
+  };
+  const exit = (event) => {
+    const target = trigger(event.target);
+    const next = event.relatedTarget;
+    if (target && target !== trigger(next)) leave();
+  };
+  code.addEventListener("mouseover", enter);
+  code.addEventListener("mouseout", exit);
+  code.addEventListener("focusin", enter);
+  code.addEventListener("focusout", exit);
+  code.addEventListener("scroll", close);
+  root.addEventListener("click", closeOnAction, true);
+  function closeOnAction(e) {
+    if (!card?.contains(e.target)) close();
+  }
+  return () => {
+    close();
+    root.removeEventListener("click", closeOnAction, true);
+    code.removeEventListener("mouseover", enter);
+    code.removeEventListener("mouseout", exit);
+    code.removeEventListener("focusin", enter);
+    code.removeEventListener("focusout", exit);
+    code.removeEventListener("scroll", close);
+  };
+}
+
 // src/navigation.ts
 var import_obsidian5 = require("obsidian");
 function navigation({ rows, ref, lines, code, actions, folded, refresh, select, selected, onJump }) {
@@ -2104,10 +2275,6 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
 function annotationColumn(row) {
   return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
 }
-function duplicatesCode(title, source) {
-  const normalized = (s) => s.trim().replace(/^}\s*/, "").replace(/[;{]\s*$/, "").replace(/\s+/g, " ").trim();
-  return normalized(title) === normalized(source);
-}
 function embedChildren(code, actions, tools, folded, busy, rows) {
   if (!tools.children.length) return;
   const linked = new Map(tools.children.map((c) => [c.id, c]));
@@ -2160,9 +2327,8 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
       if (!nested) starts.add(child.ref.start);
       toggle2.setAttribute("aria-expanded", String(!closed));
       const caption = toggle2.querySelector(".co-embedded-label");
-      caption.textContent = closed ? child.title + " · " + label(child.ref) : child.title;
-      caption.hidden = !closed && toggle2.dataset.repeated === "true";
-      toggle2.setAttribute("aria-label", (closed ? "展开 " : "折叠 ") + child.title + " · " + label(child.ref) + (child.note ? " · " + child.note : ""));
+      caption.hidden = !closed && !!child.note;
+      toggle2.setAttribute("aria-description", (closed ? "展开 " : "折叠 ") + label(child.ref));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line, row] of rows) {
@@ -2175,9 +2341,8 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
   }
   const byLength = [...tools.children].sort((a, b) => a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
   for (const child of byLength) {
-    const { ref, style, title, note } = child;
+    const { ref, style, note } = child;
     starts.add(ref.start);
-    const hint = title + " · " + label(ref) + (note ? " · " + note : "");
     for (let n = ref.start; n <= ref.end; n++) {
       if (marked.has(n)) continue;
       marked.add(n);
@@ -2199,40 +2364,44 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
         pick.focus();
       }, "co-track");
       mark.dataset.color = style.color;
-      mark.title = hint;
+      mark.dataset.owner = child.id;
       mark.tabIndex = -1;
-      mark.setAttribute("aria-label", "定位 " + title);
+      mark.createSpan({ cls: "co-track-label", text: "定位 " + label(ref) });
       mark.ondblclick = () => tools.edit(child);
     }
     const row = rows.get(ref.start);
     const chip = annotationColumn(row).createSpan({ cls: "co-embedded" });
     chip.dataset.color = style.color;
     if (child.kind) chip.dataset.kind = child.kind;
-    chip.title = (child.kind ? kinds[child.kind].label + " · " : "") + child.path + " · " + hint;
     chip.dataset.node = child.id;
-    if (style.icon !== "none" && style.icon !== kindStyle(child.kind).icon)
-      (0, import_obsidian6.setIcon)(chip.createSpan({ cls: "co-embedded-icon" }), style.icon);
+    if (style.icon !== "none") {
+      const icon = chip.createSpan({ cls: "co-embedded-icon" });
+      if (style.icon === kindStyle(child.kind).icon) icon.classList.add("co-kind-icon");
+      (0, import_obsidian6.setIcon)(icon, style.icon);
+    }
     const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
     headers.set(child.id, toggle2);
-    if (note && duplicatesCode(title, row.querySelector(".co-preview-text")?.textContent || ""))
-      toggle2.dataset.repeated = "true";
     const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
-    summary.createSpan({ cls: "co-embedded-label" });
+    summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
     if (note) summary.createSpan({ text: note, cls: "co-embedded-note" });
+    if (!note && child.detail) summary.createSpan({ text: child.detail.trim().split("\n")[0], cls: "co-embedded-note co-detail-excerpt" });
+    if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
+    if (child.detail) {
+      const indicator = chip.createSpan({ cls: "co-embedded-info" });
+      (0, import_obsidian6.setIcon)(indicator, "text");
+    }
     if (child.kind === "call" && tools.follow) {
       const follow = button(chip, child.target ? "进入定义" : "关联定义", () => tools.follow?.(child), "co-call-target");
-      follow.title = child.target || "保留调用点，单独关联定义";
+      follow.setAttribute("aria-description", child.target || "保留调用点，单独关联定义");
       follow.ondblclick = (e) => e.stopPropagation();
     }
     const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
     const locate = button(actions2, "", () => tools.locate(child));
     (0, import_obsidian6.setIcon)(locate, "list-tree");
-    locate.setAttribute("aria-label", "定位子节点 " + title);
-    locate.title = "定位子节点";
+    locate.setAttribute("aria-label", "定位子节点 " + label(ref));
     const edit = button(actions2, "", () => tools.edit(child));
     (0, import_obsidian6.setIcon)(edit, "pencil");
-    edit.setAttribute("aria-label", "编辑子节点 " + title);
-    edit.title = "编辑子节点";
+    edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
   }
   refresh();
@@ -2322,6 +2491,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
   let hideAnnotations = false;
+  let mode = initialMode(root);
+  let disposeHover;
   const notes = new Map(annotations?.notes);
   const linkedNotes = /* @__PURE__ */ new Map();
   for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
@@ -2407,19 +2578,19 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }
     });
     const inline = ranges && !active;
+    if (inline) panel.dataset.color = (owner || ranges.entry).style.color;
     (inline ? annotationColumn(row) : parent).appendChild(panel);
     panel.dataset.owner = owner?.id || ranges?.entry.id || "";
     const count = Number(notes.has(line)) + (linkedNotes.get(line)?.length || 0);
     if (ranges && (count > 1 || active && owner))
-      panel.createSpan({ cls: "co-note-origin", text: (owner || ranges.entry).title });
+      panel.createSpan({ cls: "co-note-origin", text: active ? (owner || ranges.entry).title : label((owner || ranges.entry).ref) });
     if (!active || !editing) {
       const view = document.createElement("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
-      const origin = owner?.title || ranges?.entry.title;
-      view.title = (origin ? origin + " · " : "") + "编辑行批注";
-      view.setAttribute("aria-label", "编辑第 " + line + " 行批注" + (origin ? " · " + origin : "") + " · " + note);
+      if (!inline) view.title = "编辑行批注";
+      view.setAttribute("aria-description", "编辑第 " + line + " 行批注");
       view.addEventListener("click", () => beginNote(line, owner));
       panel.appendChild(view);
       return;
@@ -2528,6 +2699,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const previous = root.querySelector(".co-preview-code");
     const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
+    disposeHover?.();
+    disposeHover = void 0;
     root.replaceChildren();
     const bar = document.createElement("div");
     bar.className = "co-preview-toolbar";
@@ -2644,6 +2817,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }))
     };
     if (tools && (tools.children.length || notes.size)) {
+      const modes = modeSwitch(actions, code, mode, (next) => {
+        mode = next;
+      });
+      disposeHover = annotationHover(root, code, tools, annotations?.annotationRenderer);
       const toggle2 = iconButton("message-square", "隐藏注释", () => {
         const mark = bookmark(code, "");
         hideAnnotations = !hideAnnotations;
@@ -2652,6 +2829,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       });
       toggle2.classList.add("co-toggle-annotations");
       const update = () => {
+        modes.hidden = hideAnnotations;
         code.classList.toggle("co-hide-annotations", hideAnnotations);
         toggle2.title = hideAnnotations ? "显示注释" : "隐藏注释";
         toggle2.setAttribute("aria-label", toggle2.title);
@@ -2912,6 +3090,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         new obsidian.Notice("编辑中断，草稿暂留在本窗口的源码预览中。");
       }
     }
+    disposeHover?.();
     alive = false;
     revision++;
     root.remove();
@@ -2985,7 +3164,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     sameContent(other) {
       return this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
@@ -3168,6 +3347,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           editor: view,
           notes: entry.lineNotes,
           position,
+          annotationRenderer: () => noteRenderer(app, view),
           ready: (_nav, _code, read3) => {
             current = read3;
             saved.set(key, read3);
@@ -4989,6 +5169,7 @@ var ComparisonPane = class {
       editor: this.view,
       notes: entry.lineNotes,
       position: this.state,
+      annotationRenderer: () => noteRenderer(this.app, this.view),
       save: (line, text, position, owner) => {
         this.state = position;
         return fresh() && this.actions.annotate(this.view, owner || entry, line, text);
@@ -5620,6 +5801,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
       editor: this.view,
       position: this.state,
       notes: root.lineNotes,
+      annotationRenderer: () => noteRenderer(this.hostApp, this.view),
       save: (line, text, position, owner) => {
         this.state = position;
         return fresh() && this.actions.annotate(owner || root, line, text);
