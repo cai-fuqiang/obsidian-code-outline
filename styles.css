@@ -111,6 +111,9 @@
 @media (prefers-reduced-motion:reduce) {
   .co-entry .co-extras,.co-entry button {transition:none}
 }
+.co-entry .co-delete:hover { color:var(--text-error,#c53b45); background:var(--co-hover); }
+.co-entry .co-extras {box-shadow:0 0 0 2px var(--co-sub)}
+.co-entry .co-open .co-extras {box-shadow:0 0 0 2px var(--co-tint)}
 
 .co-preview {
   position:relative; margin:.48em 0 .6em; border:1px solid var(--co-line); border-radius:8px;
@@ -163,13 +166,46 @@
   .co-preview .co-sha {font-size:.82em}
 }
 
+/* Line notes stay inside the scrolling source panel. */
+.co-preview .co-line-gutter {
+  position:sticky;left:0;z-index:2;flex:0 0 1.7em;width:1.7em;
+  display:flex;align-items:center;justify-content:center;background:var(--co-sub);
+}
+.co-preview .co-line-gutter + .co-preview-number {left:1.7em}
+.co-preview .co-line-add {
+  width:1.55em;height:1.55em;padding:0;display:flex;align-items:center;justify-content:center;
+  border:0;background:transparent;box-shadow:none;color:var(--co-purple);opacity:0;cursor:pointer;
+}
+.co-preview .co-line-add svg {width:1.05em;height:1.05em}
+.co-preview .co-preview-row:hover .co-line-add,
+.co-preview .co-line-add:focus-visible {opacity:1}
+.co-preview .co-preview-row:hover .co-line-gutter {background:var(--co-hover)}
+.co-preview .co-line-note {
+  position:sticky;left:1.7em;box-sizing:border-box;width:calc(100% - 2.4em);
+  margin:.15em .7em .45em 1.7em;padding:.25em .65em;
+  border-left:2px solid var(--co-purple);background:var(--co-rail);
+  white-space:normal;overflow-wrap:anywhere;color:var(--co-soft);
+}
+.co-preview .co-line-note-text {
+  display:block;width:100%;height:auto;padding:0;border:0;box-shadow:none;background:transparent;
+  text-align:left;white-space:normal;overflow-wrap:anywhere;color:inherit;font:inherit;cursor:pointer;
+}
+.co-preview .co-line-note-text:hover {color:var(--co-purple)}
+.co-preview .co-line-controls {display:flex;flex-wrap:wrap;align-items:center;gap:.35em}
+.co-preview .co-line-input {
+  flex:1 1 12em;min-width:0;width:auto;font:inherit;color:var(--co-fg);
+}
+.co-preview .co-line-control {font:inherit;padding:.15em .45em;cursor:pointer}
+.co-preview .co-line-error {display:block;color:var(--text-error);font-size:.9em}
+
 .modal:has(.co-modal) {width:min(690px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
 .co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
 .co-modal h2 {font-size:1.36em;margin:0 0 .65em;color:var(--co-fg)}
 .co-modal label {display:flex;flex-direction:column;gap:.32em;font-size:.9em;font-weight:550;margin:.88em 0 .32em}
-.co-modal :is(input[type=text],textarea,select) {height:auto;min-width:0;width:100%;font-size:1em;line-height:1.45;padding:.5em .62em;color:var(--co-fg);background:var(--co-bg);font-weight:400;border:1px solid var(--co-line);border-radius:6px;box-shadow:none}
-.co-modal :is(input[type=text],textarea,select):focus {outline:2px solid var(--co-purple);outline-offset:1px;box-shadow:none}
+.co-modal :is(input[type=text],input[type=search],textarea,select) {height:auto;min-width:0;width:100%;font-size:1em;line-height:1.45;padding:.5em .62em;color:var(--co-fg);background:var(--co-bg);font-weight:400;border:1px solid var(--co-line);border-radius:6px;box-shadow:none}
+.co-modal :is(input[type=text],input[type=search],textarea,select):focus {outline:2px solid var(--co-purple);outline-offset:1px;box-shadow:none}
 .co-modal textarea {resize:vertical}
+.co-modal .co-parent-path, .co-modal .co-parent-help {font-size:.82em;color:var(--co-muted,var(--text-muted));overflow-wrap:anywhere;margin:.3em 0}
 .co-modal .co-form-preview {margin-top:.65em}
 .co-modal .co-preview-code {max-height:22vh}
 .co-modal .co-form-actions {position:sticky;bottom:0;display:flex;justify-content:flex-end;align-items:center;gap:.45em;flex-wrap:wrap;margin-top:1em;padding:.4em 0;background:var(--co-bg);z-index:2}
@@ -177,3 +213,9 @@
 .co-modal .co-form-actions button:first-child {background:transparent;color:var(--co-fg)}
 .co-modal .co-form-actions button:not(:first-child,.mod-cta) {border:1px solid var(--co-line);background:var(--co-sub);color:var(--co-fg)}
 .co-modal .co-form-actions button:not(.mod-cta):hover {background:var(--co-hover)}
+.co-modal .co-form-actions button.co-danger-link {margin-right:auto;color:var(--text-error,#c53b45);padding-inline:.25em}
+.co-modal .co-form-actions button.co-confirm-delete:not(:first-child,.mod-cta) {background:#bd3543;color:white;border-color:transparent}
+.co-modal .co-form-actions button.co-confirm-delete:hover {background:#a62936}
+.co-modal .co-delete-choice {display:flex;flex-direction:row;gap:.65em;align-items:center;cursor:pointer}
+.co-delete-modal p {overflow-wrap:anywhere}
+.co-modal .co-parent-path,.co-modal .co-parent-help {color:var(--co-mut)}
