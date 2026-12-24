@@ -342,6 +342,10 @@
 .co-modal .co-choice button:hover {background:var(--co-hover)}
 .co-modal .co-choice button[aria-pressed=true] {background:var(--co-tint);outline:1px solid var(--co-purple);color:var(--co-purple)}
 .co-modal .co-swatch {border-radius:50%;height:1em;width:1em;background:var(--co-accent,var(--co-fg))}
+.co-modal .co-type-row {display:flex;align-items:center;flex-wrap:wrap;gap:.6em;font-size:.9em;margin-block:.75em}
+.co-modal .co-type-row .co-type {width:auto}
+.co-modal .co-link-status {font-size:.9em;overflow-wrap:anywhere;color:var(--co-soft)}
+.co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
 
 /* The reader uses an Obsidian modal, with one independent, scrollable code pane. */
 .modal:has(.co-reader) {
@@ -403,3 +407,12 @@
 .co-reader :is(.co-reader-detail,.co-reader-note) :is(p,ul,ol,pre,blockquote) {margin-block:.25em}
 .co-reader .co-reader-bar button:disabled {opacity:.35;cursor:default}
 .co-reader .co-reader-item-tools {flex-wrap:wrap;max-width:4.5em}
+.co-reader .co-crumbs {display:flex;gap:.42em;align-items:center;min-width:0;overflow-x:auto;color:var(--co-soft);scrollbar-width:thin}
+.co-reader .co-crumbs .co-crumb {white-space:nowrap;color:var(--co-purple);padding:.2em;flex:none}
+.co-reader .co-crumbs strong {color:var(--co-fg);min-width:6em}
+.co-reader .co-reader-bar .co-reader-control {flex:none}
+.co-entry button.co-call-target {padding:.15em .42em;white-space:nowrap;font-size:.8em;color:var(--co-green);background:color-mix(in srgb,var(--co-green) 9%,transparent)}
+.co-entry .co-selection button.co-flow {color:var(--co-fg);background:color-mix(in srgb,#ed9033 17%,transparent)}
+.co-entry .co-selection button.co-call {color:var(--co-green);background:color-mix(in srgb,var(--co-green) 10%,transparent)}
+.co-entry .co-selection :is(.co-call,.co-flow,.co-extract,.co-peer) {white-space:nowrap}
+.co-entry .co-selection .co-quick-parent {flex:1 1 13em}
