@@ -45,7 +45,7 @@
 }
 .co-entry .co-guide { position:absolute; inset-block:0; left:calc(var(--co-i)*var(--co-step) + .78em); width:1px; background:var(--co-line); pointer-events:none; }
 .co-entry .co-row {
-  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(10em,1.21fr) 8.7em;
+  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(10em,1.21fr) 10.3em;
   min-height:2.09em; position:relative; border-radius:6px;
 }
 .co-entry .co-row:hover { background:var(--co-sub); }
@@ -79,6 +79,8 @@
 }
 .co-entry .co-open .co-extras {background:var(--co-tint)}
 .co-entry .co-row:hover .co-extras,.co-entry .co-row:focus-within .co-extras {opacity:1;pointer-events:auto}
+.co-entry .co-source-toggle {flex:none; padding:.26em; color:var(--co-soft)}
+.co-entry .co-source-toggle[aria-expanded="true"] {color:var(--co-purple);background:var(--co-tint)}
 .co-entry .co-action {font-size:.88em; padding:.28em; color:var(--co-soft)}
 .co-entry .co-action[aria-expanded="true"] {color:var(--co-purple)}
 .co-entry .co-detail {
@@ -91,14 +93,14 @@
   color:var(--co-fg); white-space:pre-wrap; overflow-wrap:anywhere; user-select:text;
 }
 @container (max-width: 940px) {
-  .co-entry .co-row {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr) 8.3em}
+  .co-entry .co-row {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr) 9.9em}
   .co-entry .co-body {--co-step:clamp(14px,2.25cqi,20px)}
   .co-entry .co-toolbar {font-size:.9em;gap:.25em}
   .co-entry .co-tool {padding:.32em .55em}
 }
 @container (max-width: 740px) {
   .co-entry .co-tool:not(.co-tab,.co-new) .co-tool-label, .co-entry .co-separator {display:none}
-  .co-entry .co-row {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr) 7.4em}
+  .co-entry .co-row {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr) 9em}
   .co-entry a.co-ref {gap:.28em;font-size:.8em}
 }
 @container (max-width: 620px) {
@@ -416,3 +418,4 @@
 .co-entry .co-selection button.co-call {color:var(--co-green);background:color-mix(in srgb,var(--co-green) 10%,transparent)}
 .co-entry .co-selection :is(.co-call,.co-flow,.co-extract,.co-peer) {white-space:nowrap}
 .co-entry .co-selection .co-quick-parent {flex:1 1 13em}
+.co-reader .co-reader-reopen {margin:1em; color:var(--co-purple); max-width:calc(100% - 2em)}
