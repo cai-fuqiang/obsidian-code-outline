@@ -1,0 +1,9 @@
+.co-modal .co-form-field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+.co-modal .co-form-field label { font-weight: var(--font-medium); }
+.co-modal .co-form-field input, .co-modal .co-form-field textarea, .co-modal .co-form-field select { width: 100%; }
+.co-modal .co-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.co-modal .co-form-preview { max-height: 260px; overflow: auto; }
+.co-modal .co-form-preview .co-preview-code { max-height: 170px; }
+.co-modal .co-form-actions { position:sticky; bottom:0; background:var(--background-primary); padding:.5em 0; }
+.co-modal label { display:flex; flex-direction:column; gap:4px; color:var(--text-muted); font-size:var(--font-ui-small); }
+.co-modal input, .co-modal textarea, .co-modal select { color:var(--text-normal); }

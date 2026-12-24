@@ -1,0 +1,19 @@
+{
+  "name": "code-outline",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "check": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "build": "npm run check && node build.cjs",
+    "test": "npm run build && node --test tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "obsidian": "1.8.7",
+    "@codemirror/state": "6.7.1",
+    "@codemirror/view": "6.43.6",
+    "@codemirror/commands": "6.10.4",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "jsdom": "29.1.1"
+  }
+}

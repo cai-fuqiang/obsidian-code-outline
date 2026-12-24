@@ -1,0 +1,61 @@
+// Real CM6 and DOM. Substitute only Obsidian's host services and HTTP.
+const {JSDOM} = require('jsdom');
+const {buildSync} = require('esbuild');
+const {EditorState,StateField,StateEffect} = require('@codemirror/state');
+const {EditorView} = require('@codemirror/view');
+const {history,undo,redo} = require('@codemirror/commands');
+const {window} = new JSDOM('<!doctype html><html><body></body></html>',{pretendToBeVisual:true});
+for(const k of ['window','document','MutationObserver','HTMLElement','Node','Window','Element','HTMLInputElement','DOMRect','getComputedStyle','Range','ResizeObserver']) {
+  if (k in window) globalThis[k]=window[k];
+}
+window.Range.prototype.getClientRects=()=>[];
+window.Range.prototype.getBoundingClientRect=()=>new window.DOMRect();
+const proto=window.HTMLElement.prototype;
+proto.createEl=function(tag,opts={}) {
+  const e=document.createElement(tag);
+  if(typeof opts==='string')opts={cls:opts};
+  if(opts.cls)e.className=opts.cls;
+  if(opts.text)e.textContent=opts.text;
+  for(const [k,v] of Object.entries(opts.attr||{}))e.setAttribute(k,v);
+  for(const k of ['type','value'])if(opts[k])e[k]=opts[k];
+  this.append(e);return e;
+};
+proto.createDiv=function(opts){return this.createEl('div',opts)};
+proto.createSpan=function(opts){return this.createEl('span',opts)};
+proto.addClass=function(...c){this.classList.add(...c)};
+proto.empty=function(){this.replaceChildren()};
+const warnings=[];
+const setLive=StateEffect.define();
+const editorLivePreviewField=StateField.define({create:()=>true, update:(v,tr)=>tr.effects.find(e=>e.is(setLive))?.value??v});
+const host={
+  editorLivePreviewField,
+  editorInfoField:StateField.define({create:()=>({file:{path:'Sample.md'}}),update:v=>v}),
+  Notice:class{constructor(text){warnings.push(text)}},
+  Modal:class{
+    contentEl=document.createElement('div');
+    open(){document.body.append(this.contentEl);this.onOpen()}
+    close(){this.onClose();this.contentEl.remove()}
+  },
+  Plugin:class{
+    commands=[]; events={};
+    app={workspace:{on:(type,cb)=>{this.events[type]=cb},getActiveViewOfType:()=>this.active}};
+    registerEditorExtension(ext){this.extension=ext}
+    registerEvent(){} register(){} addRibbonIcon(_i,_t,cb){this.ribbon=cb}
+    addCommand(c){this.commands.push(c)}
+  },
+  MarkdownView:class{},
+  setIcon:(e,i)=>{e.dataset.icon=i},
+  loadPrism:async()=>({languages:{c:{}},tokenize:text=>[{type:'keyword',content:text}]}),
+  requestUrl:async()=>{throw Error('Unexpected network access')},
+};
+function load(src){
+ const out=buildSync({...require('../build.cjs'),stdin:{contents:src,resolveDir:process.cwd(),loader:'ts'},write:false});
+ const mod={exports:{}};
+ new Function('module','exports','require',out.outputFiles[0].text)(mod,mod.exports,name=>name==='obsidian'?host:require(name));return mod.exports
+}
+const api=load('export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
+function mount(doc,ext) {
+ const view=new EditorView({parent:document.body,state:EditorState.create({doc,extensions:[editorLivePreviewField,host.editorInfoField,history(),ext]})});
+ return view;
+}
+module.exports={api,host,window,warnings,setLive,mount,undo,redo,tick:()=>new Promise(res=>setTimeout(res,5))};
