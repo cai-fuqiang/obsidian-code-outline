@@ -248,7 +248,7 @@ function appendTokens(parent, tokens) {
     }
   }
 }
-function renderPreview(host, ref, store, onTitle) {
+function renderPreview(host, ref, store, onTitle, onEdit) {
   const root = document.createElement("div");
   root.className = "co-preview";
   host.appendChild(root);
@@ -257,6 +257,7 @@ function renderPreview(host, ref, store, onTitle) {
   let before = 0, after = 0;
   let prism = null;
   let revision = 0;
+  let contextOpen = false;
   const button = (parent, label, action) => {
     const el = document.createElement("button");
     el.type = "button";
@@ -272,29 +273,36 @@ function renderPreview(host, ref, store, onTitle) {
     const bar = document.createElement("div");
     bar.className = "co-preview-toolbar";
     root.appendChild(bar);
-    const name = bar.createSpan({ cls: "co-file", text: ref.path + "  ·  " + ref.sha.slice(0, 8) });
-    name.title = ref.repo + " · " + ref.sha;
-    button(bar, "上方 +", () => {
-      before = Math.min(ref.start - 1, before + 10);
-      render();
-    }).disabled = before >= ref.start - 1;
-    const lessBefore = button(bar, "上方 −", () => {
-      before = Math.max(0, before - 10);
-      render();
-    });
-    lessBefore.disabled = before === 0;
-    button(bar, "下方 +", () => {
-      after = Math.min(lines.length - ref.end, after + 10);
-      render();
-    }).disabled = after >= lines.length - ref.end;
-    const lessAfter = button(bar, "下方 −", () => {
-      after = Math.max(0, after - 10);
-      render();
-    });
-    lessAfter.disabled = after === 0;
+    const name = document.createElement("a");
+    name.className = "co-file";
+    name.href = ref.url;
+    name.textContent = ref.path;
+    name.title = "打开 GitHub · " + ref.repo;
+    name.target = "_blank";
+    name.rel = "noopener noreferrer";
+    bar.appendChild(name);
+    const sha = document.createElement("span");
+    sha.className = "co-sha";
+    sha.textContent = ref.sha.slice(0, 8);
+    sha.title = ref.sha;
+    bar.appendChild(sha);
+    const actions = document.createElement("div");
+    actions.className = "co-preview-actions";
+    bar.appendChild(actions);
     const status = document.createElement("span");
     status.className = "co-preview-status";
-    button(bar, "复制原文", () => {
+    status.setAttribute("aria-live", "polite");
+    const iconButton = (icon, label, action) => {
+      const el = button(actions, label, action);
+      el.className = "co-preview-icon";
+      el.textContent = "";
+      el.title = label;
+      el.setAttribute("aria-label", label);
+      obsidian.setIcon(el, icon);
+      return el;
+    };
+    if (onEdit) iconButton("pencil", "编辑注释", onEdit);
+    iconButton("copy", "复制原始源码", () => {
       const text = snippet(lines, ref).join("\n");
       if (!navigator.clipboard) {
         status.textContent = "无法访问剪贴板";
@@ -306,22 +314,47 @@ function renderPreview(host, ref, store, onTitle) {
         status.textContent = "复制失败";
       });
     });
-    button(bar, "跳转行", () => {
+    const more = iconButton("ellipsis", "上下文选项", () => {
+      contextOpen = !contextOpen;
+      context.hidden = !contextOpen;
+      more.setAttribute("aria-expanded", String(contextOpen));
+    });
+    more.setAttribute("aria-expanded", String(contextOpen));
+    const context = document.createElement("div");
+    context.className = "co-context";
+    context.hidden = !contextOpen;
+    root.appendChild(context);
+    button(context, "上方 +", () => {
+      before = Math.min(ref.start - 1, before + 10);
+      render();
+    }).disabled = before >= ref.start - 1;
+    button(context, "上方 −", () => {
+      before = Math.max(0, before - 10);
+      render();
+    }).disabled = before === 0;
+    button(context, "下方 +", () => {
+      after = Math.min(lines.length - ref.end, after + 10);
+      render();
+    }).disabled = after >= lines.length - ref.end;
+    button(context, "下方 −", () => {
+      after = Math.max(0, after - 10);
+      render();
+    }).disabled = after === 0;
+    button(context, "跳转行", () => {
       root.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
     });
-    const link = document.createElement("a");
-    link.className = "co-preview-link";
-    link.href = ref.url;
-    link.textContent = "GitHub ↗";
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    bar.appendChild(link);
-    bar.appendChild(status);
+    root.appendChild(status);
     const code = document.createElement("div");
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
     root.appendChild(code);
     const grammar = prism?.languages[language(ref.path)];
     const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
+    let indent = Infinity;
+    for (let n = first; n <= last; n++) {
+      const line = lines[n - 1];
+      if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
+    }
+    code.style.setProperty("--co-indent", String(Number.isFinite(indent) ? indent : 0));
     const fragments = [];
     if (prism && grammar) {
       try {
@@ -519,15 +552,17 @@ function rowsFor(entries, folded) {
 function outlineExtension(store, edit, add) {
   const cleanup = /* @__PURE__ */ new WeakMap();
   class OutlineWidget extends import_view.WidgetType {
-    constructor(row, sourceOpen, treeClosed, detailOpen) {
+    constructor(row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState) {
       super();
       this.row = row;
       this.sourceOpen = sourceOpen;
       this.treeClosed = treeClosed;
       this.detailOpen = detailOpen;
+      this.markdown = markdown;
+      this.toolbarState = toolbarState;
     }
     eq(other) {
-      return this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed && this.detailOpen === other.detailOpen;
+      return this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed && this.detailOpen === other.detailOpen;
     }
     toDOM(view) {
       const { entry, depth, hasChildren } = this.row;
@@ -535,7 +570,8 @@ function outlineExtension(store, edit, add) {
       host.className = "co-entry";
       host.style.setProperty("--co-depth", String(depth));
       host.dataset.coId = entry.id;
-      const row = host.createDiv({ cls: "co-row" });
+      const body = host.createDiv({ cls: "co-body" });
+      const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
       const left = row.createDiv({ cls: "co-left" });
       const button = (parent, cls, text, title2, action) => {
         const b = parent.createEl("button", { cls, text, attr: { type: "button", title: title2, "aria-label": title2 } });
@@ -550,20 +586,51 @@ function outlineExtension(store, edit, add) {
       if (this.row.first) {
         const toolbar = host.createDiv({ cls: "co-toolbar" });
         host.prepend(toolbar);
-        const cmd = (label, action) => button(toolbar, "co-tool", label, label, () => view.dispatch({ effects: allRows.of(action) }));
-        cmd("收起源码", "hideSource");
-        cmd("折叠层级", "fold");
-        cmd("展开层级", "expand");
-        cmd("显示详情", "details");
-        cmd("隐藏详情", "hideDetails");
-        button(toolbar, "co-tool co-new", "＋ 添加源码", "在第一个节点后添加源码", () => add(view, entry));
+        const [details, hasSource, folded, canRestore] = this.toolbarState.split(",");
+        const raw = this.markdown !== null;
+        const tool = (label, icon, action, cls = "") => {
+          const b = button(toolbar, "co-tool " + cls, "", label, action);
+          (0, import_obsidian2.setIcon)(b.createSpan(), icon);
+          b.createSpan({ cls: "co-tool-label", text: label });
+          return b;
+        };
+        const select = (action) => () => view.dispatch({ effects: allRows.of(action) });
+        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw));
+        tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
+        toolbar.createSpan({ cls: "co-spacer" });
+        if (!raw) {
+          tool(
+            details ? "隐藏详情" : "显示详情",
+            "message-square-text",
+            select(details ? "hideDetails" : "details"),
+            "co-icon"
+          ).setAttribute("aria-pressed", String(!!details));
+          tool(
+            hasSource ? "收起源码" : canRestore ? "恢复源码" : "预览首项",
+            "code-xml",
+            select(hasSource ? "hideSource" : "restoreSource")
+          );
+          toolbar.createSpan({ cls: "co-separator" });
+          tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
+        }
+        tool("添加源码", "plus", () => add(view, entry), "co-new");
+      }
+      if (this.markdown !== null) {
+        body.replaceChildren();
+        body.createEl("pre", { cls: "co-markdown", text: this.markdown });
+        return host;
+      }
+      for (let i = 0; i < Math.min(depth, 8); i++) {
+        const guide = body.createSpan({ cls: "co-guide" });
+        guide.style.setProperty("--co-i", String(i));
+        guide.setAttribute("aria-hidden", "true");
       }
       const change = (kind) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
       if (hasChildren) {
         const arrow = button(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         (0, import_obsidian2.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
-      } else left.createSpan({ cls: "co-dot", text: "•" });
+      } else left.createSpan({ cls: "co-dot" });
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
@@ -578,25 +645,26 @@ function outlineExtension(store, edit, add) {
         if (e.detail === 0) edit(entry, view);
       });
       const actions = row.createDiv({ cls: "co-actions" });
+      const extras = actions.createDiv({ cls: "co-extras" });
       const link = actions.createEl("a", {
         cls: "co-ref",
-        text: entry.ref.start === entry.ref.end ? `L${entry.ref.start} ↗` : `L${entry.ref.start}–${entry.ref.end} ↗`,
+        text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" }
       });
+      (0, import_obsidian2.setIcon)(link.createSpan(), "arrow-up-right");
       link.addEventListener("click", (e) => e.stopPropagation());
-      if (!entry.detail) actions.createSpan({ cls: "co-slot" });
       if (entry.detail) {
-        const detail = button(actions, "co-action", "≡", this.detailOpen ? "隐藏详情" : "显示详情", () => change("detail"));
+        const detail = button(extras, "co-action", "≡", this.detailOpen ? "隐藏详情" : "显示详情", () => change("detail"));
         (0, import_obsidian2.setIcon)(detail, "message-square-text");
         detail.setAttribute("aria-expanded", String(this.detailOpen));
       }
-      (0, import_obsidian2.setIcon)(button(actions, "co-action", "+", "添加源码", () => add(view, entry)), "plus");
-      if (this.detailOpen && entry.detail) {
-        const detail = host.createDiv({ cls: "co-detail", text: entry.detail });
-        detail.addEventListener("dblclick", () => edit(entry, view));
-      }
+      (0, import_obsidian2.setIcon)(button(extras, "co-action", "+", "添加源码", () => add(view, entry)), "plus");
       if (this.sourceOpen) {
-        cleanup.set(host, renderPreview(host, entry.ref, store));
+        cleanup.set(host, renderPreview(body, entry.ref, store, void 0, () => edit(entry, view)));
+      }
+      if (this.detailOpen && entry.detail) {
+        const detail = body.createDiv({ cls: "co-detail", text: entry.detail });
+        detail.addEventListener("dblclick", () => edit(entry, view));
       }
       return host;
     }
@@ -620,30 +688,56 @@ function outlineExtension(store, edit, add) {
   }
   function decorate(state, ui) {
     if (!state.field(import_obsidian2.editorLivePreviewField, false)) return import_view.Decoration.none;
-    const rows = rowsFor(entriesFor(state), ui.tree);
+    const rows = rowsFor(entriesFor(state), ui.raw ? /* @__PURE__ */ new Set() : ui.tree);
+    const toolbarState = [
+      ui.detail.size ? "details" : "",
+      ui.source.size ? "open" : "",
+      ui.tree.size ? "folded" : "",
+      ui.lastSource.size ? "restore" : ""
+    ].join(",");
     const ranges = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i], entry = row.entry;
       while (rows[i + 1]?.hidden) i++;
-      const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id));
+      const widget = new OutlineWidget(
+        row,
+        ui.source.has(entry.id),
+        ui.tree.has(entry.id),
+        ui.detail.has(entry.id),
+        ui.raw ? state.doc.sliceString(entry.from, entry.to) : null,
+        row.first ? toolbarState : ""
+      );
       ranges.push(import_view.Decoration.replace({ block: true, widget }).range(entry.from, rows[i].entry.to));
     }
     return import_view.Decoration.set(ranges, true);
   }
   const field = import_state.StateField.define({
     create(state) {
-      const ui = { source: /* @__PURE__ */ new Set(), tree: /* @__PURE__ */ new Set(), detail: /* @__PURE__ */ new Set() };
+      const ui = { raw: false, lastSource: /* @__PURE__ */ new Set(), source: /* @__PURE__ */ new Set(), tree: /* @__PURE__ */ new Set(), detail: /* @__PURE__ */ new Set() };
       return { ...ui, decorations: decorate(state, ui) };
     },
     update(value, tr) {
       let changed = tr.docChanged || tr.startState.field(import_obsidian2.editorLivePreviewField, false) !== tr.state.field(import_obsidian2.editorLivePreviewField, false);
       if (!changed && !tr.effects.some((e) => e.is(toggle) || e.is(allRows))) return value;
-      const ui = { source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = { raw: value.raw, lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       for (const effect of tr.effects) {
         if (effect.is(allRows)) {
           changed = true;
           switch (effect.value) {
+            case "raw":
+              ui.raw = true;
+              break;
+            case "outline":
+              ui.raw = false;
+              break;
+            case "restoreSource": {
+              const entries = entriesFor(tr.state);
+              ui.source = new Set(entries.filter((e) => ui.lastSource.has(e.id)).map((e) => e.id));
+              if (!ui.source.size && entries.length) ui.source.add(entries[0].id);
+              break;
+            }
             case "hideSource":
+              if (ui.source.size) ui.lastSource = new Set(ui.source);
               ui.source.clear();
               break;
             case "expand":
