@@ -8,7 +8,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
 import { OutlineTree } from "./tree";
 import { contains, expanded, RangeDraft, sameFile } from "./ranges";
-import { DeleteModal, OutlineModal, FormValue } from "./modal";
+import { DeleteModal, OutlineModal, OutlineTitleModal, FormValue } from "./modal";
 import { parseRef, SourceStore } from "./source";
 
 function freshId(used: ReadonlyMap<string, unknown>): string {
@@ -36,7 +36,8 @@ export default class CodeOutlinePlugin extends Plugin {
         (owner,view,entry,link)=>{
           if(link || !entry.target)this.linkDefinition(view,entry);
           else void this.read(view,owner).follow(entry);
-        }),
+        },
+        (entry,view,title)=>this.renameOutline(entry,view,title)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
       }),
@@ -285,6 +286,17 @@ export default class CodeOutlinePlugin extends Plugin {
       .reduce((sum,node)=>sum+node.entry.lineNotes.size,0)).open();
   }
 
+  private renameOutline(entry:Entry,view:EditorView,title:string) {
+    const tree=new OutlineTree(view.state.doc.toString());
+    const n=tree.byId.get(entry.id);
+    if(!n || n.entry.from!==entry.from || n.block!==entry.id) {
+      new Notice("大纲已变化，请重新选择。");return;
+    }
+    new OutlineTitleModal(this.app,title,next=>
+      this.commit(view,tree,()=>tree.renameOutline(n,next),entry.id,"",undefined,true)
+    ).open();
+  }
+
   private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string, separate = false): void {
     const tree = new OutlineTree(view.state.doc.toString());
     const line = view.state.doc.lineAt(view.state.selection.main.head);
@@ -310,6 +322,6 @@ export default class CodeOutlinePlugin extends Plugin {
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
-    },undefined,separate).open();
+    },undefined,separate || !block).open();
   }
 }

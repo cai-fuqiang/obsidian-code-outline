@@ -75,8 +75,8 @@ test("create a second outline after the entire first block, insert prose and und
   assert.equal(v.dom.querySelectorAll(".co-toolbar").length,2);
   assert.equal(tree().nodes.at(-1).entry.title,"new");
   assert(tree().text.endsWith("\n\n正文"));
-  const pos=tree().nodes.at(-1).entry.from-1;
-  v.dispatch({changes:{from:pos,insert:"## 笔记\n\n内容"}});
+  const pos=tree().text.indexOf("<!-- code-outline format=1 -->");
+  v.dispatch({changes:{from:pos,insert:"## 笔记\n\n内容\n\n"}});
   assert.equal(v.dom.querySelectorAll(".co-toolbar").length,2);
   assert(undo(v));assert(undo(v));assert.equal(tree().text,doc);
 });

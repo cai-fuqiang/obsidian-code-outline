@@ -5,7 +5,7 @@ import type { PreviewPosition } from "./preview";
 import type { Entry } from "./outline";
 
 export type Bookmark = {active:string; line:number; offset:number; top:number; left:number};
-type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
+type Session = Bookmark & {id:string; url:string; width:number; collapsed:string[]; details:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
 const ids=(value:unknown):string[]=>Array.isArray(value) ? value.filter(s=>typeof s==="string") : [];
 const pixel=(v:number)=>Number.isFinite(v)?v:0;
 
@@ -33,7 +33,7 @@ export function readingState(app:App,view:EditorView) {
         const p=s.position;
         const urls=s.refs && new Map(entries().map(e=>[e.id,e.ref.url]));
         const matching=(id:string)=>!urls || (urls.has(id) && urls.get(id)===s.refs?.[id]);
-        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed).filter(matching),
+        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed).filter(matching),details:ids(s.details).filter(matching),
           top:pixel(s.top),left:pixel(s.left),line:pixel(s.line),offset:pixel(s.offset),
           position:p && {top:pixel(p.top),left:pixel(p.left),folded:ids(p.folded).filter(matching),
             before:Math.max(0,Math.floor(pixel(p.before))),after:Math.max(0,Math.floor(pixel(p.after))),
@@ -42,7 +42,7 @@ export function readingState(app:App,view:EditorView) {
     },
     save(s:Session,entries:Entry[]) {
       try {
-        const hidden=new Set([...s.collapsed,...(s.position?.folded || [])]);
+        const hidden=new Set([...s.collapsed,...s.details,...(s.position?.folded || [])]);
         const refs=Object.fromEntries(entries.filter(e=>hidden.has(e.id)).map(e=>[e.id,e.ref.url]));
         writeState(storage(),key+s.id,JSON.stringify({...s,refs}));
         writeState(storage(),key+"last",s.id);

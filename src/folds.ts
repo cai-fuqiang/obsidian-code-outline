@@ -1,7 +1,7 @@
 import { readState, writeState } from "./local-state";
 import type { Entry } from "./outline";
 
-const flags = ["tree", "source", "lastSource", "inline"] as const;
+const flags = ["group", "tree", "source", "detail", "lastSource", "inline"] as const;
 type Folds = Record<typeof flags[number], Set<string>>;
 type Saved = [string, string, ...string[]];
 

@@ -16,6 +16,15 @@ type Node = {
   count: number;
 };
 
+function heading(title:string) {
+  if (!title.trim() || /[\r\n]/.test(title)) throw Error("请输入单行大纲标题。");
+  return "## "+title.trim();
+}
+
+function outlineHeader(value:FormValue) {
+  return FORMAT_MARKER+"\n"+heading(value.outlineTitle?.trim() || value.title)+"\n";
+}
+
 function retab(text: string, old: string, next: string): string {
   if (old === next) return text;
   return text.split("\n").map(line => {
@@ -134,6 +143,19 @@ export class OutlineTree {
     return node;
   }
 
+  renameOutline(n:Node,title:string):Change[] {
+    this.writable(n);
+    if (n.block!==n.entry.id) throw Error("大纲首项已变化，请重新选择。");
+    const marker=this.markers.find(m=>m.first===n.entry.from);
+    const line=heading(title);
+    if (marker?.heading) {
+      const {from,to}=marker.heading;
+      return [{from,to,insert:line}];
+    }
+    const from=n.entry.from;
+    return [{from,to:from,insert:(marker?"":FORMAT_MARKER+"\n")+line+"\n"}];
+  }
+
   add(value: FormValue, id: string, line: Line, anchor?: Node, separate = false): Change[] {
     if (anchor) this.writable(anchor);
     else if(this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
@@ -145,7 +167,7 @@ export class OutlineTree {
       const before = this.text.slice(0,from), after = this.text.slice(to);
       const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
       const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
-      return [{from,to,insert:left + FORMAT_MARKER + "\n" + nodeText(value,id,"") + right}];
+      return [{from,to,insert:left + outlineHeader(value) + nodeText(value,id,"") + right}];
     }
     const parent = this.target(value.parentId);
     if (parent) this.writable(parent);
@@ -160,7 +182,7 @@ export class OutlineTree {
     const blank = !line.text.trim();
     const adjacent = this.nodes.find(n=>(blank && n.entry.to+1===line.from) || n.entry.from===line.to+1);
     if (adjacent) this.writable(adjacent);
-    const prefix = adjacent ? "" : FORMAT_MARKER+"\n";
+    const prefix = adjacent ? "" : outlineHeader(value);
     return [{from:blank ? line.from : line.to, to:line.to, insert:(blank ? "" : "\n") + prefix + nodeText(value,id,"")}];
   }
 

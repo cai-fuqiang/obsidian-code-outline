@@ -74,6 +74,7 @@ export class FunctionReader extends Modal {
     this.state=saved?.position;
     this.width=saved?.width || 26;
     this.collapsed=new Set(saved?.collapsed);
+    this.details=new Set(saved?.details);
     this.sourceHidden=saved?.sourceHidden===true;
     this.resume=saved;
   }
@@ -148,7 +149,7 @@ export class FunctionReader extends Modal {
   private persist() {
     const mark=this.code ? bookmark(this.code,this.active) : this.resume;
     this.storage.save({line:mark?.line||0,offset:mark?.offset||0,top:mark?.top||0,left:mark?.left||0,
-      active:this.active,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],
+      active:this.active,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],details:[...this.details],
       sourceHidden:this.sourceHidden,position:this.position?.() || this.state},this.path);
   }
 
@@ -165,7 +166,7 @@ export class FunctionReader extends Modal {
     this.active=prior?.active||saved?.active||entry.id;
     this.collapsed=prior?.collapsed||new Set(saved?.collapsed);
     this.sourceHidden=prior?.sourceHidden ?? (saved?.sourceHidden===true);
-    this.details=prior?.details||new Set();
+    this.details=prior?.details||new Set(saved?.details);
     this.past=prior?.past||[];this.future=prior?.future||[];
     this.updateButtons();
     this.refresh();
@@ -258,7 +259,7 @@ export class FunctionReader extends Modal {
     const root=rows[at].entry;
     const same=root.ref.url===this.root.ref.url;
     if (!same) {
-      this.past=[];this.future=[];this.updateButtons();this.collapsed.clear();
+      this.past=[];this.future=[];this.updateButtons();this.collapsed.clear();this.details.clear();
       this.resume=undefined;this.active=root.id;this.sourceHidden=false;
     }
     const previous=this.position?.() || this.state;
@@ -377,10 +378,13 @@ export class FunctionReader extends Modal {
         }
         if(entry.detail) {
           const expanded=this.details.has(entry.id);
-          const toggle=control(actions,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{
+          const toggle=control(line,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{
             if(!this.details.delete(entry.id))this.details.add(entry.id);
             this.renderTree();
+            this.persist();
           });
+          toggle.addClass("co-detail-toggle");
+          line.insertBefore(toggle,actions);
           toggle.setAttribute("aria-expanded",String(expanded));
           if(expanded)render("co-reader-detail",entry.detail);
         }

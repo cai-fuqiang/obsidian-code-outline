@@ -36,16 +36,16 @@ for(const [tag,count] of [["0.1.0",19],["0.1.6",4],["0.3.1",13]]) {
 test("only new outlines receive a marker and deletion removes only the matching marker",()=>{
   let tree=new OutlineTree("");
   const text=apply("",tree.add(value,"co-a",gap(0)));
-  assert.equal(text,marker+"\n"+item("a"));
+  assert.equal(text,marker+"\n## walk()\n"+item("a"));
   tree=new OutlineTree(text);
   const two=apply(text,tree.add({...value,parentId:"co-a"},"co-b",gap(0),tree.nodes[0]));
   assert.equal(two,text+"\n  "+item("b"));
   tree=new OutlineTree(two);
-  assert.equal(apply(two,tree.remove(tree.nodes[0],false)),marker+"\n"+item("b"));
+  assert.equal(apply(two,tree.remove(tree.nodes[0],false)),marker+"\n## walk()\n"+item("b"));
   assert.equal(apply(two,tree.remove(tree.nodes[0],true)),"");
   const legacy=new OutlineTree(item("old"));
   const separate=apply(legacy.text,legacy.add(value,"co-new",gap(0),legacy.nodes[0],true));
-  assert.equal(separate,legacy.text+"\n\n"+marker+"\n"+item("new")+"\n\n");
+  assert.equal(separate,legacy.text+"\n\n"+marker+"\n## walk()\n"+item("new")+"\n\n");
   const merged=apply(legacy.text,legacy.add(value,"co-b",gap(0),legacy.nodes[0]));
   assert.equal(merged,legacy.text+"\n"+item("b"));
 });
@@ -102,7 +102,7 @@ test("paste creates one marker, undo reverts the whole operation",async t=>{
   Object.defineProperty(ev,"clipboardData",{value:{getData:()=>base+"1-L9"}});
   v.contentDOM.dispatchEvent(ev);await tick();
   document.querySelector(".co-modal .mod-cta").click();
-  assert(v.state.doc.toString().startsWith(marker+"\n- ["));
+  assert(v.state.doc.toString().startsWith(marker+"\n## "));
   assert(undo(v));assert.equal(v.state.doc.toString(),"");
 });
 
@@ -169,5 +169,49 @@ test("adding at the end of prose starts a fresh block even right below another n
   const text=item("old")+"\n正文";
   const tree=new OutlineTree(text);
   const result=apply(text,tree.add(value,"co-new",{from:text.length-2,to:text.length,text:"正文"}));
-  assert.equal(result,text+"\n"+marker+"\n"+item("new"));
+  assert.equal(result,text+"\n"+marker+"\n## walk()\n"+item("new"));
+});
+
+test("creating a named outline, renaming while folded, cancelling and undo are scoped to its own heading",async t=>{
+  const first=marker+"\n## 路径查找\n"+item("old");
+  const text=first+"\n\n## 用户笔记\n这里是正文。";
+  const {v}=setup(t,text);
+  const titles=()=>[...v.dom.querySelectorAll(".co-outline-title")].map(n=>n.textContent);
+  const second=()=>v.dom.querySelectorAll(".co-toolbar")[1];
+  v.dom.querySelector(".co-new-outline").click();
+  const [url,title]=document.querySelectorAll(".co-modal input");
+  url.value=base+"1-L9";title.value="lookup_fast()";
+  title.dispatchEvent(new window.Event("input"));
+  document.querySelector(".co-outline-input").value="缓存检查";
+  document.querySelector(".co-modal .mod-cta").click();await tick();
+  assert.deepEqual(titles(),["路径查找","缓存检查"]);
+  const added=v.state.doc.toString();
+  assert.equal(added.split(marker).length,3);
+  assert(added.includes(marker+"\n## 缓存检查\n- [lookup_fast()]"));
+  second().querySelector(".co-group-toggle").click();
+  second().querySelector(".co-rename-outline").click();
+  document.querySelector(".co-title-modal input").value="RCU 快速路径";
+  document.querySelector(".co-title-modal .mod-cta").click();
+  assert(!document.querySelector(".co-title-modal"));
+  assert.equal(v.state.doc.toString(),added.replace("## 缓存检查","## RCU 快速路径"));
+  assert.deepEqual(titles(),["路径查找","RCU 快速路径"]);
+  assert.equal(second().querySelector(".co-group-toggle").getAttribute("aria-expanded"),"false");
+  second().querySelector(".co-outline-title").dispatchEvent(new window.MouseEvent("dblclick",{bubbles:true}));
+  document.querySelector(".co-title-modal input").value="未保存";
+  document.querySelector(".co-title-modal button").click();
+  assert.deepEqual(titles(),["路径查找","RCU 快速路径"]);
+  assert(undo(v));assert.equal(v.state.doc.toString(),added);
+  assert(undo(v));assert.equal(v.state.doc.toString(),text);
+});
+
+test("only the heading belonging to the marker changes; surrounding Markdown and block IDs survive",()=>{
+  const prose="## 笔记自己的标题\n\n";
+  const initial=prose+item("x");
+  const tree=new OutlineTree(initial);
+  const text=apply(initial,tree.renameOutline(tree.nodes[0],"重验证分支"));
+  assert.equal(text,prose+marker+"\n## 重验证分支\n"+item("x"));
+  const updated=new OutlineTree(text);
+  assert.equal(edit(updated,updated.nodes[0],{title:"d_revalidate()"}),text.replace("[walk()]","[d_revalidate()]"));
+  assert.throws(()=>updated.renameOutline(updated.nodes[0],"  "),/标题/);
+  assert.throws(()=>updated.renameOutline(updated.nodes[0],"a\nb"),/标题/);
 });

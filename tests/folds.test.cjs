@@ -196,3 +196,48 @@ test("legacy UI storage loads without a rewrite and new empty state shadows it",
   await load();assert(!open("leaf"));
   assert.equal(storage.get(old.replace("outline:outline","outline:v2:outline")),"future");
 });
+
+const withNotes=doc.replace(" ^co-walk"," ^co-walk\n  <!-- co-detail -->\n  root-detail\n  <!-- /co-detail -->")
+  .replace(" ^co-leaf"," ^co-leaf\n      <!-- co-detail -->\n      leaf-detail\n      <!-- /co-detail -->");
+const groupTitle="<!-- code-outline format=1 -->\n## 路径解析\n";
+test("per-node source, detail and whole outline are independent, cached, and leave Markdown unchanged",async t=>{
+  const {load,storage,calls}=setup(t);
+  const text=groupTitle+withNotes+"\n\n普通笔记\n\n"+groupTitle.replace("路径解析","快速查找")+node("fast",1,3);
+  const v=await load(text);
+  assert.deepEqual([...v.dom.querySelectorAll(".co-outline-title")].map(e=>e.textContent),["路径解析","快速查找"]);
+  click(row("walk")+toggle);await tick();
+  const preview=q(row("walk")+".co-preview-code");
+  click(row("walk")+".co-detail-toggle");
+  assert.equal(preview,q(row("walk")+".co-preview-code"));
+  click(row("leaf")+".co-detail-toggle");
+  click(row("walk")+".co-detail-toggle");
+  assert(open("walk"));assert(!open("leaf"));assert.equal(q(".co-detail").textContent,"leaf-detail");
+  click(row("walk")+".co-group-toggle");
+  assert.equal(panels(),0);assert(!document.querySelector(".co-detail"));
+  assert(!document.querySelector(row("leaf")));assert(q(row("fast")+toggle));
+  assert.equal(v.state.doc.toString(),text);
+  assert.doesNotMatch([...storage.values()].join(""),/root-detail|leaf-detail|路径解析|private-note/);
+  const before=calls();
+  await load(text);assert.equal(calls(),before);
+  assert.equal(q(row("walk")+".co-group-toggle").getAttribute("aria-expanded"),"false");
+  click(row("walk")+".co-group-toggle");await tick();
+  assert(open("walk"));assert(!open("leaf"));assert.equal(q(".co-detail").textContent,"leaf-detail");
+  click(row("walk")+toggle);
+  await load(text);assert.equal(panels(),0);assert.equal(q(".co-detail").textContent,"leaf-detail");
+  click(row("leaf")+".co-detail-toggle");
+  await load(text);assert(!document.querySelector(".co-detail"));
+});
+test("reader restores independent details with source hidden, scoped to the original anchors",async t=>{
+  const {load,storage}=setup(t);
+  const enter=async()=>{click(row("walk")+".co-read");await tick()};
+  const exit=()=>click('[title="退出阅读"]');
+  const v=await load(withNotes);await enter();
+  click('.co-reader-item[data-node="co-leaf"] .co-detail-toggle');
+  click('.co-reader-item[data-node="co-walk"] .co-source-toggle');
+  exit();assert.equal(v.state.doc.toString(),withNotes);
+  assert.doesNotMatch([...storage.values()].join(""),/leaf-detail/);
+  await load(withNotes);await enter();
+  assert.equal(panels(),0);assert.equal(q(".co-reader-detail").textContent,"leaf-detail");exit();
+  await load(withNotes.replace("#L4-L7","#L4-L8"));await enter();
+  assert(!document.querySelector(".co-reader-detail"));exit();
+});

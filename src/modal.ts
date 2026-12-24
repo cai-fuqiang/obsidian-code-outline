@@ -6,7 +6,7 @@ import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = Semantics & { style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
@@ -37,13 +37,15 @@ export class OutlineModal extends Modal {
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
     const preview = form.createDiv({ cls: "co-form-preview" });
-    const title = field("标题").createEl("input", { type: "text" });
+    const title = field(this.newBlock ? "节点标题" : "标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
     this.manualTitle = !!title.value;
     title.placeholder = "根据源码自动建议";
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
     note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
+    const outlineTitle=this.newBlock ? field("大纲标题").createEl("input",{type:"text",cls:"co-outline-input"}) : undefined;
+    if (outlineTitle) outlineTitle.placeholder="留空使用首个节点的标题";
     let kind=this.initial.kind;
     const style = {...(this.initial.style || kindStyle(kind))};
     const typeRow=form.createDiv({cls:"co-type-row"});
@@ -223,7 +225,7 @@ export class OutlineModal extends Modal {
       if (/<!-- co-(?:style|type) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, style, kind,target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
+      const value: FormValue = { ref, style, kind, outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();
@@ -281,4 +283,28 @@ export class DeleteModal extends Modal {
   }
 
   onClose(): void { this.contentEl.empty(); }
+}
+
+export class OutlineTitleModal extends Modal {
+  constructor(app:App,private initialTitle:string,private saveTitle:(title:string)=>boolean) {
+    super(app);
+  }
+  onOpen() {
+    const root=this.contentEl;
+    root.addClass("co-modal","co-title-modal");
+    root.createEl("h2",{text:"重命名大纲"});
+    const form=root.createEl("form");
+    const input=form.createEl("input",{type:"text",cls:"co-outline-input",attr:{"aria-label":"大纲标题"}});
+    input.value=this.initialTitle;
+    const actions=form.createDiv({cls:"co-form-actions"});
+    actions.createEl("button",{type:"button",text:"取消"}).onclick=()=>this.close();
+    actions.createEl("button",{type:"submit",text:"保存",cls:"mod-cta"});
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if(this.saveTitle(input.value.trim())) this.close();
+    };
+    input.focus();
+    input.select();
+  }
+  onClose() { this.contentEl.empty(); }
 }

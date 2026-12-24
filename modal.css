@@ -40,3 +40,4 @@
 .co-modal .co-type-row .co-type {width:auto}
 .co-modal .co-link-status {font-size:.9em;overflow-wrap:anywhere;color:var(--co-soft)}
 .co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
+.modal:has(.co-title-modal) {width:min(430px,94vw)}

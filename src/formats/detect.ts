@@ -40,6 +40,7 @@ export function literalLines(text: string): Set<number> {
 export const FORMAT_VERSION = 1;
 export const FORMAT_MARKER = "<!-- code-outline format="+FORMAT_VERSION+" -->";
 export type Marker = {
+  heading?:{from:number;to:number;title:string};
   line:number; from:number; headerEnd:number; to:number; first?:number; version?:string; supported:boolean;
 };
 export type ScannedNote = {
@@ -77,6 +78,12 @@ export function scanNote(text:string):ScannedNote {
     markers.push(marker);
     let j=i+1;
     while (j<lines.length && !lines[j].text.trim()) j++;
+    const title=/^##[ \t]+(.+?)\s*$/.exec(lines[j]?.text || "")?.[1]?.trim();
+    if (title) {
+      marker.heading={from:lines[j].from,to:lines[j].to,title};
+      marker.to=lines[j++].to;
+      while (j<lines.length && !lines[j].text.trim()) j++;
+    }
     if (j===lines.length || !bullet.test(lines[j].text)) continue;
     marker.first=lines[j].from;
     if (marker.supported) continue;

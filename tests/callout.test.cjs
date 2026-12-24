@@ -98,7 +98,7 @@ test("child stays nested and keeps a draft while parent details and source toggl
   click('[data-line="1686"] .co-line-note-text');
   const input=child().querySelector(".co-line-input");
   input.value="still typing";
-  click('[data-co-id="co-parent"] .co-extras [title="显示详情"]');verify(1,1);
+  click('[data-co-id="co-parent"] .co-detail-toggle[title="显示详情"]');verify(1,1);
   click('[data-co-id="co-parent"] .co-title');await tick();verify(1,1);
   assert.equal(child().querySelector(".co-line-input"),input);
   assert.equal(input.value,"still typing");
