@@ -111,7 +111,8 @@ export function outlineExtension(
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
-          entry.path === prior.path && entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
+          entry.path === prior.path && entry.rangePath===prior.rangePath && entry.ancestors.every((id,k)=>id===prior.ancestors[k]) &&
+          entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
         this.row.entry.kind===other.row.entry.kind && this.row.entry.target===other.row.entry.target && this.row.entry.status===other.row.entry.status &&

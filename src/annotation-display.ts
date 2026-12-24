@@ -1,6 +1,8 @@
 import { bookmark, restorePosition } from "./reading-state";
 import { styleStatus } from "./analysis-state";
 import { kinds } from "./kinds";
+import type { Entry } from "./outline";
+import type { AnnotationTree } from "./annotation-tree";
 import { readState, writeState } from "./local-state";
 import { label, type RangeActions } from "./ranges";
 
@@ -36,9 +38,10 @@ export function modeSwitch(actions:HTMLElement,code:HTMLElement,mode:AnnotationM
 }
 
 // One card per preview. The top layer avoids being clipped by the code scroller.
-export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeActions,renderer?:AnnotationRenderer){
+export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeActions,rows:ReadonlyMap<number,HTMLElement>,
+  tree:AnnotationTree,renderer?:AnnotationRenderer){
   const doc=root.ownerDocument;
-  const entries=new Map([tools.entry,...tools.children].map(e=>[e.id,e]));
+  const entries=new Map(tools.children.map(e=>[e.id,e]));
   const trigger=(node:EventTarget|null)=>{
     const el=node as Element|null;
     if(!el?.closest || el.closest(".co-embedded-actions,.co-call-target"))return null;
@@ -47,8 +50,36 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   let card:HTMLElement|undefined,anchor:HTMLElement|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined;
   let release:(()=>void)|undefined,observer:ResizeObserver|undefined;
+  // Keep this transient layer independent of search, navigation and line selection.
+  const highlighted:HTMLElement[]=[];
+  const previewFold=(target:HTMLElement,entry:Entry)=>{
+    const toggle=target.querySelector(".co-embedded-title");
+    if(!toggle)return;
+    const {start,end}=entry.ref;
+    const expanded=toggle.getAttribute("aria-expanded")==="true";
+    const last=expanded?end:start;
+    for(let n=start;n<=last;n++){
+      const row=rows.get(n);
+      if(!row||row.hidden)continue;
+      row.dataset.color=entry.style.color;
+      row.classList.add("co-fold-preview");
+      highlighted.push(row);
+    }
+    highlighted[0]?.classList.add("co-fold-start");
+    highlighted[highlighted.length-1]?.classList.add("co-fold-end");
+    target.classList.add("co-fold-anchor");
+    tree?.highlight(entry.id);
+    return expanded?"点击折叠":"点击展开";
+  };
   const close=()=>{
     clearTimeout(timer);
+    for(const row of highlighted){
+      row.classList.remove("co-fold-preview","co-fold-start","co-fold-end");
+      delete row.dataset.color;
+    }
+    highlighted.length=0;
+    anchor?.classList.remove("co-fold-anchor");
+    tree?.highlight();
     observer?.disconnect();observer=undefined;
     release?.();release=undefined;
     card?.remove();card=undefined;anchor=undefined;
@@ -57,20 +88,24 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   function escape(e:KeyboardEvent){
     if(e.key==="Escape"&&!e.isComposing){e.preventDefault();e.stopPropagation();close();}
   }
-  const leave=()=>{clearTimeout(timer);timer=setTimeout(close,180);};
-  const show=(target:HTMLElement)=>{
-    if(!target.isConnected||target.closest("[hidden]"))return;
-    const owner=target.closest<HTMLElement>(".co-embedded,.co-line-note,.co-track");
-    const entry=entries.get(owner?.dataset.node||owner?.dataset.owner||"");
-    if(!entry)return;
-    close();
-    anchor=target;
+  const leave=()=>{
+    if(!card)return close();
+    clearTimeout(timer);timer=setTimeout(close,180);
+  };
+  const show=(target:HTMLElement,entry:Entry,action?:string)=>{
+    if(!target.isConnected||target.closest("[hidden]"))return close();
     const panel=card=root.createDiv({cls:"co-annotation-card",attr:{role:"group","aria-description":"注释详情"}});
     panel.dataset.color=entry.style.color;
     const meta=panel.createDiv({cls:"co-annotation-meta"});
     meta.createSpan({text:entry.kind?kinds[entry.kind].label:"普通节点"});
     meta.createSpan({text:label(entry.ref)});
+    if(action)meta.createSpan({text:action});
     if(entry.status)styleStatus(meta.createSpan(),entry.status);
+    const linked=entries.get(entry.id);
+    if(tree && linked){
+      meta.createSpan({text:"第 "+linked.ancestors.length+" 层"});
+      if(linked.ancestors.length>1)panel.createDiv({cls:"co-annotation-path",text:linked.rangePath});
+    }
     const render=renderer?.();release=render?.unload;
     const section=(cls:string,text:string)=>{
       const part=panel.createDiv({cls});
@@ -80,7 +115,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     if(entry.detail)section("co-annotation-detail",entry.detail);
     if(entry.lineNotes.size){
       const list=panel.createDiv({cls:"co-annotation-lines"});
-      const line=Number(owner?.closest<HTMLElement>("[data-line]")?.dataset.line);
+      const line=Number(target.closest<HTMLElement>("[data-line]")?.dataset.line);
       for(const [n,note] of [...entry.lineNotes].sort(([a],[b])=>a-b)){
         const row=list.createDiv();
         if(n===line)row.classList.add("is-current");
@@ -115,16 +150,24 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     };
     position();
     if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(position);observer.observe(panel);}
-    doc.addEventListener("keydown",escape,true);
   };
   const enter=(event:Event)=>{
     const target=trigger(event.target);
     if(!target)return;
-    clearTimeout(timer);
-    if(anchor===target)return;
+    if(anchor===target){
+      if(card)clearTimeout(timer);
+      if(card||event.type!=="focusin")return;
+    }
     close();
-    if(event.type==="focusin")show(target);
-    else timer=setTimeout(()=>show(target),240);
+    const owner=target.closest<HTMLElement>(".co-embedded,.co-line-note,.co-track");
+    const id=owner?.dataset.node||owner?.dataset.owner||"";
+    const entry=id===tools.entry.id?tools.entry:entries.get(id);
+    if(!entry)return;
+    anchor=target;
+    const action=previewFold(target,entry);
+    doc.addEventListener("keydown",escape,true);
+    if(event.type==="focusin")show(target,entry,action);
+    else timer=setTimeout(()=>show(target,entry,action),240);
   };
   const exit=(event:Event)=>{
     const target=trigger(event.target);
@@ -140,6 +183,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   function closeOnAction(e:Event){if(!card?.contains(e.target as Node))close();}
   return ()=>{
     close();
+    tree?.dispose();
     root.removeEventListener("click",closeOnAction,true);
     code.removeEventListener("mouseover",enter);
     code.removeEventListener("mouseout",exit);

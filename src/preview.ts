@@ -352,9 +352,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         top:picker?.scrollTop() ?? code.scrollTop,left:code.scrollLeft,before,after,contextOpen,folded:[...folded],
       })),
     };
+    const rows=new Map<number,HTMLElement>();
     if(tools && (tools.children.length || notes.size)) {
       const modes=modeSwitch(actions,code,mode,next=>{mode=next;});
-      disposeHover=annotationHover(root,code,tools,annotations?.annotationRenderer);
       const toggle=iconButton("message-square","隐藏注释",()=>{
         const mark=bookmark(code,"");
         hideAnnotations=!hideAnnotations;
@@ -372,7 +372,6 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       };
       update();
     }
-    const rows=new Map<number,HTMLElement>();
     // Navigation, embedding and line notes keep their original source boundaries.
     const visible=(before || after) ? new Map<number,HTMLElement>() : rows;
     picker = tools ? selectionPanel(root,code,lines,tools,beginNote,visible) : undefined;
@@ -528,8 +527,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     let ready:(()=>void)|undefined;
     if (tools && picker) {
       const active=picker;
-      const refresh=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows);
-      const nav=navigation({code,rows,actions,lines,ref,folded,refresh,selected:active.selected,onJump:annotations?.onJump,
+      const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows);
+      if(embedded || notes.size)disposeHover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
+      const nav=navigation({code,rows,actions,lines,ref,folded,refresh:embedded?.refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});
       ready=()=>annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:nav.folds()}));
     }

@@ -1,7 +1,7 @@
 {
   "id": "code-outline",
   "name": "Code Outline",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "minAppVersion": "1.8.7",
   "description": "用 GitHub 永久链接组织源码阅读笔记。在实时预览中展开代码片段、折叠逻辑树并编辑注释。",
   "author": "Code Outline contributors",

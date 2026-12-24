@@ -42,7 +42,7 @@
 }
 .co-reader .co-reader-source .co-preview-toolbar {padding:.6em 1em}
 .co-reader .co-reader-source .co-preview-row {line-height:1.75}
-.co-reader .co-reader-source .co-preview-row:not(.co-picked,.co-target,:hover) :is(.co-line-gutter,.co-preview-number) {background:var(--co-bg)}
+.co-reader .co-reader-source .co-preview-row:not(.co-picked,.co-target,.co-fold-preview,:hover) :is(.co-line-gutter,.co-preview-number) {background:var(--co-bg)}
 .co-reader .co-reader-source .co-preview-number {color:var(--co-mut)}
 .co-preview button[hidden] {display:none}
 .co-reader .co-hide-tree {grid-template-columns:minmax(0,1fr)}

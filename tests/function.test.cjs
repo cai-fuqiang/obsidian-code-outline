@@ -60,6 +60,22 @@ test("search reveals folded matches temporarily; identifier, line, brace and gro
   click('[title="选择代码块，再点扩大"]');assert.equal(q(".co-range-label").textContent,"L1–9");
   assert.equal(v.state.doc.toString(),doc);
 });
+test("reader fold preview leaves the current navigation highlight intact",async t=>{
+  setup(t,doc+"\n"+item("nested",5,6,2).replace(" ^co-"," <!-- co-style green star --> ^co-"));
+  click(".co-read");await tick();
+  const root=q(".co-reader");
+  click('[data-node="co-branch"] .co-reader-name',root);
+  const range=cls=>Array.from(root.querySelectorAll(".co-preview-row."+cls),r=>+r.dataset.line);
+  const toggle=q('[data-node="co-nested"] .co-embedded-title',root);
+  toggle.dispatchEvent(new window.MouseEvent("mouseover",{bubbles:true}));
+  assert.deepEqual(range("co-fold-preview"),[5,6]);
+  assert.equal(q(".co-fold-start",root).dataset.color,"green");
+  assert.deepEqual(range("co-target"),[4,5,6,7]);
+  q(".co-preview-code",root).dispatchEvent(new window.Event("scroll"));
+  assert.deepEqual(range("co-fold-preview"),[]);
+  assert.deepEqual(range("co-target"),[4,5,6,7]);
+  assert(!root.querySelector(".co-fold-anchor,.co-preview-row[data-color]"));
+});
 test("reader keeps one source, handles bidirectional location, editing and undo without rewriting prose",async t=>{
   const {v,plugin}=setup(t,doc+"\n\nordinary");
   click(".co-read");await tick();

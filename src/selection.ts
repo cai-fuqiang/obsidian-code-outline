@@ -1,4 +1,5 @@
 import { styleStatus } from "./analysis-state";
+import { annotationTree } from "./annotation-tree";
 import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Notice, setIcon } from "obsidian";
@@ -283,7 +284,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       toggle.setAttribute("aria-expanded",String(!closed));
       const caption=toggle.querySelector<HTMLElement>(".co-embedded-label")!;
       caption.hidden=!closed && !!child.note;
-      toggle.setAttribute("aria-description",(closed?"展开 ":"折叠 ")+label(child.ref));
+      toggle.setAttribute("aria-description",(closed?"展开 ":"折叠 ")+label(child.ref)+(tree?"，第 "+child.ancestors.length+" 层":""));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line,row] of rows) {
@@ -293,11 +294,11 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }
     for (const note of code.querySelectorAll<HTMLElement>(".co-line-note")) note.hidden = covered.has(Number(note.dataset.line));
     all.textContent = folded.size || tools.children.some(c=>closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
+    tree?.layout();
   }
   const byLength = [...tools.children].sort((a,b) => (a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   for (const child of byLength) {
-    const {ref,style,note} = child;
-    starts.add(ref.start);
+    const {ref,style} = child;
     for (let n=ref.start;n<=ref.end;n++) {
       // Overlapping intervals share the narrow gutter. Keep every header
       // interactive, but prefer the more specific range for the line marker.
@@ -326,6 +327,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       mark.createSpan({cls:"co-track-label",text:"定位 "+label(ref)});
       mark.ondblclick = () => tools.edit(child);
     }
+  }
+  // On a shared line, preserve Markdown order so parents precede their children.
+  for(const child of tools.children){
+    const {ref,style,note}=child;
     const row=rows.get(ref.start)!;
     const chip = annotationColumn(row).createSpan({cls:"co-embedded"});
     chip.dataset.color = style.color;
@@ -361,7 +366,8 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     edit.setAttribute("aria-label","编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
   }
+  const tree=annotationTree(code,tools.children,headers);
   refresh();
   tools.controls?.(refresh,toggleRange);
-  return refresh;
+  return {refresh,tree};
 }

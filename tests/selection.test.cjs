@@ -387,6 +387,129 @@ test("line notes sharing a row show their owners and editing stays outside the a
   assert.equal(tree().byId.get("co-lookup").entry.lineNotes.get(15),"note 15");
 });
 
+test("hover previews the exact fold before the card opens, including nested and same-start ranges",async t=>{
+  const text=[parent,lineNote(19),item("outer",14,18,1).replace(" ^co-"," <!-- co-style orange star --> ^co-"),
+    item("inner",14,16,2),item("single",15,15,3)].join("\n");
+  const {el,root,tree,click}=await open(t,text);
+  const chip=id=>el('[data-node="co-'+id+'"] .co-embedded-title');
+  const hover=target=>target.dispatchEvent(new window.MouseEvent("mouseover",{bubbles:true}));
+  const preview=()=>Array.from(root().querySelectorAll(".co-preview-row.co-fold-preview"),r=>+r.dataset.line);
+  const outer=chip("outer"),inner=chip("inner");
+  hover(q(outer,".co-embedded-note"));
+  assert.deepEqual(preview(),[14,15,16,17,18]);
+  assert.equal(el(".co-fold-start").dataset.line,"14");
+  assert.equal(el(".co-fold-end").dataset.line,"18");
+  assert(!root().querySelector(".co-annotation-card"));
+  hover(inner);
+  assert.deepEqual(preview(),[14,15,16]);
+  hover(chip("single"));
+  assert.deepEqual(preview(),[15]);
+  assert(el(".co-fold-start.co-fold-end"));
+  key(chip("single"),"Escape");
+  assert.deepEqual(preview(),[]);
+  click(".co-annotation-mode button:first-child");
+  inner.focus();
+  assert.deepEqual(preview(),[14,15,16]);
+  assert.match(el(".co-annotation-meta").textContent,/点击折叠/);
+  inner.click();
+  assert.deepEqual(preview(),[]);
+  assert(el('.co-preview-row[data-line="16"]').hidden);
+  inner.blur();inner.focus();
+  assert.deepEqual(preview(),[14]);
+  assert.match(el(".co-annotation-meta").textContent,/点击展开/);
+  hover(outer);
+  assert.deepEqual(preview(),[14,17,18]);
+  assert(el('.co-preview-row[data-line="16"]').hidden);
+  outer.dispatchEvent(new window.MouseEvent("mouseout",{bubbles:true}));
+  assert.deepEqual(preview(),[]);
+  hover(el(".co-embedded-actions button"));
+  hover(el(".co-line-note-text"));
+  assert.deepEqual(preview(),[]);
+  assert.equal(tree().text,text);
+});
+
+test("guides follow outline ownership, not overlapping ranges; same-line parents come first",async t=>{
+  const text=[parent,lineNote(16),item("outer",14,22,1),item("inside",14,19,2),
+    item("leaf",17,18,3),item("peer",15,20,1)].join("\n");
+  const {el,root,tree,click}=await open(t,text);
+  const chip=id=>el('.co-embedded[data-node="co-'+id+'"]');
+  assert.equal(el(".co-embedded"),chip("outer"));
+  assert.equal(root().querySelectorAll(".co-branch").length,4);
+  assert(!el(".co-line-note").querySelector(".co-branch"));
+  assert.equal(chip("peer").dataset.depth,"1");
+  assert.equal(chip("inside").dataset.depth,"2");
+  assert.equal(chip("leaf").dataset.depth,"3");
+  assert(!chip("peer").querySelector(".co-branch-link"));
+  assert.equal(q(chip("leaf"),".co-branch-link").dataset.parent,"co-inside");
+  const toggle=q(chip("inside"),".co-embedded-title");
+  toggle.focus();
+  assert(chip("outer").classList.contains("co-branch-ancestor"));
+  assert(chip("leaf").classList.contains("co-branch-child"));
+  assert(!chip("peer").classList.contains("co-branch-child"));
+  assert.equal(el(".co-annotation-path").textContent,"L14–22 › L14–19");
+  assert(!el(".co-annotation-card").textContent.includes("lookup"));
+  toggle.click();
+  assert(chip("leaf").hidden);
+  assert(!chip("peer").hidden);
+  assert(!root().querySelector(".co-branch-ancestor,.co-branch-child"));
+  toggle.click();
+  click(".co-annotation-mode button:first-child");
+  q(chip("leaf"),".co-embedded-title").focus();
+  assert.equal(root().querySelectorAll(".co-branch-ancestor").length,2);
+  click(".co-toggle-annotations");
+  assert(!root().querySelector(".co-branch-ancestor"));
+  assert.equal(tree().text,text);
+});
+
+test("flat previews use no extra space and deep outlines keep the full title-free path",async t=>{
+  const flat=await open(t,[parent,item("a",12,20,1),item("b",13,15,1)].join("\n"));
+  assert(!flat.root().querySelector(".co-branch,.co-branching"));
+  const deep=await open(t,[parent,...Array.from({length:6},(_,i)=>item("part"+i,11+i,25-i,1+i))].join("\n"));
+  const last=deep.el('[data-node="co-part5"]');
+  assert.equal(last.dataset.depth,"6");
+  assert.equal(deep.el(".co-preview-code").style.getPropertyValue("--co-levels"),"4");
+  q(last,".co-embedded-title").focus();
+  assert.equal(deep.el(".co-annotation-path").textContent,"L11–25 › L12–24 › L13–23 › L14–22 › L15–21 › L16–20");
+  assert(!deep.el(".co-annotation-path").textContent.includes("part"));
+});
+
+test("branch links follow wrapped rows, reversed source order and folds, then detach",async t=>{
+  const previous=window.ResizeObserver;
+  let resize,disconnected=false;
+  window.ResizeObserver=class {
+    constructor(fn){this.fn=fn}
+    observe(el){if(el.classList.contains("co-preview-code"))resize=this.fn}
+    disconnect(){if(resize===this.fn)disconnected=true}
+  };
+  t.after(()=>{window.ResizeObserver=previous});
+  const {el,click}=await open(t,[parent,item("owner",14,21,1),item("first",11,12,2),item("last",16,17,2)].join("\n"));
+  const chip=id=>el('.co-embedded[data-node="co-'+id+'"]');
+  const link=id=>q(chip(id),".co-branch-link");
+  const position=(id,y,height)=>{chip(id).getBoundingClientRect=()=>new window.DOMRect(500,y,300,height)};
+  position("owner",120,40);position("first",50,20);position("last",210,20);
+  resize();
+  assert.equal(link("first").style.height,"80px");
+  assert(link("first").classList.contains("co-branch-reverse"));
+  assert.equal(link("last").style.height,"80px");
+  position("last",250,50);resize();
+  assert.equal(link("last").style.height,"135px");
+  q(chip("owner"),".co-embedded-title").click();
+  assert(link("last").hidden);
+  assert(!link("first").hidden);
+  q(chip("owner"),".co-embedded-title").click();
+  assert(!link("last").hidden);
+  click(".co-title");
+  assert(disconnected);
+});
+
+test("a missing intermediate definition is named by file and range, never linked to an unrelated node",async t=>{
+  const {el}=await open(t,[parent,item("peer",11,25,1),item("remote",12,21,1).replace("namei","other"),item("local",14,16,2)].join("\n"));
+  const local=el('.co-embedded[data-node="co-local"]');
+  assert(!local.querySelector(".co-branch-link"));
+  q(local,".co-embedded-title").focus();
+  assert.equal(el(".co-annotation-path").textContent,"fs/other.c L12–21 › L14–16");
+});
+
 test("mouse and keyboard show one title-free card with complete annotations in either mode",async t=>{
   const text=[parent,
     "  - [自定义标题]("+link(14,16)+") 核对父目录 <!-- co-type flow --> <!-- co-status question --> ^co-branch",

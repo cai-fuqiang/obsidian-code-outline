@@ -62,7 +62,7 @@ export function sections(original: Ref, selection: Ref): Ref[] {
 }
 
 // Build a projection without changing the user's logical order or ownership.
-export type LinkedEntry = Entry & { ancestors:string[]; path:string };
+export type LinkedEntry = Entry & { ancestors:string[]; path:string; rangePath:string };
 export function descendants(rows:readonly {entry:Entry;depth:number;block:string}[], at:number):LinkedEntry[] {
   const root = rows[at];
   const path = [root.entry];
@@ -72,7 +72,9 @@ export function descendants(rows:readonly {entry:Entry;depth:number;block:string
     if (row.block !== root.block || row.depth <= root.depth) break;
     path.length = row.depth-root.depth;
     if (contains(root.entry.ref,row.entry.ref)) {
-      found.push({...row.entry,ancestors:path.map(e=>e.id),path:[...path,row.entry].map(e=>e.title).join(" › ")});
+      const chain=[...path,row.entry];
+      const rangePath=chain.slice(1).map(({ref})=>sameFile(root.entry.ref,ref)?label(ref):ref.path+" "+label(ref)).join(" › ");
+      found.push({...row.entry,ancestors:path.map(e=>e.id),path:chain.map(e=>e.title).join(" › "),rangePath});
     }
     path.push(row.entry);
   }
