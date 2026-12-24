@@ -290,7 +290,7 @@
 .co-selection .co-split-plan span:not(:last-child) {background:var(--co-rail);border-radius:5px;padding:.3em .65em;font-family:var(--co-mono)}
 .co-selection .co-split-plan span.co-retained {background:var(--co-tint);color:var(--co-purple)}
 /* A subdued range marker and a single annotation column leave the code untouched. */
-.co-preview .co-preview-code {container:co-source / inline-size}
+.co-preview .co-preview-code {container:co-source / inline-size;--co-note-width:min(44cqi,52em)}
 .co-preview button.co-track {
   position:absolute;left:0;inset-block:0;width:6px;border:0;padding:0;border-radius:0;
   background:linear-gradient(to right,var(--co-accent,var(--co-purple)) 2px,transparent 2px);opacity:.55;
@@ -299,7 +299,7 @@
 .co-preview .co-preview-row:has(.co-annotations) {min-width:0;align-items:flex-start}
 .co-preview .co-preview-row:has(.co-annotations) > .co-preview-text {flex:none}
 .co-preview .co-annotations {
-  flex:0 1 min(44cqi,52em);min-width:16em;margin-inline-start:auto;padding-inline-start:1.4em;
+  flex:0 1 var(--co-note-width);min-width:16em;margin-inline-start:auto;padding-inline-start:1.4em;
   display:flex;flex-direction:column;align-self:flex-start;white-space:normal;user-select:none;
   font-family:var(--font-text,system-ui);color:var(--co-soft);
 }
@@ -374,6 +374,29 @@
 .co-preview .co-match {color:inherit;background:#e8b23665;border-radius:2px}
 .co-preview .co-current {color:var(--co-bg);background:var(--co-purple)}
 .co-preview .co-target {background:var(--co-tint)}
+/* Follow the hovered node across the source without moving code or line numbers. */
+.co-preview .co-preview-row.co-fold-preview {
+  --co-fold-ink:var(--co-accent,var(--co-purple));
+  background:color-mix(in srgb,var(--co-fold-ink) 10%,var(--co-bg));
+}
+.co-preview .co-fold-preview [data-color=default] {--co-accent:var(--co-purple)}
+.co-preview .co-fold-preview a.co-preview-number {
+  align-self:stretch;color:var(--co-fold-ink);
+  background:color-mix(in srgb,var(--co-fold-ink) 14%,var(--co-bg));
+}
+.co-preview .co-fold-preview a.co-preview-number::after {
+  content:"";position:absolute;pointer-events:none;inset-block:0;right:-.55em;
+  width:.45em;border-left:2px solid var(--co-fold-ink);
+}
+.co-preview .co-fold-start a.co-preview-number::after {
+  top:2px;border-top:2px solid var(--co-fold-ink);border-top-left-radius:4px;
+}
+.co-preview .co-fold-end a.co-preview-number::after {
+  bottom:2px;border-bottom:2px solid var(--co-fold-ink);border-bottom-left-radius:4px;
+}
+.co-preview .co-embedded.co-fold-anchor {
+  border-radius:4px;outline:1px solid var(--co-fold-ink);outline-offset:-1px;
+}
 .co-entry .co-preview .co-preview-code {resize:vertical;max-height:78vh;min-height:2.3em;height:auto}
 .co-entry .co-preview .co-preview-code:not([style*="height"]) {max-height:40vh}
 .co-preview .co-preview-toolbar {flex-wrap:wrap}
@@ -437,6 +460,75 @@
 .co-preview .co-annotation-lines > div > span:first-child {flex:none;color:var(--co-accent,var(--co-purple));font-family:var(--co-mono)}
 .co-preview .co-annotation-lines .is-current {background:var(--co-tint)}
 .co-preview .co-annotation-link {font-size:.88em;margin-top:.55em;color:var(--co-soft)}
+
+/* A shared rail keeps every annotation at the same x, even on folded rows.
+   Reserve it on intervening lines too, so a connector never crosses source text. */
+.co-preview .co-branching:not(.co-hide-annotations) .co-preview-row.co-preview-selected:not([hidden]) {
+  --co-step:12px;
+  --co-space:calc(12px + var(--co-levels) * var(--co-step));
+  display:grid;grid-template-columns:1.7em max-content minmax(0,1fr) var(--co-note-width);
+  min-width:0;align-items:start;
+}
+.co-preview .co-branching:not(.co-hide-annotations) .co-preview-selected code.co-preview-text {
+  min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.co-preview .co-branching:not(.co-hide-annotations) .co-preview-row .co-annotations {
+  grid-column:4;min-width:0;margin:0;padding-inline-start:var(--co-space);
+}
+.co-preview .co-branching .co-embedded {position:relative}
+.co-preview .co-branching[data-annotation-mode=detailed] .co-embedded:not(:has(.co-embedded-icon))::before,
+.co-preview .co-branching[data-annotation-mode=simple]:has(.co-embedded-icon:not(.co-kind-icon)) .co-embedded:not(:has(.co-embedded-icon:not(.co-kind-icon)))::before {
+  content:"";flex:0 0 1em;
+}
+.co-preview .co-branching .co-embedded-icon {flex-basis:1em}
+.co-preview .co-branching .co-annotations .co-line-note::before {
+  flex:0 0 var(--co-note-prefix,.85em);text-align:right;font-size:1em;
+}
+.co-preview .co-branching[data-annotation-mode=detailed],
+.co-preview .co-branching:has(.co-embedded-icon:not(.co-kind-icon)) {
+  --co-note-prefix:2.2em;
+}
+.co-preview .co-branch {
+  position:absolute;right:calc(100% + 5px);top:50%;pointer-events:none;
+  width:calc(10px + (var(--co-levels) - var(--co-level)) * var(--co-step));
+  --co-wire:color-mix(in srgb,var(--co-mut) 46%,var(--co-bg));
+  height:0;border-top:1px solid var(--co-wire);
+}
+.co-preview .co-branch::before {
+  content:"";position:absolute;z-index:2;left:0;top:-.5px;transform:translate(-50%,-50%);
+  width:7px;height:7px;box-sizing:border-box;border:1.5px solid currentColor;
+  border-radius:50%;background:var(--co-bg);
+}
+.co-preview .co-branch-link {
+  position:absolute;right:100%;bottom:0;width:var(--co-step);border:solid var(--co-wire);
+  border-width:0 0 1px 1px;border-bottom-left-radius:6px;
+}
+.co-preview .co-branch-reverse {
+  top:-1px;bottom:auto;border-width:1px 0 0 1px;border-radius:6px 0 0;
+}
+.co-preview .co-branch-deep {width:0;border:0;border-left:1px dashed var(--co-wire);border-radius:0}
+.co-preview .co-hide-annotations .co-branch,.co-preview .co-branch-link[hidden] {display:none}
+.co-preview :is(.co-fold-anchor,.co-branch-ancestor) .co-branch {
+  --co-wire:currentColor;border-top-width:2px;
+}
+.co-preview :is(.co-fold-anchor,.co-branch-ancestor) .co-branch-link {
+  z-index:1;border-left-width:2px;
+}
+.co-preview .co-fold-anchor .co-branch::before {width:9px;height:9px;background:currentColor}
+.co-preview .co-branch-ancestor {box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 48%,transparent)}
+.co-preview .co-branch-child .co-branch {--co-wire:color-mix(in srgb,currentColor 70%,var(--co-bg))}
+.co-preview .co-annotation-path {
+  margin-top:.4em;color:var(--co-soft);font:normal .85em/1.55 var(--co-mono);overflow-wrap:anywhere;
+}
+@container co-source (max-width:740px) {
+  .co-preview .co-branching:not(.co-hide-annotations) .co-preview-row.co-preview-selected:not([hidden]) {
+    --co-step:8px;grid-template-columns:1.7em max-content minmax(0,1fr);
+  }
+  .co-preview .co-branching:not(.co-hide-annotations) .co-preview-selected code.co-preview-text {
+    padding-inline-start:var(--co-space);
+  }
+  .co-preview .co-branching:not(.co-hide-annotations) .co-preview-row .co-annotations {grid-column:3}
+}
 
 .modal:has(.co-modal) {width:min(690px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
 .co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
@@ -570,7 +662,7 @@
 }
 .co-reader .co-reader-source .co-preview-toolbar {padding:.6em 1em}
 .co-reader .co-reader-source .co-preview-row {line-height:1.75}
-.co-reader .co-reader-source .co-preview-row:not(.co-picked,.co-target,:hover) :is(.co-line-gutter,.co-preview-number) {background:var(--co-bg)}
+.co-reader .co-reader-source .co-preview-row:not(.co-picked,.co-target,.co-fold-preview,:hover) :is(.co-line-gutter,.co-preview-number) {background:var(--co-bg)}
 .co-reader .co-reader-source .co-preview-number {color:var(--co-mut)}
 .co-preview button[hidden] {display:none}
 .co-reader .co-hide-tree {grid-template-columns:minmax(0,1fr)}

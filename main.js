@@ -264,7 +264,9 @@ function descendants(rows, at) {
     if (row.block !== root.block || row.depth <= root.depth) break;
     path.length = row.depth - root.depth;
     if (contains(root.entry.ref, row.entry.ref)) {
-      found.push({ ...row.entry, ancestors: path.map((e) => e.id), path: [...path, row.entry].map((e) => e.title).join(" › ") });
+      const chain = [...path, row.entry];
+      const rangePath = chain.slice(1).map(({ ref }) => sameFile(root.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
+      found.push({ ...row.entry, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
     }
     path.push(row.entry);
   }
@@ -1657,9 +1659,9 @@ function modeSwitch(actions, code, mode, onChange) {
   update(mode);
   return group;
 }
-function annotationHover(root, code, tools, renderer) {
+function annotationHover(root, code, tools, rows, tree, renderer) {
   const doc = root.ownerDocument;
-  const entries = new Map([tools.entry, ...tools.children].map((e) => [e.id, e]));
+  const entries = new Map(tools.children.map((e) => [e.id, e]));
   const trigger = (node) => {
     const el = node;
     if (!el?.closest || el.closest(".co-embedded-actions,.co-call-target")) return null;
@@ -1668,8 +1670,35 @@ function annotationHover(root, code, tools, renderer) {
   let card, anchor;
   let timer;
   let release, observer;
+  const highlighted = [];
+  const previewFold = (target, entry) => {
+    const toggle2 = target.querySelector(".co-embedded-title");
+    if (!toggle2) return;
+    const { start, end } = entry.ref;
+    const expanded2 = toggle2.getAttribute("aria-expanded") === "true";
+    const last = expanded2 ? end : start;
+    for (let n = start; n <= last; n++) {
+      const row = rows.get(n);
+      if (!row || row.hidden) continue;
+      row.dataset.color = entry.style.color;
+      row.classList.add("co-fold-preview");
+      highlighted.push(row);
+    }
+    highlighted[0]?.classList.add("co-fold-start");
+    highlighted[highlighted.length - 1]?.classList.add("co-fold-end");
+    target.classList.add("co-fold-anchor");
+    tree?.highlight(entry.id);
+    return expanded2 ? "点击折叠" : "点击展开";
+  };
   const close = () => {
     clearTimeout(timer);
+    for (const row of highlighted) {
+      row.classList.remove("co-fold-preview", "co-fold-start", "co-fold-end");
+      delete row.dataset.color;
+    }
+    highlighted.length = 0;
+    anchor?.classList.remove("co-fold-anchor");
+    tree?.highlight();
     observer?.disconnect();
     observer = void 0;
     release?.();
@@ -1687,22 +1716,24 @@ function annotationHover(root, code, tools, renderer) {
     }
   }
   const leave = () => {
+    if (!card) return close();
     clearTimeout(timer);
     timer = setTimeout(close, 180);
   };
-  const show = (target) => {
-    if (!target.isConnected || target.closest("[hidden]")) return;
-    const owner = target.closest(".co-embedded,.co-line-note,.co-track");
-    const entry = entries.get(owner?.dataset.node || owner?.dataset.owner || "");
-    if (!entry) return;
-    close();
-    anchor = target;
+  const show = (target, entry, action) => {
+    if (!target.isConnected || target.closest("[hidden]")) return close();
     const panel = card = root.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
     panel.dataset.color = entry.style.color;
     const meta = panel.createDiv({ cls: "co-annotation-meta" });
     meta.createSpan({ text: entry.kind ? kinds[entry.kind].label : "普通节点" });
     meta.createSpan({ text: label(entry.ref) });
+    if (action) meta.createSpan({ text: action });
     if (entry.status) styleStatus(meta.createSpan(), entry.status);
+    const linked = entries.get(entry.id);
+    if (tree && linked) {
+      meta.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
+      if (linked.ancestors.length > 1) panel.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
+    }
     const render = renderer?.();
     release = render?.unload;
     const section = (cls, text) => {
@@ -1714,7 +1745,7 @@ function annotationHover(root, code, tools, renderer) {
     if (entry.detail) section("co-annotation-detail", entry.detail);
     if (entry.lineNotes.size) {
       const list = panel.createDiv({ cls: "co-annotation-lines" });
-      const line = Number(owner?.closest("[data-line]")?.dataset.line);
+      const line = Number(target.closest("[data-line]")?.dataset.line);
       for (const [n, note] of [...entry.lineNotes].sort(([a], [b]) => a - b)) {
         const row = list.createDiv();
         if (n === line) row.classList.add("is-current");
@@ -1758,16 +1789,24 @@ function annotationHover(root, code, tools, renderer) {
       observer = new ResizeObserver(position);
       observer.observe(panel);
     }
-    doc.addEventListener("keydown", escape, true);
   };
   const enter = (event) => {
     const target = trigger(event.target);
     if (!target) return;
-    clearTimeout(timer);
-    if (anchor === target) return;
+    if (anchor === target) {
+      if (card) clearTimeout(timer);
+      if (card || event.type !== "focusin") return;
+    }
     close();
-    if (event.type === "focusin") show(target);
-    else timer = setTimeout(() => show(target), 240);
+    const owner = target.closest(".co-embedded,.co-line-note,.co-track");
+    const id = owner?.dataset.node || owner?.dataset.owner || "";
+    const entry = id === tools.entry.id ? tools.entry : entries.get(id);
+    if (!entry) return;
+    anchor = target;
+    const action = previewFold(target, entry);
+    doc.addEventListener("keydown", escape, true);
+    if (event.type === "focusin") show(target, entry, action);
+    else timer = setTimeout(() => show(target, entry, action), 240);
   };
   const exit = (event) => {
     const target = trigger(event.target);
@@ -1785,6 +1824,7 @@ function annotationHover(root, code, tools, renderer) {
   }
   return () => {
     close();
+    tree?.dispose();
     root.removeEventListener("click", closeOnAction, true);
     code.removeEventListener("mouseover", enter);
     code.removeEventListener("mouseout", exit);
@@ -2014,6 +2054,79 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     select(block.start, block.close.line);
   });
   return { jump, highlight, line: () => focus, restore: close, folds: () => [...folded] };
+}
+
+// src/annotation-tree.ts
+var maxLevels = 4;
+function annotationTree(code, children, headers) {
+  const levels = children.reduce((max, e) => Math.max(max, Math.min(e.ancestors.length, maxLevels)), 1);
+  if (levels === 1) return;
+  code.classList.add("co-branching");
+  code.style.setProperty("--co-levels", String(levels));
+  const entries = new Map(children.map((e) => [e.id, e]));
+  const chips = /* @__PURE__ */ new Map();
+  const direct = /* @__PURE__ */ new Map();
+  const links = [];
+  for (const entry of children) {
+    const chip = headers.get(entry.id).parentElement;
+    const depth = entry.ancestors.length;
+    chips.set(entry.id, chip);
+    chip.dataset.depth = String(depth);
+    const rail = chip.createSpan({ cls: "co-branch", attr: { "aria-hidden": "true" } });
+    rail.style.setProperty("--co-level", String(Math.min(maxLevels, depth)));
+    const parentId = entry.ancestors[depth - 1];
+    const parent = headers.get(parentId)?.parentElement;
+    if (!parent) continue;
+    const siblings = direct.get(parentId) || [];
+    siblings.push(chip);
+    direct.set(parentId, siblings);
+    const line = rail.createSpan({ cls: "co-branch-link" });
+    line.dataset.parent = parentId;
+    if (depth > maxLevels) line.classList.add("co-branch-deep");
+    links.push({ parent, child: chip, line });
+  }
+  function layout() {
+    if (code.classList.contains("co-hide-annotations")) return;
+    const centers = /* @__PURE__ */ new Map();
+    for (const chip of chips.values()) {
+      if (chip.hidden) continue;
+      const rect = chip.getBoundingClientRect();
+      centers.set(chip, rect.top + rect.height / 2);
+    }
+    for (const { parent, child, line } of links) {
+      const from = centers.get(parent), to = centers.get(child);
+      line.hidden = from === void 0 || to === void 0;
+      if (from === void 0 || to === void 0) continue;
+      line.classList.toggle("co-branch-reverse", from > to);
+      line.style.height = Math.abs(to - from) + "px";
+    }
+  }
+  const Observer = code.ownerDocument.defaultView?.ResizeObserver;
+  const observer = Observer && new Observer(layout);
+  if (observer) {
+    observer.observe(code);
+    for (const chip of chips.values()) observer.observe(chip);
+    for (const el of code.querySelectorAll(".co-annotations,.co-selection,.co-line-note")) observer.observe(el);
+  }
+  const marked = [];
+  function highlight(id) {
+    for (const chip of marked) chip.classList.remove("co-branch-ancestor", "co-branch-child");
+    marked.length = 0;
+    const entry = id && entries.get(id);
+    if (!entry) return;
+    for (const ancestor of entry.ancestors) {
+      const chip = chips.get(ancestor);
+      if (chip) {
+        chip.classList.add("co-branch-ancestor");
+        marked.push(chip);
+      }
+    }
+    for (const chip of direct.get(entry.id) || []) {
+      chip.classList.add("co-branch-child");
+      marked.push(chip);
+    }
+  }
+  return { layout, highlight, dispose: () => observer?.disconnect() };
 }
 
 // src/selection.ts
@@ -2328,7 +2441,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
       toggle2.setAttribute("aria-expanded", String(!closed));
       const caption = toggle2.querySelector(".co-embedded-label");
       caption.hidden = !closed && !!child.note;
-      toggle2.setAttribute("aria-description", (closed ? "展开 " : "折叠 ") + label(child.ref));
+      toggle2.setAttribute("aria-description", (closed ? "展开 " : "折叠 ") + label(child.ref) + (tree ? "，第 " + child.ancestors.length + " 层" : ""));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line, row] of rows) {
@@ -2338,11 +2451,11 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     }
     for (const note of code.querySelectorAll(".co-line-note")) note.hidden = covered.has(Number(note.dataset.line));
     all.textContent = folded.size || tools.children.some((c) => closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
+    tree?.layout();
   }
   const byLength = [...tools.children].sort((a, b) => a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
   for (const child of byLength) {
-    const { ref, style, note } = child;
-    starts.add(ref.start);
+    const { ref, style } = child;
     for (let n = ref.start; n <= ref.end; n++) {
       if (marked.has(n)) continue;
       marked.add(n);
@@ -2369,6 +2482,9 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
       mark.createSpan({ cls: "co-track-label", text: "定位 " + label(ref) });
       mark.ondblclick = () => tools.edit(child);
     }
+  }
+  for (const child of tools.children) {
+    const { ref, style, note } = child;
     const row = rows.get(ref.start);
     const chip = annotationColumn(row).createSpan({ cls: "co-embedded" });
     chip.dataset.color = style.color;
@@ -2404,9 +2520,10 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
   }
+  const tree = annotationTree(code, tools.children, headers);
   refresh();
   tools.controls?.(refresh, toggleRange);
-  return refresh;
+  return { refresh, tree };
 }
 
 // src/preview.ts
@@ -2816,11 +2933,11 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         folded: [...folded]
       }))
     };
+    const rows = /* @__PURE__ */ new Map();
     if (tools && (tools.children.length || notes.size)) {
       const modes = modeSwitch(actions, code, mode, (next) => {
         mode = next;
       });
-      disposeHover = annotationHover(root, code, tools, annotations?.annotationRenderer);
       const toggle2 = iconButton("message-square", "隐藏注释", () => {
         const mark = bookmark(code, "");
         hideAnnotations = !hideAnnotations;
@@ -2838,7 +2955,6 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       };
       update();
     }
-    const rows = /* @__PURE__ */ new Map();
     const visible = before || after ? /* @__PURE__ */ new Map() : rows;
     picker = tools ? selectionPanel(root, code, lines, tools, beginNote, visible) : void 0;
     if (picker) {
@@ -3012,7 +3128,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     let ready;
     if (tools && picker) {
       const active = picker;
-      const refresh = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows);
+      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows);
+      if (embedded || notes.size) disposeHover = annotationHover(root, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
       const nav = navigation({
         code,
         rows,
@@ -3020,7 +3137,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         lines,
         ref,
         folded,
-        refresh,
+        refresh: embedded?.refresh,
         selected: active.selected,
         onJump: annotations?.onJump,
         select: (a, b) => {
@@ -3164,7 +3281,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     sameContent(other) {
       return this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
