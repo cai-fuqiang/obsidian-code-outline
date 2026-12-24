@@ -1,0 +1,218 @@
+import { Notice, setIcon } from "obsidian";
+import { label, RangeActions, RangeMode, sections, subrange } from "./ranges";
+import type { Ref } from "./source";
+
+function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
+  const b = el.createEl("button",{cls,text,type:"button"});
+  b.onclick = event => { event.stopPropagation(); run(); };
+  return b;
+}
+
+// Keep focus and keyboard bindings local to this preview, including in pop-out windows.
+export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[], tools:RangeActions,
+  beginNote:(line:number)=>void) {
+  const panel = root.createDiv({cls:"co-selection"});
+  panel.tabIndex = -1;
+  const source = tools.entry;
+  let selection: Ref | undefined;
+  let anchor = 0;
+  let editing = false;
+  let initialTop = 0;
+  function showPanel() {
+    const bottom = panel.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
+    if (bottom > 0) code.scrollTop += bottom + 6;
+    const top = code.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    if (top > 0) code.scrollTop -= top;
+  }
+  const paint = (a:number,b:number) => {
+    for (const row of code.querySelectorAll<HTMLElement>(".co-preview-row")) {
+      const n = Number(row.dataset.line);
+      const active = n >= Math.min(a,b) && n <= Math.max(a,b);
+      row.classList.toggle("co-picked",active);
+      row.querySelector(".co-preview-number")?.setAttribute("aria-pressed",String(active));
+    }
+  };
+  function reset() {
+    if (selection) code.scrollTop = initialTop;
+    selection = undefined;
+    editing = false;
+    panel.replaceChildren();
+    paint(0,0);
+  }
+  function annotate() {
+    if (!selection) return;
+    const line = selection.start;
+    reset();
+    beginNote(line);
+  }
+  function start(mode:RangeMode) {
+    const ref = selection;
+    if (!ref) return;
+    const split = mode === "split";
+    if (split && ref.url === source.ref.url) {
+      new Notice("请选择原区间的一部分再拆分。"); return;
+    }
+    editing = true;
+    panel.replaceChildren();
+    if (split) {
+      const plan = panel.createDiv({cls:"co-split-plan"});
+      for (const part of sections(source.ref,ref)) {
+        plan.createSpan({text:label(part),cls:part.url === ref.url ? "co-retained" : ""});
+      }
+      plan.createSpan({text:"选中段保留原块 ID、详情和样式。行批注和区间内子树按行归段，其他关联留在选中段。"});
+    }
+    const caption = split ? "拆分" : mode === "child" ? "子节点" : "同级节点";
+    panel.createSpan({cls:"co-range-label",text:caption + " · " + label(ref)});
+    const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
+    title.placeholder = "标题（默认 " + label(ref) + "）";
+    if (split) title.value = source.title;
+    button(panel,"取首行",() => {
+      title.value = lines[ref.start-1].trim().slice(0,120);
+      note.focus({preventScroll:true});
+    });
+    const note = panel.createEl("input",{type:"text",cls:"co-quick-note",attr:{"aria-label":"简注"}});
+    note.placeholder = "简注 · Enter 保存";
+    if (split) note.value = source.note;
+    const save = (more:boolean) => {
+      const ok = tools.apply({mode,ref,title:title.value.trim() || label(ref),note:note.value.trim()},more);
+      if (ok) reset();
+    };
+    if (!split) button(panel,"更多",()=>save(true),"co-quick-more");
+    button(panel,"取消",reset);
+    button(panel,split ? "确认拆分" : "保存",()=>save(false),"co-quick-save");
+    title.focus({preventScroll:true});
+    title.select();
+    showPanel();
+  }
+  function select(a:number,b:number) {
+    if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
+    anchor = a;
+    if (!selection) initialTop = code.scrollTop;
+    const ref = selection = subrange(source.ref,Math.min(a,b),Math.max(a,b));
+    paint(a,b);
+    panel.replaceChildren();
+    panel.createSpan({cls:"co-range-label",text:label(ref)});
+    const existing = tools.children.find(child => child.ref.url === ref.url);
+    if (existing) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
+    button(panel,"＋ 子节点",()=>start("child"),"co-extract").title = "Enter · 保留当前源码";
+    button(panel,"＋ 同级节点",()=>start("sibling"),"co-peer").title = "Shift + Enter";
+    const split = button(panel,"拆分",()=>start("split"),"co-split");
+    split.disabled = ref.url === source.ref.url;
+    split.title = "S · 将原区间分成连续的同级节点";
+    button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    button(panel,"复制链接",async () => {
+      try { await navigator.clipboard.writeText(ref.url); new Notice("已复制 " + label(ref) + " 的永久链接"); }
+      catch { new Notice("无法访问剪贴板"); }
+    },"co-copy-link");
+    button(panel,"取消",reset).title = "Esc";
+    const end = code.querySelector<HTMLElement>('.co-preview-row[data-line="' + ref.end + '"]');
+    if (end) {
+      const note = end.nextElementSibling;
+      (note?.classList.contains("co-line-note") ? note : end).after(panel);
+    }
+    panel.focus({preventScroll:true});
+    showPanel();
+  }
+  panel.onkeydown = e => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {e.preventDefault();reset();return;}
+    if (e.target instanceof Element && e.target.closest("button")) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (editing) panel.querySelector<HTMLButtonElement>(".co-quick-save")?.click();
+      else start(e.shiftKey ? "sibling" : "child");
+    } else if (!editing && e.key.toLowerCase() === "s") { e.preventDefault(); start("split"); }
+    else if (!editing && e.key.toLowerCase() === "n") { e.preventDefault(); annotate(); }
+  };
+  return {
+    paint, reset, select,
+    click:(n:number,shift:boolean) => select(selection && (shift || selection.start === selection.end) ? anchor : n,n),
+    busy:()=>editing,
+    active:()=>!!selection,
+    scrollTop:()=>selection ? initialTop : code.scrollTop,
+    restore:()=>paint(selection?.start || 0,selection?.end || 0),
+  };
+}
+
+// Link only direct children fully contained in this exact repository, SHA and file.
+// Overlaps keep their own headers, so no linked node becomes unreachable.
+export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
+  folded:Set<string>, busy:()=>boolean) {
+  if (!tools.children.length) return;
+  const rows = new Map(Array.from(code.querySelectorAll<HTMLElement>(".co-preview-row"),
+    row => [Number(row.dataset.line),row] as const));
+  const headers = new Map<string,HTMLButtonElement>();
+  const starts = new Set<number>();
+  const marked = new Set<number>();
+  const fold = (change:()=>void) => {
+    if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
+    change();
+    refresh();
+  };
+  const layout = button(actions,tools.inlineOnly ? "同时显示大纲" : "仅嵌入",()=>{
+    if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
+    tools.toggleLayout();
+  },"co-layout");
+  layout.title = "在源码中展示匹配的子节点，收起源码后恢复原大纲";
+  layout.setAttribute("aria-pressed",String(tools.inlineOnly));
+  const all = button(actions,"折叠已分析",()=>fold(()=>{
+    if (folded.size) folded.clear();
+    else tools.children.forEach(child=>folded.add(child.id));
+  }),"co-compact");
+  function refresh() {
+    const covered = new Set<number>();
+    for (const child of tools.children) {
+      const closed = folded.has(child.id);
+      const toggle = headers.get(child.id)!;
+      toggle.setAttribute("aria-expanded",String(!closed));
+      toggle.textContent = (closed ? "▸ " : "▾ ") + child.title + (closed ? " · " + label(child.ref) : "");
+      if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
+    }
+    for (const [line,row] of rows) {
+      row.classList.toggle("co-folded-code",covered.has(line));
+      row.hidden = covered.has(line) && !starts.has(line);
+    }
+    for (const note of code.querySelectorAll<HTMLElement>(".co-line-note")) note.hidden = covered.has(Number(note.dataset.line));
+    all.textContent = folded.size ? "展开已分析" : "折叠已分析";
+  }
+  const byLength = [...tools.children].sort((a,b) => (a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+  for (const child of byLength) {
+    const {ref,style,title,note} = child;
+    starts.add(ref.start);
+    const hint = title + " · " + label(ref) + (note ? " · " + note : "");
+    for (let n=ref.start;n<=ref.end;n++) {
+      // Overlapping intervals share the narrow gutter. Keep every header
+      // interactive, but prefer the more specific range for the line marker.
+      if (marked.has(n)) continue;
+      marked.add(n);
+      const gutter = rows.get(n)?.querySelector<HTMLElement>(".co-line-gutter");
+      if (!gutter) continue;
+      const mark = button(gutter,"",()=>tools.locate(child),"co-track");
+      mark.dataset.color = style.color;
+      mark.title = hint;
+      mark.tabIndex = -1;
+      mark.setAttribute("aria-label","定位 " + title);
+      mark.ondblclick = () => tools.edit(child);
+    }
+    const chip = rows.get(ref.start)!.createSpan({cls:"co-embedded"});
+    chip.dataset.color = style.color;
+    chip.title = hint;
+    if (style.icon !== "none") setIcon(chip.createSpan(),style.icon);
+    const toggle = button(chip,"",()=>fold(()=>{
+      if (!folded.delete(child.id)) folded.add(child.id);
+    }),"co-embedded-title");
+    headers.set(child.id,toggle);
+    if (note) chip.createSpan({text:note,cls:"co-embedded-note"});
+    const locate = button(chip,"",()=>tools.locate(child));
+    setIcon(locate,"list-tree");
+    locate.setAttribute("aria-label","定位子节点 " + title);
+    locate.title = "定位子节点";
+    const edit = button(chip,"",()=>tools.edit(child));
+    setIcon(edit,"pencil");
+    edit.setAttribute("aria-label","编辑子节点 " + title);
+    edit.title = "编辑子节点";
+    chip.ondblclick = () => tools.edit(child);
+  }
+  refresh();
+}

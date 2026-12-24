@@ -1,3 +1,5 @@
+import { embedChildren, selectionPanel } from "./selection";
+import type { RangeActions, RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
@@ -26,10 +28,11 @@ function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
   }
 }
 
-export type PreviewPosition = { top:number; left:number; before:number; after:number; contextOpen:boolean };
+export type PreviewPosition = { top:number; left:number; before:number; after:number; contextOpen:boolean; folded?:string[] };
 type LineEditor = {
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
+  ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
   selectRange?: (next: Ref) => boolean;
   save: (line:number, text:string, position:PreviewPosition) => boolean;
 };
@@ -42,6 +45,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let lines: string[] = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const choose = annotations?.selectRange;
+  const ranges = annotations?.ranges;
+  const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
+  let picker: ReturnType<typeof selectionPanel> | undefined;
   let anchor = ref.start;
   if (choose) { before = 5; after = 24; }
   let prism: PrismLike | null = null;
@@ -63,6 +69,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
 
   function beginNote(line: number): void {
     if (!alive || !annotations) return;
+    if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
+    picker?.reset();
     if (editing && editing.draft !== (notes.get(editing.line) || "")) {
       new obsidian.Notice("请先保存或取消正在编辑的行批注。");
       root.querySelector<HTMLInputElement>(".co-line-input")?.focus();
@@ -85,7 +93,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const line = editing.line;
     let saved = false;
     const code = root.querySelector<HTMLElement>(".co-preview-code");
-    const position = {top:code?.scrollTop || 0, left:code?.scrollLeft || 0, before, after, contextOpen};
+    const position = {top:code?.scrollTop || 0, left:code?.scrollLeft || 0, before, after, contextOpen, folded:[...folded]};
     try { saved = annotations.save(line, text, position); } catch { /* Keep the draft on failure. */ }
     if (!alive) return;
     if (!saved) {
@@ -190,6 +198,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
 
   function render(): void {
     if (!alive) return;
+    if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
     const previous = root.querySelector<HTMLElement>(".co-preview-code");
     const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
@@ -261,6 +270,18 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const code = document.createElement("div");
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
     root.appendChild(code);
+    const tools:RangeActions | undefined = ranges && {
+      ...ranges, apply:(draft,more)=>ranges.apply(draft,more,{
+        top:picker?.scrollTop() ?? code.scrollTop,left:code.scrollLeft,before,after,contextOpen,folded:[...folded],
+      }),
+    };
+    picker = tools ? selectionPanel(root,code,lines,tools,beginNote) : undefined;
+    if (picker) {
+      const tip = document.createElement("span");
+      tip.className = "co-pick-tip";
+      tip.textContent = "拖选行号创建节点";
+      bar.insertBefore(tip,actions);
+    }
     const grammar = prism?.languages[language(ref.path)];
     const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
     let indent = Infinity;
@@ -297,8 +318,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       } catch { fragments.length = 0; }
     }
     let drag: {start:number; end:number} | undefined;
-    if (choose) {
+    let dragged = false;
+    if (choose || picker) {
       const paint = (a:number,b:number) => {
+        if (picker) { picker.paint(a,b); return; }
         code.querySelectorAll<HTMLElement>(".co-preview-row").forEach(row => {
           const n = Number(row.dataset.line);
           row.classList.toggle("co-preview-selected", n >= Math.min(a,b) && n <= Math.max(a,b));
@@ -306,19 +329,24 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       };
       code.onpointermove = event => {
         if (!drag) return;
-        const row = document.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>(".co-preview-row");
-        if (row && code.contains(row) && Number(row.dataset.line) !== drag.end) {
+        const row = code.ownerDocument.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>(".co-preview-row");
+        if (row && code.contains(row) && (!picker || row.classList.contains("co-preview-selected")) && Number(row.dataset.line) !== drag.end) {
           drag.end = Number(row.dataset.line);
           paint(drag.start,drag.end);
         }
       };
-      code.onpointercancel = () => { drag = undefined; paint(ref.start,ref.end); };
+      code.onpointercancel = () => { drag = undefined; if (picker) picker.restore(); else paint(ref.start,ref.end); };
       code.onpointerup = () => {
         const span = drag;
         drag = undefined;
         if (span && span.start !== span.end) {
-          paint(ref.start,ref.end);
-          select(span.start,span.end);
+          if (picker) {
+            dragged = true;
+            picker.select(span.start,span.end);
+          } else {
+            paint(ref.start,ref.end);
+            select(span.start,span.end);
+          }
         }
       };
     }
@@ -347,26 +375,36 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       number.href = ref.url.split("#")[0] + "#L" + n;
       number.target = "_blank";
       number.rel = "noopener noreferrer";
-      if (choose) {
+      if (choose || (picker && selected)) {
+        const pick = (shift:boolean) => {
+          if (editing) {new obsidian.Notice("请先保存或取消行批注。");return;}
+          if (picker) picker.click(n,shift);
+          else select(shift || ref.start === ref.end ? anchor : n,n);
+        };
         number.draggable = false;
-        number.title = "选择第 " + n + " 行";
+        number.title = "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开 GitHub" : "");
         number.setAttribute("role","button");
-        number.setAttribute("aria-pressed",String(selected));
+        number.setAttribute("aria-pressed",String(!picker && selected));
         number.onpointerdown = e => {
-          if (e.button !== 0) return;
+          dragged = false;
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
           drag = {start:n,end:n};
-          number.setPointerCapture(e.pointerId);
+          number.setPointerCapture?.(e.pointerId);
         };
         number.onclick = e => {
+          if (picker && (e.ctrlKey || e.metaKey)) return;
           e.preventDefault();
+          if (dragged) {dragged = false;return;}
           e.stopPropagation();
           // A completed drag replaced this row before the click event.
-          if (root.contains(number)) select(e.shiftKey || ref.start === ref.end ? anchor : n,n);
+          if (root.contains(number)) pick(e.shiftKey);
         };
         number.onkeydown = e => {
           if (e.key === " " || e.key === "Enter") {
             e.preventDefault();
-            select(e.shiftKey || ref.start === ref.end ? anchor : n,n);
+            e.stopPropagation();
+            pick(e.shiftKey);
+            if (picker) return;
             root.querySelector<HTMLElement>('[data-line="' + n + '"] .co-preview-number')?.focus();
           }
         };
@@ -378,6 +416,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       code.appendChild(row);
       if (selected && annotations) renderNote(code, n);
     }
+    if (tools) embedChildren(code,actions,tools,folded,()=>!!editing || !!picker?.active());
     const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);
     const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;
     code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst-first)*height : 0);
@@ -402,7 +441,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (loadPrism) {
         try {
           prism = await loadPrism();
-          if (alive && revision === current && !editing) render();
+          if (alive && revision === current && !editing && !picker?.active()) render();
         } catch { /* Plain text remains available. */ }
       }
     } catch (error) {

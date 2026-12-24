@@ -1,3 +1,4 @@
+import { contains, label, RangeDraft, sections } from "./ranges";
 import { styleMarker } from "./style";
 import { encodeAnnotation, readAnnotation, sameNotes } from "./annotations";
 import { Entry, parseEntries, rowsFor, width } from "./outline";
@@ -41,7 +42,7 @@ function nodeText(value: FormValue, id: string, indent: string, original?: strin
   const details = value.detail === current?.detail
     ? oldDetails[0]?.trim() === "<!-- co-detail -->"
       ? oldDetails.slice(0,oldDetails.findIndex(line => line.trim() === "<!-- /co-detail -->")+1)
-      : oldDetails.filter(s => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""),value.ref))
+      : oldDetails.filter(s => !readAnnotation(s.replace(/^\s*[-*+]\s+/, ""),current.ref))
     : value.detail ? ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"]
       .map(line => line ? childIndent + line : "") : [];
   const annotations = [...notes].sort(([a],[b])=>a-b)
@@ -141,6 +142,39 @@ export class OutlineTree {
     }
     const blank = !line.text.trim();
     return [{from:blank ? line.from : line.to, to:line.to, insert:(blank ? "" : "\n") + nodeText(value,id,"")}];
+  }
+
+  split(n: Node, draft: RangeDraft, allocate: () => string) {
+    this.checkBoundary(n);
+    const e = n.entry;
+    const parts = sections(e.ref,draft.ref).map(ref => ({
+      ref, id:ref.url === draft.ref.url ? e.id : allocate(), children:[] as string[],
+    }));
+    const selected = parts.find(p => p.id === e.id)!;
+    const parents = new Map<string,string>();
+    for (const part of parts) parents.set(part.id,n.parent?.entry.id || "");
+    for (let i = n.index + 1; i <= n.index + n.count;) {
+      const child = this.nodes[i];
+      const {ref,id,title} = child.entry;
+      // A call target may point to a different file or function. Keep these
+      // logical relationships with the original ID, never infer them by line alone.
+      const part = contains(e.ref,ref) ? parts.find(p => contains(p.ref,ref)) : selected;
+      if (!part) throw Error("切点穿过子节点「" + title + "」" + label(ref) + "，请调整选区。");
+      parents.set(id,part.id);
+      part.children.push(this.text.slice(child.entry.from,child.end));
+      i += child.count + 1;
+    }
+    const original = this.text.slice(e.from,e.to);
+    const texts = parts.map(part => {
+      const {id,ref} = part;
+      const lineNotes = new Map([...e.lineNotes].filter(([line]) => ref.start <= line && line <= ref.end));
+      const value: FormValue = part === selected
+        ? {...e,ref,title:draft.title,note:draft.note,lineNotes,parentId:parents.get(id)!}
+        : {ref,title:label(ref),note:"",detail:"",lineNotes,parentId:parents.get(id)!};
+      const header = part === selected ? nodeText(value,id,e.indent,original,e) : nodeText(value,id,e.indent);
+      return [header,...part.children].join("\n");
+    });
+    return {changes:[{from:e.from,to:n.end,insert:texts.join("\n")}],parents};
   }
 
   edit(n: Node, value: FormValue): Change[] {

@@ -4,7 +4,8 @@ import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
 import { OutlineTree } from "./tree";
-import { DeleteModal, OutlineModal } from "./modal";
+import { contains, RangeDraft } from "./ranges";
+import { DeleteModal, OutlineModal, FormValue } from "./modal";
 import { parseRef, SourceStore } from "./source";
 
 function freshId(used: ReadonlyMap<string, unknown>): string {
@@ -25,7 +26,8 @@ export default class CodeOutlinePlugin extends Plugin {
     this.registerEditorExtension([
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
-        (entry,view,line,text) => this.annotate(view,entry,line,text), this.app),
+        (entry,view,line,text) => this.annotate(view,entry,line,text), this.app,
+        (entry,view,draft,more,preserve) => this.fromSelection(view,entry,draft,more,preserve)),
       EditorView.domEventHandlers({
         paste: (event, view) => {
           if (!view.state.field(editorLivePreviewField, false)) return false;
@@ -79,7 +81,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private commit(view: EditorView, tree: OutlineTree, build: () => ReturnType<OutlineTree["edit"]>,
-    id: string, parentId: string, deleting?: "only" | "subtree", lineEdit = false): boolean {
+    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>): boolean {
     if (!this.unchanged(view, tree.text)) return false;
     try {
       const edits = view.state.changes(build());
@@ -93,6 +95,7 @@ export default class CodeOutlinePlugin extends Plugin {
         expected.set(node.entry.id, parent?.entry.id || "");
       }
       if (!deleting) expected.set(id, parentId);
+      reassigned?.forEach((parent,child) => expected.set(child,parent));
       // Validate the resulting Markdown before touching the editor. In a mixed
       // list, changing one indent must never silently adopt unrelated siblings.
       if (expected.size !== next.nodes.length || next.nodes.some(n => expected.get(n.entry.id) !== (n.parent?.entry.id || "")))
@@ -102,7 +105,7 @@ export default class CodeOutlinePlugin extends Plugin {
       for (let parent = focus?.parent; parent; parent = parent.parent) ancestors.push(parent.entry.id);
       view.dispatch({
         changes:edits,
-        effects:focus && !lineEdit ? [revealParents.of([id,...ancestors]), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
+        effects:focus && !keepPosition ? [revealParents.of([id,...ancestors]), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
         annotations:[Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), isolateHistory.of("full")]
       });
       return true;
@@ -110,6 +113,47 @@ export default class CodeOutlinePlugin extends Plugin {
       new Notice(err instanceof Error ? err.message : "未能更新大纲");
       return false;
     }
+  }
+
+  private fromSelection(view: EditorView, entry: Entry, draft: RangeDraft, more: boolean,
+    preserve: (commit: () => boolean) => boolean): boolean {
+    const tree = new OutlineTree(view.state.doc.toString());
+    const n = tree.byId.get(entry.id);
+    if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url ||
+        !contains(n.entry.ref,draft.ref) || !this.unchanged(view,tree.text)) {
+      new Notice("源码节点已变化，请重新选择。");
+      return false;
+    }
+    if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || draft.note.includes("<!-- co-style ")) {
+      new Notice("请填写单行标题和简注，避免使用保留的样式标记。"); return false;
+    }
+    const used = new Map<string,unknown>(tree.byId);
+    const allocate = () => { const id = freshId(used); used.set(id,true); return id; };
+    const sibling = n.parent?.entry.id || "";
+    if (draft.mode === "split") {
+      try {
+        const plan = tree.split(n,draft,allocate);
+        return this.commit(view,tree,()=>plan.changes,entry.id,sibling,undefined,false,plan.parents);
+      } catch (e) {
+        new Notice(e instanceof Error ? e.message : "拆分失败"); return false;
+      }
+    }
+    const parentId = draft.mode === "child" ? entry.id : sibling;
+    const initial: FormValue = {parentId,ref:draft.ref,title:draft.title,note:draft.note,detail:"",lineNotes:new Map()};
+    const save = (value:FormValue, again:boolean) => {
+      if (!this.unchanged(view,tree.text)) return false;
+      const id = allocate();
+      const line = view.state.doc.lineAt(entry.from);
+      const saved = preserve(() => this.commit(view,tree,()=>tree.add(value,id,line,n),id,value.parentId,undefined,true));
+      if (saved && again) {
+        const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
+        setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
+      }
+      return saved;
+    };
+    if (!more) return save(initial,false);
+    new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).open();
+    return true;
   }
 
   private annotate(view: EditorView, entry: Entry, line: number, text: string): boolean {

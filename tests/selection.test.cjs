@@ -1,0 +1,182 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {api,host,mount,window,tick,warnings,undo,redo} = require("./host.cjs");
+const base = "https://github.com/torvalds/linux/blob/"+"a".repeat(40)+"/fs/namei.c#L";
+const link = (a,b=a)=>base+a+(a===b?"":"-L"+b);
+const item = (id,a,b,indent=0)=>"  ".repeat(indent)+"- ["+id+"]("+link(a,b)+") **"+id+"** ^co-"+id;
+const parent = item("lookup",10,30).replace(" ^co-"," <!-- co-style red star --> ^co-");
+const lineNote = n=>"  - [L"+n+"]("+link(n)+") 💬 note "+n;
+const notes = [11,15,25].map(lineNote);
+const detail = ["  <!-- co-detail -->","  **important**","","  - [[Dentry]]","  <!-- /co-detail -->"];
+const doc = ["# VFS","",parent,...detail,...notes,item("head",11,12,1),item("leaf",12,12,2),
+  item("middle",15,17,1),item("tail",24,26,1),item("other",24,26,1).replace("namei","other"),
+  "", "## Another", "",item("untouched",1,5)].join("\n");
+
+function q(el,s){const result=el.querySelector(s);assert.ok(result,s);return result}
+const key=(el,key,opts={})=>el.dispatchEvent(new window.KeyboardEvent("keydown",{key,bubbles:true,cancelable:true,...opts}));
+async function open(t,text=parent,id="lookup"){
+  let calls=0;
+  host.requestUrl=async()=>{calls++;return {status:200,text:Array.from({length:100},(_,i)=>"fn"+(i+1)+"();").join("\n")}};
+  const p=new api.Plugin();p.onload();
+  const v=mount(text,p.extension);
+  t.after(()=>{v.destroy();p.onunload();document.querySelectorAll(".co-modal").forEach(el=>el.remove())});
+  const root=()=>q(v.dom,'[data-co-id="co-'+id+'"]');
+  const el=s=>q(root(),s);
+  const click=s=>el(s).click();
+  const number=n=>el('.co-preview-row[data-line="'+n+'"] .co-preview-number');
+  const choose=(a,b)=>{number(a).click();if(b && b!==a)number(b).dispatchEvent(new window.MouseEvent("click",{bubbles:true,cancelable:true,shiftKey:true}))};
+  const tree=()=>new api.OutlineTree(v.state.doc.toString());
+  click(".co-title");await tick();
+  return {p,v,root,el,click,number,choose,tree,calls:()=>calls};
+}
+
+test("reverse drag extracts a child without reloading; source, position, embedded child and undo survive",async t=>{
+  const {v,el,click,number,choose,tree,calls}=await open(t);
+  el(".co-preview-code").scrollTop=81;
+  el(".co-preview-code").scrollLeft=9;
+  const start=number(19),end=number(14);
+  document.elementFromPoint=()=>end;
+  for(const type of ["pointerdown","pointermove","pointerup","click"])
+    start.dispatchEvent(new window.MouseEvent(type,{bubbles:true,cancelable:true}));
+  delete document.elementFromPoint;
+  assert.equal(v.dom.querySelectorAll(".co-picked").length,6);
+  assert.equal(document.activeElement,el(".co-selection"));
+  key(el(".co-selection"),"Enter");
+  assert(!document.querySelector(".co-modal"));
+  el(".co-quick-title").value="branch";
+  el(".co-quick-note").value="**note**";
+  key(el(".co-quick-note"),"Enter");await tick();
+  assert.equal(tree().nodes.length,2);
+  const [a,b]=tree().nodes;
+  assert.equal(a.entry.ref.url,link(10,30));assert.equal(b.entry.ref.url,link(14,19));
+  assert.equal(b.parent,a);assert.equal(b.entry.title,"branch");assert.equal(b.entry.note,"**note**");
+  assert.equal(el(".co-preview-code").scrollTop,81);
+  assert.equal(el(".co-preview-code").scrollLeft,9);
+  assert.equal(calls(),1);
+  assert.equal(v.dom.querySelectorAll(".co-track").length,6);
+  assert.match(el(".co-embedded").textContent,/branch/);
+  click(".co-compact");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,5);
+  click(".co-embedded-title");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,0);
+  choose(14,19);assert.match(el(".co-existing").textContent,/branch/);
+  key(el(".co-selection"),"Escape");assert(!v.dom.querySelector(".co-picked"));
+  choose(21);click(".co-extract");click(".co-quick-save");await tick();
+  assert.equal(tree().nodes.length,3);assert.equal(calls(),1);
+  click(".co-title");
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,0);
+  assert.equal(v.dom.querySelectorAll(".co-entry").length,3);
+  assert(undo(v));assert(undo(v));assert.equal(tree().text,parent);
+  assert(redo(v));assert.equal(tree().nodes[1].entry.ref.url,link(14,19));
+});
+
+test("sibling goes after original subtree, more inherits selection, cancellation leaves doc untouched",async t=>{
+  const {v,el,click,choose,tree}=await open(t,doc);
+  choose(13,14);key(el(".co-selection"),"Enter",{shiftKey:true});
+  el(".co-quick-title").value="sibling";
+  key(el(".co-quick-title"),"Escape");assert.equal(tree().text,doc);
+  choose(13,14);click(".co-peer");el(".co-quick-title").value="sibling";
+  click(".co-quick-save");await tick();
+  const sibling=tree().nodes.at(-2);
+  assert.equal(sibling.entry.title,"sibling");assert.equal(sibling.depth,0);
+  assert.equal(sibling.entry.ref.url,link(13,14));assert(undo(v));await tick();
+  choose(19,20);click(".co-extract");click(".co-quick-more");
+  assert.equal(q(document,".co-modal input").value,link(19,20));
+  assert.equal(q(document,".co-modal select").value,"co-lookup");
+  q(document,".co-modal textarea").value="## test";
+  q(document,".co-modal .mod-cta").click();await tick();
+  assert.equal(tree().nodes.at(-2).entry.detail,"## test");
+  assert.equal(tree().nodes.at(-2).parent.entry.id,"co-lookup");
+  assert(undo(v));assert.equal(tree().text,doc);
+});
+
+test("three-way split keeps IDs, styles, notes, subtrees, Markdown, external calls and unrelated blocks; one undo",async t=>{
+  const {v,el,click,choose,tree}=await open(t,doc);
+  choose(14,20);key(el(".co-selection"),"s");
+  assert.equal(tree().text,doc);
+  assert.equal(el(".co-retained").textContent,"L14–20");
+  click(".co-quick-save");await tick();
+  const result=tree();
+  const [head,middle,tail,untouched]=result.nodes.filter(n=>!n.parent);
+  assert.deepEqual([head,middle,tail].map(n=>n.entry.ref.url),[link(10,13),link(14,20),link(21,30)]);
+  assert.equal(untouched.entry.id,"co-untouched");
+  assert.equal(middle.entry.id,"co-lookup");
+  assert.equal(middle.entry.detail,"**important**\n\n- [[Dentry]]");
+  assert.equal(middle.entry.note,"**lookup**");
+  assert.deepEqual(middle.entry.style,{icon:"star",color:"red"});
+  for(const [part,id,line] of [[head,"head",11],[middle,"middle",15],[tail,"tail",25]]){
+    assert.equal(result.byId.get("co-"+id).parent,part);
+    assert.deepEqual([...part.entry.lineNotes],[[line,"note "+line]]);
+  }
+  assert.equal(result.byId.get("co-leaf").parent.entry.id,"co-head");
+  assert.equal(result.byId.get("co-other").parent,middle);
+  assert.equal(result.text.split("💬").length,4);
+  assert(result.text.endsWith(doc.slice(doc.indexOf("## Another"))));
+  assert(undo(v));assert.equal(tree().text,doc);
+  assert(redo(v));assert.equal(tree().text,result.text);
+});
+
+test("crossing a direct child blocks splitting; full selection and cancel do not mutate",async t=>{
+  const {el,click,choose,tree}=await open(t,doc);
+  choose(10,30);assert(el(".co-split").disabled);key(el(".co-selection"),"Escape");
+  choose(16,19);click(".co-split");click(".co-quick-save");
+  assert.match(warnings.at(-1),/middle/);assert.equal(tree().text,doc);
+  key(el(".co-quick-title"),"Escape");
+  assert.equal(tree().text,doc);
+});
+test("edge splits of nested nodes never emit empty spans, and keep neighboring siblings",async t=>{
+  const nested=[item("root",1,35),item("lookup",10,30,1),"  "+lineNote(25),item("next",31,32,1)].join("\n");
+  const {v,click,choose,tree}=await open(t,nested);
+  for(const [a,b,urls] of [[10,10,[link(10),link(11,30)]],[30,30,[link(10,29),link(30)]]]){
+    choose(a,b);click(".co-split");click(".co-quick-save");await tick();
+    const result=tree();
+    assert.deepEqual(result.nodes.slice(1,3).map(n=>n.entry.ref.url),urls);
+    assert.equal(result.byId.get("co-lookup").entry.ref.url,link(a,b));
+    assert.equal(result.nodes.filter(n=>n.entry.lineNotes.size).length,1);
+    assert.equal(result.nodes.at(-1).entry.id,"co-next");
+    assert(result.nodes.slice(1).every(n=>n.depth===1));
+    assert(undo(v));await tick();assert.equal(tree().text,nested);
+  }
+});
+test("N annotates the first selected line and keeps the source free of copied text",async t=>{
+  const {choose,el,tree}=await open(t);
+  choose(15,16);key(el(".co-selection"),"n");
+  el(".co-line-input").value="remark";key(el(".co-line-input"),"Enter");await tick();
+  assert.equal(tree().nodes[0].entry.lineNotes.get(15),"remark");
+  assert(!tree().text.includes("fn15"));
+});
+
+test("inline-only replaces matched children, keeps external calls and returns the tree on source close",async t=>{
+  const {v,click,tree}=await open(t,doc);
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,3);
+  click(".co-layout");await tick();
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,3);
+  assert(!v.dom.querySelector('[data-co-id="co-middle"]'));
+  assert(!v.dom.querySelector('[data-co-id="co-leaf"]'));
+  assert(q(v.dom,'[data-co-id="co-other"]'));
+  assert(q(v.dom,'[data-co-id="co-untouched"]'));
+  click('[aria-label="编辑子节点 middle"]');
+  assert.equal(q(document,".co-modal input").value,link(15,17));
+  q(document,'.co-form-actions button:not(.co-danger-link)').click();
+  click(".co-title");
+  assert(q(v.dom,'[data-co-id="co-middle"]'));assert(q(v.dom,'[data-co-id="co-leaf"]'));
+  assert(!v.dom.querySelector(".co-embedded"));
+  assert.equal(tree().text,doc);
+  click(".co-title");await tick();
+  click('[aria-label="定位子节点 middle"]');await tick();
+  assert(q(v.dom,'[data-co-id="co-middle"]'));
+});
+test("changing selected range, copying its URL and pressing Esc require no writes or downloads",async t=>{
+  const {v,el,click,number,tree,calls}=await open(t);
+  let copied;
+  const prev=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{copied=text}}});
+  t.after(()=>{if(prev)Object.defineProperty(navigator,"clipboard",prev);else delete navigator.clipboard});
+  number(15).click();number(19).click();
+  assert.equal(el(".co-selection").previousElementSibling.dataset.line,"19");
+  click(".co-copy-link");await tick();
+  assert.equal(copied,link(15,19));
+  click(".co-extract");el(".co-selection button").click();
+  assert.equal(el(".co-quick-title").value,"fn15();");
+  key(el(".co-quick-title"),"Escape");
+  assert(!v.dom.querySelector(".co-picked"));
+  assert.equal(tree().text,parent);assert.equal(calls(),1);
+});

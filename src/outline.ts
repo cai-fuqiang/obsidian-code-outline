@@ -1,3 +1,4 @@
+import { contains, RangeDraft } from "./ranges";
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
@@ -124,8 +125,9 @@ export function parseEntries(text: string): Entry[] {
   return entries;
 }
 
-type Toggle = { kind: "source" | "tree" | "detail"; id: string };
+type Toggle = { kind: "source" | "tree" | "detail" | "inline"; id: string };
 type ViewState = {
+  inline: Set<string>;
   raw: Set<string>;
   lastSource: Set<string>;
   source: Set<string>;
@@ -167,6 +169,8 @@ export function outlineExtension(
   remove?: (entry: Entry, view: EditorView) => void,
   annotate?: (entry: Entry, view: EditorView, line: number, text: string) => boolean,
   app?: App,
+  extract?: (entry:Entry, view:EditorView, draft:RangeDraft, more:boolean,
+    preserve:(commit:()=>boolean)=>boolean) => boolean,
 ): Extension {
   const positions = new WeakMap<EditorView, {id:string; position:PreviewPosition}>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -178,9 +182,16 @@ export function outlineExtension(
       readonly detailOpen: boolean,
       readonly markdown: string | null,
       readonly toolbarState: string,
+      readonly children: Entry[],
+      readonly inlineOnly: boolean,
     ) { super(); }
     eq(other: OutlineWidget): boolean {
-      return this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
+      return this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
+        const prior = other.children[i];
+        return entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
+          entry.title === prior.title && entry.note === prior.note &&
+          entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
         this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
         this.row.first === other.row.first && this.row.entry.id === other.row.entry.id &&
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
@@ -302,13 +313,24 @@ export function outlineExtension(
         const last = positions.get(view);
         const position = last?.id === entry.id ? last.position : undefined;
         if (position) positions.delete(view);
+        const preserve = (scroll: PreviewPosition, commit:()=>boolean) => {
+          positions.set(view,{id:entry.id,position:scroll});
+          try { return commit(); } finally { positions.delete(view); }
+        };
         dispose = renderPreview(body, entry.ref, store, undefined, () => edit(entry, view), {
           notes:entry.lineNotes, position,
-          save:(line,text,scroll) => {
-            positions.set(view,{id:entry.id,position:scroll});
-            try { return annotate?.(entry,view,line,text) ?? false; }
-            finally { positions.delete(view); }
-          },
+          save:(line,text,scroll) => preserve(scroll,()=>annotate?.(entry,view,line,text) ?? false),
+          ranges:extract ? {
+            entry, children:this.children, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
+            edit:child=>edit(child,view),
+            locate:child=>{
+              view.dispatch({effects:[revealParents.of([child.id,entry.id]),
+                EditorView.scrollIntoView(child.from,{y:"center"})]});
+              view.requestMeasure({read:() => view.dom.querySelector<HTMLElement>('[data-co-id="' + child.id + '"]'),
+                write:target=>target?.querySelector<HTMLElement>(".co-title")?.focus({preventScroll:true})});
+            },
+            apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit)),
+          } : undefined,
         });
       }
       if (this.detailOpen && entry.detail) {
@@ -383,6 +405,23 @@ export function outlineExtension(
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const rows = rowsFor(entriesFor(state), ui.tree);
     const ranges: Range<Decoration>[] = [];
+    const linked = new Map<string,Entry[]>();
+    const embedded = new Set<string>();
+    if (extract && ui.source.size) {
+      const open = new Map(rows.filter(r => ui.source.has(r.entry.id)).map(r => [r.entry.id,r.entry]));
+      for (const {parent,entry} of rows) {
+        if (parent && embedded.has(parent)) {
+          embedded.add(entry.id);
+          continue;
+        }
+        const owner = parent && open.get(parent);
+        if (!owner || !contains(owner.ref,entry.ref)) continue;
+        if (ui.inline.has(owner.id)) embedded.add(entry.id);
+        const list = linked.get(owner.id) || [];
+        list.push(entry);
+        linked.set(owner.id,list);
+      }
+    }
     for (let start = 0; start < rows.length;) {
       const block = rows[start].block;
       const raw = ui.raw.has(block);
@@ -400,9 +439,9 @@ export function outlineExtension(
       const items: OutlineWidget[] = [];
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
-        if (!raw) while (rows[i + 1]?.hidden) i++;
+        if (!raw) while (i+1 < end && (rows[i+1].hidden || embedded.has(rows[i+1].entry.id))) i++;
         const widget = new OutlineWidget(row, ui.source.has(entry.id), ui.tree.has(entry.id), ui.detail.has(entry.id),
-          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "");
+          raw ? state.doc.sliceString(entry.from, entry.to) : null, row.first ? toolbar : "",linked.get(entry.id) || [],ui.inline.has(entry.id));
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(entry.from,rows[i].entry.to));
       }
@@ -417,17 +456,17 @@ export function outlineExtension(
 
   const field = StateField.define<ViewState>({
     create(state) {
-      const ui = { raw: new Set<string>(), lastSource: new Set<string>(), source: new Set<string>(), tree: new Set<string>(), detail: new Set<string>() };
+      const ui = { inline:new Set<string>(), raw: new Set<string>(), lastSource: new Set<string>(), source: new Set<string>(), tree: new Set<string>(), detail: new Set<string>() };
       return { ...ui, decorations: decorate(state, ui) };
     },
     update(value, tr) {
       let changed = tr.docChanged ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
       if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = { raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = { inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       for (const effect of tr.effects) {
         if (effect.is(revealParents)) {
-          for (const id of effect.value.slice(1)) ui.tree.delete(id);
+          for (const id of effect.value.slice(1)) { ui.tree.delete(id); ui.inline.delete(id); }
           const block = rowsFor(entriesFor(tr.state)).find(r => effect.value[0] === r.entry.id)?.block;
           if (block) ui.raw.delete(block);
           changed = true;
@@ -453,7 +492,7 @@ export function outlineExtension(
                 }
                 ui.source.delete(id);
                 break;
-              case "expand": ui.tree.delete(id); break;
+              case "expand": ui.tree.delete(id); ui.inline.delete(id); break;
               case "fold":
                 if (!row.depth && row.hasChildren) ui.tree.add(id); else ui.tree.delete(id);
                 break;
@@ -463,6 +502,7 @@ export function outlineExtension(
           }
         }
         if (!effect.is(toggle)) continue;
+        if (effect.value.kind === "tree") ui.inline.delete(effect.value.id);
         const set = ui[effect.value.kind];
         if (set.has(effect.value.id)) set.delete(effect.value.id); else set.add(effect.value.id);
         changed = true;
