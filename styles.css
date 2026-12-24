@@ -177,6 +177,12 @@
 }
 .co-modal .co-form-field[hidden] {display:none}
 
+.co-analysis-status { --co-status-color:var(--text-muted); display:inline-flex;align-items:center;white-space:nowrap;flex:none;font-size:.76em;line-height:1.35;padding:.15em .4em;border-radius:4px;color:var(--co-status-color);background:color-mix(in srgb,var(--co-status-color) 12%,transparent); }
+.co-analysis-status[data-status=doing] { --co-status-color:var(--color-blue,#4376c5); }
+.co-analysis-status[data-status=question] { --co-status-color:var(--color-orange,#c47e26); }
+.co-analysis-status[data-status=done] { --co-status-color:var(--color-green,#289667); }
+.co-entry button.co-analysis-status {color:var(--co-status-color);padding:.15em .4em;font-size:.76em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);}
+
 .co-preview {
   position:relative; margin:.48em 0 .6em; border:1px solid var(--co-line); border-radius:8px;
   overflow:hidden; color:var(--co-fg); background:var(--co-sub);
@@ -387,7 +393,51 @@
 .co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
 .modal:has(.co-title-modal) {width:min(430px,94vw)}
 
-/* The reader uses an Obsidian modal, with one independent, scrollable code pane. */
+/* Vault index: bounded, keyboard navigable list. */
+.co-index-modal .co-index-search { width:100%; margin-bottom:8px; }
+.co-index-results { max-height:55vh; overflow-y:auto; display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+.co-index-results .co-index-result { height:auto; min-height:58px; display:flex; flex-direction:column; align-items:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; background:var(--background-secondary); color:var(--text-normal); }
+.co-index-result:hover,.co-index-result:focus-visible { background:var(--background-modifier-hover); }
+.co-index-title { font-weight:600; }
+.co-index-meta,.co-index-note { color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.co-index-modal .co-index-filter { width:100%; margin-bottom:8px; }
+.co-duplicate-hint:not([hidden]) { overflow-wrap:anywhere; color:var(--text-accent); margin-bottom:6px; }
+
+.co-transfer-summary { margin-top:12px; display:flex; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
+.co-transfer-summary:not(:empty) { padding:10px; border:1px solid var(--background-modifier-border); border-radius:8px; max-height:35vh; overflow:auto; }
+.co-transfer-headline { font-weight:600; }
+.co-transfer-file { font-size:var(--font-ui-small); color:var(--text-muted); }
+.co-status-choices {display:flex;flex-wrap:wrap;gap:8px;}
+.co-status-choices .co-status-choice {height:auto;padding:.5em .8em;font-size:1em;}
+.co-status-choice[aria-pressed=true] {outline:2px solid var(--interactive-accent);outline-offset:1px;}
+.modal:has(.co-status-modal) {width:min(440px,94vw);}
+.co-index-modal .co-index-work-filter {width:100%;margin-bottom:8px;}
+.co-index-heading {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.co-index-unlinked {font-size:.76em;color:var(--text-muted);}
+.co-index-result-row {display:flex;align-items:stretch;gap:6px;}
+.co-index-result-row .co-index-result {flex:1;min-width:0;}
+.co-index-result-row .co-index-mark {align-self:center;flex:none;font-size:.82em;}
+
+/* v0.6 version preview: a single scrollable diff with immutable line numbers. */
+.modal:has(.co-version-modal) {width:min(94vw,1050px);max-width:none;max-height:90vh;overflow:auto;}
+.co-version-modal {display:flex;flex-direction:column;gap:.6em;}
+.co-version-modal :is(.co-version-result,.co-version-body,.co-version-nodes) {display:flex;flex-direction:column;gap:.55em;}
+.co-version-modal :is(.co-version-target,.co-version-candidates,.co-version-range) {width:100%;}
+.co-version-modal .co-version-diff {max-height:38vh;overflow:auto;border:1px solid var(--background-modifier-border);border-radius:5px;font-family:var(--font-monospace);}
+.co-version-modal .co-version-diff-row {display:grid;grid-template-columns:4.2em 4.2em 1em max-content;gap:.4em;min-width:max-content;padding:.1em .45em;font-size:.85em;white-space:pre;}
+.co-version-modal .co-version-diff-row > span {color:var(--text-muted);text-align:right;}
+.co-version-modal .co-version-diff-row > code {white-space:pre;background:none;padding:0;color:var(--text-normal);}
+.co-version-modal .co-diff-add {background:color-mix(in srgb,var(--color-green,#38a169) 16%,transparent);}
+.co-version-modal .co-diff-remove {background:color-mix(in srgb,var(--color-red,#d65353) 16%,transparent);}
+.co-version-modal .co-version-node {border:1px solid var(--background-modifier-border);border-radius:5px;padding:.55em;display:flex;flex-direction:column;gap:.3em;}
+.co-version-modal .co-version-annotation {border-top:1px solid var(--background-modifier-border);margin-top:.4em;padding:.4em 0;display:grid;gap:.25em;}
+.co-version-modal :is(.co-migrate-range,.co-migrate-line) {width:min(100%,16em);}
+.co-version-modal .co-version-locator {display:grid;gap:.3em;}
+.co-version-modal .co-version-hits {max-height:14vh;overflow:auto;display:grid;gap:.15em;}
+.co-version-modal .co-version-hits button {text-align:left;justify-content:flex-start;white-space:normal;height:auto;}
+.co-version-modal :is(.co-version-old-line,.co-version-new-line) {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85em;}
+
+/* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal:has(.co-reader) {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;
   padding:0;border:1px solid var(--background-modifier-border);overflow:hidden;border-radius:12px;
@@ -457,3 +507,28 @@
 .co-entry .co-selection :is(.co-call,.co-flow,.co-extract,.co-peer) {white-space:nowrap}
 .co-entry .co-selection .co-quick-parent {flex:1 1 13em}
 .co-reader .co-reader-reopen {margin:1em; color:var(--co-purple); max-width:calc(100% - 2em)}
+
+/* A pinned comparison pane is independent of the primary reading tree. */
+.co-reader .co-reader-shell.co-compare-active {grid-template-columns:min(var(--co-sidebar),28%) 5px minmax(0,1fr) 4px minmax(0,1fr);}
+.co-reader .co-reader-shell.co-compare-active.co-hide-tree {grid-template-columns:minmax(0,1fr) 4px minmax(0,1fr);}
+.co-reader .co-compare-divider {background:var(--co-line);border-inline:1px solid var(--co-bg);}
+.co-reader .co-compare-pane {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}
+.co-reader .co-compare-heading {display:flex;align-items:center;gap:.4em;padding:.45em .65em;border-bottom:1px solid var(--co-line);}
+.co-reader .co-compare-title {flex:1;min-width:0;font-weight:600;font-size:.93em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.co-reader .co-compare-controls {display:flex;flex:none;gap:.1em;}
+.co-reader .co-compare-info {display:flex;align-items:center;gap:.4em;padding:.28em .7em;color:var(--co-mut);font-size:.82em;overflow-wrap:anywhere;}
+.co-reader .co-compare-notes {max-height:20vh;overflow:auto;padding:.2em .7em;border-bottom:1px solid var(--co-line);font-size:.9em;}
+.co-reader .co-compare-notes summary {cursor:pointer;color:var(--co-soft);}
+.co-reader .co-compare-body {flex:1;min-height:0;min-width:0;overflow:hidden;}
+.co-reader .co-reader-shell.co-compare-active .co-preview-toolbar {flex-wrap:wrap;}
+.co-reader .co-reader-shell.co-compare-active .co-pick-tip {display:none;}
+@media (max-width:900px) {
+  .co-reader .co-reader-shell.co-compare-active:not(.co-show-tree) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 4px minmax(0,1fr);}
+  .co-reader .co-reader-shell.co-compare-active :is(.co-reader-list,.co-divider) {display:none;}
+  .co-reader .co-reader-shell.co-compare-active .co-compare-divider {border-inline:0;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree {grid-template-columns:min(32%,210px) 4px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 4px minmax(0,1fr);}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-reader-list {display:block;grid-row:1/4;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-divider {display:block;grid-row:1/4;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-reader-source {grid-column:3;}
+  .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-compare-divider {grid-column:3;}
+}
