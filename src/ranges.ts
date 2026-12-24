@@ -7,6 +7,7 @@ export type RangeActions = {
   entry: Entry;
   children: LinkedEntry[];
   inlineOnly: boolean;
+  reader?:boolean;
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
   locate: (entry: Entry) => void;

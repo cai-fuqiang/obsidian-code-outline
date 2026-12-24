@@ -171,6 +171,7 @@ export function outlineExtension(
   app?: App,
   extract?: (entry:Entry, view:EditorView, draft:RangeDraft, more:boolean,
     preserve:(commit:()=>boolean)=>boolean) => boolean,
+  read?: (entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, {id:string; position:PreviewPosition}>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -307,6 +308,7 @@ export function outlineExtension(
       }
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose: (() => void) | undefined;
       if (this.sourceOpen) {

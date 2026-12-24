@@ -60,3 +60,28 @@ test("search reveals folded matches temporarily; identifier, line, brace and gro
   click('[title="选择代码块，再点扩大"]');assert.equal(q(".co-range-label").textContent,"L1–9");
   assert.equal(v.state.doc.toString(),doc);
 });
+test("reader keeps one source, handles bidirectional location, editing and undo without rewriting prose",async t=>{
+  const {v,plugin}=setup(t,doc+"\n\nordinary");
+  click(".co-read");await tick();
+  const root=q(".co-reader");
+  const act=s=>click(s,root);
+  assert.equal(root.querySelectorAll(".co-preview").length,1);
+  act('[data-node="co-branch"] .co-reader-name');
+  assert.equal(root.querySelectorAll(".co-target").length,4);
+  act('[data-line="6"] .co-preview-number');act(".co-extract");
+  assert.equal(q(".co-quick-parent",root).value,"co-branch");
+  q(".co-quick-title",root).value="increment";act(".co-quick-save");await tick();
+  assert.equal(root.querySelectorAll(".co-reader-item").length,3);
+  assert.equal(root.querySelectorAll(".co-preview-row").length,9);
+  act('[aria-label="定位子节点 increment"]');assert.match(q(".is-active",root).textContent,/increment/);
+  act('[title="编辑 increment"]');
+  document.querySelectorAll(".co-modal input")[2].value="important";
+  click('[title="蓝色"]');click(".co-modal .mod-cta");await tick();
+  assert.match(q(".is-active",root).textContent,/important/);
+  assert.equal(q(".is-active",root).dataset.color,"blue");
+  act('[title="撤销笔记修改"]');await tick();act('[title="撤销笔记修改"]');await tick();
+  assert.equal(v.state.doc.toString(),doc+"\n\nordinary");
+  act('[title="退出阅读"]');assert(!document.querySelector(".co-reader"));
+  plugin.commands.find(c=>c.id==="function-reader").callback();await tick();
+  assert(q(".co-reader .co-preview-code"));
+});

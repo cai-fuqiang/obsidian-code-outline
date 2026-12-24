@@ -1,3 +1,4 @@
+import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
@@ -20,6 +21,7 @@ function freshId(used: ReadonlyMap<string, unknown>): string {
 }
 
 export default class CodeOutlinePlugin extends Plugin {
+  private reader?:FunctionReader;
   private store = new SourceStore();
 
   onload(): void {
@@ -27,7 +29,11 @@ export default class CodeOutlinePlugin extends Plugin {
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
         (entry,view,line,text) => this.annotate(view,entry,line,text), this.app,
-        (entry,view,draft,more,preserve) => this.fromSelection(view,entry,draft,more,preserve)),
+        (entry,view,draft,more,preserve) => this.fromSelection(view,entry,draft,more,preserve),
+        (entry,view)=>this.read(view,entry)),
+      EditorView.updateListener.of(update=>{
+        if (update.docChanged && this.reader?.view===update.view) this.reader.changed();
+      }),
       EditorView.domEventHandlers({
         paste: (event, view) => {
           if (!view.state.field(editorLivePreviewField, false)) return false;
@@ -65,6 +71,14 @@ export default class CodeOutlinePlugin extends Plugin {
       const view = active();
       if (view) this.add(view,undefined,undefined,"",true);
     }});
+    this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>{
+      const view=active();if(!view)return;
+      const tree=new OutlineTree(view.state.doc.toString());
+      const pos=view.state.selection.main.head;
+      const node=tree.nodes.find(n=>n.entry.from<=pos && n.entry.to>=pos) ||
+        tree.nodes.find(n=>n.entry.from>=pos) || tree.nodes.at(-1);
+      if(node)this.read(view,node.entry);else new Notice("请先添加源码节点。");
+    }});
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
@@ -72,7 +86,19 @@ export default class CodeOutlinePlugin extends Plugin {
     } });
   }
 
-  onunload(): void { this.store.close(); }
+  private read(view:EditorView,entry:Entry) {
+    this.reader?.close();
+    const reader=new FunctionReader(this.app,view,this.store,entry,{
+      edit:target=>this.edit(view,target),
+      remove:target=>this.remove(view,target),
+      annotate:(owner,line,text)=>this.annotate(view,owner,line,text),
+      apply:(owner,draft,more)=>this.fromSelection(view,owner,draft,more,commit=>commit()),
+      closed:()=>{if(this.reader===reader)this.reader=undefined;},
+    });
+    this.reader=reader;reader.open();
+  }
+
+  onunload(): void { this.reader?.close(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
@@ -105,7 +131,7 @@ export default class CodeOutlinePlugin extends Plugin {
       for (let parent = focus?.parent; parent; parent = parent.parent) ancestors.push(parent.entry.id);
       view.dispatch({
         changes:edits,
-        effects:focus && !keepPosition ? [revealParents.of([id,...ancestors]), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
+        effects:focus && !keepPosition && this.reader?.view!==view ? [revealParents.of([id,...ancestors]), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
         annotations:[Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), isolateHistory.of("full")]
       });
       return true;

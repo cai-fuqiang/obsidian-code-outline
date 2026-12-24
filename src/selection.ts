@@ -165,6 +165,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
     tools.toggleLayout();
   },"co-layout");
+  layout.hidden=!!tools.reader;
   layout.title = "在源码中展示匹配的子节点，收起源码后恢复原大纲";
   layout.setAttribute("aria-pressed",String(tools.inlineOnly));
   const all = button(actions,"折叠已分析",()=>fold(()=>{
