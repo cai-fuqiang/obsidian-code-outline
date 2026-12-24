@@ -84,7 +84,7 @@ export class ComparisonPane {
       new Notice("对照笔记已变化，请重新选择后保存。");return false;
     };
     this.dispose=renderPreview(body,entry.ref,this.store,undefined,()=>this.actions.edit(this.view,entry),{
-      editor:this.view,notes:entry.lineNotes,position:this.state,
+      editor:this.view,notes:entry.lineNotes,position:this.state,annotationRenderer:()=>noteRenderer(this.app,this.view),
       save:(line,text,position,owner)=>{
         this.state=position;return fresh()&&this.actions.annotate(this.view,owner||entry,line,text);
       },

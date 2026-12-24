@@ -1,4 +1,5 @@
-import { Kind, kindSelector, kinds, kindStyle } from "./kinds";
+import { styleStatus } from "./analysis-state";
+import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Notice, setIcon } from "obsidian";
 import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
@@ -233,11 +234,6 @@ export function annotationColumn(row:HTMLElement) {
   return row.querySelector<HTMLElement>(".co-annotations") || row.createDiv({cls:"co-annotations"});
 }
 
-function duplicatesCode(title:string,source:string) {
-  const normalized=(s:string)=>s.trim().replace(/^}\s*/,"").replace(/[;{]\s*$/,"").replace(/\s+/g," ").trim();
-  return normalized(title)===normalized(source);
-}
-
 // Keep every overlapping range individually accessible.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
   folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>) {
@@ -286,9 +282,8 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       if (!nested) starts.add(child.ref.start);
       toggle.setAttribute("aria-expanded",String(!closed));
       const caption=toggle.querySelector<HTMLElement>(".co-embedded-label")!;
-      caption.textContent=closed ? child.title+" · "+label(child.ref) : child.title;
-      caption.hidden=!closed && toggle.dataset.repeated==="true";
-      toggle.setAttribute("aria-label",(closed?"展开 ":"折叠 ")+child.title+" · "+label(child.ref)+(child.note?" · "+child.note:""));
+      caption.hidden=!closed && !!child.note;
+      toggle.setAttribute("aria-description",(closed?"展开 ":"折叠 ")+label(child.ref));
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
     }
     for (const [line,row] of rows) {
@@ -301,9 +296,8 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   }
   const byLength = [...tools.children].sort((a,b) => (a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   for (const child of byLength) {
-    const {ref,style,title,note} = child;
+    const {ref,style,note} = child;
     starts.add(ref.start);
-    const hint = title + " · " + label(ref) + (note ? " · " + note : "");
     for (let n=ref.start;n<=ref.end;n++) {
       // Overlapping intervals share the narrow gutter. Keep every header
       // interactive, but prefer the more specific range for the line marker.
@@ -327,40 +321,44 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
         pick.focus();
       },"co-track");
       mark.dataset.color = style.color;
-      mark.title = hint;
+      mark.dataset.owner=child.id;
       mark.tabIndex = -1;
-      mark.setAttribute("aria-label","定位 " + title);
+      mark.createSpan({cls:"co-track-label",text:"定位 "+label(ref)});
       mark.ondblclick = () => tools.edit(child);
     }
     const row=rows.get(ref.start)!;
     const chip = annotationColumn(row).createSpan({cls:"co-embedded"});
     chip.dataset.color = style.color;
     if(child.kind)chip.dataset.kind=child.kind;
-    chip.title = (child.kind?kinds[child.kind].label+" · ":"")+child.path + " · " + hint;
     chip.dataset.node = child.id;
-    if (style.icon !== "none" && style.icon!==kindStyle(child.kind).icon)
-      setIcon(chip.createSpan({cls:"co-embedded-icon"}),style.icon);
+    if (style.icon !== "none"){
+      const icon=chip.createSpan({cls:"co-embedded-icon"});
+      if(style.icon===kindStyle(child.kind).icon)icon.classList.add("co-kind-icon");
+      setIcon(icon,style.icon);
+    }
     const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");
     headers.set(child.id,toggle);
-    if(note && duplicatesCode(title,row.querySelector(".co-preview-text")?.textContent||""))
-      toggle.dataset.repeated="true";
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
-    summary.createSpan({cls:"co-embedded-label"});
+    summary.createSpan({cls:"co-embedded-label",text:label(ref)});
     if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
+    if(!note && child.detail) summary.createSpan({text:child.detail.trim().split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
+    if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
+    if(child.detail){
+      const indicator=chip.createSpan({cls:"co-embedded-info"});
+      setIcon(indicator,"text");
+    }
     if(child.kind==="call" && tools.follow) {
       const follow=button(chip,child.target?"进入定义":"关联定义",()=>tools.follow?.(child),"co-call-target");
-      follow.title=child.target || "保留调用点，单独关联定义";
+      follow.setAttribute("aria-description",child.target || "保留调用点，单独关联定义");
       follow.ondblclick=e=>e.stopPropagation();
     }
     const actions=chip.createSpan({cls:"co-embedded-actions"});
     const locate = button(actions,"",()=>tools.locate(child));
     setIcon(locate,"list-tree");
-    locate.setAttribute("aria-label","定位子节点 " + title);
-    locate.title = "定位子节点";
+    locate.setAttribute("aria-label","定位子节点 " + label(ref));
     const edit = button(actions,"",()=>tools.edit(child));
     setIcon(edit,"pencil");
-    edit.setAttribute("aria-label","编辑子节点 " + title);
-    edit.title = "编辑子节点";
+    edit.setAttribute("aria-label","编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
   }
   refresh();

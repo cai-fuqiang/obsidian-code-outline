@@ -54,7 +54,8 @@ test("reverse drag extracts a child without reloading; source, position, embedde
   assert.equal(el(".co-preview-code").scrollLeft,9);
   assert.equal(calls(),1);
   assert.equal(v.dom.querySelectorAll(".co-track").length,6);
-  assert.match(el(".co-embedded").textContent,/branch/);
+  assert.equal(el(".co-embedded-note").textContent,"**note**");
+  assert(!el(".co-embedded").textContent.includes("branch"));
   click(".co-compact");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,5);
   click(".co-embedded-title");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,0);
   choose(14,19);assert.match(el(".co-existing").textContent,/branch/);
@@ -154,7 +155,7 @@ test("inline-only replaces matched children, keeps external calls and returns th
   assert(!v.dom.querySelector('[data-co-id="co-leaf"]'));
   assert(q(v.dom,'[data-co-id="co-other"]'));
   assert(q(v.dom,'[data-co-id="co-untouched"]'));
-  click('[aria-label="编辑子节点 middle"]');
+  click('[aria-label="编辑子节点 L15–17"]');
   assert.equal(q(document,".co-modal input").value,link(15,17));
   q(document,'.co-form-actions button:not(.co-danger-link)').click();
   click(".co-title");
@@ -162,7 +163,7 @@ test("inline-only replaces matched children, keeps external calls and returns th
   assert(!v.dom.querySelector(".co-embedded"));
   assert.equal(tree().text,doc);
   click(".co-title");await tick();
-  click('[aria-label="定位子节点 middle"]');await tick();
+  click('[aria-label="定位子节点 L15–17"]');await tick();
   assert(q(v.dom,'[data-co-id="co-middle"]'));
 });
 test("changing selected range, copying its URL and pressing Esc require no writes or downloads",async t=>{
@@ -327,7 +328,7 @@ test("context Shift selection can be copied and assigned to current node without
   assert(undo(v));assert.equal(tree().text,parent);
 });
 
-test("annotation column deduplicates source titles, keeps descriptions and restores collapsed headers",async t=>{
+test("annotation column hides all titles, keeps descriptions and shows ranges on collapse",async t=>{
   const text=[parent,
     "  - [fn14()]("+link(14,16)+") 核对父目录 <!-- co-type flow --> ^co-block",
     "    - [L15]("+link(15)+") 💬 子节点的行批注",
@@ -341,8 +342,11 @@ test("annotation column deduplicates source titles, keeps descriptions and resto
   assert.equal(row.querySelector('.co-preview-text').textContent,'fn14();');
   const block=el('[data-node="co-block"] .co-embedded-title');
   assert(q(block,'.co-embedded-label').hidden);
-  assert.match(block.getAttribute('aria-label'),/fn14\(\).*核对父目录/);
-  assert(!el('[data-node="co-lock"] .co-embedded-label').hidden);
+  assert.equal(block.getAttribute('aria-label'),null);
+  assert.match(block.textContent,/核对父目录/);
+  assert(!block.textContent.includes('fn14()'));
+  assert(el('[data-node="co-lock"] .co-embedded-label').hidden);
+  assert(!el('[data-node="co-lock"]').textContent.includes('父目录加锁'));
   assert(el('[data-node="co-lock"] .co-embedded-icon'));
   assert(!el('[data-node="co-empty"] .co-embedded-label').hidden);
   const note=el('.co-preview-row[data-line="15"] .co-annotations .co-line-note');
@@ -351,7 +355,8 @@ test("annotation column deduplicates source titles, keeps descriptions and resto
   assert.equal(root().querySelectorAll('.co-preview-code > .co-line-note').length,0);
   block.click();
   assert(!q(block,'.co-embedded-label').hidden);
-  assert.match(block.textContent,/fn14\(\).*L14–16/);
+  assert.match(block.textContent,/L14–16/);
+  assert(!block.textContent.includes('fn14()'));
   assert(note.hidden);
   click('.co-toggle-annotations');
   assert(el('.co-preview-code').classList.contains('co-hide-annotations'));
@@ -372,9 +377,67 @@ test("line notes sharing a row show their owners and editing stays outside the a
   const input=el('.co-line-input');
   assert(!input.closest('.co-annotations'));
   input.value="更新后的子节点分析";
+  click(".co-annotation-mode button:first-child");
+  assert.equal(el(".co-line-input"),input);
+  assert.equal(input.value,"更新后的子节点分析");
   click('.co-toggle-annotations');
   assert.equal(el('.co-line-input'),input);
   key(input,'Enter');await tick();
   assert.equal(tree().byId.get("co-branch").entry.lineNotes.get(15),"更新后的子节点分析");
   assert.equal(tree().byId.get("co-lookup").entry.lineNotes.get(15),"note 15");
+});
+
+test("mouse and keyboard show one title-free card with complete annotations in either mode",async t=>{
+  const text=[parent,
+    "  - [自定义标题]("+link(14,16)+") 核对父目录 <!-- co-type flow --> <!-- co-status question --> ^co-branch",
+    "    <!-- co-detail -->","    详细解释 **abc**","    <!-- /co-detail -->",
+    "    - [L15]("+link(15)+") 💬 子节点的行批注"
+  ].join("\n");
+  const {el,click,root,tree}=await open(t,text);
+  const toggle=el(".co-embedded-title");
+  assert(!toggle.hasAttribute("aria-label"));
+  assert(!toggle.closest("[title]"));
+  assert.equal(el(".co-embedded-status").textContent,"有疑问");
+  assert(el(".co-embedded-info"));
+  toggle.focus();await tick();
+  const checkCard=()=>{
+    const panel=el(".co-annotation-card");
+    assert.equal(root().querySelectorAll(".co-annotation-card").length,1);
+    for(const part of ["控制流","L14–16","有疑问","核对父目录","详细解释","L15","子节点的行批注"])
+      assert(panel.textContent.includes(part),part);
+    assert(!panel.textContent.includes("自定义标题"));
+  };
+  checkCard();
+  key(toggle,"Escape");assert(!root().querySelector(".co-annotation-card"));
+  click(".co-annotation-mode button:first-child");
+  el(".co-line-note-text").dispatchEvent(new window.MouseEvent("mouseover",{bubbles:true}));
+  await new Promise(resolve=>setTimeout(resolve,280));
+  checkCard();
+  assert.match(el(".co-annotation-lines .is-current").textContent,/L15/);
+  el(".co-preview-code").dispatchEvent(new window.Event("scroll"));
+  assert(!root().querySelector(".co-annotation-card"));
+  assert.equal(tree().text,text);
+});
+
+test("detailed mode is the default and switching persists locally across reopen without changing notes",async t=>{
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage");
+  const store=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{
+    getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value)
+  }});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  const text=[parent,lineNote(15)].join("\n");
+  const {el,click,tree}=await open(t,text);
+  const mode=()=>el(".co-preview-code").dataset.annotationMode;
+  assert.equal(mode(),"detailed");
+  assert.equal(el('.co-annotation-mode [aria-pressed="true"]').textContent,"详细");
+  click(".co-annotation-mode button:first-child");
+  assert.equal(mode(),"simple");
+  assert.equal(el('.co-annotation-mode [aria-pressed="true"]').textContent,"简洁");
+  click(".co-toggle-annotations");assert(el(".co-annotation-mode").hidden);
+  click(".co-toggle-annotations");assert(!el(".co-annotation-mode").hidden);
+  click(".co-title");click(".co-title");await tick();
+  assert.equal(mode(),"simple");
+  click(".co-annotation-mode button:last-child");assert.equal(mode(),"detailed");
+  assert.equal(tree().text,text);
 });

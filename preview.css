@@ -201,3 +201,54 @@
 .co-preview .co-context-hint {color:var(--co-soft);font-size:.92em}
 .co-preview .co-expand-plan {width:100%;overflow-wrap:anywhere;color:var(--co-purple)}
 .co-selection button.co-expand-child {color:var(--co-purple);background:var(--co-tint)}
+
+/* Local annotation density. Keep folding, editing and source text independent. */
+.co-preview .co-track-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.co-preview .co-annotation-mode[hidden] {display:none}
+.co-preview .co-annotation-mode:not([hidden]) {
+  display:inline-flex;flex:none;align-items:center;gap:2px;padding:2px;margin-inline:4px;
+  border-radius:7px;background:var(--co-sub);border:1px solid var(--co-line);
+}
+.co-preview .co-annotation-mode button {font-size:.9em;padding:.15em .52em;white-space:nowrap;color:var(--co-soft);border-radius:5px}
+.co-preview .co-annotation-mode button[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint);font-weight:600}
+.co-preview .co-embedded-summary {min-width:0;overflow-wrap:anywhere}
+.co-preview .co-embedded-label {font:500 .9em var(--co-mono)}
+.co-preview .co-detail-excerpt {display:inline-block;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.co-preview .co-embedded-icon,.co-preview .co-embedded-info {display:inline-flex;align-self:center;flex:none}
+.co-preview .co-embedded-status {align-self:center;font-size:.82em}
+.co-preview .co-embedded-info {opacity:.8}
+.co-preview [data-annotation-mode=simple] :is(.co-kind-icon,.co-embedded-info,.co-embedded-status) {display:none}
+.co-preview [data-annotation-mode=detailed] .co-embedded:not([hidden]),
+.co-preview [data-annotation-mode=detailed] .co-annotations .co-line-note:not([hidden]) {
+  border-inline-start:2px solid var(--co-accent,var(--co-purple));border-radius:4px;
+  background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 8%,transparent);
+  padding-inline:.4em;margin-block:1px;
+}
+.co-preview [data-annotation-mode=detailed] .co-embedded-actions {opacity:1;align-self:center}
+.co-preview [data-annotation-mode=detailed] .co-embedded-note {color:var(--co-fg)}
+.co-preview [data-annotation-mode=detailed] .co-annotations .co-line-note::before {color:var(--co-accent,var(--co-purple))}
+.co-preview [data-annotation-mode=detailed] .co-embedded:is(:hover,:focus-within) {
+  background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 13%,transparent);
+}
+.co-preview .co-annotation-card {
+  position:absolute;inset:auto;z-index:10;box-sizing:border-box;
+  width:min(28rem,calc(100% - 16px));max-width:calc(100vw - 16px);
+  margin:0;padding:.75rem .95rem;overflow:auto;overscroll-behavior:contain;
+  background:var(--co-bg);color:var(--co-fg);border:1px solid var(--co-line);
+  border-top:3px solid var(--co-accent,var(--co-purple));border-radius:9px;
+  box-shadow:0 5px 22px #16142c24;font:normal .9rem/1.55 var(--font-text,system-ui);
+  white-space:normal;overflow-wrap:anywhere;user-select:text;
+}
+.co-preview .co-annotation-card[popover] {position:fixed}
+.co-preview .co-annotation-meta {display:flex;flex-wrap:wrap;align-items:center;gap:.65em;color:var(--co-accent,var(--co-purple));font-weight:600;font-size:.9em}
+.co-preview .co-annotation-meta > span:nth-child(2) {color:var(--co-mut);font:normal .96em var(--co-mono)}
+.co-preview .co-annotation-meta .co-analysis-status {margin-left:auto;font-size:.9em}
+.co-preview .co-annotation-card :is(p,ol,ul,pre,blockquote) {margin-block:.3em}
+.co-preview .co-annotation-card :is(pre,table) {max-width:100%;overflow:auto}
+.co-preview .co-annotation-card img {max-width:100%}
+.co-preview .co-annotation-brief {margin-top:.4em}
+.co-preview .co-annotation-detail,.co-preview .co-annotation-lines {margin-top:.5em;padding-top:.45em;border-top:1px solid var(--co-line)}
+.co-preview .co-annotation-lines > div {display:flex;gap:.7em;padding-block:.12em}
+.co-preview .co-annotation-lines > div > span:first-child {flex:none;color:var(--co-accent,var(--co-purple));font-family:var(--co-mono)}
+.co-preview .co-annotation-lines .is-current {background:var(--co-tint)}
+.co-preview .co-annotation-link {font-size:.88em;margin-top:.55em;color:var(--co-soft)}

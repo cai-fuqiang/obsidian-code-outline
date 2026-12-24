@@ -73,7 +73,7 @@ test("reader keeps one source, handles bidirectional location, editing and undo 
   q(".co-quick-title",root).value="increment";act(".co-quick-save");await tick();
   assert.equal(root.querySelectorAll(".co-reader-item").length,3);
   assert.equal(root.querySelectorAll(".co-preview-row").length,9);
-  act('[aria-label="定位子节点 increment"]');assert.match(q(".is-active",root).textContent,/increment/);
+  act('[aria-label="定位子节点 L6"]');assert.match(q(".is-active",root).textContent,/increment/);
   act('[title="编辑 increment"]');
   document.querySelectorAll(".co-modal input")[2].value="important";
   click('[title="蓝色"]');click(".co-modal .mod-cta");await tick();

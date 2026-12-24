@@ -1,9 +1,10 @@
+import { annotationHover, initialMode, modeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
 import { bookmark, restorePosition } from "./reading-state";
 import { navigation, Navigation } from "./navigation";
 import { scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { annotationColumn, embedChildren, selectionPanel } from "./selection";
-import type { RangeActions, RangeDraft } from "./ranges";
+import { label, type RangeActions, type RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
@@ -43,6 +44,7 @@ export function expandedPosition(position:PreviewPosition,old:Ref,next:Ref):Prev
 
 type LineEditor = {
   editor?:object;
+  annotationRenderer?:AnnotationRenderer;
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
@@ -90,6 +92,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
   let hideAnnotations=false;
+  let mode:AnnotationMode=initialMode(root);
+  let disposeHover:(()=>void)|undefined;
   const notes = new Map(annotations?.notes);
   const linkedNotes = new Map<number,Entry[]>();
   for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
@@ -167,19 +171,19 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       }
     });
     const inline=ranges && !active;
+    if(inline)panel.dataset.color=(owner||ranges.entry).style.color;
     (inline?annotationColumn(row):parent).appendChild(panel);
     panel.dataset.owner = owner?.id || ranges?.entry.id || "";
     const count=Number(notes.has(line))+(linkedNotes.get(line)?.length || 0);
     if (ranges && (count>1 || active && owner))
-      panel.createSpan({cls:"co-note-origin",text:(owner || ranges.entry).title});
+      panel.createSpan({cls:"co-note-origin",text:active?(owner || ranges.entry).title:label((owner || ranges.entry).ref)});
     if (!active || !editing) {
       const view = document.createElement("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
-      const origin=owner?.title||ranges?.entry.title;
-      view.title = (origin?origin+" · ":"")+"编辑行批注";
-      view.setAttribute("aria-label", "编辑第 " + line + " 行批注"+(origin?" · "+origin:"")+" · "+note);
+      if(!inline)view.title="编辑行批注";
+      view.setAttribute("aria-description","编辑第 "+line+" 行批注");
       view.addEventListener("click", () => beginNote(line,owner));
       panel.appendChild(view);
       return;
@@ -266,6 +270,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const previous = root.querySelector<HTMLElement>(".co-preview-code");
     const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
+    disposeHover?.();disposeHover=undefined;
     root.replaceChildren();
     const bar = document.createElement("div");
     bar.className = "co-preview-toolbar";
@@ -348,6 +353,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       })),
     };
     if(tools && (tools.children.length || notes.size)) {
+      const modes=modeSwitch(actions,code,mode,next=>{mode=next;});
+      disposeHover=annotationHover(root,code,tools,annotations?.annotationRenderer);
       const toggle=iconButton("message-square","隐藏注释",()=>{
         const mark=bookmark(code,"");
         hideAnnotations=!hideAnnotations;
@@ -356,6 +363,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       });
       toggle.classList.add("co-toggle-annotations");
       const update=()=>{
+        modes.hidden=hideAnnotations;
         code.classList.toggle("co-hide-annotations",hideAnnotations);
         toggle.title=hideAnnotations?"显示注释":"隐藏注释";
         toggle.setAttribute("aria-label",toggle.title);
@@ -584,6 +592,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         new obsidian.Notice("编辑中断，草稿暂留在本窗口的源码预览中。");
       }
     }
+    disposeHover?.();
     alive=false;revision++;root.remove();
   };
 }

@@ -40,7 +40,7 @@ async function read(start,end,branches) {
       act('[title="关闭搜索"]');
       assert(q('.co-reader [data-line="2375"]').hidden);
       act(".co-compact");
-      act('[aria-label="定位子节点 LAST_DOTDOT"]');
+      act('[aria-label="定位子节点 L2374–2377"]');
       act('[title="编辑 LAST_DOTDOT"]');
       input(".co-modal textarea","**父目录** [[Dentry]]");click(".co-modal .mod-cta");await tick();
       assert.equal(nodes().at(-1).entry.detail,"**父目录** [[Dentry]]");

@@ -567,7 +567,7 @@ export class FunctionReader extends Modal {
       new Notice("笔记已变化，请重新确认后保存。");return false;
     };
     this.dispose=renderPreview(this.source,root.ref,this.store,undefined,()=>this.actions.edit(root),{
-      editor:this.view,position:this.state,notes:root.lineNotes,
+      editor:this.view,position:this.state,notes:root.lineNotes,annotationRenderer:()=>noteRenderer(this.hostApp,this.view),
       save:(line,text,position,owner)=>{
         this.state=position;
         return fresh() && this.actions.annotate(owner||root,line,text);
