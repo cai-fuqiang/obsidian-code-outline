@@ -26,29 +26,151 @@ function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
   }
 }
 
-export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void): () => void {
+export type PreviewPosition = { top:number; left:number; before:number; after:number; contextOpen:boolean };
+type LineEditor = {
+  notes: ReadonlyMap<number,string>;
+  position?: PreviewPosition;
+  save: (line:number, text:string, position:PreviewPosition) => boolean;
+};
+
+export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
   const root = document.createElement("div");
   root.className = "co-preview";
   host.appendChild(root);
   let alive = true;
   let lines: string[] = [];
-  let before = 0, after = 0;
+  let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   let prism: PrismLike | null = null;
   let revision = 0;
-  let contextOpen = false;
+  let contextOpen = annotations?.position?.contextOpen || false;
+  const notes = new Map(annotations?.notes);
+  let editing: { line: number; draft: string; confirm: boolean; error?: string } | null = null;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
     const el = document.createElement("button");
     el.type = "button";
     el.className = "co-preview-button";
     el.textContent = label;
-    el.addEventListener("click", action);
+    el.addEventListener("click", e => { e.stopPropagation(); action(); });
+    el.addEventListener("keydown", e => e.stopPropagation());
     parent.appendChild(el);
     return el;
   };
 
+  function beginNote(line: number): void {
+    if (!alive || !annotations) return;
+    if (editing && editing.draft !== (notes.get(editing.line) || "")) {
+      new obsidian.Notice("请先保存或取消正在编辑的行批注。");
+      root.querySelector<HTMLInputElement>(".co-line-input")?.focus();
+      return;
+    }
+    editing = { line, draft: notes.get(line) || "", confirm: false };
+    render();
+    const input = root.querySelector<HTMLInputElement>(".co-line-input");
+    input?.focus({ preventScroll: true });
+    input?.select();
+    const code = root.querySelector<HTMLElement>(".co-preview-code");
+    if (input && code) {
+      const diff = input.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
+      if (diff > 0) code.scrollTop += diff + 12;
+    }
+  }
+
+  function finishNote(text: string): void {
+    if (!alive || !editing || !annotations) return;
+    const line = editing.line;
+    let saved = false;
+    const code = root.querySelector<HTMLElement>(".co-preview-code");
+    const position = {top:code?.scrollTop || 0, left:code?.scrollLeft || 0, before, after, contextOpen};
+    try { saved = annotations.save(line, text, position); } catch { /* Keep the draft on failure. */ }
+    if (!alive) return;
+    if (!saved) {
+      if (editing) editing.error = "保存失败，请重试";
+      render();
+      return;
+    }
+    if (text) notes.set(line, text); else notes.delete(line);
+    editing = null;
+    render();
+  }
+
+  function renderNote(parent: HTMLElement, line: number): void {
+    const note = notes.get(line);
+    if (!note && editing?.line !== line) return;
+    const panel = document.createElement("div");
+    panel.className = "co-line-note";
+    panel.dataset.line = String(line);
+    panel.addEventListener("click", e => e.stopPropagation());
+    panel.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && editing?.line === line) {
+        e.preventDefault();
+        editing = null;
+        render();
+      }
+    });
+    parent.appendChild(panel);
+    if (editing?.line !== line) {
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "co-line-note-text";
+      view.textContent = note || "";
+      view.title = "编辑行批注";
+      view.setAttribute("aria-label", "编辑第 " + line + " 行批注");
+      view.addEventListener("click", () => beginNote(line));
+      panel.appendChild(view);
+      return;
+    }
+    const state = editing;
+    const controls = document.createElement("div");
+    controls.className = "co-line-controls";
+    panel.appendChild(controls);
+    const control = (label: string, action: () => void) => {
+      const el = button(controls, label, action);
+      el.className = "co-line-control";
+      return el;
+    };
+    const cancel = () => { editing = null; render(); };
+    if (state.confirm) {
+      const prompt = document.createElement("span");
+      prompt.textContent = "删除此批注？";
+      controls.appendChild(prompt);
+      control("确认删除", () => finishNote(""));
+      control("取消", () => { state.confirm = false; state.error = undefined; render(); });
+    } else {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "co-line-input";
+      input.placeholder = "输入行批注";
+      input.setAttribute("aria-label", "第 " + line + " 行批注");
+      input.value = state.draft.replace(/[\r\n]+/g, " ");
+      input.addEventListener("input", () => { state.draft = input.value; });
+      input.addEventListener("keydown", e => {
+        e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter") { e.preventDefault(); if (input.value.trim()) finishNote(input.value.trim()); }
+        if (e.key === "Escape") { e.preventDefault(); cancel(); }
+      });
+      controls.appendChild(input);
+      const save = control("保存批注", () => { if (input.value.trim()) finishNote(input.value.trim()); });
+      save.disabled = !input.value.trim();
+      input.addEventListener("input", () => { save.disabled = !input.value.trim(); });
+      if (note) control("删除", () => { state.confirm = true; render(); });
+      control("取消", cancel);
+    }
+    if (state.error) {
+      const error = document.createElement("span");
+      error.className = "co-line-error";
+      error.textContent = state.error;
+      panel.appendChild(error);
+    }
+  }
+
   function render(): void {
     if (!alive) return;
+    const previous = root.querySelector<HTMLElement>(".co-preview-code");
+    const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
+    const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
     root.replaceChildren();
     const bar = document.createElement("div");
     bar.className = "co-preview-toolbar";
@@ -146,6 +268,22 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     for (let n = first; n <= last; n++) {
       const row = document.createElement("div");
       row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
+      row.dataset.line = String(n);
+      const selected = n >= ref.start && n <= ref.end;
+      if (annotations) {
+        const gutter = document.createElement("span");
+        gutter.className = "co-line-gutter";
+        if (selected) {
+          const line = n;
+          const add = button(gutter, "添加行批注", () => beginNote(line));
+          add.className = "co-line-add";
+          add.textContent = "";
+          add.title = notes.has(n) ? "编辑行批注" : "添加行批注";
+          add.setAttribute("aria-label", add.title + "，第 " + n + " 行");
+          obsidian.setIcon(add, notes.has(n) ? "message-square" : "message-square-plus");
+        }
+        row.appendChild(gutter);
+      }
       const number = document.createElement("a");
       number.className = "co-preview-number";
       number.textContent = String(n);
@@ -157,7 +295,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
       row.append(number, text);
       code.appendChild(row);
+      if (selected && annotations) renderNote(code, n);
     }
+    code.scrollTop = scrollTop;
+    code.scrollLeft = scrollLeft;
   }
 
   async function load(): Promise<void> {
@@ -178,7 +319,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (loadPrism) {
         try {
           prism = await loadPrism();
-          if (alive && revision === current) render();
+          if (alive && revision === current && !editing) render();
         } catch { /* Plain text remains available. */ }
       }
     } catch (error) {

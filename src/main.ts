@@ -2,26 +2,12 @@ import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
-import { allRows, Entry, literalLines, outlineExtension, parseEntries } from "./outline";
-import { FormValue, OutlineModal } from "./modal";
+import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
+import { OutlineTree } from "./tree";
+import { DeleteModal, OutlineModal } from "./modal";
 import { parseRef, SourceStore } from "./source";
 
-const width = (s: string): number => {
-  let n = 0;
-  for (const c of s) n += c === "\t" ? 4 - n % 4 : 1;
-  return n;
-};
-
-function format(value: FormValue, id: string, indent: string, bullet = "-"): string {
-  const escaped = value.title.replace(/[\\\[\]]/g, "\\$&");
-  const line = indent + bullet + " [" + escaped + "](" + value.ref.url + ")" +
-    (value.note ? " " + value.note : "") + " ^" + id;
-  const unit = indent.includes("\t") ? "\t" : "  ";
-  return line + (value.detail ? "\n" + value.detail.split("\n").map(s => indent + unit + "- " + s).join("\n") : "");
-}
-
-function freshId(entries: Entry[]): string {
-  const used = new Set(entries.map(e => e.id));
+function freshId(used: ReadonlyMap<string, unknown>): string {
   let id: string;
   do {
     const bytes = new Uint8Array(6);
@@ -37,7 +23,9 @@ export default class CodeOutlinePlugin extends Plugin {
 
   onload(): void {
     this.registerEditorExtension([
-      outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after) => this.add(view, after)),
+      outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top) => this.add(view, after, undefined, top ? "" : undefined),
+        (entry, view) => this.remove(view, entry),
+        (entry,view,line,text) => this.annotate(view,entry,line,text)),
       EditorView.domEventHandlers({
         paste: (event, view) => {
           if (!view.state.field(editorLivePreviewField, false)) return false;
@@ -86,73 +74,90 @@ export default class CodeOutlinePlugin extends Plugin {
     return false;
   }
 
-  private edit(view: EditorView, entry: Entry): void {
-    const snapshot = view.state.doc.toString();
-    const current = parseEntries(snapshot).find(e => e.id === entry.id && e.from === entry.from);
-    if (!current) { new Notice("节点已变化，请重新打开"); return; }
-    new OutlineModal(this.app, this.store, {
-      ref: current.ref, title: current.title, note: current.note, detail: current.detail,
-    }, true, false, value => {
-      if (!this.unchanged(view, snapshot)) return false;
-      const bullet = /^\s*([-*+])\s+/.exec(snapshot.slice(current.from))?.[1] || "-";
-      const original = snapshot.slice(current.from, current.to);
-      const oldBreak = original.indexOf("\n");
-      const formatted = format(value, current.id, current.indent, bullet);
-      const newBreak = formatted.indexOf("\n");
-      const sameHeader = value.ref.url === current.ref.url && value.title === current.title && value.note === current.note;
-      const header = sameHeader ? original.slice(0, oldBreak < 0 ? undefined : oldBreak) :
-        formatted.slice(0, newBreak < 0 ? undefined : newBreak);
-      const details = value.detail === current.detail
-        ? (oldBreak < 0 ? "" : original.slice(oldBreak))
-        : (newBreak < 0 ? "" : formatted.slice(newBreak));
-      const insert = header + details;
+  private commit(view: EditorView, tree: OutlineTree, build: () => ReturnType<OutlineTree["edit"]>,
+    id: string, parentId: string, deleting?: "only" | "subtree", lineEdit = false): boolean {
+    if (!this.unchanged(view, tree.text)) return false;
+    try {
+      const edits = view.state.changes(build());
+      const next = new OutlineTree(edits.apply(view.state.doc).toString());
+      const current = tree.byId.get(id);
+      const expected = new Map<string,string>();
+      for (const node of tree.nodes) {
+        if (deleting && current && (node === current ||
+            (deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count))) continue;
+        const parent = deleting === "only" && node.parent === current ? current?.parent : node.parent;
+        expected.set(node.entry.id, parent?.entry.id || "");
+      }
+      if (!deleting) expected.set(id, parentId);
+      // Validate the resulting Markdown before touching the editor. In a mixed
+      // list, changing one indent must never silently adopt unrelated siblings.
+      if (expected.size !== next.nodes.length || next.nodes.some(n => expected.get(n.entry.id) !== (n.parent?.entry.id || "")))
+        throw Error("操作会改变其他节点的归属，请检查列表缩进或重复的块 ID。");
+      const focus = next.byId.get(id);
+      const ancestors: string[] = [];
+      for (let parent = focus?.parent; parent; parent = parent.parent) ancestors.push(parent.entry.id);
       view.dispatch({
-        changes: { from: current.from, to: current.to, insert },
-        annotations: [Transaction.userEvent.of("input.outline"), isolateHistory.of("full")],
+        changes:edits,
+        effects:focus && !lineEdit ? [revealParents.of(ancestors), EditorView.scrollIntoView(focus.entry.from,{y:"nearest"})] : [],
+        annotations:[Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), isolateHistory.of("full")]
       });
       return true;
-    }).open();
+    } catch (err) {
+      new Notice(err instanceof Error ? err.message : "未能更新大纲");
+      return false;
+    }
   }
 
-  private add(view: EditorView, after?: Entry, pastedUrl?: string): void {
-    const snapshot = view.state.doc.toString();
-    const entries = parseEntries(snapshot);
+  private annotate(view: EditorView, entry: Entry, line: number, text: string): boolean {
+    const tree = new OutlineTree(view.state.doc.toString());
+    const n = tree.byId.get(entry.id);
+    if (!n || n.entry.ref.url !== entry.ref.url || n.entry.lineNotes.get(line) !== entry.lineNotes.get(line)) {
+      new Notice("批注已变化，请重新展开源码。");
+      return false;
+    }
+    const lineNotes = new Map(n.entry.lineNotes);
+    if (text) lineNotes.set(line,text); else lineNotes.delete(line);
+    const parentId = n.parent?.entry.id || "";
+    const value = {...n.entry, parentId, lineNotes};
+    return this.commit(view,tree,()=>tree.edit(n,value),entry.id,parentId,undefined,true);
+  }
+
+  private edit(view: EditorView, entry: Entry): void {
+    const tree = new OutlineTree(view.state.doc.toString());
+    const n = tree.byId.get(entry.id);
+    if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
+    const {ref,title,note,detail,id,lineNotes} = n.entry;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,parentId:n.parent?.entry.id || ""},
+      true,tree.parents(n),
+      value => this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId),
+      () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); }
+    ).open();
+  }
+
+  private remove(view: EditorView, entry: Entry): void {
+    const tree = new OutlineTree(view.state.doc.toString());
+    const n = tree.byId.get(entry.id);
+    if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
+    new DeleteModal(this.app,n.entry.title,n.count,subtree =>
+      this.commit(view,tree,()=>tree.remove(n,subtree),entry.id,"",subtree ? "subtree" : "only")
+    ).open();
+  }
+
+  private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string): void {
+    const tree = new OutlineTree(view.state.doc.toString());
     const line = view.state.doc.lineAt(view.state.selection.main.head);
-    if (!after && literalLines(snapshot).has(line.number - 1)) { new Notice("请在代码块或属性之外插入源码"); return; }
-    const target = after ? entries.find(e => e.id === after.id && e.from === after.from) :
-      (!pastedUrl ? entries.find(e => e.from <= line.from && e.to >= line.from) : undefined);
-    if (after && !target) { new Notice("节点已变化，请重新添加"); return; }
+    if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
+    const target = after ? tree.byId.get(after.id) :
+      (!pastedUrl ? tree.nodes.find(n=>n.entry.from <= line.from && n.entry.to >= line.from) : undefined);
+    if (after && target?.entry.from !== after.from) { new Notice("节点已变化，请重新添加"); return; }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
-    new OutlineModal(this.app, this.store, ref ? { ref } : {}, false, !!target, (value, again) => {
-      if (!this.unchanged(view, snapshot)) return false;
-      const id = freshId(entries);
-      let from: number, to: number, insert: string;
-      if (target) {
-        let last = target;
-        if (value.relation === "sibling") {
-          for (const next of entries.slice(entries.indexOf(target) + 1)) {
-            if (snapshot.slice(last.to, next.from) !== "\n" || width(next.indent) <= width(target.indent)) break;
-            last = next;
-          }
-        }
-        const indent = target.indent + (value.relation === "child" ? (target.indent.includes("\t") ? "\t" : "  ") : "");
-        from = to = last.to;
-        insert = "\n" + format(value, id, indent);
-      } else if (!line.text.trim()) {
-        from = line.from; to = line.to;
-        insert = format(value, id, line.text);
-      } else {
-        from = to = line.to;
-        const indent = /^(\s*)[-*+]\s+/.exec(line.text)?.[1] || "";
-        insert = "\n" + format(value, id, indent);
-      }
-      view.dispatch({
-        changes: { from, to, insert },
-        annotations: [Transaction.userEvent.of("input.outline"), isolateHistory.of("full")],
-      });
+    const parentId = preferredParent ?? target?.entry.id ?? "";
+    new OutlineModal(this.app,this.store,{ref:ref || undefined,parentId},false,tree.parents(),(value,again)=>{
+      const id = freshId(tree.byId);
+      if (!this.commit(view,tree,()=>tree.add(value,id,line,target),id,value.parentId)) return false;
       if (again) {
-        const next = parseEntries(view.state.doc.toString()).find(e => e.id === id);
-        setTimeout(() => { if (view.dom.isConnected) this.add(view, next); }, 0);
+        const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
+        setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
     }).open();

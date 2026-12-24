@@ -1,8 +1,10 @@
+import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
 import { Modal, Notice, App } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = { ref: Ref; title: string; note: string; detail: string; relation: "sibling" | "child" };
+export type FormValue = { ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type ParentOption = { id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
   private disposePreview?: () => void;
@@ -11,8 +13,9 @@ export class OutlineModal extends Modal {
   private manualTitle = false;
   private previewUrl = "";
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
-    private editing: boolean, private hasParent: boolean,
-    private saveValue: (value: FormValue, again: boolean) => boolean) {
+    private editing: boolean, private parents: ParentOption[],
+    private saveValue: (value: FormValue, again: boolean) => boolean,
+    private remove?: () => void) {
     super(app);
   }
 
@@ -30,7 +33,6 @@ export class OutlineModal extends Modal {
     const url = field("GitHub 固定行链接").createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1-L5";
     url.value = this.initial.ref?.url || "";
-    const preview = form.createDiv({ cls: "co-form-preview" });
     const title = field("标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
     this.manualTitle = !!title.value;
@@ -38,17 +40,54 @@ export class OutlineModal extends Modal {
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
     note.placeholder = "一句话说明";
+    let search: HTMLInputElement | undefined;
+    if (this.parents.length > 12) {
+      search = field("搜索父节点").createEl("input", { type: "search" });
+      search.placeholder = "按标题或路径搜索";
+      search.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+      });
+    }
+    const parentSelect = field("父节点").createEl("select", {cls:"co-parent-select"});
+    let selectedId = this.parents.some(p => p.id === this.initial.parentId) ? this.initial.parentId! : "";
+    const path = form.createDiv({ cls: "co-parent-path" });
+    const updatePath = () => {
+      const parent = this.parents.find(p => p.id === parentSelect.value);
+      path.textContent = parent ? parent.path + " · " + parent.ref.path + " · " + parent.id : "顶层（无父节点）";
+    };
+    const fillParents = () => {
+      const query = search?.value.trim().toLowerCase() || "";
+      parentSelect.replaceChildren();
+      const rootOption = parentSelect.createEl("option", { text: "顶层（无父节点）" });
+      rootOption.value = "";
+      for (const parent of this.parents) {
+        if (query && parent.id !== selectedId &&
+            ![parent.title, parent.path, parent.ref.path, parent.id].some(s => s.toLowerCase().includes(query))) continue;
+        const range = parent.ref.start === parent.ref.end ? "L" + parent.ref.start :
+          "L" + parent.ref.start + "–L" + parent.ref.end;
+        const indent = "　".repeat(Math.min(Math.max(parent.depth, 0), 20));
+        const option = parentSelect.createEl("option", { text: indent + parent.title + " · " + range });
+        option.value = parent.id;
+      }
+      parentSelect.value = selectedId;
+      updatePath();
+    };
+    parentSelect.addEventListener("change", () => {
+      selectedId = parentSelect.value;
+      updatePath();
+    });
+    search?.addEventListener("input", fillParents);
+    fillParents();
+    if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
     const detail = field("详细注释").createEl("textarea");
     detail.value = this.initial.detail || "";
     detail.rows = 3;
     detail.placeholder = "每行保存为一条子列表注释";
-    let relation: HTMLSelectElement | undefined;
-    if (this.hasParent && !this.editing) {
-      relation = field("位置").createEl("select");
-      relation.createEl("option", { text: "同级，位于其后", value: "sibling" });
-      relation.createEl("option", { text: "作为子节点", value: "child" });
-      relation.value = this.initial.relation || "sibling";
-    }
+    const preview = form.createDiv({ cls: "co-form-preview" });
+    const feedback = form.createDiv({cls:"co-parent-help"});
+    const notes = new Map(this.initial.lineNotes);
+    let noteSource = this.initial.ref?.url || "";
+    const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
@@ -59,9 +98,25 @@ export class OutlineModal extends Modal {
       preview.empty();
       if (!this.manualTitle) title.value = "";
       if (!ref) return;
+      if (!compatible(ref)) {
+        preview.createDiv({cls:"co-parent-help",text:"已有行批注绑定到原文件和行号。请恢复原链接，或先删除超出新区间的批注。"});
+        return;
+      }
       const current = ref.url;
       this.disposePreview = renderPreview(preview, ref, this.store, suggestion => {
         if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) title.value = suggestion;
+      }, undefined, {
+        notes,
+        save:(line, text) => {
+          if (parseRef(url.value.trim())?.url !== current) return false;
+          if (text) {
+            try { encodeAnnotation(ref,line,text); } catch (e) { new Notice(String(e)); return false; }
+            noteSource = current;
+            notes.set(line,text);
+          } else notes.delete(line);
+          feedback.textContent = "批注已暂存。点击下方“保存”后写入笔记。";
+          return true;
+        }
       });
     };
     url.addEventListener("input", () => {
@@ -74,6 +129,10 @@ export class OutlineModal extends Modal {
     }, 0));
     title.addEventListener("input", () => { this.manualTitle = true; });
     const actions = form.createDiv({ cls: "co-form-actions" });
+    if (this.remove) {
+      const remove = actions.createEl("button", {text:"删除节点…",type:"button",cls:"co-danger-link"});
+      remove.onclick = () => { this.close(); this.remove?.(); };
+    }
     const cancel = actions.createEl("button", { text: "取消", type: "button" });
     cancel.onclick = () => this.close();
     if (!this.editing) {
@@ -84,6 +143,13 @@ export class OutlineModal extends Modal {
     const submit = (again: boolean) => {
       const ref = parseRef(url.value.trim());
       if (!ref) { new Notice("请输入包含完整提交 SHA 和行号的 GitHub 链接"); url.focus(); return; }
+      const draft = preview.querySelector<HTMLInputElement>(".co-line-input");
+      if (draft?.value.trim()) {
+        new Notice("请先保存或取消行批注，再保存节点。");
+        draft.focus();
+        return;
+      }
+      if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
       if (this.previewUrl !== ref.url) updatePreview();
       if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
       if (/\^co-[\w-]+\s*$/.test(note.value) || /\^[\w-]+\s*$/m.test(detail.value) || /^\s*\[[ xX-]\]\s/m.test(detail.value)) {
@@ -91,7 +157,7 @@ export class OutlineModal extends Modal {
       }
       const value: FormValue = { ref, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join("\n"),
-        relation: relation?.value === "child" ? "child" : "sibling" };
+        lineNotes:notes, parentId: parentSelect.value };
       if (this.saveValue(value, again)) this.close();
     };
     form.addEventListener("submit", event => { event.preventDefault(); submit(false); });
@@ -106,4 +172,41 @@ export class OutlineModal extends Modal {
     this.disposePreview?.();
     this.contentEl.empty();
   }
+}
+
+export class DeleteModal extends Modal {
+  constructor(app: App, private title: string, private descendants: number,
+    private confirmed: (subtree: boolean) => boolean) { super(app); }
+
+  onOpen(): void {
+    const root = this.contentEl;
+    root.addClass("co-modal");
+    root.addClass("co-delete-modal");
+    root.createEl("h2", {text:"删除节点"});
+    root.createEl("p", {text:"将删除「" + this.title + "」及其注释。"});
+    const hint = root.createEl("p",{cls:"co-parent-help"});
+    let subtree = false;
+    const actions = root.createDiv({cls:"co-form-actions"});
+    const cancel = actions.createEl("button",{type:"button", text:"取消"});
+    cancel.onclick = () => this.close();
+    const confirm = actions.createEl("button",{type:"button",cls:"mod-warning co-confirm-delete",text:"删除节点"});
+    if (this.descendants) {
+      hint.textContent = "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
+      const choice = document.createElement("label");
+      choice.className = "co-delete-choice";
+      const box = choice.createEl("input",{type:"checkbox"});
+      choice.createSpan({text:"同时删除全部 " + this.descendants + " 个后代节点"});
+      root.insertBefore(choice,actions);
+      box.onchange = () => {
+        subtree = box.checked;
+        confirm.textContent = subtree ? "删除 " + (this.descendants+1) + " 个节点" : "删除节点";
+        hint.textContent = subtree ? "整棵子树及其注释将被删除。" :
+          "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
+      };
+    } else hint.textContent = "这个节点没有子节点。";
+    confirm.onclick = () => { if (this.confirmed(subtree)) this.close(); };
+    cancel.focus();
+  }
+
+  onClose(): void { this.contentEl.empty(); }
 }

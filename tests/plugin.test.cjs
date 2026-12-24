@@ -64,13 +64,13 @@ test('modal editing and adding a child, undo redo, stale changes rejected',async
  edit();await tick();assert.equal(input(1).value,'lookup_fast()');input(2).value='修改注释';click(document,'.co-modal .mod-cta');
  assert.match(v.state.doc.toString(),/修改注释 \^co-1011/);assert(undo(v));assert.equal(v.state.doc.toString(),sample);
  assert(redo(v));assert(undo(v));
- click(d,row(1011)+' [title="添加源码"]');input(0).value=url(1667);input(1).value='测试子节点';input(1).dispatchEvent(new window.Event('input'));document.querySelector('.co-modal select').value='child';
+ click(d,row(1011)+' [title="添加子节点"]');input(0).value=url(1667);input(1).value='测试子节点';input(1).dispatchEvent(new window.Event('input'));assert.equal(document.querySelector('.co-modal select').value,'co-1011');
  click(document,'.co-modal .mod-cta');
  const result=parseEntries(v.state.doc.toString());assert.equal(result.length,20);
- assert.equal(result[11].indent,entries[11].indent);assert.equal(result[11].title,'测试子节点');
+ assert.equal(result[15].indent,entries[11].indent);assert.equal(result[15].title,'测试子节点');
  assert(undo(v));assert.equal(v.state.doc.toString(),sample);
  edit();v.dispatch({changes:{from:0,insert:'正文\n'}});click(document,'.co-modal .mod-cta');
- assert.match(warnings.at(-1),/变化/);assert.equal(v.state.doc.toString(),'正文\n'+sample);click(document,'.co-form-actions button')
+ assert.match(warnings.at(-1),/变化/);assert.equal(v.state.doc.toString(),'正文\n'+sample);click(document,'.co-form-actions button:not(.co-danger-link)')
 });
 test('paste on blank line, title suggestion, undo and cancel, manual title survives async load',async t=>{
  const p=new Plugin();p.onload();const v=mount('\n',p.extension);t.after(()=>v.destroy());
@@ -104,10 +104,11 @@ test('blank lines inside frontmatter and fenced blocks, ordinary text, and sourc
 });
 test('parenthesized path, escaped array condition, wikilink details and sibling insertion',async t=>{
  const p=new Plugin();p.onload();const v=mount(sample,p.extension);t.after(()=>v.destroy());
- click(v.dom,row(1011)+' [title="添加源码"]');
+ click(v.dom,row(1011)+' [title="添加子节点"]');
  const inputs=document.querySelectorAll('.co-modal input');
  inputs[0].value=url(10).replace('namei','name(i)');
  inputs[1].value='if (a[i])';inputs[1].dispatchEvent(new window.Event('input'));
+ document.querySelector('.co-modal select').value='co-1009';
  document.querySelector('.co-modal textarea').value='[[Dentry]]\n关联 [[RCU]]';
  click(document,'.co-modal .mod-cta');const result=parseEntries(v.state.doc.toString());
  assert.equal(result.length,20);assert.equal(result[15].title,'if (a[i])');

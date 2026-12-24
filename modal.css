@@ -2,9 +2,10 @@
 .co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
 .co-modal h2 {font-size:1.36em;margin:0 0 .65em;color:var(--co-fg)}
 .co-modal label {display:flex;flex-direction:column;gap:.32em;font-size:.9em;font-weight:550;margin:.88em 0 .32em}
-.co-modal :is(input[type=text],textarea,select) {height:auto;min-width:0;width:100%;font-size:1em;line-height:1.45;padding:.5em .62em;color:var(--co-fg);background:var(--co-bg);font-weight:400;border:1px solid var(--co-line);border-radius:6px;box-shadow:none}
-.co-modal :is(input[type=text],textarea,select):focus {outline:2px solid var(--co-purple);outline-offset:1px;box-shadow:none}
+.co-modal :is(input[type=text],input[type=search],textarea,select) {height:auto;min-width:0;width:100%;font-size:1em;line-height:1.45;padding:.5em .62em;color:var(--co-fg);background:var(--co-bg);font-weight:400;border:1px solid var(--co-line);border-radius:6px;box-shadow:none}
+.co-modal :is(input[type=text],input[type=search],textarea,select):focus {outline:2px solid var(--co-purple);outline-offset:1px;box-shadow:none}
 .co-modal textarea {resize:vertical}
+.co-modal .co-parent-path, .co-modal .co-parent-help {font-size:.82em;color:var(--co-muted,var(--text-muted));overflow-wrap:anywhere;margin:.3em 0}
 .co-modal .co-form-preview {margin-top:.65em}
 .co-modal .co-preview-code {max-height:22vh}
 .co-modal .co-form-actions {position:sticky;bottom:0;display:flex;justify-content:flex-end;align-items:center;gap:.45em;flex-wrap:wrap;margin-top:1em;padding:.4em 0;background:var(--co-bg);z-index:2}
@@ -12,3 +13,9 @@
 .co-modal .co-form-actions button:first-child {background:transparent;color:var(--co-fg)}
 .co-modal .co-form-actions button:not(:first-child,.mod-cta) {border:1px solid var(--co-line);background:var(--co-sub);color:var(--co-fg)}
 .co-modal .co-form-actions button:not(.mod-cta):hover {background:var(--co-hover)}
+.co-modal .co-form-actions button.co-danger-link {margin-right:auto;color:var(--text-error,#c53b45);padding-inline:.25em}
+.co-modal .co-form-actions button.co-confirm-delete:not(:first-child,.mod-cta) {background:#bd3543;color:white;border-color:transparent}
+.co-modal .co-form-actions button.co-confirm-delete:hover {background:#a62936}
+.co-modal .co-delete-choice {display:flex;flex-direction:row;gap:.65em;align-items:center;cursor:pointer}
+.co-delete-modal p {overflow-wrap:anywhere}
+.co-modal .co-parent-path,.co-modal .co-parent-help {color:var(--co-mut)}

@@ -13,6 +13,7 @@
       - [lookup_fast()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1656-L1702) 优先查找 dcache ^co-1011
         - [if (LOOKUP_RCU)](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1666-L1672) 在 RCU 模式下查找 ^co-1012
           - 未命中时先尝试转为 REF-walk。成功则返回 NULL，失败才返回 -ECHILD。
+          - [L1671](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1671) 💬 这里返回 NULL，调用方才会继续走 lookup_slow()。
         - [read_seqcount_retry()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1678-L1679) 检查父目录在查找期间是否变化 ^co-1013
         - [d_revalidate()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1681-L1688) 验证缓存项，必要时退出 RCU 再试 ^co-1014
           - 第一次返回 -ECHILD 时，先尝试稳定当前路径和候选 dentry，再在非 RCU 模式下重试。

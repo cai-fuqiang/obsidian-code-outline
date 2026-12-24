@@ -111,3 +111,6 @@
 @media (prefers-reduced-motion:reduce) {
   .co-entry .co-extras,.co-entry button {transition:none}
 }
+.co-entry .co-delete:hover { color:var(--text-error,#c53b45); background:var(--co-hover); }
+.co-entry .co-extras {box-shadow:0 0 0 2px var(--co-sub)}
+.co-entry .co-open .co-extras {box-shadow:0 0 0 2px var(--co-tint)}
