@@ -150,6 +150,33 @@
 .co-entry .co-detail,.co-entry .co-note {user-select:text}
 .co-format-warning {margin-inline-start:.5em; color:var(--text-warning); font-size:.85em; user-select:none}
 
+/* Alignment stays fixed while revealing the reorder affordance. */
+.co-entry button.co-grip {
+  flex:none; width:1.15em; height:1.6em; padding:0; color:var(--co-mut);
+  opacity:.36; user-select:none; -webkit-user-select:none;
+}
+.co-entry button.co-grip[draggable="true"] { cursor:grab; -webkit-user-drag:element }
+.co-entry button.co-grip[draggable="true"]:active { cursor:grabbing }
+.co-entry .co-grip svg {pointer-events:none}
+.co-entry :is(.co-row,.co-reader-item):is(:hover,:focus-within) .co-grip {opacity:1}
+.co-entry button.co-grip:is(:hover,:focus-visible) {color:var(--co-purple); background:var(--co-tint)}
+.co-entry .co-ordinal {
+  flex:none; padding:0 .18em; font:500 .8em/2 var(--co-mono); color:var(--co-mut);
+  min-width:1.5em; text-align:center; font-variant-numeric:tabular-nums;
+}
+.co-entry :is(.co-row,.co-reader-item)[data-co-drop] {position:relative}
+.co-entry :is(.co-row,.co-reader-item)[data-co-drop="before"]::after,
+.co-entry :is(.co-row,.co-reader-item)[data-co-drop="after"]::after {
+  content:""; pointer-events:none; position:absolute; left:0; right:0;
+  height:2px; border-radius:1px; background:var(--co-purple);
+}
+.co-entry [data-co-drop="before"]::after {top:0}
+.co-entry [data-co-drop="after"]::after {bottom:0}
+.co-entry :is(.co-row,.co-reader-item)[data-co-drop="inside"] {
+  background:var(--co-tint); box-shadow:inset 0 0 0 2px var(--co-purple);
+}
+.co-modal .co-form-field[hidden] {display:none}
+
 .co-preview {
   position:relative; margin:.48em 0 .6em; border:1px solid var(--co-line); border-radius:8px;
   overflow:hidden; color:var(--co-fg); background:var(--co-sub);
