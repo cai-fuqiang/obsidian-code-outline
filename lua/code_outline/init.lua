@@ -1,0 +1,132 @@
+-- GitHub line permalinks for Neovim 0.10+. All lookups are local.
+local M = {}
+local options = {}
+local mapped_key
+
+local function fail(message)
+  error(message, 0)
+end
+
+local function git(dir, args, message)
+  local cmd = vim.list_extend({ "git", "-C", dir }, args)
+  local result = vim.system(cmd, { text = true }):wait(5000)
+  if result.code ~= 0 then
+    fail(message)
+  end
+  return result.stdout
+end
+
+local function github(url)
+  local path = url:match("^https?://github%.com/(.+)$")
+    or url:match("^git@github%.com:(.+)$")
+    or url:match("^ssh://git@github%.com/(.+)$")
+    or url:match("^ssh://git@ssh%.github%.com:443/(.+)$")
+    or url:match("^git://github%.com/(.+)$")
+  if not path then return end
+  path = path:gsub("/$", ""):gsub("%.git$", "")
+  local owner, repo = path:match("^([%w_.%-]+)/([%w_.%-]+)$")
+  if owner and owner ~= "." and owner ~= ".." and repo ~= "." and repo ~= ".." then
+    return owner .. "/" .. repo
+  end
+end
+
+local function repository(dir, requested)
+  local output = git(dir, { "remote", "-v" }, "无法读取 Git 远端。")
+  local remotes = {}
+  for line in output:gmatch("[^\n]+") do
+    local name, url = line:match("^(%S+)%s+(.+) %(fetch%)$")
+    if name then remotes[name] = github(url) end
+  end
+  if requested then
+    return remotes[requested] or fail("指定的远端不存在或不是 GitHub 仓库。")
+  end
+  if remotes.origin or remotes.upstream then
+    return remotes.origin or remotes.upstream
+  end
+  local names = vim.tbl_keys(remotes)
+  if #names == 1 then return remotes[names[1]] end
+  if #names > 1 then fail("存在多个 GitHub 远端，请用 :CodeOutlineCopy 远端名 指定一个。") end
+  fail("未找到指向 github.com 的 GitHub 远端。")
+end
+
+local function encode(path)
+  return (path:gsub("[^%w%-%._~/]", function(byte)
+    return ("%%%02X"):format(byte:byte())
+  end))
+end
+
+-- Validate against the exact object referenced by the URL, not the working
+-- tree or the index. This also handles staged changes and detached HEAD.
+function M.permalink(first, last, remote)
+  local file = vim.api.nvim_buf_get_name(0)
+  if vim.bo.buftype ~= "" or file == "" then fail("请在源码文件中执行。") end
+  if vim.bo.modified then fail("缓冲区有未保存的修改，无法保证行号准确。") end
+  if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
+  file = vim.uv.fs_realpath(file) or fail("当前文件不存在。")
+  local dir = vim.fs.dirname(file)
+  local head = git(dir, { "rev-parse", "--show-prefix", "HEAD" }, "当前文件不在已有提交的 Git 仓库中。")
+  local prefix, sha = head:match("^([^\n]*)\n(%x+)\n?$")
+  if not sha or #sha ~= 40 then fail("未找到 40 位 Git 提交 SHA。") end
+  local path = prefix .. vim.fs.basename(file)
+  local repo = repository(dir, remote or vim.b.code_outline_remote or options.remote or vim.g.code_outline_remote)
+  local data = git(dir, { "cat-file", "blob", sha .. ":" .. path }, "当前文件未包含在 HEAD 提交中。")
+  first = first or vim.api.nvim_win_get_cursor(0)[1]
+  last = last or first
+  if first > last then first, last = last, first end
+  if data == "" or first < 1 or last > vim.api.nvim_buf_line_count(0) then
+    fail("所选行不在已提交的文件中。")
+  end
+  local buffer = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, true), "\n")
+  if vim.bo.bomb then data = data:gsub("^\239\187\191", "") end
+  if buffer ~= data:gsub("\n$", "") then
+    fail("当前文件与 HEAD 不一致，无法保证行号准确。")
+  end
+  local range = "#L" .. first .. (last == first and "" or "-L" .. last)
+  return "https://github.com/" .. repo .. "/blob/" .. sha .. "/" .. encode(path) .. range
+end
+
+local function execute(args, open)
+  local remote = args.args ~= "" and args.args or nil
+  local ok, url = pcall(M.permalink, args.line1, args.line2, remote)
+  if not ok then
+    vim.notify(url, vim.log.levels.WARN, { title = "Code Outline" })
+    return
+  end
+  if open then
+    local _, err = vim.ui.open(url)
+    if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
+    return
+  end
+  if vim.fn.has("clipboard") == 1 then
+    local copied, result = pcall(vim.fn.setreg, "+", url, "v")
+    if copied and result == 0 then
+      vim.notify("已复制 " .. url)
+      return
+    end
+  end
+  vim.fn.setreg('"', url, "v")
+  vim.notify("系统剪贴板不可用，已写入无名寄存器 " .. url, vim.log.levels.WARN)
+end
+
+function M.setup(opts)
+  options = opts or {}
+  for _, name in ipairs({ "CodeOutlineCopy", "CodeOutlineOpen" }) do
+    local open = name == "CodeOutlineOpen"
+    vim.api.nvim_create_user_command(name, function(args) execute(args, open) end, {
+      range = true, nargs = "?", force = true,
+      desc = (open and "打开" or "复制") .. " GitHub Permalink",
+    })
+  end
+  if mapped_key then
+    for _, mode in ipairs({ "n", "x" }) do pcall(vim.keymap.del, mode, mapped_key) end
+  end
+  mapped_key = options.key
+  if mapped_key == nil then mapped_key = "<leader>gy" end
+  if mapped_key then
+    local map = { silent = true, desc = "复制 GitHub Permalink" }
+    vim.keymap.set("n", mapped_key, "<Cmd>CodeOutlineCopy<CR>", map)
+    vim.keymap.set("x", mapped_key, ":CodeOutlineCopy<CR>", map)
+  end
+end
+
+return M

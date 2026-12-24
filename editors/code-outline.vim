@@ -1,4 +1,14 @@
-" Source this file from vimrc or init.vim. No global mappings unless requested.
+" Neovim uses the native Lua plugin. Keep Vim's Python helper below.
+if has('nvim-0.10')
+  let s:root = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
+  if filereadable(s:root . '/lua/code_outline/init.lua')
+    if !exists(':CodeOutlineCopy')
+      execute 'set runtimepath^=' . fnameescape(s:root)
+      lua require("code_outline").setup()
+    endif
+    finish
+  endif
+endif
 let s:helper = expand('<sfile>:p:h') . '/permalink.py'
 function! s:CodeOutlineCopy(first, last) abort
   if &modified || empty(expand('%:p'))

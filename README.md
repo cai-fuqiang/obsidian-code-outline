@@ -162,7 +162,48 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
   - [L1671](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1671) 💬 这里返回 NULL，调用方才会继续走 lookup_slow()。
 ```
 
-## Vim 与 Neovim 选区
+## LazyVim 与 Neovim
+
+在源码文件里按 `<leader>gy`，把当前行的 GitHub 永久链接复制到系统剪贴板。在 Visual 模式选中多行后按同一快捷键，链接指向整个区间。粘贴到 Obsidian 的空行即可添加源码。若 Leader 设为逗号，依次按 `,gy`。大写 `Y` 的原有映射保持不变。
+
+需要 Neovim 0.10+ 和 Git。插件纯 Lua 实现。使用仓库的 `main` 分支，`plugin` 分支只提供 Obsidian 安装文件。
+
+### 用 LazyVim 加载
+
+在源码仓库根目录执行一次以下命令，再重新打开 Neovim。软链接会使用当前本地工作树，保留该目录即可持续更新。
+
+```sh
+ln -s "$PWD/editors/lazyvim.lua" "$HOME/.config/nvim/lua/plugins/code-outline.lua"
+```
+
+也可以直接在 LazyVim 的 `lua/plugins/code-outline.lua` 中使用下面的配置。使用本地仓库时，增加 `dir = vim.fn.expand("~/path/to/repo")` 指向源码根目录。
+
+```lua
+return {
+  {
+    "cai-fuqiang/obsidian-code-outline",
+    branch = "main",
+    main = "code_outline",
+    lazy = false,
+    opts = { key = "<leader>gy" },
+  },
+}
+```
+
+已从源码仓库加载 `editors/code-outline.vim` 的 Neovim 用户可以继续沿用原入口，无需重复安装。其他 Neovim 配置可以在源码仓库加入 runtimepath 后调用 `require("code_outline").setup()`。
+
+| 操作 | 用途 |
+| --- | --- |
+| `<leader>gy` | 复制当前行或 Visual 选区的 URL |
+| `:CodeOutlineCopy` | 复制当前行 |
+| `:12,20CodeOutlineCopy upstream` | 使用 upstream 复制第 12 至 20 行 |
+| `:CodeOutlineOpen` | 在浏览器打开链接，也支持范围和远端名 |
+
+默认先用 GitHub 的 `origin`，其次用 `upstream`，再尝试唯一的其他 GitHub 远端。命令参数、`vim.b.code_outline_remote`、`opts.remote`、`vim.g.code_outline_remote` 可按优先级指定远端。设 `opts.key = false` 可仅注册命令。
+
+插件从当前文件所在的 Git 工作树获取完整 HEAD SHA。缓冲区有未保存修改、内容与提交不符、文件未提交或远端不明确时，停止复制并提示原因。复制过程使用本地 Git，无法确认提交已推送到所选 GitHub 仓库。系统剪贴板不可用时，链接保存在无名寄存器，可用 `p` 粘贴。
+
+## Vim 选区
 
 此项可选。将 `editors` 里的两个文件放在同一目录。例如放在 `~/.config/code-outline/`，然后把以下配置加入 vimrc 或 init.vim。依赖 Python 3 和 Git。未自动改动你的编辑器配置。
 
@@ -191,6 +232,7 @@ VS Code 或网页端生成的链接只要符合相同格式也可粘贴。此版
 npm install
 npm test
 python3 -B tests/permalink_test.py
+nvim --headless -u NONE -i NONE -l tests/nvim_permalinks.lua
 node tests/performance.cjs
 ```
 
