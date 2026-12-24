@@ -1,11 +1,11 @@
-import { descendants, LinkedEntry, RangeDraft } from "./ranges";
+import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { parseStyle, Style } from "./style";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { Ref, SourceStore, parseRef } from "./source";
-import { renderPreview, PreviewPosition } from "./preview";
+import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
 export type Entry = {
   id: string;
@@ -299,11 +299,16 @@ export function outlineExtension(
         positions.set(view,saved);
         const key=entry.id+"@"+entry.ref.url;
         const position=saved.get(key)?.();
-        const preserve = (scroll:PreviewPosition, commit:()=>boolean) => {
-          const last=saved.get(key);
-          saved.set(key,()=>scroll);
+        const preserve = (scroll:PreviewPosition, commit:()=>boolean,next=entry.ref) => {
+          const target=entry.id+"@"+next.url;
+          const last=saved.get(target);
+          const position=expandedPosition(scroll,entry.ref,next);
+          saved.set(target,()=>position);
           const result=commit();
-          if(!result && last)saved.set(key,last);
+          if(!result) {
+            if(last)saved.set(target,last);
+            else saved.delete(target);
+          }
           return result;
         };
         let current:(()=>PreviewPosition)|undefined;
@@ -320,7 +325,8 @@ export function outlineExtension(
               view.requestMeasure({read:() => view.dom.querySelector<HTMLElement>('[data-co-id="' + child.id + '"]'),
                 write:target=>target?.querySelector<HTMLElement>(".co-title")?.focus({preventScroll:true})});
             },
-            apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit)),
+            apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit,
+              draft.mode==="expand" ? expanded(entry.ref,draft.ref) : entry.ref)),
           } : undefined,
         });
         const stop=dispose;

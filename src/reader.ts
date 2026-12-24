@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { Entry, rowsFor, parseEntries, noteRenderer } from "./outline";
 import { contains, descendants, label, RangeDraft } from "./ranges";
-import { renderPreview, PreviewPosition } from "./preview";
+import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
 
@@ -181,7 +181,9 @@ export class FunctionReader extends Modal {
       this.past=[];this.future=[];this.updateButtons();this.collapsed.clear();
       this.resume=undefined;this.active=root.id;
     }
-    this.state=same ? this.position?.() || this.state : undefined;
+    const previous=this.position?.() || this.state;
+    const grows=!same && contains(root.ref,this.root.ref);
+    this.state=same ? previous : grows && previous ? expandedPosition(previous,this.root.ref,root.ref) : undefined;
     this.root=root;
     this.dispose?.();this.nav=undefined;this.position=undefined;this.code=undefined;
     const children=descendants(rows,at);

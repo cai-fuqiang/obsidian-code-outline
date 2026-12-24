@@ -14,9 +14,9 @@ const doc = ["# VFS","",parent,...detail,...notes,item("head",11,12,1),item("lea
 
 function q(el,s){const result=el.querySelector(s);assert.ok(result,s);return result}
 const key=(el,key,opts={})=>el.dispatchEvent(new window.KeyboardEvent("keydown",{key,bubbles:true,cancelable:true,...opts}));
-async function open(t,text=parent,id="lookup"){
+async function open(t,text=parent,id="lookup",length=100){
   let calls=0;
-  host.requestUrl=async()=>{calls++;return {status:200,text:Array.from({length:100},(_,i)=>"fn"+(i+1)+"();").join("\n")}};
+  host.requestUrl=async()=>{calls++;return {status:200,text:Array.from({length},(_,i)=>"fn"+(i+1)+"();").join("\n")}};
   const p=new api.Plugin();p.onload();
   const v=mount(text,p.extension);
   t.after(()=>{v.destroy();p.onunload();document.querySelectorAll(".co-modal").forEach(el=>el.remove())});
@@ -212,4 +212,115 @@ test("shared line keeps independent owners and edits the selected original exact
   assert.equal(tree().byId.get("co-nested").entry.lineNotes.get(16),"in child");
   click(".co-delete");assert.match(q(document,".co-delete-notes").textContent,/1 条/);
   q(document,".co-delete-choice input").click();assert.match(q(document,".co-delete-notes").textContent,/3 条/);
+});
+
+function dragLines(number,a,b) {
+  const start=number(a);
+  assert.equal(start.draggable,false);
+  assert.equal(start.getAttribute("role"),"button");
+  const hit=document.elementFromPoint;
+  document.elementFromPoint=()=>number(b);
+  try {
+    for(const type of ["pointerdown","pointermove","pointerup","click"])
+      start.dispatchEvent(new window.MouseEvent(type,{bubbles:true,cancelable:true}));
+  } finally {document.elementFromPoint=hit;}
+}
+function context(click,where) {
+  click('[title="上下文选项"]');
+  click('.co-context button:nth-child('+(where==="before"?1:3)+')');
+}
+test("outside context defaults to a sibling after the subtree and keeps original links",async t=>{
+  const {v,click,number,tree,el,root,calls}=await open(t,doc);
+  context(click,"after");
+  dragLines(number,38,33);
+  assert.equal(el(".co-range-label").textContent,"L33–38");
+  assert.equal(root().querySelectorAll(".co-picked").length,6);
+  assert(!root().querySelector(".co-split,.co-annotate"));
+  key(el(".co-selection"),"s");key(el(".co-selection"),"n");
+  assert.equal(tree().text,doc);
+  key(el(".co-selection"),"Enter");
+  assert.match(el(".co-range-label").textContent,/同级/);
+  click(".co-quick-save");await tick();
+  assert.equal(tree().nodes.at(-2).depth,0);
+  assert.equal(tree().nodes.at(-2).entry.ref.url,link(33,38));
+  assert.equal(tree().nodes.at(-1).entry.id,"co-untouched");
+  assert.equal(tree().nodes[0].entry.ref.url,link(10,30));
+  assert.equal(calls(),1);
+  assert(undo(v));assert.equal(tree().text,doc);
+});
+test("partial overlap prompts, expansion is explicit, atomic and preserves existing descendants and notes",async t=>{
+  const {v,click,number,tree,el,root}=await open(t,doc);
+  context(click,"before");
+  dragLines(number,13,4);
+  assert.equal(el(".co-range-label").textContent,"L4–13");
+  key(el(".co-selection"),"Enter");
+  assert(!root().querySelector(".co-quick-title"));
+  click(".co-expand-child");assert.match(el(".co-selection").textContent,/L10–30.*L4–30/);
+  key(el(".co-quick-title"),"Escape");assert.equal(tree().text,doc);
+  dragLines(number,4,13);click(".co-expand-child");
+  el(".co-quick-title").value="prefix";click(".co-quick-save");await tick();
+  const updated=tree(), original=new api.OutlineTree(doc);
+  const parent=updated.byId.get("co-lookup");
+  assert.equal(parent.entry.ref.url,link(4,30));
+  assert.deepEqual(parent.entry.lineNotes,original.nodes[0].entry.lineNotes);
+  assert.deepEqual(parent.entry.style,original.nodes[0].entry.style);
+  assert.equal(parent.entry.detail,original.nodes[0].entry.detail);
+  assert.equal(updated.byId.get("co-leaf").parent.entry.id,"co-head");
+  assert.equal(updated.nodes.at(-2).parent,parent);
+  assert.equal(updated.nodes.at(-2).entry.ref.url,link(4,13));
+  assert.equal(number(1).textContent,"1");
+  assert(undo(v));assert.equal(tree().text,doc);assert(redo(v));assert.equal(tree().text,updated.text);
+});
+test("choose any parent in this outline, including a different file, without extending links",async t=>{
+  const {click,number,tree}=await open(t,doc);
+  context(click,"after");
+  dragLines(number,32,36);click(".co-choose-parent");await tick();
+  assert.equal(q(document,".co-modal input").value,link(32,36));
+  const select=q(document,".co-parent-select");
+  assert(!Array.from(select.options).some(o=>o.value==="co-untouched"));
+  select.value="co-other";q(document,".co-modal .mod-cta").click();await tick();
+  const result=tree(), node=result.nodes.find(n=>n.entry.ref.url===link(32,36));
+  assert.equal(node.parent.entry.id,"co-other");
+  assert.equal(result.nodes[0].entry.ref.url,link(10,30));
+  assert.equal(node.parent.entry.ref.url,link(24,26).replace("namei","other"));
+});
+test("reader drags from L1658 outside L1642–1656, confirms parent expansion, then undoes both changes",async t=>{
+  const text=item("lookup",1642,1656);
+  const {click,tree}=await open(t,text,"lookup",1710);
+  click(".co-read");await tick();
+  const reader=q(document,".co-reader");
+  const act=s=>q(reader,s).click();
+  context(act,"after");
+  const number=n=>q(reader,'[data-line="'+n+'"] .co-preview-number');
+  dragLines(number,1658,1662);
+  act(".co-expand-child");act(".co-quick-save");await tick();
+  assert.equal(tree().nodes[0].entry.ref.url,link(1642,1662));
+  assert.equal(tree().nodes[1].entry.ref.url,link(1658,1662));
+  assert.equal(tree().nodes[1].depth,1);
+  assert.equal(reader.querySelectorAll(".co-reader-item").length,2);
+  assert(number(1665));assert(q(reader,".co-embedded"));
+  act('[title="撤销笔记修改"]');await tick();assert.equal(tree().text,text);
+});
+test("context Shift selection can be copied and assigned to current node without changing parent link",async t=>{
+  const {v,click,choose,number,tree,el,root}=await open(t);
+  context(click,"after");
+  let copied;
+  const prev=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{copied=text}}});
+  t.after(()=>{if(prev)Object.defineProperty(navigator,"clipboard",prev);else delete navigator.clipboard});
+  choose(30,32);
+  click(".co-copy-link");await tick();
+  assert.equal(copied,link(30,32));
+  assert.equal(tree().text,parent);
+  key(el(".co-selection"),"Escape");
+  assert.equal(number(32).href,link(32));
+  choose(32,36);click(".co-choose-parent");await tick();
+  assert.equal(q(document,".co-parent-select").value,"co-lookup");
+  q(document,".co-modal .mod-cta").click();await tick();
+  const result=tree();
+  assert(result.text.startsWith(parent+"\n"));
+  assert.equal(result.nodes[1].parent,result.nodes[0]);
+  assert.equal(result.nodes[1].entry.ref.url,link(32,36));
+  assert(!root().querySelector(".co-embedded"));
+  assert(undo(v));assert.equal(tree().text,parent);
 });

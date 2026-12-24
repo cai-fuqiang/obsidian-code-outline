@@ -34,6 +34,12 @@ function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
 export type PreviewPosition = { top:number; left:number; before:number; after:number; contextOpen:boolean; folded?:string[] };
 // Keep interrupted inputs per editor, never in the vault or local storage.
 const drafts=new WeakMap<object,Map<string,string>>();
+export function expandedPosition(position:PreviewPosition,old:Ref,next:Ref):PreviewPosition {
+  return {...position,
+    before:Math.max(0,position.before-(old.start-next.start)),
+    after:Math.max(0,position.after-(next.end-old.end))};
+}
+
 type LineEditor = {
   editor?:object;
   notes: ReadonlyMap<number,string>;
@@ -337,7 +343,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       })),
     };
     const rows=new Map<number,HTMLElement>();
-    picker = tools ? selectionPanel(root,code,lines,tools,beginNote,rows) : undefined;
+    // Navigation, embedding and line notes keep their original source boundaries.
+    const visible=(before || after) ? new Map<number,HTMLElement>() : rows;
+    picker = tools ? selectionPanel(root,code,lines,tools,beginNote,visible) : undefined;
     if (picker) {
       const tip = document.createElement("span");
       tip.className = "co-pick-tip";
@@ -392,7 +400,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       code.onpointermove = event => {
         if (!drag) return;
         const row = code.ownerDocument.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>(".co-preview-row");
-        if (row && code.contains(row) && (!picker || row.classList.contains("co-preview-selected")) && Number(row.dataset.line) !== drag.end) {
+        if (row && code.contains(row) && Number(row.dataset.line) !== drag.end) {
           drag.end = Number(row.dataset.line);
           paint(drag.start,drag.end);
         }
@@ -418,6 +426,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       row.dataset.line = String(n);
       const selected = n >= ref.start && n <= ref.end;
       if (selected) rows.set(n,row);
+      if (visible!==rows) visible.set(n,row);
       if (annotations) {
         const gutter = document.createElement("span");
         gutter.className = "co-line-gutter";
@@ -439,19 +448,20 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       number.href = ref.url.split("#")[0] + "#L" + n;
       number.target = "_blank";
       number.rel = "noopener noreferrer";
-      if (choose || (picker && selected)) {
+      if (choose || picker) {
         const pick = (shift:boolean) => {
           if (editing) {new obsidian.Notice("请先保存或取消行批注。");return;}
           if (picker) picker.click(n,shift);
           else select(shift || ref.start === ref.end ? anchor : n,n);
         };
         number.draggable = false;
-        number.title = "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开 GitHub" : "");
+        number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开 GitHub" : "");
         number.setAttribute("role","button");
         number.setAttribute("aria-pressed",String(!picker && selected));
         number.onpointerdown = e => {
           dragged = false;
           if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
+          e.preventDefault();
           drag = {start:n,end:n};
           number.setPointerCapture?.(e.pointerId);
         };

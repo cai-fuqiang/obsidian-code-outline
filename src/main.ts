@@ -6,7 +6,7 @@ import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { allRows, Entry, literalLines, outlineExtension, revealParents } from "./outline";
 import { OutlineTree } from "./tree";
-import { contains, RangeDraft } from "./ranges";
+import { contains, expanded, RangeDraft, sameFile } from "./ranges";
 import { DeleteModal, OutlineModal, FormValue } from "./modal";
 import { parseRef, SourceStore } from "./source";
 
@@ -152,7 +152,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = new OutlineTree(view.state.doc.toString());
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url ||
-        !contains(n.entry.ref,draft.ref) || !this.unchanged(view,tree.text)) {
+        !sameFile(n.entry.ref,draft.ref) || !this.unchanged(view,tree.text)) {
       new Notice("源码节点已变化，请重新选择。");
       return false;
     }
@@ -170,7 +170,9 @@ export default class CodeOutlinePlugin extends Plugin {
         new Notice(e instanceof Error ? e.message : "拆分失败"); return false;
       }
     }
-    const parentId = draft.mode === "child" ? draft.parentId || entry.id : sibling;
+    const expand = draft.mode==="expand";
+    if ((expand && more) || (draft.mode==="choose" && !more)) return false;
+    const parentId = draft.mode==="sibling" ? sibling : (draft.mode==="child" && draft.parentId) || entry.id;
     if (draft.mode === "child") {
       const parent = tree.byId.get(parentId);
       if (!parent || parent.index < n.index || parent.index > n.index+n.count || !contains(parent.entry.ref,draft.ref)) {
@@ -182,7 +184,19 @@ export default class CodeOutlinePlugin extends Plugin {
       if (!this.unchanged(view,tree.text)) return false;
       const id = allocate();
       const line = view.state.doc.lineAt(entry.from);
-      const saved = preserve(() => this.commit(view,tree,()=>tree.add(value,id,line,n),id,value.parentId,undefined,true));
+      const saved = preserve(() => this.commit(view,tree,()=>{
+        const add=tree.add(value,id,line,n);
+        if (!expand) return add;
+        // Apply the approved range change and the insertion in one undo step.
+        const ref=expanded(n.entry.ref,value.ref);
+        const change=tree.edit(n,{...n.entry,ref,parentId:sibling});
+        return [...change,...add];
+      },id,value.parentId,undefined,true));
+      if (saved && this.reader?.view===view) {
+        const parent=tree.byId.get(value.parentId);
+        if (!parent || parent.index<n.index || parent.index>n.index+n.count)
+          new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
+      }
       if (saved && again) {
         const next = new OutlineTree(view.state.doc.toString()).byId.get(id);
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);

@@ -1,5 +1,5 @@
 import { Notice, setIcon } from "obsidian";
-import { label, parentChoices, RangeActions, RangeMode, sections, subrange } from "./ranges";
+import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -44,7 +44,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     paint(0,0);
   }
   function annotate() {
-    if (!selection) return;
+    if (!selection || relation(source.ref,selection)!=="inside") return;
     const line = selection.start;
     reset();
     beginNote(line);
@@ -52,6 +52,12 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   function start(mode:RangeMode) {
     const ref = selection;
     if (!ref) return;
+    const inside=relation(source.ref,ref)==="inside";
+    if (!inside && (mode==="child" || mode==="split")) return;
+    if (mode==="choose") {
+      if (tools.apply({mode,ref,title:label(ref),note:""},true)) reset();
+      return;
+    }
     const split = mode === "split";
     if (split && ref.url === source.ref.url) {
       new Notice("请选择原区间的一部分再拆分。"); return;
@@ -65,7 +71,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       }
       plan.createSpan({text:"选中段保留原块 ID、详情和样式。行批注和区间内子树按行归段，其他关联留在选中段。"});
     }
-    const caption = split ? "拆分" : mode === "child" ? "子节点" : "同级节点";
+    if (mode==="expand") {
+      const next=expanded(source.ref,ref);
+      panel.createSpan({cls:"co-expand-plan",text:"扩展「"+source.title+"」 "+label(source.ref)+" → "+label(next)});
+    }
+    const caption = split ? "拆分" : mode === "sibling" ? "同级节点" : "子节点";
     panel.createSpan({cls:"co-range-label",text:caption + " · " + label(ref)});
     let parent: HTMLSelectElement | undefined;
     if (mode === "child") {
@@ -93,28 +103,38 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       const ok = tools.apply({mode,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
       if (ok) reset();
     };
-    if (!split) button(panel,"更多",()=>save(true),"co-quick-more");
+    if (!split && mode!=="expand") button(panel,"更多",()=>save(true),"co-quick-more");
     button(panel,"取消",reset);
-    button(panel,split ? "确认拆分" : "保存",()=>save(false),"co-quick-save");
+    button(panel,split ? "确认拆分" : mode==="expand" ? "确认扩展并添加" : "保存",()=>save(false),"co-quick-save");
     title.focus({preventScroll:true});
     title.select();
     showPanel();
   }
   function select(a:number,b:number) {
     if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
+    if (!rows.has(a) || !rows.has(b)) return;
     anchor = a;
     if (!selection) initialTop = code.scrollTop;
-    const ref = selection = subrange(source.ref,Math.min(a,b),Math.max(a,b));
+    const ref = selection = fileRange(source.ref,Math.min(a,b),Math.max(a,b));
+    const kind=relation(source.ref,ref);
     paint(a,b);
     panel.replaceChildren();
     panel.createSpan({cls:"co-range-label",text:label(ref)});
     for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
-    button(panel,"＋ 子节点",()=>start("child"),"co-extract").title = "Enter · 保留当前源码";
+    if (kind==="inside") {
+      button(panel,"＋ 子节点",()=>start("child"),"co-extract").title = "Enter · 保留当前源码";
+    } else {
+      panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属"});
+    }
     button(panel,"＋ 同级节点",()=>start("sibling"),"co-peer").title = "Shift + Enter";
-    const split = button(panel,"拆分",()=>start("split"),"co-split");
-    split.disabled = ref.url === source.ref.url;
-    split.title = "S · 将原区间分成连续的同级节点";
-    button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    if (kind!=="inside") button(panel,"扩展父节点并添加子节点",()=>start("expand"),"co-expand-child");
+    button(panel,"指定父节点",()=>start("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
+    if (kind==="inside") {
+      const split = button(panel,"拆分",()=>start("split"),"co-split");
+      split.disabled = ref.url === source.ref.url;
+      split.title = "S · 将原区间分成连续的同级节点";
+      button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    }
     button(panel,"复制链接",async () => {
       try { await navigator.clipboard.writeText(ref.url); new Notice("已复制 " + label(ref) + " 的永久链接"); }
       catch { new Notice("无法访问剪贴板"); }
@@ -136,7 +156,12 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     if (e.key === "Enter") {
       e.preventDefault();
       if (editing) panel.querySelector<HTMLButtonElement>(".co-quick-save")?.click();
-      else start(e.shiftKey ? "sibling" : "child");
+      else if (selection) {
+        const kind=relation(source.ref,selection);
+        if (e.shiftKey || kind==="outside") start("sibling");
+        else if (kind==="inside") start("child");
+        else new Notice("选区跨越边界，请先选择添加方式。");
+      }
     } else if (!editing && e.key.toLowerCase() === "s") { e.preventDefault(); start("split"); }
     else if (!editing && e.key.toLowerCase() === "n") { e.preventDefault(); annotate(); }
   };

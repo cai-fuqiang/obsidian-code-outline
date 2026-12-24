@@ -1,7 +1,7 @@
 import { Ref } from "./source";
 import type { Entry } from "./outline";
 
-export type RangeMode = "child" | "sibling" | "split";
+export type RangeMode = "child" | "sibling" | "split" | "expand" | "choose";
 export type RangeDraft = { parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
@@ -14,16 +14,33 @@ export type RangeActions = {
   apply: (draft: RangeDraft, more: boolean) => boolean;
 };
 
-export function subrange(ref: Ref, start: number, end: number): Ref {
+export function fileRange(ref: Ref, start: number, end: number): Ref {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
-      start < ref.start || end > ref.end || end < start) throw Error("选区超出了当前源码范围。");
+      start < 1 || end < start) throw Error("源码行号无效。");
   const url = ref.url.split("#")[0] + "#L" + start + (start === end ? "" : "-L" + end);
   return {...ref,start,end,url};
 }
 
+export function sameFile(a:Ref,b:Ref) {
+  return a.url.split("#")[0] === b.url.split("#")[0];
+}
+
 export function contains(outer: Ref, inner: Ref): boolean {
-  return outer.url.split("#")[0] === inner.url.split("#")[0] &&
+  return sameFile(outer,inner) &&
     outer.start <= inner.start && outer.end >= inner.end;
+}
+
+// Physical intervals guide the UI. Only an explicit expansion changes the source link.
+export function relation(source:Ref,selected:Ref) {
+  if (contains(source,selected)) return "inside";
+  return selected.end<source.start || selected.start>source.end || !sameFile(source,selected)
+    ? "outside" : "overlap";
+}
+
+export function expanded(source:Ref,selected:Ref):Ref {
+  if (!sameFile(source,selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
+  const start=Math.min(source.start,selected.start),end=Math.max(source.end,selected.end);
+  return fileRange(source,start,end);
 }
 
 export function label(ref: Ref): string {
@@ -34,8 +51,8 @@ export function sections(original: Ref, selection: Ref): Ref[] {
   if (!contains(original,selection) || original.url === selection.url)
     throw Error("请选择原区间的一部分再拆分。");
   const result = [selection];
-  if (selection.start > original.start) result.unshift(subrange(original,original.start,selection.start-1));
-  if (selection.end < original.end) result.push(subrange(original,selection.end+1,original.end));
+  if (selection.start > original.start) result.unshift(fileRange(original,original.start,selection.start-1));
+  if (selection.end < original.end) result.push(fileRange(original,selection.end+1,original.end));
   return result;
 }
 

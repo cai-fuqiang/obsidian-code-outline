@@ -83,7 +83,7 @@
 
 /* Selection tools stay inside the active source preview. */
 .co-preview .co-pick-tip {font-size:.9em;color:var(--co-mut);white-space:nowrap}
-.co-preview .co-preview-selected a.co-preview-number[role=button] {cursor:crosshair;touch-action:none}
+.co-preview a.co-preview-number[role=button] {cursor:crosshair;touch-action:none;-webkit-user-drag:none}
 .co-preview .co-preview-row.co-picked,
 .co-preview .co-picked :is(.co-line-gutter,a.co-preview-number) {background:var(--co-tint);color:var(--co-purple)}
 .co-preview .co-picked a.co-preview-number {box-shadow:inset -2px 0 var(--co-purple);font-weight:600}
@@ -158,3 +158,8 @@
 .co-modal label.co-range-confirm {flex-direction:row;align-items:center}
 .co-preview .co-draft {display:flex;gap:.6em;align-items:center;flex-wrap:wrap;padding:.55em;background:var(--co-tint);font-size:.9em}
 .co-preview .co-draft textarea {flex:1;min-width:12em;min-height:4em;resize:vertical;color:var(--co-fg)}
+
+.co-preview .co-preview-row.co-picked:not(.co-preview-selected) {opacity:1}
+.co-preview .co-context-hint {color:var(--co-soft);font-size:.92em}
+.co-preview .co-expand-plan {width:100%;overflow-wrap:anywhere;color:var(--co-purple)}
+.co-selection button.co-expand-child {color:var(--co-purple);background:var(--co-tint)}
