@@ -168,3 +168,26 @@ test('save and continue adds two distinct entries; independent undo steps',async
  const added=parseEntries(v.state.doc.toString());assert.equal(added.length,2);assert.notEqual(added[0].id,added[1].id);
  assert(undo(v));assert.equal(parseEntries(v.state.doc.toString()).length,1);assert(undo(v));assert.equal(v.state.doc.length,0)
 });
+test('HTML layout controls preserve the outline and reserve network only for previews',async t=>{
+ const style=document.createElement('style');style.textContent=fs.readFileSync('styles.css','utf8');document.head.append(style);t.after(()=>style.remove());
+ let calls=0;const v=mount(sample,outlineExtension(new SourceStore(async()=>{calls++;return source}),()=>{},()=>{}));
+ t.after(()=>v.destroy());const d=v.dom;
+ const tool=s=>click(d,'.co-toolbar [title="'+s+'"]');
+ const branch=()=>d.querySelector(row(1012));const css=n=>getComputedStyle(n);
+ assert.equal(css(branch().querySelector('.co-row')).display,'grid');
+ assert.equal(css(branch()).getPropertyValue('--co-tint').trim(),'#f0e9ff');
+ assert.equal(branch().querySelectorAll('.co-guide').length,4);
+ document.body.classList.add('theme-dark');
+ assert.equal(css(branch()).getPropertyValue('--co-tint').trim(),'#372b4d');
+ document.body.classList.remove('theme-dark');
+ tool('Markdown');assert.equal(d.querySelectorAll('.co-markdown').length,19);assert.equal(calls,0);
+ tool('大纲');click(d,row(1012)+' .co-title');await tick();
+ assert(branch().querySelector('.co-open'));assert.equal(branch().querySelector('.co-sha').textContent,'adc21867');
+ assert.equal(branch().querySelector('.co-file').textContent,'fs/namei.c');
+ assert(branch().querySelector('.co-context').hidden);
+ click(branch(),'[title="上下文选项"]');assert(!branch().querySelector('.co-context').hidden);
+ tool('收起源码');assert(!branch().querySelector('.co-preview'));
+ tool('恢复源码');await tick();assert.equal(branch().querySelectorAll('.co-preview-row').length,7);
+ tool('Markdown');tool('大纲');await tick();assert.equal(branch().querySelectorAll('.co-preview-row').length,7);
+ assert.equal(calls,1);assert.equal(v.state.doc.toString(),sample)
+})

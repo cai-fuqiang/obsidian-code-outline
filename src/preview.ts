@@ -26,7 +26,7 @@ function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
   }
 }
 
-export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void): () => void {
+export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void): () => void {
   const root = document.createElement("div");
   root.className = "co-preview";
   host.appendChild(root);
@@ -35,6 +35,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let before = 0, after = 0;
   let prism: PrismLike | null = null;
   let revision = 0;
+  let contextOpen = false;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
     const el = document.createElement("button");
@@ -52,37 +53,69 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const bar = document.createElement("div");
     bar.className = "co-preview-toolbar";
     root.appendChild(bar);
-    const name = bar.createSpan({cls:"co-file", text:ref.path + "  ·  " + ref.sha.slice(0,8)});
-    name.title = ref.repo + " · " + ref.sha;
-    button(bar, "上方 +", () => { before = Math.min(ref.start - 1, before + 10); render(); }).disabled = before >= ref.start - 1;
-    const lessBefore = button(bar, "上方 −", () => { before = Math.max(0, before - 10); render(); });
-    lessBefore.disabled = before === 0;
-    button(bar, "下方 +", () => { after = Math.min(lines.length - ref.end, after + 10); render(); }).disabled = after >= lines.length - ref.end;
-    const lessAfter = button(bar, "下方 −", () => { after = Math.max(0, after - 10); render(); });
-    lessAfter.disabled = after === 0;
+    const name = document.createElement("a");
+    name.className = "co-file";
+    name.href = ref.url;
+    name.textContent = ref.path;
+    name.title = "打开 GitHub · " + ref.repo;
+    name.target = "_blank";
+    name.rel = "noopener noreferrer";
+    bar.appendChild(name);
+    const sha = document.createElement("span");
+    sha.className = "co-sha";
+    sha.textContent = ref.sha.slice(0, 8);
+    sha.title = ref.sha;
+    bar.appendChild(sha);
+    const actions = document.createElement("div");
+    actions.className = "co-preview-actions";
+    bar.appendChild(actions);
     const status = document.createElement("span");
     status.className = "co-preview-status";
-    button(bar, "复制原文", () => {
+    status.setAttribute("aria-live", "polite");
+    const iconButton = (icon: string, label: string, action: () => void) => {
+      const el = button(actions, label, action);
+      el.className = "co-preview-icon";
+      el.textContent = "";
+      el.title = label;
+      el.setAttribute("aria-label", label);
+      obsidian.setIcon(el, icon);
+      return el;
+    };
+    if (onEdit) iconButton("pencil", "编辑注释", onEdit);
+    iconButton("copy", "复制原始源码", () => {
       const text = snippet(lines, ref).join("\n");
       if (!navigator.clipboard) { status.textContent = "无法访问剪贴板"; return; }
       void navigator.clipboard.writeText(text).then(() => { status.textContent = "已复制"; }, () => { status.textContent = "复制失败"; });
     });
-    button(bar, "跳转行", () => {
+    const more = iconButton("ellipsis", "上下文选项", () => {
+      contextOpen = !contextOpen;
+      context.hidden = !contextOpen;
+      more.setAttribute("aria-expanded", String(contextOpen));
+    });
+    more.setAttribute("aria-expanded", String(contextOpen));
+    const context = document.createElement("div");
+    context.className = "co-context";
+    context.hidden = !contextOpen;
+    root.appendChild(context);
+    button(context, "上方 +", () => { before = Math.min(ref.start - 1, before + 10); render(); }).disabled = before >= ref.start - 1;
+    button(context, "上方 −", () => { before = Math.max(0, before - 10); render(); }).disabled = before === 0;
+    button(context, "下方 +", () => { after = Math.min(lines.length - ref.end, after + 10); render(); }).disabled = after >= lines.length - ref.end;
+    button(context, "下方 −", () => { after = Math.max(0, after - 10); render(); }).disabled = after === 0;
+    button(context, "跳转行", () => {
       root.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
     });
-    const link = document.createElement("a");
-    link.className = "co-preview-link";
-    link.href = ref.url;
-    link.textContent = "GitHub ↗";
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    bar.appendChild(link);
-    bar.appendChild(status);
+    root.appendChild(status);
     const code = document.createElement("div");
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
     root.appendChild(code);
     const grammar = prism?.languages[language(ref.path)];
     const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
+    let indent = Infinity;
+    for (let n = first; n <= last; n++) {
+      const line = lines[n - 1];
+      if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
+    }
+    code.style.setProperty("--co-indent", String(Number.isFinite(indent) ? indent : 0));
     // Tokenize the selected window once, preserving tokens across newlines.
     const fragments: HTMLElement[] = [];
     if (prism && grammar) {

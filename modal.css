@@ -1,9 +1,14 @@
-.co-modal .co-form-field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
-.co-modal .co-form-field label { font-weight: var(--font-medium); }
-.co-modal .co-form-field input, .co-modal .co-form-field textarea, .co-modal .co-form-field select { width: 100%; }
-.co-modal .co-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.co-modal .co-form-preview { max-height: 260px; overflow: auto; }
-.co-modal .co-form-preview .co-preview-code { max-height: 170px; }
-.co-modal .co-form-actions { position:sticky; bottom:0; background:var(--background-primary); padding:.5em 0; }
-.co-modal label { display:flex; flex-direction:column; gap:4px; color:var(--text-muted); font-size:var(--font-ui-small); }
-.co-modal input, .co-modal textarea, .co-modal select { color:var(--text-normal); }
+.modal:has(.co-modal) {width:min(690px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
+.co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
+.co-modal h2 {font-size:1.36em;margin:0 0 .65em;color:var(--co-fg)}
+.co-modal label {display:flex;flex-direction:column;gap:.32em;font-size:.9em;font-weight:550;margin:.88em 0 .32em}
+.co-modal :is(input[type=text],textarea,select) {height:auto;min-width:0;width:100%;font-size:1em;line-height:1.45;padding:.5em .62em;color:var(--co-fg);background:var(--co-bg);font-weight:400;border:1px solid var(--co-line);border-radius:6px;box-shadow:none}
+.co-modal :is(input[type=text],textarea,select):focus {outline:2px solid var(--co-purple);outline-offset:1px;box-shadow:none}
+.co-modal textarea {resize:vertical}
+.co-modal .co-form-preview {margin-top:.65em}
+.co-modal .co-preview-code {max-height:22vh}
+.co-modal .co-form-actions {position:sticky;bottom:0;display:flex;justify-content:flex-end;align-items:center;gap:.45em;flex-wrap:wrap;margin-top:1em;padding:.4em 0;background:var(--co-bg);z-index:2}
+.co-modal .co-form-actions button {font:inherit;height:auto;border-radius:6px;padding:.4em 1em;cursor:pointer;box-shadow:none}
+.co-modal .co-form-actions button:first-child {background:transparent;color:var(--co-fg)}
+.co-modal .co-form-actions button:not(:first-child,.mod-cta) {border:1px solid var(--co-line);background:var(--co-sub);color:var(--co-fg)}
+.co-modal .co-form-actions button:not(.mod-cta):hover {background:var(--co-hover)}
