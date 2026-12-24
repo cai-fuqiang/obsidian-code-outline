@@ -146,9 +146,9 @@ test("N annotates the first selected line and keeps the source free of copied te
 
 test("inline-only replaces matched children, keeps external calls and returns the tree on source close",async t=>{
   const {v,click,tree}=await open(t,doc);
-  assert.equal(v.dom.querySelectorAll(".co-embedded").length,3);
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,4);
   click(".co-layout");await tick();
-  assert.equal(v.dom.querySelectorAll(".co-embedded").length,3);
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,4);
   assert(!v.dom.querySelector('[data-co-id="co-middle"]'));
   assert(!v.dom.querySelector('[data-co-id="co-leaf"]'));
   assert(q(v.dom,'[data-co-id="co-other"]'));
@@ -179,4 +179,37 @@ test("changing selected range, copying its URL and pressing Esc require no write
   key(el(".co-quick-title"),"Escape");
   assert(!v.dom.querySelector(".co-picked"));
   assert.equal(tree().text,parent);assert.equal(calls(),1);
+});
+
+test("one viewport creates grandchildren, allows parent override, handles crossing ranges",async t=>{
+  const {el,click,choose,tree,v}=await open(t,[parent,item("a",12,22,1),item("b",18,28,1)].join("\n"));
+  choose(14,15);click(".co-extract");
+  assert.equal(el(".co-quick-parent").value,"co-a");
+  el(".co-quick-title").value="inside";click(".co-quick-save");await tick();
+  assert.equal(tree().nodes[2].depth,2);
+  assert.equal(v.dom.querySelectorAll(".co-embedded").length,3);
+  choose(19,20);click(".co-extract");assert.equal(el(".co-quick-parent").value,"");
+  click(".co-quick-save");assert.equal(tree().nodes.length,4);
+  el(".co-quick-parent").value="co-b";click(".co-quick-save");await tick();
+  assert.equal(tree().nodes.at(-1).parent.entry.id,"co-b");
+  choose(15,16);click(".co-extract");el(".co-quick-parent").value="co-lookup";
+  click(".co-quick-save");await tick();assert.equal(tree().nodes.at(-1).depth,1);
+});
+test("shared line keeps independent owners and edits the selected original exactly once",async t=>{
+  const doc=[parent,lineNote(15),item("branch",12,20,1),item("nested",14,18,2),"    "+lineNote(15).replace("note 15","nested note"),
+    "",item("other",10,30),lineNote(15)].join("\n");
+  const {el,click,tree,root,v}=await open(t,doc);
+  assert.equal(root().querySelectorAll(".co-line-note").length,2);
+  click('[data-owner="co-nested"] .co-line-note-text');
+  el(".co-line-input").value="new remark";key(el(".co-line-input"),"Enter");await tick();
+  assert.equal(tree().byId.get("co-nested").entry.lineNotes.get(15),"new remark");
+  assert.equal(tree().byId.get("co-lookup").entry.lineNotes.get(15),"note 15");
+  assert.equal(tree().text.split("new remark").length,2);
+  assert(undo(v));await tick();assert.equal(tree().text,doc);
+  click('[data-line="16"] .co-line-add');
+  const owner=el(".co-note-owner");owner.value="co-nested";owner.dispatchEvent(new window.Event("change"));
+  el(".co-line-input").value="in child";key(el(".co-line-input"),"Enter");await tick();
+  assert.equal(tree().byId.get("co-nested").entry.lineNotes.get(16),"in child");
+  click(".co-delete");assert.match(q(document,".co-delete-notes").textContent,/1 条/);
+  q(document,".co-delete-choice input").click();assert.match(q(document,".co-delete-notes").textContent,/3 条/);
 });

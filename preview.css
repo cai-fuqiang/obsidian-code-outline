@@ -134,3 +134,12 @@
 }
 .co-preview button.co-layout {white-space:nowrap;font-size:.92em;margin-right:.25em}
 .co-preview button.co-layout[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint)}
+
+.co-preview .co-selection select,.co-preview .co-note-owner,.co-preview .co-overlap {
+  max-width:100%;min-width:0;font:inherit;color:var(--co-fg);background:var(--co-sub);
+  height:2.1em;padding:.2em .5em;border:1px solid var(--co-line);border-radius:5px;
+}
+.co-preview .co-note-origin {display:block;font-size:.86em;color:var(--co-purple);font-weight:600}
+.co-preview .co-embedded[hidden] {display:none}
+.co-preview .co-embedded {border-inline-start:2px solid currentColor;margin-inline-start:calc(.7em + min(var(--co-level),6) * .65em)}
+.co-modal .co-delete-notes {color:var(--text-error)}

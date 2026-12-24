@@ -1,5 +1,5 @@
 import { Notice, setIcon } from "obsidian";
-import { label, RangeActions, RangeMode, sections, subrange } from "./ranges";
+import { label, parentChoices, RangeActions, RangeMode, sections, subrange } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -63,6 +63,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     }
     const caption = split ? "拆分" : mode === "child" ? "子节点" : "同级节点";
     panel.createSpan({cls:"co-range-label",text:caption + " · " + label(ref)});
+    let parent: HTMLSelectElement | undefined;
+    if (mode === "child") {
+      const {matches,id} = parentChoices(source,tools.children,ref);
+      parent = panel.createEl("select",{cls:"co-quick-parent",attr:{"aria-label":"父节点"}});
+      if (!id) parent.createEl("option",{text:"多个分支重叠，请选择父节点"}).value = "";
+      for (const item of [source,...matches]) {
+        const path = matches.find(e=>e===item)?.path || item.title;
+        parent.createEl("option",{text:path + " · " + label(item.ref)}).value=item.id;
+      }
+      parent.value = id;
+    }
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
     if (split) title.value = source.title;
@@ -74,7 +85,8 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     note.placeholder = "简注 · Enter 保存";
     if (split) note.value = source.note;
     const save = (more:boolean) => {
-      const ok = tools.apply({mode,ref,title:title.value.trim() || label(ref),note:note.value.trim()},more);
+      if (parent && !parent.value) { new Notice("请选择父节点"); parent.focus(); return; }
+      const ok = tools.apply({mode,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
       if (ok) reset();
     };
     if (!split) button(panel,"更多",()=>save(true),"co-quick-more");
@@ -92,8 +104,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     paint(a,b);
     panel.replaceChildren();
     panel.createSpan({cls:"co-range-label",text:label(ref)});
-    const existing = tools.children.find(child => child.ref.url === ref.url);
-    if (existing) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
+    for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
     button(panel,"＋ 子节点",()=>start("child"),"co-extract").title = "Enter · 保留当前源码";
     button(panel,"＋ 同级节点",()=>start("sibling"),"co-peer").title = "Shift + Enter";
     const split = button(panel,"拆分",()=>start("split"),"co-split");
@@ -135,7 +146,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   };
 }
 
-// Link only direct children fully contained in this exact repository, SHA and file.
+// Match descendants by repository, SHA and file.
 // Overlaps keep their own headers, so no linked node becomes unreachable.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
   folded:Set<string>, busy:()=>boolean) {
@@ -161,10 +172,15 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     else tools.children.forEach(child=>folded.add(child.id));
   }),"co-compact");
   function refresh() {
+    starts.clear();
     const covered = new Set<number>();
     for (const child of tools.children) {
       const closed = folded.has(child.id);
       const toggle = headers.get(child.id)!;
+      const nested = tools.children.some(outer=>folded.has(outer.id) && child.ancestors.includes(outer.id) &&
+        outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end);
+      toggle.parentElement!.hidden = nested;
+      if (!nested) starts.add(child.ref.start);
       toggle.setAttribute("aria-expanded",String(!closed));
       toggle.textContent = (closed ? "▸ " : "▾ ") + child.title + (closed ? " · " + label(child.ref) : "");
       if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
@@ -188,7 +204,21 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       marked.add(n);
       const gutter = rows.get(n)?.querySelector<HTMLElement>(".co-line-gutter");
       if (!gutter) continue;
-      const mark = button(gutter,"",()=>tools.locate(child),"co-track");
+      const mark = button(gutter,"",()=>{
+        const hits = byLength.filter(e=>e.ref.start<=n && n<=e.ref.end);
+        if (hits.length===1) return tools.locate(child);
+        code.querySelector(".co-overlap")?.remove();
+        const pick = rows.get(n)!.createEl("select",{cls:"co-overlap",attr:{"aria-label":"定位到重叠节点"}});
+        pick.createEl("option",{text:"选择节点"}).value="";
+        for (const e of hits) pick.createEl("option",{text:e.path+" · "+label(e.ref)}).value=e.id;
+        pick.onchange = () => {
+          const target = hits.find(e=>e.id===pick.value);
+          pick.remove();
+          if (target) tools.locate(target);
+        };
+        pick.onblur = ()=>pick.remove();
+        pick.focus();
+      },"co-track");
       mark.dataset.color = style.color;
       mark.title = hint;
       mark.tabIndex = -1;
@@ -197,7 +227,9 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }
     const chip = rows.get(ref.start)!.createSpan({cls:"co-embedded"});
     chip.dataset.color = style.color;
-    chip.title = hint;
+    chip.title = child.path + " · " + hint;
+    chip.dataset.node = child.id;
+    chip.style.setProperty("--co-level",String(child.ancestors.length));
     if (style.icon !== "none") setIcon(chip.createSpan(),style.icon);
     const toggle = button(chip,"",()=>fold(()=>{
       if (!folded.delete(child.id)) folded.add(child.id);

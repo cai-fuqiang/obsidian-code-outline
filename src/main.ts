@@ -138,7 +138,13 @@ export default class CodeOutlinePlugin extends Plugin {
         new Notice(e instanceof Error ? e.message : "拆分失败"); return false;
       }
     }
-    const parentId = draft.mode === "child" ? entry.id : sibling;
+    const parentId = draft.mode === "child" ? draft.parentId || entry.id : sibling;
+    if (draft.mode === "child") {
+      const parent = tree.byId.get(parentId);
+      if (!parent || parent.index < n.index || parent.index > n.index+n.count || !contains(parent.entry.ref,draft.ref)) {
+        new Notice("父节点范围已改变，请重新选择。"); return false;
+      }
+    }
     const initial: FormValue = {parentId,ref:draft.ref,title:draft.title,note:draft.note,detail:"",lineNotes:new Map()};
     const save = (value:FormValue, again:boolean) => {
       if (!this.unchanged(view,tree.text)) return false;
@@ -188,7 +194,8 @@ export default class CodeOutlinePlugin extends Plugin {
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
     new DeleteModal(this.app,n.entry.title,n.count,subtree =>
       this.commit(view,tree,()=>tree.remove(n,subtree),entry.id,"",subtree ? "subtree" : "only")
-    ).open();
+    ,n.entry.lineNotes.size,tree.nodes.slice(n.index,n.index+n.count+1)
+      .reduce((sum,node)=>sum+node.entry.lineNotes.size,0)).open();
   }
 
   private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string, separate = false): void {

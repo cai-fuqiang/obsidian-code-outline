@@ -1,3 +1,4 @@
+import type { Entry } from "./outline";
 import { embedChildren, selectionPanel } from "./selection";
 import type { RangeActions, RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
@@ -34,7 +35,7 @@ type LineEditor = {
   position?: PreviewPosition;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
   selectRange?: (next: Ref) => boolean;
-  save: (line:number, text:string, position:PreviewPosition) => boolean;
+  save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
 
 export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
@@ -54,7 +55,14 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
   const notes = new Map(annotations?.notes);
-  let editing: { line: number; draft: string; confirm: boolean; error?: string } | null = null;
+  const linkedNotes = new Map<number,Entry[]>();
+  for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
+    const sources = linkedNotes.get(line) || [];
+    sources.push(child);
+    linkedNotes.set(line,sources);
+  }
+  const noteAt = (line:number,owner?:Entry) => (owner?.lineNotes || notes).get(line);
+  let editing: { line: number; owner?:Entry; draft: string; confirm: boolean; error?: string } | null = null;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
     const el = document.createElement("button");
@@ -67,16 +75,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     return el;
   };
 
-  function beginNote(line: number): void {
+  function beginNote(line: number,owner?:Entry): void {
     if (!alive || !annotations) return;
     if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
     picker?.reset();
-    if (editing && editing.draft !== (notes.get(editing.line) || "")) {
+    if (editing && editing.draft !== (noteAt(editing.line,editing.owner) || "")) {
       new obsidian.Notice("请先保存或取消正在编辑的行批注。");
       root.querySelector<HTMLInputElement>(".co-line-input")?.focus();
       return;
     }
-    editing = { line, draft: notes.get(line) || "", confirm: false };
+    editing = { line, owner, draft: noteAt(line,owner) || "", confirm: false };
     render();
     const input = root.querySelector<HTMLInputElement>(".co-line-input");
     input?.focus({ preventScroll: true });
@@ -94,21 +102,22 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     let saved = false;
     const code = root.querySelector<HTMLElement>(".co-preview-code");
     const position = {top:code?.scrollTop || 0, left:code?.scrollLeft || 0, before, after, contextOpen, folded:[...folded]};
-    try { saved = annotations.save(line, text, position); } catch { /* Keep the draft on failure. */ }
+    try { saved = annotations.save(line, text, position, editing.owner); } catch { /* Keep the draft on failure. */ }
     if (!alive) return;
     if (!saved) {
       if (editing) editing.error = "保存失败，请重试";
       render();
       return;
     }
-    if (text) notes.set(line, text); else notes.delete(line);
+    if (!editing.owner) { if (text) notes.set(line, text); else notes.delete(line); }
     editing = null;
     render();
   }
 
-  function renderNote(parent: HTMLElement, line: number): void {
-    const note = notes.get(line);
-    if (!note && editing?.line !== line) return;
+  function renderNote(parent: HTMLElement, line: number, owner?:Entry): void {
+    const note = noteAt(line,owner);
+    const active = editing?.line === line && editing.owner === owner;
+    if (!note && !active) return;
     const panel = document.createElement("div");
     panel.className = "co-line-note";
     panel.dataset.line = String(line);
@@ -122,14 +131,17 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       }
     });
     parent.appendChild(panel);
-    if (editing?.line !== line) {
+    panel.dataset.owner = owner?.id || ranges?.entry.id || "";
+    if ((owner || linkedNotes.has(line)) && ranges)
+      panel.createSpan({cls:"co-note-origin",text:(owner || ranges.entry).title});
+    if (!active || !editing) {
       const view = document.createElement("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
       view.title = "编辑行批注";
       view.setAttribute("aria-label", "编辑第 " + line + " 行批注");
-      view.addEventListener("click", () => beginNote(line));
+      view.addEventListener("click", () => beginNote(line,owner));
       panel.appendChild(view);
       return;
     }
@@ -155,6 +167,19 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       input.className = "co-line-input";
       input.placeholder = "输入行批注";
       input.setAttribute("aria-label", "第 " + line + " 行批注");
+      if (ranges && !note) {
+        const target = controls.createEl("select",{cls:"co-note-owner",attr:{"aria-label":"批注归属"}});
+        for (const candidate of [ranges.entry,...ranges.children]) {
+          if (candidate.ref.start > line || candidate.ref.end < line || candidate.lineNotes.has(line)) continue;
+          target.createEl("option",{text:candidate.title+" · L"+candidate.ref.start}).value=candidate.id;
+        }
+        target.value=owner?.id || ranges.entry.id;
+        target.onchange=()=>{
+          state.owner = ranges.children.find(e=>e.id===target.value);
+          render();
+          root.querySelector<HTMLInputElement>(".co-line-input")?.focus({preventScroll:true});
+        };
+      }
       input.value = state.draft.replace(/[\r\n]+/g, " ");
       input.addEventListener("input", () => { state.draft = input.value; });
       input.addEventListener("keydown", e => {
@@ -414,7 +439,12 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
       row.append(number, text);
       code.appendChild(row);
-      if (selected && annotations) renderNote(code, n);
+      if (selected && annotations) {
+        renderNote(code, n);
+        const sources=linkedNotes.get(n) || [];
+        for (const owner of sources) renderNote(code,n,owner);
+        if (editing?.line===n && editing.owner && !sources.includes(editing.owner)) renderNote(code,n,editing.owner);
+      }
     }
     if (tools) embedChildren(code,actions,tools,folded,()=>!!editing || !!picker?.active());
     const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);

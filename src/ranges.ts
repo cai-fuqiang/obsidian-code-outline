@@ -2,10 +2,10 @@ import { Ref } from "./source";
 import type { Entry } from "./outline";
 
 export type RangeMode = "child" | "sibling" | "split";
-export type RangeDraft = { mode: RangeMode; ref: Ref; title: string; note: string };
+export type RangeDraft = { parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
-  children: Entry[];
+  children: LinkedEntry[];
   inlineOnly: boolean;
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
@@ -36,4 +36,31 @@ export function sections(original: Ref, selection: Ref): Ref[] {
   if (selection.start > original.start) result.unshift(subrange(original,original.start,selection.start-1));
   if (selection.end < original.end) result.push(subrange(original,selection.end+1,original.end));
   return result;
+}
+
+// Build a projection without changing the user's logical order or ownership.
+export type LinkedEntry = Entry & { ancestors:string[]; path:string };
+export function descendants(rows:readonly {entry:Entry;depth:number;block:string}[], at:number):LinkedEntry[] {
+  const root = rows[at];
+  const path = [root.entry];
+  const found:LinkedEntry[] = [];
+  for (let i=at+1;i<rows.length;i++) {
+    const row = rows[i];
+    if (row.block !== root.block || row.depth <= root.depth) break;
+    path.length = row.depth-root.depth;
+    if (contains(root.entry.ref,row.entry.ref)) {
+      found.push({...row.entry,ancestors:path.map(e=>e.id),path:[...path,row.entry].map(e=>e.title).join(" › ")});
+    }
+    path.push(row.entry);
+  }
+  return found;
+}
+
+export function parentChoices(root:Entry, children:LinkedEntry[], selection:Ref) {
+  const matches = children.filter(e=>e.ref.url!==selection.url && contains(e.ref,selection));
+  // Only a unique interval contained by all other candidates is unambiguous.
+  const sorted = matches.sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+  const first = sorted[0];
+  const id = !first ? root.id : sorted.slice(1).every(e=>e.ref.url!==first.ref.url && contains(e.ref,first.ref)) ? first.id : "";
+  return {matches:sorted,id};
 }

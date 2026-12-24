@@ -1,4 +1,4 @@
-import { contains, RangeDraft } from "./ranges";
+import { descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { readAnnotation, sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
@@ -182,14 +182,14 @@ export function outlineExtension(
       readonly detailOpen: boolean,
       readonly markdown: string | null,
       readonly toolbarState: string,
-      readonly children: Entry[],
+      readonly children: LinkedEntry[],
       readonly inlineOnly: boolean,
     ) { super(); }
     eq(other: OutlineWidget): boolean {
       return this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
         return entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
-          entry.title === prior.title && entry.note === prior.note &&
+          entry.path === prior.path && entry.note === prior.note && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
         this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
@@ -319,12 +319,12 @@ export function outlineExtension(
         };
         dispose = renderPreview(body, entry.ref, store, undefined, () => edit(entry, view), {
           notes:entry.lineNotes, position,
-          save:(line,text,scroll) => preserve(scroll,()=>annotate?.(entry,view,line,text) ?? false),
+          save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
             entry, children:this.children, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             edit:child=>edit(child,view),
             locate:child=>{
-              view.dispatch({effects:[revealParents.of([child.id,entry.id]),
+              view.dispatch({effects:[revealParents.of([child.id,...this.children.find(e=>e.id===child.id)?.ancestors || [entry.id]]),
                 EditorView.scrollIntoView(child.from,{y:"center"})]});
               view.requestMeasure({read:() => view.dom.querySelector<HTMLElement>('[data-co-id="' + child.id + '"]'),
                 write:target=>target?.querySelector<HTMLElement>(".co-title")?.focus({preventScroll:true})});
@@ -405,22 +405,15 @@ export function outlineExtension(
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
     const rows = rowsFor(entriesFor(state), ui.tree);
     const ranges: Range<Decoration>[] = [];
-    const linked = new Map<string,Entry[]>();
+    const linked = new Map<string,LinkedEntry[]>();
     const embedded = new Set<string>();
     if (extract && ui.source.size) {
-      const open = new Map(rows.filter(r => ui.source.has(r.entry.id)).map(r => [r.entry.id,r.entry]));
-      for (const {parent,entry} of rows) {
-        if (parent && embedded.has(parent)) {
-          embedded.add(entry.id);
-          continue;
-        }
-        const owner = parent && open.get(parent);
-        if (!owner || !contains(owner.ref,entry.ref)) continue;
-        if (ui.inline.has(owner.id)) embedded.add(entry.id);
-        const list = linked.get(owner.id) || [];
-        list.push(entry);
-        linked.set(owner.id,list);
-      }
+      rows.forEach(({entry},index) => {
+        if (embedded.has(entry.id) || !ui.source.has(entry.id)) return;
+        const matches = descendants(rows,index);
+        linked.set(entry.id,matches);
+        if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
+      });
     }
     for (let start = 0; start < rows.length;) {
       const block = rows[start].block;

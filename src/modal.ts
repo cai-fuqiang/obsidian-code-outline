@@ -202,7 +202,7 @@ export class OutlineModal extends Modal {
 
 export class DeleteModal extends Modal {
   constructor(app: App, private title: string, private descendants: number,
-    private confirmed: (subtree: boolean) => boolean) { super(app); }
+    private confirmed: (subtree: boolean) => boolean, private ownNotes=0, private totalNotes=0) { super(app); }
 
   onOpen(): void {
     const root = this.contentEl;
@@ -210,6 +210,9 @@ export class DeleteModal extends Modal {
     root.addClass("co-delete-modal");
     root.createEl("h2", {text:"删除节点"});
     root.createEl("p", {text:"将删除「" + this.title + "」及其注释。"});
+    const warning = root.createDiv({cls:"co-delete-notes"});
+    const impact = (n:number) => { warning.textContent = n ? "将一并删除 " + n + " 条行批注，其他预览中也将不再显示。" : ""; };
+    impact(this.ownNotes);
     const hint = root.createEl("p",{cls:"co-parent-help"});
     let subtree = false;
     const actions = root.createDiv({cls:"co-form-actions"});
@@ -225,6 +228,7 @@ export class DeleteModal extends Modal {
       root.insertBefore(choice,actions);
       box.onchange = () => {
         subtree = box.checked;
+        impact(subtree ? this.totalNotes : this.ownNotes);
         confirm.textContent = subtree ? "删除 " + (this.descendants+1) + " 个节点" : "删除节点";
         hint.textContent = subtree ? "整棵子树及其注释将被删除。" :
           "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
