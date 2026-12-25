@@ -1,0 +1,235 @@
+import {App,ItemView,Notice,setIcon,type WorkspaceLeaf} from "obsidian";
+import {matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
+import {kinds} from "./kinds";
+import {groupId} from "./archive";
+import {readState,writeState} from "./local-state";
+import {noteScope} from "./reading-state";
+import {label} from "./ranges";
+import {searchNodes,type IndexedNode,type IndexSnapshot,type VaultIndex} from "./vault-index";
+
+export const KNOWLEDGE_VIEW="code-outline-knowledge";
+const identity=(n:IndexedNode)=>JSON.stringify([n.path,n.entry.id,n.entry.ref.url]);
+const revision=(n:IndexedNode)=>n.entry.ref.repo.toLowerCase()+"@"+n.entry.ref.sha;
+const compare=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true});
+type Branch={children:Map<string,Branch>;groups:Map<string,IndexedNode[]>;count:number};
+function branch():Branch{return {children:new Map(),groups:new Map(),count:0};}
+
+export function knowledgeTree(nodes:IndexedNode[]){
+  const root=branch();
+  for(const node of nodes){
+    const {entry}=node;
+    let level=root;
+    for(const part of [entry.ref.repo.toLowerCase(),...entry.ref.path.split("/")]){
+      if(!level.children.has(part))level.children.set(part,branch());
+      level=level.children.get(part)!;
+      level.count++;
+    }
+    const group=entry.kind==="function"&&groupId(entry);
+    const key=group?JSON.stringify([node.path,group]):identity(node);
+    if(!level.groups.has(key))level.groups.set(key,[]);
+    level.groups.get(key)!.push(node);
+  }
+  return root;
+}
+
+export class KnowledgePanel {
+  private live=false;
+  private token=0;
+  private timer?:number;
+  private snapshot:IndexSnapshot={nodes:[],failed:[]};
+  private query="";
+  private mode="tree";
+  private version="";
+  private status:WorkFilter="all";
+  private expand=new Map<string,boolean>();
+  private result!:HTMLElement;
+  private message!:HTMLElement;
+  private filters!:HTMLElement;
+  private picker!:HTMLSelectElement;
+  constructor(private root:HTMLElement,private library:KnowledgeLibrary){}
+  mount(){
+    this.live=true;
+    const root=this.root;
+    root.empty();root.addClass("co-knowledge");
+    const head=root.createDiv({cls:"co-k-head"});
+    const search=head.createEl("input",{type:"search",attr:{placeholder:"搜索函数、路径、注释…","aria-label":"搜索源码知识库"}});
+    search.oninput=()=>{this.query=search.value.trim();this.render();};
+    search.onkeydown=e=>{
+      if(e.key==="Enter"&&!e.isComposing)this.result.querySelector<HTMLButtonElement>(".co-k-node")?.click();
+    };
+    const refresh=head.createEl("button",{type:"button",cls:"clickable-icon",attr:{title:"重建索引","aria-label":"重建索引"}});
+    setIcon(refresh,"refresh-cw");
+    refresh.onclick=()=>{this.library.index.clear();void this.reload();};
+    this.filters=root.createDiv({cls:"co-k-filters"});
+    const selects=root.createDiv({cls:"co-k-selects"});
+    this.picker=selects.createEl("select",{attr:{"aria-label":"版本"}});
+    this.picker.onchange=()=>{this.version=this.picker.value;this.render();};
+    const status=selects.createEl("select",{attr:{"aria-label":"分析状态"}});
+    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["unset","未标记"]])
+      status.createEl("option",{text}).value=value;
+    status.onchange=()=>{this.status=status.value as WorkFilter;this.render();};
+    this.message=root.createDiv({cls:"co-k-message",attr:{"aria-live":"polite"}});
+    this.result=root.createDiv({cls:"co-k-results"});
+    this.library.panels.add(this);
+    void this.reload();
+  }
+  dispose(){
+    this.live=false;this.token++;window.clearTimeout(this.timer);
+    this.library.panels.delete(this);this.root.empty();
+  }
+  schedule(){
+    window.clearTimeout(this.timer);
+    this.timer=window.setTimeout(()=>void this.reload(),350);
+  }
+  private async reload(){
+    const token=++this.token;
+    this.message.textContent="正在读取本库笔记…";
+    try{
+      const snapshot=await this.library.index.refresh();
+      if(!this.live||token!==this.token)return;
+      this.snapshot=snapshot;
+      const versions=new Map<string,string>();
+      for(const node of snapshot.nodes){
+        const key=revision(node);
+        if(!versions.has(key)||node.version)versions.set(key,(node.version?node.version+" · ":"")+node.entry.ref.sha.slice(0,8)+" · "+node.entry.ref.repo);
+      }
+      this.picker.empty();
+      this.picker.createEl("option",{text:"全部版本"}).value="";
+      for(const [key,text] of versions)this.picker.createEl("option",{text}).value=key;
+      if(!versions.has(this.version))this.version="";
+      this.picker.value=this.version;
+      this.render();
+    }catch(e){if(this.live&&token===this.token)this.message.textContent=String(e);}
+  }
+  private node(host:HTMLElement,node:IndexedNode,versionOnly=false,flat=false) {
+    const {entry:e,path}=node;
+    const rev=e.ref.sha.slice(0,8),alias=node.version;
+    const version=alias&&alias!==rev?alias+" · "+rev:rev;
+    const b=host.createEl("button",{type:"button",cls:"co-k-node"});
+    b.dataset.kind=e.kind||"plain";
+    b.title=[e.kind?kinds[e.kind].label:"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,e.detail].filter(Boolean).join("\n");
+    const glyph=b.createSpan({cls:"co-k-glyph"});
+    setIcon(glyph,versionOnly?"git-commit-horizontal":e.kind==="function"?"square-function":e.kind==="call"?"arrow-up-right":e.kind==="flow"?"git-branch":"layers");
+    const body=b.createSpan({cls:"co-k-text"});
+    body.createSpan({text:versionOnly?version:e.title});
+    if(flat||this.query||versionOnly)body.createEl("small",{text:(e.kind?kinds[e.kind].label+" · ":"")+(flat?e.ref.path+" ":"")+label(e.ref)+(versionOnly?"":" · "+version)+(e.note?" · "+e.note:"")});
+    else body.createEl("small",{text:version+" · "+label(e.ref)});
+    if(e.status){
+      const badge=b.createSpan({cls:"co-k-state",text:({done:"✓",todo:"○",doing:"◐",question:"?"})[e.status]});
+      badge.dataset.state=e.status;badge.title=statusLabel(e.status);badge.setAttribute("aria-label",badge.title);
+    }
+    b.onclick=()=>void this.library.open(node).catch(err=>new Notice(String(err)));
+  }
+  private folder(parent:HTMLElement,key:string,title:string,icon:string,count:number,defaultOpen:boolean,fill:(container:HTMLElement)=>void){
+    const d=parent.createEl("details");
+    const summary=d.createEl("summary");
+    setIcon(summary.createSpan({cls:"co-k-chevron"}),"chevron-right");
+    setIcon(summary.createSpan({cls:"co-k-glyph"}),icon);
+    summary.createSpan({cls:"co-k-label",text:title});
+    summary.createSpan({cls:"co-k-count",text:String(count)});
+    summary.title=title;
+    let built=false;
+    const expand=()=>{if(d.open&&!built){built=true;fill(d.createDiv({cls:"co-k-indent"}));}};
+    d.open=this.expand.get(key)??defaultOpen;
+    expand();
+    d.ontoggle=()=>{
+      if(!d.isConnected)return;
+      this.expand.set(key,d.open);expand();
+    };
+  }
+  private tree(parent:HTMLElement,branch:Branch,parts:string[],filtered:boolean){
+    for(const [name,next] of [...branch.children].sort(([a],[b])=>compare(a,b))){
+      const path=[...parts,name];
+      const key=JSON.stringify([filtered,path]);
+      const icon=!parts.length?"library":next.groups.size?"file-code":"folder";
+      this.folder(parent,key,name,icon,next.count,filtered||(!parts.length&&branch.children.size===1),
+        body=>this.tree(body,next,path,filtered));
+    }
+    for(const [key,nodes] of [...branch.groups].sort(([,a],[,b])=>Number(b[0].entry.kind==="function")-Number(a[0].entry.kind==="function")||a[0].entry.ref.start-b[0].entry.ref.start)){
+      if(nodes.length===1)this.node(parent,nodes[0]);
+      else this.folder(parent,JSON.stringify([filtered,parts,key]),nodes[0].entry.title,"square-function",nodes.length,filtered,
+        body=>nodes.forEach(n=>this.node(body,n,true)));
+    }
+  }
+  render(){
+    if(!this.live)return;
+    const result=this.result,scroll=result.scrollTop;
+    result.empty();this.filters.empty();
+    const base=searchNodes(this.snapshot.nodes,this.query).filter(n=>(!this.version||revision(n)===this.version)&&matchesWork(n.entry,this.status));
+    const filtered=!!this.query||!!this.version||this.status!=="all";
+    const indexed=new Map(base.map(n=>[identity(n),n]));
+    const recent=this.library.recent.flatMap(key=>indexed.get(key)||[]);
+    const views:Record<string,IndexedNode[]>={
+      tree:filtered?base:base.filter(n=>n.entry.kind==="function"||!n.entry.indent),
+      recent,pending:base.filter(n=>matchesWork(n.entry,"pending")),question:base.filter(n=>n.entry.status==="question")
+    };
+    for(const [name,text] of [["tree","源码"],["recent","最近"],["pending","待办"],["question","疑问"]]){
+      const b=this.filters.createEl("button",{type:"button",text:text+" "+views[name].length});
+      b.dataset.mode=name;
+      b.setAttribute("aria-pressed",String(this.mode===name));
+      b.onclick=()=>{this.mode=name;this.render();};
+    }
+    const rows=views[this.mode];
+    const failed=this.snapshot.failed.length;
+    this.message.textContent=(failed?failed+" 篇笔记读取失败 · ":"")+
+      (rows.length?(this.mode==="tree"&&!filtered?"函数与独立节点 · 搜索可查子节点":rows.length+" 条记录"):
+      !this.snapshot.nodes.length?"暂无记录，粘贴源码永久链接开始":"没有符合条件的记录");
+    if(this.mode==="tree")this.tree(result,knowledgeTree(rows),[],filtered&&rows.length<=120);
+    else {
+      let pos=0;
+      const more=result.createEl("button",{type:"button",cls:"co-k-more"});
+      const next=()=>{
+        more.remove();
+        rows.slice(pos,pos+80).forEach(n=>this.node(result,n,false,true));pos+=80;
+        if(pos<rows.length){more.textContent="继续显示 · 剩余 "+(rows.length-pos);result.append(more);}
+      };
+      more.onclick=next;next();
+    }
+    result.scrollTop=scroll;
+  }
+}
+
+export class KnowledgeLibrary {
+  panels=new Set<KnowledgePanel>();
+  recent:string[]=[];
+  private key:string;
+  constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>){
+    this.key="recent:"+noteScope(app,"library");
+    try{
+      const ids=JSON.parse(readState(window.localStorage,this.key)||"[]");
+      if(Array.isArray(ids))this.recent=ids.filter(id=>typeof id==="string").slice(0,30);
+    }catch{/* keep this session in memory */}
+  }
+  remember(node:IndexedNode){
+    const id=identity(node);
+    this.recent=[id,...this.recent.filter(r=>r!==id)].slice(0,30);
+    try{writeState(window.localStorage,this.key,JSON.stringify(this.recent));}catch{/* session only */}
+    this.panels.forEach(panel=>panel.render());
+  }
+  changed(){this.panels.forEach(panel=>panel.schedule());}
+  create(leaf:WorkspaceLeaf){
+    const library=this;
+    return new class extends ItemView {
+      private panel?:KnowledgePanel;
+      getViewType(){return KNOWLEDGE_VIEW;}
+      getDisplayText(){return "源码知识库";}
+      getIcon(){return "library";}
+      async onOpen(){
+        this.panel=new KnowledgePanel(this.contentEl,library);
+        this.panel.mount();
+      }
+      async onClose(){this.panel?.dispose();}
+    }(leaf);
+  }
+  async show(){
+    const workspace=this.app.workspace;
+    let leaf=workspace.getLeavesOfType(KNOWLEDGE_VIEW)[0];
+    if(!leaf){
+      const side=workspace.getLeftLeaf(false);
+      if(!side)throw Error("无法打开左侧栏");
+      await side.setViewState({type:KNOWLEDGE_VIEW,active:true});
+      leaf=side;
+    }
+    await workspace.revealLeaf(leaf);
+  }
+}

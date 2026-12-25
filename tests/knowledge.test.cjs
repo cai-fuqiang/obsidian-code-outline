@@ -1,0 +1,77 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {api,host,mount,tick,window}=require("./host.cjs");
+function root(name,range,rev,file,group,title,body=""){
+  const url='https://github.com/demo/linux/blob/'+rev.repeat(40)+'/'+file+'#L';
+  return '<!-- code-outline format=1 -->\n## '+name+' · '+title+'\n- ['+name+']('+url+range+') <!-- co-type function --> <!-- co-group '+group+' --> ^co-'+group+'-'+rev+'\n'+body.replaceAll('URL',url);
+}
+const notes={
+  "Code/linux/fs/namei.c.md":root('lookup_fast()','1620-L1666','a','fs/namei.c','lookup','6.12','  - [d_revalidate()](URL1645) 缓存验证 <!-- co-type call --> <!-- co-status question --> ^co-check\n')+
+    '\n'+root('lookup_fast()','1656-L1702','b','fs/namei.c','lookup','6.18'),
+  "Other.md":root('ovl_lookup()','1019-L1359','a','fs/overlayfs/namei.c','ovl','6.12')
+};
+function setup(t) {
+  const docs={...notes};
+  const app={workspace:{getLeavesOfType:()=>[]},vault:{getName:()=>'Demo',getMarkdownFiles:()=>Object.keys(docs).map(path=>({path,stat:{mtime:1,size:docs[path].length}})),cachedRead:async f=>docs[f.path]}};
+  const index=new api.VaultIndex(app),opened=[];
+  const library=new api.KnowledgeLibrary(app,index,async n=>{opened.push(n);library.remember(n)});
+  const el=document.body.createDiv();
+  const panel=new api.KnowledgePanel(el,library);
+  panel.mount();
+  t.after(()=>{panel.dispose();el.remove();});
+  const q=sel=>{const result=el.querySelector(sel);assert(result,sel);return result;};
+  const input=(query)=>{q('input').value=query;q('input').dispatchEvent(new window.Event('input'));};
+  return {docs,app,library,index,opened,el,panel,q,input};
+}
+test('sidebar distinguishes same basename, groups revisions, uses exact version and lists recent',async t=>{
+  const {q,el,input,opened,index}=setup(t);
+  await tick();
+  const {nodes}=await index.refresh();
+  const branch=api.knowledgeTree(nodes).children.get("demo/linux").children.get("fs");
+  assert.equal(branch.children.get('namei.c').groups.size,2);
+  assert.equal(branch.children.get("overlayfs").children.get("namei.c").groups.size,1);
+  input('lookup_fast');
+  assert.equal(el.querySelectorAll('.co-k-node').length,2);
+  assert.match(el.textContent,/6\.12/);assert.match(el.textContent,/6\.18/);
+  const version=q('select[aria-label="版本"]');
+  version.value="demo/linux@"+'b'.repeat(40);version.onchange();
+  assert.equal(el.querySelectorAll('.co-k-node').length,1);
+  q('.co-k-node').click();await tick();
+  assert.equal(opened[0].entry.ref.start,1656);
+  input('');version.value='';version.onchange();
+  q('[data-mode="recent"]').click();assert.equal(el.querySelectorAll('.co-k-node').length,1);
+  assert.match(q('.co-k-node').textContent,/lookup_fast/);
+});
+test('sidebar question and pending filters include children, aliases and live note edits',async t=>{
+  const {q,el,input,app,panel,library}=setup(t);await tick();
+  input('6.12 验证');assert.match(q('.co-k-node').textContent,/d_revalidate/);
+  input('');q('[data-mode="question"]').click();
+  assert.equal(el.querySelectorAll('.co-k-node').length,1);
+  const live=mount(notes['Code/linux/fs/namei.c.md'].replace('co-status question','co-status done'),[],'Code/linux/fs/namei.c.md');
+  t.after(()=>live.destroy());
+  app.workspace.getLeavesOfType=()=>[{view:{editor:{cm:live}}}];
+  await panel.reload();
+  assert.match(el.textContent,/没有符合/);
+  q('[data-mode="pending"]').click();
+  assert.equal(el.querySelectorAll('.co-k-node').length,1); // still an unlinked call
+  q('[data-mode="tree"]').click();
+  const status=q('[aria-label="分析状态"]');status.value='done';status.onchange();
+  assert.match(q('.co-k-node').textContent,/d_revalidate/);
+  panel.dispose();assert.equal(library.panels.size,0);
+});
+test('left leaf is created only once and disposed on close',async t=>{
+  const {app,library}=setup(t);
+  const prior=host.ItemView;
+  host.ItemView=class{contentEl=document.body.createDiv()};
+  t.after(()=>{host.ItemView=prior});
+  let created=0,shown=0;
+  const leaf={setViewState:async state=>{
+    assert.equal(state.type,api.KNOWLEDGE_VIEW);
+    created++;leaf.view=library.create(leaf);await leaf.view.onOpen();
+  }};
+  Object.assign(app.workspace,{getLeftLeaf:()=>leaf,revealLeaf:async l=>{assert.equal(l,leaf);shown++},
+    getLeavesOfType:type=>type===api.KNOWLEDGE_VIEW&&created?[leaf]:[]});
+  await library.show();await library.show();
+  assert.equal(created,1);assert.equal(shown,2);
+  assert.equal(leaf.view.getDisplayText(),'源码知识库');
+  await leaf.view.onClose();leaf.view.contentEl.remove();
+});

@@ -1,13 +1,26 @@
 import type { App } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
-import { parseEntries, type Entry } from "./formats";
+import { parseScanned, scanNote, type Entry } from "./formats";
 import { targetParts } from "./kinds";
 import type { Ref } from "./source";
 
-export type IndexedNode = { path:string; entry:Entry };
+export type IndexedNode = { path:string; entry:Entry; version?:string };
+function indexedEntries(path:string,text:string):IndexedNode[]{
+  const note=scanNote(text);
+  const titles=new Map(note.markers.map(m=>[m.first,m.heading?.title]));
+  let prior:Entry|undefined,version:string|undefined;
+  return parseScanned(note).map(entry=>{
+    if(!prior||entry.from>prior.to+1||!entry.indent||prior.ref.sha!==entry.ref.sha){
+      const alias=titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
+      version=alias&&alias!==entry.ref.sha.slice(0,8)?alias:undefined;
+    }
+    prior=entry;
+    return version?{path,entry,version}:{path,entry};
+  });
+}
 export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[] };
-type CachedNote = { stamp:string; entries:Entry[] };
+type CachedNote = { stamp:string; entries:IndexedNode[] };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return !entry.kind || entry.kind==="function";}
 export function identicalRange(a:Ref,b:Ref) {
@@ -16,9 +29,9 @@ export function identicalRange(a:Ref,b:Ref) {
 export function identicalSource(a:Entry,b:Entry) {return identicalRange(a.ref,b.ref);}
 export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) {
   const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
-  return nodes.filter(({path,entry})=>{
+  return nodes.filter(({path,entry,version})=>{
     if(definitions && !definitionNode(entry))return false;
-    const corpus=norm([path,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+    const corpus=norm([path,version,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
     return terms.every(term=>corpus.includes(term));
   });
 }
@@ -58,19 +71,19 @@ export class VaultIndex {
     for(const path of this.cache.keys())if(!present.has(path))this.cache.delete(path);
     for(const file of files) {
       const path=file.path;
-      const append=(entries:Entry[])=>{for(const entry of entries)result.nodes.push({path,entry});};
-      if(live.has(path)){append(parseEntries(live.get(path)!));live.delete(path);continue;}
+      const append=(entries:IndexedNode[])=>{for(const node of entries)result.nodes.push(node);};
+      if(live.has(path)){append(indexedEntries(path,live.get(path)!));live.delete(path);continue;}
       const stamp=`${file.stat.mtime}:${file.stat.size}`;
       const cached=this.cache.get(path);
       if(cached?.stamp===stamp){append(cached.entries);continue;}
       const generation=this.generation;
       try {
-        const entries=parseEntries(await this.app.vault.cachedRead(file));
+        const entries=indexedEntries(path,await this.app.vault.cachedRead(file));
         if(generation===this.generation){this.cache.set(path,{stamp,entries});}
         append(entries);
       } catch {result.failed.push(path);this.cache.delete(path);}
     }
-    for(const [path,text] of live)for(const entry of parseEntries(text))result.nodes.push({path,entry});
+    for(const [path,text] of live)for(const node of indexedEntries(path,text))result.nodes.push(node);
     return result;
   }
   incoming(snapshot:IndexSnapshot,path:string,id:string) {

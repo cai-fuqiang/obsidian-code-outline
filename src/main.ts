@@ -1,3 +1,4 @@
+import {KNOWLEDGE_VIEW,KnowledgeLibrary} from "./knowledge";
 import {EditorBridge} from "./editor-bridge";
 import {GroupModal,LinkReader} from "./note-links";
 import {localFunctions} from "./structure";
@@ -44,11 +45,17 @@ export default class CodeOutlinePlugin extends Plugin {
   private transfers!:TransferService;
   private archives!:ArchiveService;
   private bridge!:EditorBridge;
+  private library!:KnowledgeLibrary;
 
   onload(): void {
     this.index=new VaultIndex(this.app);
     this.transfers=new TransferService(this.app);
-    const invalidate=(path:string)=>{this.index.invalidate(path);this.bridge?.changed();};
+    this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
+    this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
+    const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
+    this.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
+    this.addRibbonIcon("library","打开源码知识库",showLibrary);
+    const invalidate=(path:string)=>{this.index.invalidate(path);this.bridge?.changed();this.library.changed();};
     if(this.app.vault) {
       this.registerEvent(this.app.vault.on("modify",file=>invalidate(file.path)));
       this.registerEvent(this.app.vault.on("create",file=>invalidate(file.path)));
@@ -92,7 +99,7 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry)),
       EditorView.updateListener.of(update=>{
-        if (update.docChanged) this.reader?.editorChanged(update.view);
+        if (update.docChanged) {this.reader?.editorChanged(update.view);this.library.changed();}
       }),
       EditorView.domEventHandlers({
         paste: (event, view) => {
@@ -161,7 +168,7 @@ export default class CodeOutlinePlugin extends Plugin {
       }).open();
     }});
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
-      this.index.clear();this.bridge.changed();
+      this.index.clear();this.bridge.changed();this.library.changed();
       void this.index.refresh().then(s=>new Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length?`，${s.failed.length} 篇读取失败`:""}`),()=>new Notice("索引重建失败"));
     }});
     this.addCommand({id:"transfer-subtree",name:"复制或移动当前源码子树到其他笔记",callback:()=>{
@@ -247,6 +254,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
       orders:this.orders,
+      visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
       references:target=>this.references(reader.view,target),
       status:target=>this.changeStatus(reader.view,target),

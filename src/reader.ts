@@ -21,6 +21,7 @@ type Frame=Destination & {
 };
 type Actions = {
   orders:OrderControls;
+  visited?:(view:EditorView,entry:Entry)=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
   status?:(entry:Entry)=>void;
@@ -105,6 +106,7 @@ export class FunctionReader extends Modal {
   }
   onOpen() {
     this.live=true;
+    this.actions.visited?.(this.view,this.root);
     this.returnTop=this.view.scrollDOM.scrollTop;
     this.returnLeft=this.view.scrollDOM.scrollLeft;
     const host=this.contentEl;
@@ -225,6 +227,7 @@ export class FunctionReader extends Modal {
     this.dispose?.();this.dispose=undefined;this.position=undefined;this.code=undefined;this.nav=undefined;
     this.view=view;this.file=filePath(view);
     this.root=entry;
+    this.actions.visited?.(view,entry);
     this.storage=readingState(this.hostApp,view);
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
