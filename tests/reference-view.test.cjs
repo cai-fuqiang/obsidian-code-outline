@@ -1,0 +1,101 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {api,host,warnings,setLive,undo}=require("./host.cjs");
+const {setup,card,link,source,ref,wait,byText}=require("./reference-fixture.cjs");
+test("live cards refresh across notes without changing their prose, edit mode and undo",async t=>{
+  const {open}=setup(t),topics=["甲","乙"].map(n=>open(n+".md",n+"\n"+card+"\n"+link+"\n!"+link));
+  const src=open("Code/Caller.md");
+  await wait();
+  for(const v of topics){
+    assert.equal(v.dom.querySelectorAll(".co-reference").length,1);
+    assert.equal(v.dom.querySelector(".co-ref-note").textContent,"原简注");
+  }
+  const pos=source.indexOf("原简注");
+  src.dispatch({changes:{from:pos,to:pos+3,insert:"更新简注"}});
+  await wait(130);
+  for(const v of topics)assert.equal(v.dom.querySelector(".co-ref-note").textContent,"更新简注");
+  undo(src);await wait(120);
+  const v=topics[0];
+  assert.equal(v.dom.querySelector(".co-ref-note").textContent,"原简注");
+  v.dom.querySelector(".co-ref-edit").click();
+  assert.equal(v.dom.querySelector(".co-reference"),null);
+  v.dispatch({selection:{anchor:0}});await wait();
+  assert.ok(v.dom.querySelector(".co-reference"));
+  v.dispatch({effects:setLive.of(false)});
+  assert.equal(v.dom.querySelector(".co-reference"),null);
+  assert.equal(v.state.doc.toString(),"甲\n"+card+"\n"+link+"\n!"+link);
+});
+test("30 collapsed cards, one shared lazy download, direct call navigation",async t=>{
+  const {p,open}=setup(t);
+  let requests=0,opened;
+  p.openIndexed=async n=>{opened=n.entry.id;};
+  host.requestUrl=async()=>{requests++;return {status:200,text:"1\n2\n3\n4\n5\n6\n7\n8"};};
+  const v=open("Topic.md",Array(30).fill(card).join("\n"));
+  await wait();
+  const cards=v.dom.querySelectorAll(".co-reference");
+  assert.ok(cards.length>=2);
+  assert.equal(api.parseReferences(v.state.doc.toString()).length,30);
+  assert.equal(requests,0);
+  byText(cards[0],"进入定义").click();assert.equal(opened,"co-def");
+  cards[0].querySelector(".co-ref-title").click();assert.equal(opened,"co-call");
+  byText(cards[0],"详细分析").click();assert.equal(cards[0].querySelector(".co-ref-prose").textContent,"手写内容");
+  for(const el of [cards[0],cards[1]])byText(el,"查看源码").click();
+  await wait();assert.equal(requests,1);
+  assert.equal(v.dom.querySelectorAll(".co-preview").length,2);
+});
+test("reading view handles split markers, preserves prose and unregisters on unload",async t=>{
+  const {p}=setup(t);
+  const el=document.body.createDiv(),children=[];
+  const ctx={sourcePath:"Topic.md",getSectionInfo:()=>({text:"前\n"+card+"\n后",lineStart:2,lineEnd:2}),addChild:c=>children.push(c)};
+  const para=el.createEl("p");
+  para.createEl("a",{cls:"internal-link",text:"调用位置",attr:{"data-href":"Code/Caller#^co-call"}});
+  para.append("不可覆盖");p.post(el,ctx);assert.equal(children.length,0);
+  para.lastChild.remove();el.createDiv({text:"后文"});p.post(el,ctx);await wait();
+  assert.equal(el.querySelector(".co-ref-title").textContent,"调用 __d_move()");
+  assert.ok(el.textContent.endsWith("后文"));children[0].onunload();assert.equal(p.refs.mounts.size,0);
+});
+test("insert with preview, plain links, revalidate selection, clipboard, one-step undo",async t=>{
+  const {p,open}=setup(t),v=open("Topic.md","前后");
+  v.dispatch({selection:{anchor:1}});
+  const choose=async()=>{
+    p.commands.find(c=>c.id==="insert-reference").callback();await wait();
+    const row=[...document.querySelectorAll(".co-index-result")].find(b=>b.textContent.includes("原简注"));
+    assert.match(row.textContent,/d_move\(\).*Code\/Caller/);row.click();await wait();
+  };
+  await choose();byText(document,"插入节点卡片").click();await wait();
+  assert.equal(api.parseReferences(v.state.doc.toString()).length,1);
+  assert.match(v.state.doc.toString(),/^前\n<!-- co-ref/);undo(v);assert.equal(v.state.doc.toString(),"前后");
+  await choose();byText(document,"普通链接").click();await wait();
+  assert.match(v.state.doc.toString(),/^前\[\[Code\/Caller#\^co-call\|.*\]\]后$/);undo(v);
+  await choose();v.dispatch({selection:{anchor:0}});
+  byText(document,"插入节点卡片").click();await wait();
+  assert.equal(v.state.doc.toString(),"前后");assert.match(warnings.at(-1),/光标/);
+  byText(document,"取消").click();
+  const src=open("Code/Caller.md");let copied;
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{copied=s;}}});
+  p.order(src,api.parseEntries(source)[1],{type:"copyCard"});
+  assert.equal(api.parseReferences(copied)[0].links[0].link,"Code/Caller#^co-call");
+});
+test("deleted target, repair only this link and preserve its offline alias",async t=>{
+  const {open,docs,events}=setup(t),v=open("T.md",card+"\n"+link);
+  await wait();docs.delete("Code/Caller.md");events.delete({path:"Code/Caller.md"});await wait(120);
+  byText(v.dom,"修复失效引用").click();await wait();
+  document.querySelector(".co-index-result").click();await wait();
+  assert.equal(v.state.doc.toString(),card.replace("Code/Caller#^co-call","Def#^co-def")+"\n"+link);
+  undo(v);assert.equal(v.state.doc.toString(),card+"\n"+link);
+});
+test("field records stay out of details and read-only line tags open the exact field",async t=>{
+  const {p,open,docs}=setup(t);
+  const r=api.parseRef(ref(2,"a","include/linux/dcache.h")),lines=["struct dentry {"," int d_lock;","};"];
+  const header=api.archiveEdit(api.inspectArchive("",r,lines),{ref:r,note:"",detail:"",title:"",lineNotes:new Map(),parentId:""},{}).text;
+  docs.set("Header.md",header);
+  const target={path:"Header.md",entry:api.parseEntries(header)[1]},tree=new api.OutlineTree(source),entry=tree.byId.get("co-call").entry;
+  const detail=api.editAccess({path:"Code/Caller.md",entry},[],undefined,{target,link:"Header#^"+target.entry.id,input:{line:3,operation:"读取",object:"parent",note:"锁"}});
+  docs.set("Code/Caller.md",api.applyText(source,tree.edit(tree.byId.get(entry.id),{...entry,detail,parentId:"co-move"})));
+  let opened;p.openIndexed=async n=>opened=n.entry.id;
+  host.requestUrl=async()=>({status:200,text:"1\n2\nparent->d_lock;\n4"});
+  const v=open("Topic.md",card);await wait();
+  for(const name of ["详细分析","关联字段 1","查看源码"])byText(v.dom,name).click();
+  await wait();assert.equal(v.dom.querySelector(".co-ref-prose").textContent,"手写内容");
+  assert.match(v.dom.querySelector(".co-ref-field").textContent,/L3.*parent.*dentry.d_lock/);
+  v.dom.querySelector(".co-line-field").click();assert.equal(opened,target.entry.id);
+});

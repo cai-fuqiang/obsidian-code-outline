@@ -1,3 +1,4 @@
+import {ReferenceCatalog} from "./reference-catalog";
 import {App,Modal,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
@@ -131,20 +132,26 @@ export class LinkReader extends Modal {
       row.createDiv({cls:"co-parent-help",text:"L"+l.line+" · "+context.replace(/!?\[\[[^\]]+\]\]/g,"").trim()});
       if(l.path&&show(row,l.path,l.id,new Set()))continue;
       const fix=row.createEl("button",{text:"修复失效引用 · "+l.link});
-      fix.onclick=()=>new IndexModal(host,"选择新的引用目标",()=>this.index.refresh(source),async node=>{
-        if(!source.dom.isConnected||source.state.readOnly||source.state.doc.toString()!==original||filePath(source)!==path)
-          throw Error("原文已变化，请重新打开。");
-        const target=this.index.target(node,path);
-        if(!target)throw Error("无法确认引用位置。");
-        const insert="[["+target+l.alias+"]]";
-        const next=new OutlineTree(original.slice(0,l.from)+insert+original.slice(l.to));
-        new OutlineTree(original).verifyProtected(next);
-        if(next.nodes.some(n=>n.entry.unsafeMetadata))throw Error("大纲格式不安全，请手动修复。");
-        source.dispatch({changes:{from:l.from,to:l.to,insert},annotations:isolateHistory.of("full")});
-        this.close();
-      },"",l.kind==="调用点").open();
+      fix.onclick=()=>repairLink(host,this.index,source,original,l,()=>this.close(),l.kind==="调用点");
     }
     if(!body.childElementCount)body.textContent="本篇暂无源码块引用。可在节点右键菜单复制引用。";
   }
   onClose(){this.live=false;this.contentEl.empty();}
+}
+
+export function repairLink(host:App,index:VaultIndex,source:EditorView,original:string,l:{from:number;to:number;alias:string},done:()=>void,definition=false){
+  const path=filePath(source);
+  new IndexModal(host,"选择新的引用目标",()=>index.refresh(source),async node=>{
+    new ReferenceCatalog(host,(await index.refresh(source)).nodes).current(node);
+    if(!source.dom.isConnected||source.state.readOnly||source.state.doc.toString()!==original||filePath(source)!==path)
+      throw Error("原文已变化，请重新打开。");
+    const target=index.target(node,path);
+    if(!target)throw Error("无法确认引用位置。");
+    const insert="[["+target+l.alias+"]]";
+    const next=new OutlineTree(original.slice(0,l.from)+insert+original.slice(l.to));
+    new OutlineTree(original).verifyProtected(next);
+    if(next.nodes.some(n=>n.entry.unsafeMetadata))throw Error("大纲格式不安全，请手动修复。");
+    source.dispatch({changes:{from:l.from,to:l.to,insert},annotations:isolateHistory.of("full")});
+    done();
+  },"",definition).open();
 }

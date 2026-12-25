@@ -10,6 +10,6 @@ if (require.main === module) {
   const pkg = require('./package.json');
   if (version !== pkg.version || id !== pkg.name) throw Error('Manifest and package mismatch');
   buildSync({...config, entryPoints: ['src/main.ts'], outfile: 'main.js'});
-  fs.writeFileSync('styles.css', ['outline', 'preview', 'modal', 'reader', 'knowledge'].map(name =>
+  fs.writeFileSync('styles.css', ['outline', 'preview', 'modal', 'reader', 'knowledge', 'reference'].map(name =>
     fs.readFileSync(name+'.css', 'utf8').trimEnd()+'\n').join('\n'));
 }

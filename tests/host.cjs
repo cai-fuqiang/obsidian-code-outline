@@ -30,6 +30,7 @@ const editorLivePreviewField=StateField.define({create:()=>true, update:(v,tr)=>
 const host={
   editorLivePreviewField,
   editorInfoField:StateField.define({create:()=>({file:{path:'Sample.md'}}),update:v=>v}),
+  MarkdownRenderChild:class{constructor(el){this.containerEl=el}},
   Component:class{load(){} unload(){}},
   MarkdownRenderer:{async render(_app,md,el,path){
     el.dataset.sourcePath=path;
@@ -48,6 +49,7 @@ const host={
   Plugin:class{
     commands=[]; events={};
     app={workspace:{on:(type,cb)=>{this.events[type]=cb},getActiveViewOfType:()=>this.active}};
+    registerMarkdownPostProcessor(fn){this.post=fn}
     registerEditorExtension(ext){this.extension=ext}
     registerEvent(){} register(){} addRibbonIcon(_i,_t,cb){this.ribbon=cb}
     addCommand(c){this.commands.push(c)}
@@ -62,7 +64,7 @@ function load(src){
  const mod={exports:{}};
  new Function('module','exports','require',out.outputFiles[0].text)(mod,mod.exports,name=>name==='obsidian'?host:require(name));return mod.exports
 }
-const api=load('export * from "./src/field-access";export * from "./src/file-version";export * from "./src/reuse";export * from "./src/knowledge";export * from "./src/editor-bridge";export * from "./src/note-links";export * from "./src/archive";export * from "./src/archive-service";export * from "./src/version";export * from "./src/version-copy";export * from "./src/rust-structure";export * from "./src/vault-index";export * from "./src/transfer";export * from "./src/transfer-service";export * from "./src/structure";export * from "./src/tree";export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
+const api=load('export * from "./src/reference-format";export * from "./src/field-access";export * from "./src/file-version";export * from "./src/reuse";export * from "./src/knowledge";export * from "./src/editor-bridge";export * from "./src/note-links";export * from "./src/archive";export * from "./src/archive-service";export * from "./src/version";export * from "./src/version-copy";export * from "./src/rust-structure";export * from "./src/vault-index";export * from "./src/transfer";export * from "./src/transfer-service";export * from "./src/structure";export * from "./src/tree";export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
 function mount(doc,ext,path='Sample.md') {
  const view=new EditorView({parent:document.body,state:EditorState.create({doc,extensions:[editorLivePreviewField,host.editorInfoField.init(()=>({file:{path}})),history(),ext]})});
  return view;

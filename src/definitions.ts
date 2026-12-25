@@ -15,7 +15,7 @@ const canDefine=definitionNode;
 export type Destination={view:EditorView; entry:Entry};
 
 // Resolve by stable block ID, never by matching titles or by line number.
-async function editorForFile(app:App,file:TFile,source?:EditorView):Promise<EditorView> {
+export async function editorForFile(app:App,file:TFile,source?:EditorView):Promise<EditorView> {
   if(source && filePath(source)===file.path && source.dom.isConnected)return source;
   const find=(editor:unknown)=>(editor as {cm?:EditorView})?.cm;
   const existing=app.workspace.getLeavesOfType("markdown").map(l=>l.view as MarkdownView)

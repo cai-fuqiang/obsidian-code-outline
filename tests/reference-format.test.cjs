@@ -1,0 +1,27 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {api}=require('./host.cjs');
+const link='[[Code/linux/fs/dcache.c#^co-lock|获取父目录锁]]';
+const card=['<!-- co-ref card v=1 -->',link,'<!-- /co-ref -->'].join('\n');
+test("reference offsets, native links and surrounding prose survive CRLF",()=>{
+  for(const sep of ['\n','\r\n']){
+    const block=card.replaceAll('\n',sep);
+    const text=['前文',block,block,'后文',block,''].join(sep);
+    const refs=api.parseReferences(text);
+    assert.equal(refs.length,3);
+    for(const r of refs){
+      assert.equal(text.slice(r.from,r.to),block);
+      assert.equal(r.kind,"card");
+      assert.equal(r.links.length,1);
+      assert.equal(text.slice(r.links[0].from,r.links[0].to),link);
+      assert.equal(r.links[0].link,"Code/linux/fs/dcache.c#^co-lock");
+    }
+    assert.equal(api.parseEntries(text).length,0);
+  }
+});
+test("damaged or literal references leave all source text alone",()=>{
+  for(const text of [link,'!'+link,'---\n'+card+'\n---','~~~md\n'+card+'\n~~~','\u0060\n'+card+'\n\u0060','<!--\n'+card+'\n-->',
+    card.replace('v=1','v=2'),card.replace(link,link+'\n'+link),card.replace(link,'!'+link),
+    card.replace(link,card),card.replace('co-lock','wrong'),card.slice(0,-18),card.replaceAll('\n','\n> ')]){
+    assert.equal(api.parseReferences(text).length,0,text);
+  }
+});

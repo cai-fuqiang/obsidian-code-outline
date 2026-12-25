@@ -1,3 +1,5 @@
+import {ReferenceView} from "./reference-view";
+import {copyCard,insertReference} from "./reference-insert";
 import {proseEditor} from "./field-access";
 import {FieldAccessModal,type AccessSelection} from "./field-access-modal";
 import {FileVersionModal} from "./file-version-modal";
@@ -45,6 +47,7 @@ function freshId(used: ReadonlyMap<string, unknown>): string {
 }
 
 export default class CodeOutlinePlugin extends Plugin {
+  private refs!:ReferenceView;
   private reader?:FunctionReader;
   private orders!:OrderControls;
   private store = new SourceStore();
@@ -56,13 +59,14 @@ export default class CodeOutlinePlugin extends Plugin {
 
   onload(): void {
     this.index=new VaultIndex(this.app);
+    this.refs=new ReferenceView(this.app,this.index,this.store,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
     this.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
     this.addRibbonIcon("library","打开源码知识库",showLibrary);
-    const invalidate=(path:string)=>{this.index.invalidate(path);this.bridge?.changed();this.library.changed();};
+    const invalidate=(path:string)=>{this.index.invalidate(path);this.refs.changed();this.bridge?.changed();this.library.changed();};
     if(this.app.vault) {
       this.registerEvent(this.app.vault.on("modify",file=>invalidate(file.path)));
       this.registerEvent(this.app.vault.on("create",file=>invalidate(file.path)));
@@ -94,6 +98,7 @@ export default class CodeOutlinePlugin extends Plugin {
       this.archiveOnly(view);
     }});
     this.registerEditorExtension([
+      this.refs.extension(),
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
         (entry,view,line,text) => this.annotate(view,entry,line,text), this.app,
@@ -108,7 +113,7 @@ export default class CodeOutlinePlugin extends Plugin {
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection)),
       EditorView.updateListener.of(update=>{
-        if (update.docChanged) {this.reader?.editorChanged(update.view);this.library.changed();}
+        if (update.docChanged) {this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),
       EditorView.domEventHandlers({
         paste: (event, view) => {
@@ -126,6 +131,7 @@ export default class CodeOutlinePlugin extends Plugin {
         },
       }),
     ]);
+    this.registerMarkdownPostProcessor((el,ctx)=>this.refs.reading(el,ctx));
     const active = () => {
       const md = this.app.workspace.getActiveViewOfType(MarkdownView);
       const view = md && (md.editor as unknown as { cm?: EditorView }).cm;
@@ -133,6 +139,9 @@ export default class CodeOutlinePlugin extends Plugin {
       if (md?.getMode() !== "source" || view.state.readOnly) { new Notice("请先切换到编辑视图"); return; }
       return view;
     };
+    this.addCommand({id:"insert-reference",name:"插入源码引用",callback:()=>{
+      const view=active();if(view)insertReference(this.app,this.index,view,active);
+    }});
     const open = () => { const view = active(); if (view) this.add(view); };
     for (const [id, name, action] of [
       ["collapse-source", "收起全部源码", "hideSource"],
@@ -220,11 +229,12 @@ export default class CodeOutlinePlugin extends Plugin {
     if(!selected||url&&selected.entry.ref.url!==url){new Notice("共享版本已变化，请重新查找。");return;}
     const nodes=snapshot.nodes.filter(n=>n.shared?.root===selected.shared!.root&&n.entry.ref.sha===sha);
     this.library.remember(selected);
-    new SharedReader(this.app,this.store,nodes,id,node=>{
+    new SharedReader(this.app,this.store,nodes,id,(node,copy)=>{
       const entry=this.tree(view).byId.get(node.entry.id)?.entry;
       if(!view.dom.isConnected||path!==filePath(view)||!entry||entry.ref.url!==node.shared?.origin.url){
         new Notice("原分析已变化，请重新打开。");return;
       }
+      if(copy)return void copyCard({path,entry});
       this.read(view,entry);
     }).open();
   }
@@ -321,7 +331,7 @@ export default class CodeOutlinePlugin extends Plugin {
     return reader;
   }
 
-  onunload(): void { this.bridge?.stop(); this.reader?.close(); this.index?.clear(); this.store.close(); }
+  onunload(): void { this.refs?.close(); this.bridge?.stop(); this.reader?.close(); this.index?.clear(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
@@ -641,6 +651,7 @@ export default class CodeOutlinePlugin extends Plugin {
         case "edit":return this.edit(view,entry);
         case "transfer":return this.transfer(view,entry);
         case "group":return new GroupModal(this.app,view,tree,n.entry).open();
+        case "copyCard":return void copyCard({path:filePath(view),entry:n.entry});
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
         case "deep":return void this.deep(view,n.entry).catch(e=>new Notice(String(e)));
         case "access":return this.fieldAccess(view,n.entry);

@@ -46,6 +46,8 @@ export function expandedPosition(position:PreviewPosition,old:Ref,next:Ref):Prev
 
 type LineEditor = {
   readOnly?:boolean;
+  fieldEntry?:Entry;
+  openField?:(raw:string)=>void;
   editor?:object;
   annotationRenderer?:AnnotationRenderer;
   notes: ReadonlyMap<number,string>;
@@ -66,7 +68,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
-  const accessLines=ranges&&lineAccesses(ranges.entry,ranges.children);
+  const accessLines=ranges?lineAccesses(ranges.entry,ranges.children):annotations?.fieldEntry&&lineAccesses(annotations.fieldEntry,[]);
   const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
   let submitting=false;
   const editor=annotations?.editor;
@@ -565,10 +567,11 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           tag.dataset.operation=a.operation;
           tag.createSpan({text:a.operation});
           tag.createSpan({text:a.qualified});
-          tag.disabled=!tools?.access;
+          tag.disabled=!tools?.access&&!annotations?.openField;
           tag.onclick=event=>{
             event.stopPropagation();
             if(!alive||editing||picker?.busy()){new obsidian.Notice("请先完成当前编辑。");return;}
+            if(annotations?.openField)return annotations.openField(a.raw);
             tools?.access?.(entry,{line:n,text:lines[n-1],record:a.raw});
           };
         }

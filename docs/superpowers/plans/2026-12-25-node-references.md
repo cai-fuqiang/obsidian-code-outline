@@ -1,6 +1,6 @@
 # Code Outline 节点卡片与调用链摘录实施计划
 
-2026-12-25 · 基线 v0.6.17（`968cb17`）· 计划稿，以下版本为建议排期
+2026-12-25 · 基线 v0.6.17（`968cb17`）· v0.6.18 已实现，桌面端实机验收待完成
 
 **目标**　在《OverlayFS ESTALE 问题分析》这样的专题笔记中，读者无需切换文件就能看懂一条关键分析，或沿着作者挑选的几步回到原始源码。源码笔记继续维护函数、分支、批注、字段和调用关系。专题笔记只保存选择、顺序与本篇解释。
 
@@ -104,11 +104,11 @@
 
 ### A · v0.6.18 节点卡片
 
-- [ ] **A1 读写引用块。** 新增 `src/reference-format.ts` 和 `tests/reference-format.test.cjs`，在 `tests/host.cjs` 导出测试入口。复用 `src/archive.ts` 的 `blockLink`、`src/transfer.ts` 的 `wikiLinks` 和 `src/formats/detect.ts` 的 `literalLines`。记录每个块及链接的文本区间。验证同一篇三张卡片、CRLF、相邻正文、损坏标记和围栏示例。
-- [ ] **A2 插入与复制。** 在 `src/order.ts`、`src/main.ts` 新增「复制节点卡片」和「插入源码引用」。复用 `src/index-modal.ts` 和 `VaultIndex.target`。剪贴板使用可跨笔记解析的完整库内路径。插入前复核笔记、光标、只读状态和目标。用一次编辑器事务插入，取消或原文已变时不写入。
-- [ ] **A3 展示与导航。** 新增 `src/reference-view.ts`、`reference.css`，在 `build.cjs` 合并样式。实时预览使用 CodeMirror 装饰，光标进入标记区时恢复源文本。阅读视图通过 Markdown 后处理复用同一展示组件。先验证宿主对跨段落标记的分段行为，无法精确定位时显示原生链接。复用 `src/preview.ts`、`src/field-access.ts` 和已有原节点导航。
-- [ ] **A4 刷新与修复。** 复用 `src/vault-index.ts` 的打开编辑器优先策略。一次刷新批量解析可见卡片，索引按路径和块 ID 查找。原笔记修改、移动、删除时刷新受影响的卡片。仅在展开源码后调用 `SourceStore`。复用 `src/note-links.ts` 的修复入口，仅改当前失效链接并保留别名。文档关闭时移除监听、销毁预览，丢弃旧异步结果。
-- [ ] **A5 交互回归。** 新增 `tests/reference-view.test.cjs`。用两个专题笔记引用同一节点，覆盖未保存的原分析更新、撤销、离线读取、字段跳转、失效修复、移动后的路径更新及普通双链不受影响。
+- [x] **A1 读写引用块。** 新增 `src/reference-format.ts` 和 `tests/reference-format.test.cjs`，在 `tests/host.cjs` 导出测试入口。复用 `src/archive.ts` 的 `blockLink`、`src/transfer.ts` 的 `wikiLinks` 和 `src/formats/detect.ts` 的 `literalLines`。记录每个块及链接的文本区间。验证同一篇三张卡片、CRLF、相邻正文、损坏标记和围栏示例。
+- [x] **A2 插入与复制。** 在 `src/order.ts`、`src/main.ts` 新增「复制节点卡片」和「插入源码引用」。复用 `src/index-modal.ts` 和 `VaultIndex.target`。剪贴板使用可跨笔记解析的完整库内路径。插入前复核笔记、光标、只读状态和目标。用一次编辑器事务插入，取消或原文已变时不写入。
+- [x] **A3 展示与导航。** 新增 `src/reference-view.ts`、`reference.css`，在 `build.cjs` 合并样式。实时预览使用 CodeMirror 装饰，光标进入标记区时恢复源文本。阅读视图通过 Markdown 后处理复用同一展示组件。先验证宿主对跨段落标记的分段行为，无法精确定位时显示原生链接。复用 `src/preview.ts`、`src/field-access.ts` 和已有原节点导航。
+- [x] **A4 刷新与修复。** 复用 `src/vault-index.ts` 的打开编辑器优先策略。一次刷新批量解析可见卡片，索引按路径和块 ID 查找。原笔记修改、移动、删除时刷新受影响的卡片。仅在展开源码后调用 `SourceStore`。复用 `src/note-links.ts` 的修复入口，仅改当前失效链接并保留别名。文档关闭时移除监听、销毁预览，丢弃旧异步结果。
+- [x] **A5 交互回归。** 新增 `tests/reference-view.test.cjs`。用两个专题笔记引用同一节点，覆盖未保存的原分析更新、撤销、离线读取、字段跳转、失效修复、移动后的路径更新及普通双链不受影响。
 
 建议先固定这个最小往返用例。测试宿主中的 `api` 需导出新增的 `parseReferences`，返回结构使用 `kind`、`links`、`from` 和 `to`。
 

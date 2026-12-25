@@ -8,7 +8,7 @@ import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index
 export class IndexModal extends Modal {
   private live=false;
   private busy=false;
-  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>){super(app);}
+  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined){super(app);}
   onOpen(){
     this.live=true;
     const root=this.contentEl;root.addClass("co-modal","co-index-modal");
@@ -66,7 +66,7 @@ export class IndexModal extends Modal {
         if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         const decl=declaration(entry);
         const type=decl?"struct "+decl.qualified:entry.kind?kinds[entry.kind].label:"普通节点";
-        item.createSpan({cls:"co-index-meta",text:type+" · "+path});
+        item.createSpan({cls:"co-index-meta",text:[type,this.context?.(node),path].filter(Boolean).join(" · ")});
         item.createSpan({cls:"co-index-meta",text:`${entry.ref.repo} · ${entry.ref.path} ${label(entry.ref)} · ${entry.ref.sha.slice(0,8)}`});
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);
