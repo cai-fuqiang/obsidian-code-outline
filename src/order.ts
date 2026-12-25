@@ -2,6 +2,7 @@ import { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { App, editorInfoField, Menu, Notice, setIcon } from "obsidian";
 import type { Entry } from "./formats";
+import {declaration} from "./declarations";
 import type { Move } from "./tree";
 import { readState, writeState } from "./local-state";
 import { noteScope } from "./reading-state";
@@ -102,7 +103,7 @@ export class OrderControls {
         item("稍后分析",()=>run({type:"later"}));
       }
       for(const [line,note] of entry.lineNotes)
-        item("提升行批注为节点 · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
+        item((declaration(entry)?.field===""?"提升行批注为字段":"提升行批注为节点")+" · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
       popup.addSeparator();
       item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
       if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));

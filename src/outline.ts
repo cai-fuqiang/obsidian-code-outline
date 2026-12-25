@@ -1,3 +1,4 @@
+import {declaration} from "./declarations";
 import {bindings} from "./reuse";
 import {groupId} from "./archive";
 import { styleStatus, statusLabel } from "./analysis-state";
@@ -261,7 +262,9 @@ export function outlineExtension(
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else left.createSpan({ cls: "co-dot" });
-      if(entry.kind) {left.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
+      const decl=declaration(entry);
+      if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
+      else if(entry.kind) {left.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
       left.dataset.color = entry.style.color;
       if (entry.style.icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),entry.style.icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));

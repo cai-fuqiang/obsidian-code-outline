@@ -42,6 +42,28 @@ async function archive(path,needle,expected) {
   assert.equal(saved.entry.kind,'call');
   console.log(expected,path,line,fn.ref.start,fn.ref.end);
 }
+async function fields(path,name,members){
+  const raw=git('show',sha+':'+path);
+  sources.set(path,raw);
+  const lines=raw.split('\n');
+  const refs=new Map();
+  for(const member of members){
+    const line=lines.findIndex(s=>new RegExp('\\b'+member+'\\s*;').test(s))+1;
+    assert(line,member);
+    const ref=api.parseRef('https://github.com/fixture/linux/blob/'+sha+'/'+path+'#L'+line);
+    const save=async()=>plugin.archives.save(await plugin.archives.prepare(ref),
+      {ref,title:'',note:'',detail:'',parentId:'',lineNotes:new Map()},{});
+    const node=await save();
+    assert.equal(node.entry.title,member);
+    plugin.index.clear();
+    assert.equal((await save()).entry.id,node.entry.id);
+    refs.set(name+'.'+member,line);
+  }
+  const entries=api.parseEntries(docs.get('Code/linux/'+path+'.md'));
+  assert.equal(entries[0].title,'struct '+name);
+  assert.deepEqual(entries.slice(1).map(e=>e.ref.start),[...refs.values()].sort((a,b)=>a-b));
+  return refs;
+}
 (async()=>{
   const el=document.body.createDiv();
   const panel=new api.KnowledgePanel(el,plugin.library);
@@ -50,6 +72,8 @@ async function archive(path,needle,expected) {
     await archive('fs/overlayfs/namei.c',/ovl_lookup_layer\(upperdir/,'ovl_lookup()');
     await archive('fs/overlayfs/namei.c',/err\s*=\s*ovl_lookup_single\(base/,'ovl_lookup_layer()');
     assert.equal(docs.size,2);
+    const members=await fields('include/linux/dcache.h','dentry',['d_inode','d_seq']);
+    const ovl=await fields('fs/overlayfs/ovl_entry.h','ovl_inode',['__upperdentry']);
     for(const [path,text] of docs){
       leaves.push({view:{file:files.get(path),getMode:()=> 'source',editor:{cm:mount(text,plugin.extension,path)}}});
     }
@@ -64,6 +88,15 @@ async function archive(path,needle,expected) {
       plugin.reader.close();
     }
     assert.equal(plugin.library.recent.length,3);
+    for(const [name,line] of [...members,...ovl]){
+      search.value=name;search.dispatchEvent(new window.Event('input'));
+      const button=el.querySelector('.co-k-node[data-kind="field"]');
+      assert(button,name);button.click();await tick();
+      assert.equal(plugin.reader.root.title,'struct '+name.split('.')[0]);
+      assert.equal(+document.querySelector('.co-reader .co-target').dataset.line,line);
+      plugin.reader.close();
+      console.log(name,line,'replay and jump OK');
+    }
     console.log(sha,'archive, tree, open and recent OK');
   }finally{
     panel.dispose();plugin.onunload();el.remove();

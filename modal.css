@@ -92,6 +92,10 @@
 .co-archive summary {cursor:pointer; color:var(--text-muted); font-size:var(--font-ui-small);}
 .co-archive label {display:block; margin:8px 0;}
 .co-archive .co-archive-refresh {margin-top:6px; font-size:var(--font-ui-smaller);}
+.co-declaration select, .co-declaration input {display:block; width:100%; min-width:0; margin-top:4px;}
+.co-declaration label {display:block; margin:8px 0; font-size:var(--font-ui-small);}
+.co-decl-manual {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12em),1fr)); gap:0 10px;}
+.co-declaration pre {max-height:16em; overflow:auto; font-size:var(--font-ui-small); white-space:pre;}
 .co-modal [hidden] {display:none !important;}
 .co-link-reader .co-link-item {padding:10px 0; border-bottom:1px solid var(--background-modifier-border);}
 .co-link-reader summary {cursor:pointer; font-weight:500; overflow-wrap:anywhere;}

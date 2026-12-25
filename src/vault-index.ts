@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
 import { parseScanned, scanNote, type Entry } from "./formats";
 import { targetParts } from "./kinds";
+import {declaration,hasDeclaration} from "./declarations";
 import type { Ref } from "./source";
 
 export type IndexedNode = { path:string; entry:Entry; version?:string; shared?:{origin:Ref;root:string} };
@@ -22,7 +23,7 @@ function indexedEntries(path:string,text:string):IndexedNode[]{
 export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[] };
 type CachedNote = { stamp:string; entries:IndexedNode[] };
 const norm=(s:string)=>s.toLowerCase();
-export function definitionNode(entry:Entry) {return !entry.kind || entry.kind==="function";}
+export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
 export function identicalRange(a:Ref,b:Ref) {
   return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end;
 }
@@ -31,7 +32,8 @@ export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) 
   const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
   return nodes.filter(({path,entry,version})=>{
     if(definitions && !definitionNode(entry))return false;
-    const corpus=norm([path,version,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+    const decl=declaration(entry);
+    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
     return terms.every(term=>corpus.includes(term));
   });
 }
@@ -107,7 +109,7 @@ export function sourceMatches(nodes:IndexedNode[],ref:Ref,mode:string,symbol?:st
   const samePath=nodes.filter(n=>n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
   const matches=samePath.filter(({entry:e})=>e.ref.sha===ref.sha&&(mode==="file"||
     (e.ref.start<=ref.start&&e.ref.end>=ref.end&&(mode!=="function"||e.kind==="function"))));
-  const rank=(e:Entry)=>e.lineNotes.has(ref.start)?0:e.kind==="function"?2:1;
+  const rank=(e:Entry)=>e.lineNotes.has(ref.start)?0:e.kind==="function"||declaration(e)?.field===""?2:1;
   if(mode!=="file")matches.sort(({entry:a},{entry:b})=>rank(a)-rank(b)||(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   const name=matches.find(n=>n.entry.kind==="function")?.entry.title||symbol;
   const historical=samePath.filter(({entry:e})=>e.ref.sha!==ref.sha&&e.kind==="function"&&(mode==="file"||name===e.title));

@@ -1,3 +1,4 @@
+import {declaration} from "./declarations";
 import {withReuse} from "./reuse";
 import {readingVersionChanged} from "./outline";
 import type {EditorView} from "@codemirror/view";
@@ -55,7 +56,7 @@ export class KnowledgePanel {
     const root=this.root;
     root.empty();root.addClass("co-knowledge");
     const head=root.createDiv({cls:"co-k-head"});
-    const search=head.createEl("input",{type:"search",attr:{placeholder:"搜索函数、路径、注释…","aria-label":"搜索源码知识库"}});
+    const search=head.createEl("input",{type:"search",attr:{placeholder:"搜索函数、结构体、字段、注释…","aria-label":"搜索源码知识库"}});
     search.oninput=()=>{this.query=search.value.trim();this.render();};
     search.onkeydown=e=>{
       if(e.key==="Enter"&&!e.isComposing)this.result.querySelector<HTMLButtonElement>(".co-k-node")?.click();
@@ -107,13 +108,15 @@ export class KnowledgePanel {
     const rev=e.ref.sha.slice(0,8),alias=node.version;
     const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
     const b=host.createEl("button",{type:"button",cls:"co-k-node"});
-    b.dataset.kind=e.kind||"plain";
-    b.title=[e.kind?kinds[e.kind].label:"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,e.detail].filter(Boolean).join("\n");
+    const decl=declaration(e);
+    const type=decl?"struct "+decl.qualified:e.kind?kinds[e.kind].label:"";
+    b.dataset.kind=decl?(decl.field?"field":"struct"):e.kind||"plain";
+    b.title=[type||"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,e.detail].filter(Boolean).join("\n");
     const glyph=b.createSpan({cls:"co-k-glyph"});
-    setIcon(glyph,versionOnly?"git-commit-horizontal":e.kind==="function"?"square-function":e.kind==="call"?"arrow-up-right":e.kind==="flow"?"git-branch":"layers");
+    setIcon(glyph,versionOnly?"git-commit-horizontal":decl?(decl.field?"square-dot":"box"):e.kind==="function"?"square-function":e.kind==="call"?"arrow-up-right":e.kind==="flow"?"git-branch":"layers");
     const body=b.createSpan({cls:"co-k-text"});
     body.createSpan({text:versionOnly?version:e.title});
-    if(flat||this.query||versionOnly)body.createEl("small",{text:(e.kind?kinds[e.kind].label+" · ":"")+(flat?e.ref.path+" ":"")+label(e.ref)+(versionOnly?"":" · "+version)+(e.note?" · "+e.note:"")});
+    if(flat||this.query||versionOnly)body.createEl("small",{text:(type?type+" · ":"")+(flat?e.ref.path+" ":"")+label(e.ref)+(versionOnly?"":" · "+version)+(e.note?" · "+e.note:"")});
     else body.createEl("small",{text:version+" · "+label(e.ref)});
     if(e.status){
       const badge=b.createSpan({cls:"co-k-state",text:({done:"✓",review:"↻",todo:"○",doing:"◐",question:"?"})[e.status]});
@@ -176,7 +179,7 @@ export class KnowledgePanel {
     const rows=views[this.mode];
     const failed=this.snapshot.failed.length;
     this.message.textContent=(failed?failed+" 篇笔记读取失败 · ":"")+
-      (rows.length?(this.mode==="tree"&&!filtered?"函数与独立节点 · 搜索可查子节点":rows.length+" 条记录"):
+      (rows.length?(this.mode==="tree"&&!filtered?"函数、结构体与独立节点 · 搜索可查子节点":rows.length+" 条记录"):
       !this.snapshot.nodes.length?"暂无记录，粘贴源码永久链接开始":"没有符合条件的记录");
     if(this.mode==="tree")this.tree(result,knowledgeTree(rows),[],filtered&&rows.length<=120);
     else {

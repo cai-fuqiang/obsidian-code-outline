@@ -3,6 +3,7 @@ import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
 import { parseStyle, Style, styleMarker } from "../../style";
 import type { FormValue } from "../../modal";
 import type { Entry } from "../model";
+import {declarationMarker,hasDeclaration} from "../../declarations";
 
 export const heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>https:\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
 const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^\[\]|]+)\|函数定义\]\])?/g;
@@ -55,8 +56,12 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const type=typeMarker(value);
   const status=statusMarker(value.status);
   const note=value.note ? " "+value.note : "";
-  if (!current || !original)
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+" ^"+id;
+  if (!current || !original) {
+    const decl=value.declaration?declarationMarker(value.declaration,value.selection||value.ref):"";
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+" ^"+id;
+  }
+  if(hasDeclaration(current)&&(current.ref.url!==value.ref.url||current.kind!==value.kind))
+    throw Error("结构体与字段的声明范围和类型固定。请另行归档新声明，或添加普通子节点。");
 
   const old=heading.exec(original)?.groups;
   if (!old || old.id!==id) throw Error("节点格式已变化，无法安全写回。");

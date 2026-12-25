@@ -15,7 +15,7 @@ import {literalLines,parseEntries} from "./formats";
 export type DestinationPlan=Awaited<ReturnType<ArchiveService["prepare"]>>;
 export type ArchiveContext={
   service:ArchiveService;source?:EditorView;only?:boolean;
-  done:(node:IndexedNode,link:boolean,again:boolean)=>void;
+  done:(node:IndexedNode,link:boolean,again:boolean,reopen?:boolean)=>void;
 };
 export class ArchiveService {
   private tail=Promise.resolve();

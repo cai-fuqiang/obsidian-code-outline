@@ -7,7 +7,9 @@ import {GroupModal,LinkReader} from "./note-links";
 import {localFunctions} from "./structure";
 import {fileRange} from "./ranges";
 import {ArchiveService,archiveNotice,retryLink,type ArchiveContext} from "./archive-service";
-import {blockLink,enclosing} from "./archive";
+import {archiveEdit,blockLink,enclosing,inspectArchive,type ArchiveChoice} from "./archive";
+import {declaration} from "./declarations";
+import {PromoteFieldModal} from "./declaration-picker";
 import {noteScope} from "./reading-state";
 import { VersionModal } from "./version-modal";
 import { versionCopy } from "./version-copy";
@@ -278,7 +280,10 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private read(view:EditorView,entry:Entry):FunctionReader {
     this.reader?.close();
-    const reader:FunctionReader=new FunctionReader(this.app,view,this.store,entry,{
+    const field=declaration(entry);
+    const parent=field?.field?this.tree(view).byId.get(entry.id)?.parent?.entry:undefined;
+    const owner=parent&&declaration(parent)?.qualified===field?.name&&contains(parent.ref,entry.ref)?parent:entry;
+    const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
       orders:this.orders,
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
@@ -296,7 +301,9 @@ export default class CodeOutlinePlugin extends Plugin {
       apply:(owner,draft,more)=>this.fromSelection(reader.view,owner,draft,more,commit=>commit()),
       closed:()=>{if(this.reader===reader)this.reader=undefined;},
     });
-    this.reader=reader;reader.open();return reader;
+    this.reader=reader;reader.open();
+    if(owner!==entry)reader.focusField(entry);
+    return reader;
   }
 
   onunload(): void { this.bridge?.stop(); this.reader?.close(); this.index?.clear(); this.store.close(); }
@@ -549,6 +556,30 @@ export default class CodeOutlinePlugin extends Plugin {
     });
   }
 
+  private async promoteField(view:EditorView,tree:OutlineTree,entry:Entry,line:number,note:string) {
+    const ref=fileRange(entry.ref,line,line);
+    const lines=await this.store.get(ref);
+    if(!this.unchanged(view,tree.text))return;
+    const analysis=inspectArchive(tree.text,ref,lines);
+    const root=analysis.tree.byId.get(entry.id)!;
+    const name=declaration(entry)!.name;
+    analysis.structure={name,root:entry.ref};
+    const belongs=(d:typeof analysis.declarations[number])=>!!d.field&&d.root.url===entry.ref.url&&d.name===name;
+    analysis.declarations=analysis.declarations.filter(belongs);
+    analysis.stored=analysis.stored.filter(belongs);
+    const save=(choice:ArchiveChoice)=>{
+      const draft:FormValue={ref,note,title:"",detail:"",lineNotes:new Map(),parentId:""};
+      const result=archiveEdit(analysis,draft,choice);
+      const lineNotes=new Map(entry.lineNotes);
+      lineNotes.delete(line);
+      return this.commit(view,tree,()=>[
+        ...analysis.tree.edit(root,{...entry,lineNotes,parentId:""}),...result.changes
+      ],result.entry.id,entry.id);
+    };
+    if(analysis.declarations.length===1)save({});
+    else new PromoteFieldModal(this.app,analysis,save).open();
+  }
+
   private order(view:EditorView,entry:Entry,request:OrderRequest,root?:string) {
     const tree=this.tree(view),n=tree.byId.get(entry.id);
     if(!n || n.entry.from!==entry.from || n.entry.ref.url!==entry.ref.url) {
@@ -571,6 +602,8 @@ export default class CodeOutlinePlugin extends Plugin {
         case "promote":{
           const line=request.line,lineNotes=new Map(n.entry.lineNotes),note=lineNotes.get(line);
           if(!note||note!==entry.lineNotes.get(line))throw Error("批注已变化。");
+          if(declaration(n.entry)?.field==="")
+            return void this.promoteField(view,tree,n.entry,line,note).catch(e=>new Notice(String(e)));
           lineNotes.delete(line);
           const id=freshId(tree.byId);
           const value:FormValue={title:"L"+line,ref:fileRange(n.entry.ref,line,line),kind:"block",lineNotes:new Map(),note,detail:"",parentId:entry.id};
@@ -612,7 +645,9 @@ export default class CodeOutlinePlugin extends Plugin {
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
     const {ref,title,note,detail,id,lineNotes,style,kind,target,status} = n.entry;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,status,placement,parentId:n.parent?.entry.id || ""},
+    const d=declaration(n.entry);
+    const identity=d?{name:d.name,field:d.field||undefined,ref,root:n.parent?.entry.ref||ref}:undefined;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,status,declaration:identity,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
       value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
@@ -651,7 +686,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const line=doc?.lineAt(pos), path=view?filePath(view):"";
     const source=view&&line&&!view.state.readOnly&&!line.text.trim()&&view.state.selection.main.empty&&
       !literalLines(doc!.toString()).has(line.number-1)&&!this.tree(view).blocked(pos)?view:undefined;
-    return {service:this.archives,source,only,done:(node,link,again)=>{
+    return {service:this.archives,source,only,done:(node,link,again,reopen)=>{
       const open=()=>void this.openIndexed(node,view).catch(e=>new Notice(String(e)));
       let failed=false;
       if(view&&view.dom.isConnected&&filePath(view)===node.path){
@@ -673,6 +708,7 @@ export default class CodeOutlinePlugin extends Plugin {
         }catch{failed=true;}
       }
       archiveNotice(node,open,failed?()=>void retryLink(this.app,node).catch(e=>new Notice(String(e))):undefined);
+      if(reopen&&!after)open();
       after?.(node);
       if(again&&!failed)setTimeout(()=>this.archiveOnly(source),0);
     }};

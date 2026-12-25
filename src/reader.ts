@@ -3,6 +3,7 @@ import { styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
+import {declaration} from "./declarations";
 import { readingState, bookmark, restorePosition, Bookmark, PanelKey } from "./reading-state";
 import { App, Modal, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
@@ -286,6 +287,11 @@ export class FunctionReader extends Modal {
     return this.byId.has(id);
   }
 
+  focusField(entry:Entry) {
+    this.actions.visited?.(this.view,entry);
+    this.locate(entry);
+  }
+
   revealOrder(id:string,parentId:string) {
     this.collapsed.delete(parentId);
     this.active=id;
@@ -338,7 +344,7 @@ export class FunctionReader extends Modal {
 
   private jump(nav:Navigation,entry:Entry,owner:Entry) {
     const {start,end}=entry.ref;
-    nav.jump(start,entry.id===owner.id && entry.kind==="function" ? start : end,false);
+    nav.jump(start,entry.id===owner.id && (entry.kind==="function"||declaration(entry)?.field==="") ? start : end,false);
   }
 
   private locate(entry:Entry,target?:Stop) {
@@ -513,7 +519,9 @@ export class FunctionReader extends Modal {
         if(parent && !contains(parent.ref,entry.ref)) {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+name.title});
         }
-        if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
+        const decl=declaration(entry);
+        if(decl)name.title="struct "+decl.qualified+" · "+name.title;
+        else if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
         name.onclick=()=>{
           if(entry.kind==="call")void this.follow(entry);
           else show(entry);

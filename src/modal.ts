@@ -1,4 +1,5 @@
 import {archivePanel} from "./archive-panel";
+import type {Declaration} from "./declarations";
 import type {ArchiveContext} from "./archive-service";
 import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
@@ -10,7 +11,7 @@ import { Modal, Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = Semantics & { status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends Modal {
@@ -57,7 +58,12 @@ export class OutlineModal extends Modal {
     const typeRow=form.createDiv({cls:"co-type-row"});
     typeRow.createSpan({text:"节点类型"});
     const type=kindSelector(typeRow,kind,"co-type");
-    type.disabled=this.defining;
+    type.disabled=this.defining||!!this.initial.declaration;
+    if(this.editing&&this.initial.declaration){
+      url.readOnly=true;
+      const d=this.initial.declaration;
+      typeRow.textContent="struct "+d.name+(d.field?"."+d.field:"")+" · 声明范围固定";
+    }
     const linked=typeRow.createSpan({cls:"co-link-status"});
     const duplicates=this.findDuplicates && !this.editing?form.createDiv({cls:"co-parent-help co-duplicate-hint"}):undefined;
     let duplicateToken=0;
@@ -200,13 +206,17 @@ export class OutlineModal extends Modal {
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
+    let declarationTitle:string|undefined,sourceTitle="";
     if(this.archive) {
       const local=[...form.querySelectorAll<HTMLElement>(".co-parent-path,.co-duplicate-hint")];
       for(const input of [outlineTitle,search,parentSelect,...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
         const row=input?.closest<HTMLElement>(".co-form-field");
         if(row)local.push(row);
       }
-      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close());
+      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close(),name=>{
+        declarationTitle=name;
+        if(!this.manualTitle)title.value=name||sourceTitle;
+      });
     }
     const updatePreview = () => {
       if (!this.alive) return;
@@ -214,6 +224,7 @@ export class OutlineModal extends Modal {
       checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
+      sourceTitle="";
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = undefined;
@@ -227,10 +238,14 @@ export class OutlineModal extends Modal {
       }
       let current = ref.url;
       this.disposePreview = renderPreview(preview, ref, this.store, suggestion => {
-        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) title.value = suggestion;
+        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) {
+          sourceTitle=suggestion;
+          title.value=declarationTitle||sourceTitle;
+        }
       }, undefined, {
         notes,
         selectRange: (next,whole) => {
+          if(this.editing&&this.initial.declaration){new Notice("声明范围固定，可添加普通子节点记录局部源码。");return false;}
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
             new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");

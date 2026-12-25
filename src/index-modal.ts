@@ -1,6 +1,7 @@
 import { analysisStatuses, matchesWork, styleStatus, type WorkFilter } from "./analysis-state";
 import { App, Modal, Notice } from "obsidian";
-import { kinds, type Kind } from "./kinds";
+import {declaration} from "./declarations";
+import { kinds } from "./kinds";
 import { label } from "./ranges";
 import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index";
 
@@ -17,6 +18,8 @@ export class IndexModal extends Modal {
     if(filter){
       filter.createEl("option",{text:"全部节点类型"}).value="";
       filter.createEl("option",{text:"普通节点"}).value="plain";
+      filter.createEl("option",{text:"结构体"}).value="struct";
+      filter.createEl("option",{text:"字段"}).value="field";
       for(const [kind,item] of Object.entries(kinds))filter.createEl("option",{text:item.label}).value=kind;
     }
     const work=this.workFilter===undefined?undefined:root.createEl("select",{cls:"co-index-work-filter",attr:{"aria-label":"筛选分析状态"}});
@@ -38,7 +41,11 @@ export class IndexModal extends Modal {
     };
     const render=()=>{
       if(!snapshot||!this.live)return;
-      const base=searchNodes(snapshot.nodes,input.value,this.definitions).filter(n=>!filter?.value || (filter.value==="plain"?!n.entry.kind:n.entry.kind===filter.value as Kind));
+      const base=searchNodes(snapshot.nodes,input.value,this.definitions).filter(n=>{
+        if(!filter?.value)return true;
+        const decl=declaration(n.entry);
+        return filter.value===(decl?(decl.field?"field":"struct"):n.entry.kind||"plain");
+      });
       const matches=work?base.filter(n=>matchesWork(n.entry,work.value as WorkFilter)):base;
       if(work)for(const option of Array.from(work.options)){
         const key=option.value as WorkFilter;
@@ -57,7 +64,9 @@ export class IndexModal extends Modal {
         if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
         if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
-        item.createSpan({cls:"co-index-meta",text:`${entry.kind?kinds[entry.kind].label:"普通节点"} · ${path}`});
+        const decl=declaration(entry);
+        const type=decl?"struct "+decl.qualified:entry.kind?kinds[entry.kind].label:"普通节点";
+        item.createSpan({cls:"co-index-meta",text:type+" · "+path});
         item.createSpan({cls:"co-index-meta",text:`${entry.ref.repo} · ${entry.ref.path} ${label(entry.ref)} · ${entry.ref.sha.slice(0,8)}`});
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);

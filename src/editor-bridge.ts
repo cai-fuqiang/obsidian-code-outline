@@ -4,6 +4,7 @@ import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
 import {parseRef,type Ref} from "./source";
 import type {ArchiveService} from "./archive-service";
+import {matchDeclaration} from "./archive";
 import type {VaultIndex,IndexSnapshot} from "./vault-index";
 
 // Desktop only. Keep the opt-in cache and incoming drafts out of the synced vault.
@@ -39,12 +40,14 @@ export function decodeDraft(raw:string):Draft {
 
 export async function importDraft(service:ArchiveService,{ref,note}:Draft,active:()=>boolean) {
   const plan=await service.prepare(ref);
-  const {exact,parents,ambiguous,fn,group}=plan.analysis;
-  if(plan.ambiguous||exact.length>1||ambiguous||(!fn&&!parents.length&&!exact.length)||plan.other.length)
+  const {exact,parents,ambiguous,fn,group,declarations,structure}=plan.analysis;
+  if(plan.ambiguous||exact.length>1||ambiguous||declarations.length>1||plan.analysis.stored.length||plan.offline||
+    (!declarations.length&&(structure||(!fn&&!parents.length&&!exact.length)))||plan.other.length)
     throw Error("归属不明确，请在 Obsidian 确认");
   if(!active())throw Error("已停止联动");
   // Recover an interrupted delivery without appending the same note twice.
-  if(exact[0]&&(exact[0].note===note||exact[0].detail.split("\n").includes(note)))return;
+  const prior=declarations.length?matchDeclaration(plan.analysis,declarations[0]).existing:exact[0];
+  if(prior&&(prior.note===note||prior.detail.split("\n").includes(note)))return;
   await service.save(plan,{ref,title:"",note,detail:"",lineNotes:new Map(),parentId:""},
     {duplicate:exact[0]?.id,parent:parents[0]?.id,group});
 }

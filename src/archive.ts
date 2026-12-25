@@ -3,10 +3,11 @@ import {kindStyle, type Kind} from "./kinds";
 import type {FormValue} from "./modal";
 import {contains,fileRange,label,sameFile} from "./ranges";
 import {suggestTitle,type Ref} from "./source";
-import {scanSource,supportsStructure} from "./structure";
+import {scanC,scanSource,supportsStructure} from "./structure";
 import {allocateId,applyText,type TextChange} from "./transfer";
 import {OutlineTree} from "./tree";
 import {identicalRange} from "./vault-index";
+import {declaration,hasDeclaration,scanDeclarations,validateDeclaration,type Declaration,type DeclarationScan} from "./declarations";
 
 export function archivePath(ref:Ref,folder:string) {
   const path=folder+"/"+ref.path+".md";
@@ -23,11 +24,11 @@ export function groupId(e:Entry) {
   return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
 export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
-export const managed=(e:Entry)=>!!groupId(e)||pending(e);
+export const managed=(e:Entry)=>!!groupId(e)||pending(e)||hasDeclaration(e);
 export type Definition={ref:Ref;title:string;unique:boolean};
-export function enclosing(lines:string[],ref:Ref):Definition|undefined {
+export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>):Definition|undefined {
   if(!supportsStructure(ref.path))return;
-  const scan=scanSource(lines,ref.path);
+  const scan=parsed||scanSource(lines,ref.path);
   const fn=scan.functionAt(ref.start);
   if(!fn||fn.close.line<ref.end)return;
   function nameOf(p:typeof fn) {
@@ -42,7 +43,7 @@ export function enclosing(lines:string[],ref:Ref):Definition|undefined {
     unique:scan.pairs.filter(p=>p.functionBody && nameOf(p)===name).length===1};
 }
 
-export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string};
+export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string;member?:string;manual?:Declaration;inbox?:boolean};
 export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:ReadonlySet<string>) {
   if(lines && ref.end>lines.length)throw Error("选区超出文件行数。");
   const seen=new Set<string>();
@@ -56,8 +57,23 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const roots=tree.nodes.filter(n=>!n.parent).map(n=>n.entry);
   if(text.trim() && !roots.some(e=>e.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&e.ref.path===ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
-  const fn=lines && enclosing(lines,ref);
-  const exact=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)).map(n=>n.entry);
+  const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
+  const fn=lines && enclosing(lines,ref,scan);
+  const result:DeclarationScan=lines&&scan&&!fn?scanDeclarations(lines,ref,scan):{declarations:[]};
+  // Previously confirmed manual declarations remain discoverable even when
+  // the source is offline. A stored interval alone never proves uniqueness.
+  const stored:Declaration[]=[];
+  if(!fn&&!result.declarations.length&&/\.(c|h)$/i.test(ref.path)){
+    for(const {entry,parent} of tree.nodes){
+      const d=declaration(entry);
+      if(!d||!contains(entry.ref,ref))continue;
+      const root=parent?.entry.ref||entry.ref;
+      if(d.field&&(!parent||declaration(parent.entry)?.qualified!==d.name))continue;
+      if(!d.field&&!identicalRange(entry.ref,ref)&&ref.start!==root.start)continue;
+      stored.push({name:d.name,root,field:d.field||undefined,ref:entry.ref});
+    }
+  }
+  const exact=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)).map(n=>n.entry);
   const parents=tree.nodes.filter(n=>{
     if(!contains(n.entry.ref,ref)||identicalRange(n.entry.ref,ref))return false;
     const root=tree.byId.get(n.block)!.entry;
@@ -73,14 +89,32 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const title=lines?suggestTitle(lines,ref):label(ref);
   const kind:Kind=fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
     /^[a-zA-Z_]\w*\(\)$/.test(title)?"call":"block";
-  return {tree,ref,fn,parents,ambiguous,exact,groups,group,inbox,title,kind};
+  return {tree,ref,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
 }
 export type Analysis=ReturnType<typeof inspectArchive>;
 
+export function matchDeclaration(a:Analysis,d:Declaration) {
+  validateDeclaration(d,a.ref,a.lines?.length);
+  const roots=a.tree.nodes.filter(n=>!n.parent&&identicalRange(n.entry.ref,d.root)&&
+    declaration(n.entry)?.qualified===d.name);
+  if(roots.length>1)throw Error("存在多个相同的结构体定义，请先整理重复记录。");
+  const root=roots[0];
+  if(!d.field||!root)return {root,existing:d.field?undefined:root?.entry};
+  const fields=a.tree.nodes.filter(n=>n.parent===root&&declaration(n.entry)?.qualified===d.name+"."+d.field);
+  if(fields.length>1||fields.some(n=>!identicalRange(n.entry.ref,d.ref)))
+    throw Error("同名字段已存在且范围不唯一，请核对字段路径和声明范围。");
+  return {root,existing:fields[0]?.entry};
+}
+
 export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
-  const {tree,ref,fn,parents,exact,inbox}=a;
-  if(ref.url!==value.ref.url)throw Error("选区已变化，请重新预览。");
-  const existing=exact.find(e=>e.id===choice.duplicate);
+  const {tree,fn,parents,exact,inbox,declarations}=a;
+  if(a.ref.url!==value.ref.url)throw Error("选区已变化，请重新预览。");
+  const d=choice.inbox?undefined:choice.manual??(choice.member!==undefined
+    ?declarations.find(c=>(c.field||"")===choice.member):declarations.length===1?declarations[0]:undefined);
+  if(!choice.inbox&&declarations.length&&!d)throw Error("请先选择要记录的成员。");
+  const match=d&&matchDeclaration(a,d);
+  const ref=d?.ref||a.ref;
+  const existing=match?match.existing:exact.find(e=>e.id===choice.duplicate);
   const ids=new Set(Array.from(tree.text.matchAll(/\^(co-[\w-]+)\s*$/gm),m=>m[1]));
   const fresh=()=>{const id=allocateId(ids);ids.add(id);return id};
   let id=existing?.id||fresh(), changes:TextChange[]=[], added=0;
@@ -97,12 +131,38 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       const detail=[existing.detail,value.note,value.detail].filter(Boolean).join("\n\n");
       changes=tree.edit(n,{...existing,detail,lineNotes,status:value.status??existing.status,parentId:n.parent?.entry.id||""});
     }
+  } else if(d) {
+    const title="struct "+d.name;
+    const selected:FormValue={...value,kind:"block",target:undefined,ref,selection:a.ref,declaration:d,
+      title:value.title||d.field||title,parentId:"",placement:undefined};
+    const version=choice.alias?.trim()||ref.sha.slice(0,8);
+    added=1;
+    if(match?.root&&d.field){
+      const root=match.root;
+      expected=root.entry.id;
+      // A permalink only addresses lines. Break ties using declarator order.
+      const index=declarations.indexOf(d);
+      const following=index<0?[]:declarations.slice(index+1).map(c=>c.field);
+      const before=tree.nodes.find(n=>n.parent===root&&n.entry.ref.start===ref.start&&
+        following.includes(declaration(n.entry)?.field));
+      const placement=before?{at:"before" as const,ref:before.entry.id}:{at:"auto" as const};
+      changes=tree.add({...selected,parentId:expected,placement},id,{from:root.entry.from,to:root.entry.to,text:""},root);
+    }else{
+      const rootId=d.field?fresh():id;
+      const root:FormValue=d.field?{ref:d.root,title,kind:"block",note:"",detail:"",lineNotes:new Map(),parentId:"",
+        declaration:{root:d.root,name:d.name,ref:d.root}}:selected;
+      let content=nodeText(root,rootId,"");
+      if(d.field){expected=rootId;added++;content+="\n"+nodeText(selected,id,"  ");}
+      const {change}=tree.insertSubtree(content,"",title+" · "+version);
+      if(!tree.text)change.insert="# "+ref.path+"\n\n"+change.insert;
+      changes=[change];
+    }
   } else {
     if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
-    const whole=value.kind==="function" || !!fn&&identicalRange(fn.ref,ref);
+    const whole=!choice.inbox&&(value.kind==="function" || !!fn&&identicalRange(fn.ref,ref));
     if(value.kind==="function"&&fn&&!identicalRange(fn.ref,ref))
       throw Error("选区只覆盖函数的一部分。请点击「选择当前函数」，或改用调用点、逻辑块类型。");
-    const child={...value,title:value.title||a.title,placement:undefined,parentId:expected,kind:value.kind||a.kind};
+    const child={...value,title:value.title||a.title,placement:undefined,parentId:expected,kind:choice.inbox?"block" as const:value.kind||a.kind};
     if(!value.kind)child.style=kindStyle(child.kind);
     added=1;
     if(!whole&&parent) {
@@ -135,6 +195,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const text=applyText(tree.text,changes), next=new OutlineTree(text), result=next.byId.get(id);
   tree.verifyProtected(next);
   if(!result||result.entry.unsafeMetadata||!identicalRange(result.entry.ref,ref)||
+     (d&&declaration(result.entry)?.qualified!==(d.field?d.name+"."+d.field:d.name))||
      (!existing && (result.parent?.entry.id||"")!==expected)||
      next.nodes.length!==tree.nodes.length+added || tree.nodes.some(n=>{
        const retained=next.byId.get(n.entry.id);

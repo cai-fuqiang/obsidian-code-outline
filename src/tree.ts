@@ -1,3 +1,4 @@
+import {declaration,hasDeclaration} from "./declarations";
 import { nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
 import { contains, label, RangeDraft, sameFile, sections } from "./ranges";
@@ -91,6 +92,17 @@ export class OutlineTree {
   verifyProtected(next:OutlineTree) {
     const frozen=(tree:OutlineTree)=>tree.markers.filter(m=>!m.supported).map(m=>tree.text.slice(m.from,m.to));
     const before=frozen(this), after=frozen(next);
+    for(const {entry,parent} of next.nodes){
+      if(!hasDeclaration(entry))continue;
+      const old=this.byId.get(entry.id);
+      if(old&&old.parent?.entry.id===parent?.entry.id&&old.entry.ref.url===entry.ref.url&&
+        old.parent?.entry.ref.url===parent?.entry.ref.url&&
+        this.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
+      const d=declaration(entry);
+      if(!d)throw Error("声明标记与源码范围不符，请检查 "+entry.title+" 的永久链接。");
+      if(d.field?(!parent||declaration(parent.entry)?.qualified!==d.name||!contains(parent.entry.ref,entry.ref)):!!parent)
+        throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+    }
     if(before.length!==after.length || before.some((text,i)=>text!==after[i]))
       throw Error("操作会影响未知格式的大纲，已取消。");
   }
