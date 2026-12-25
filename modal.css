@@ -99,3 +99,19 @@
 .co-link-reader .co-link-detail {white-space:pre-wrap; margin-block:6px;}
 .co-link-reader button {display:block; margin:4px 0; max-width:100%; white-space:normal; height:auto; padding:6px;}
 .co-modal select.co-archive-mode {margin-top:8px; font-size:var(--font-ui-small); color:var(--text-accent);}
+
+.co-file-version > select, .co-file-version > input, .co-shared-reader > select {width:100%;}
+.co-file-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center;
+  padding:12px 0; border-bottom:1px solid var(--background-modifier-border);
+  font-size:var(--font-ui-small); overflow-wrap:anywhere; color:var(--text-muted);
+}
+.co-file-row strong {color:var(--text-normal);}
+.co-file-row[data-kind="review"] strong, .co-file-row[data-kind="manual"] strong {color:var(--text-warning);}
+.co-file-row details {grid-column:1 / -1; min-width:0;}
+.co-file-row summary {cursor:pointer; color:var(--text-accent);}
+.co-file-summary {font-weight:600; margin:12px 0;}
+.co-file-actions {display:flex; gap:8px; flex-wrap:wrap;}
+.co-file-save, .co-shared-reader .co-preview {margin-top:12px;}
+.co-shared-reader .co-line-note-text:disabled {opacity:1; cursor:text;}
+.co-shared-note {white-space:pre-wrap; margin:8px 0; overflow-wrap:anywhere;}

@@ -1,3 +1,6 @@
+import {FileVersionModal} from "./file-version-modal";
+import {SharedReader} from "./shared-reader";
+import {withReuse} from "./reuse";
 import {KNOWLEDGE_VIEW,KnowledgeLibrary} from "./knowledge";
 import {EditorBridge} from "./editor-bridge";
 import {GroupModal,LinkReader} from "./note-links";
@@ -97,7 +100,8 @@ export default class CodeOutlinePlugin extends Plugin {
           else void this.read(view,owner).follow(entry);
         },
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
-        (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry)),
+        (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
+        ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.reader?.editorChanged(update.view);this.library.changed();}
       }),
@@ -156,12 +160,12 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>{
       const md=this.app.workspace.getActiveViewOfType(MarkdownView);
       const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
-      new IndexModal(this.app,"全库源码节点搜索",()=>this.index.refresh(view),node=>this.openIndexed(node,view),"",false,"all").open();
+      new IndexModal(this.app,"全库源码节点搜索"+(this.library.version?" · "+this.library.version.slice(-40,-32):""),()=>this.library.reading(view),node=>this.openIndexed(node,view),"",false,"all").open();
     }});
     this.addCommand({id:"analysis-queue",name:"全局待分析与疑问列表",callback:()=>{
       const md=this.app.workspace.getActiveViewOfType(MarkdownView);
       const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
-      new IndexModal(this.app,"全局分析进度",()=>this.index.refresh(view),node=>this.openIndexed(node,view),"",false,"pending",async(node,refresh)=>{
+      new IndexModal(this.app,"全局分析进度"+(this.library.version?" · "+this.library.version.slice(-40,-32):""),()=>this.library.reading(view),node=>this.openIndexed(node,view),"",false,"pending",async(node,refresh)=>{
         const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
         if(dest.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
         this.changeStatus(dest.view,dest.entry,refresh);
@@ -177,6 +181,11 @@ export default class CodeOutlinePlugin extends Plugin {
       const node=this.tree(view).nodes.find(n=>n.entry.from<=pos && pos<=n.entry.to);
       if(!node){new Notice("请将光标放在源码节点上，或使用节点的右键菜单。");return;}
       this.transfer(view,node.entry);
+    }});
+    this.addCommand({id:"migrate-file",name:"按源码文件批量迁移分析",callback:()=>{
+      const view=active();if(!view)return;
+      const pos=view.state.selection.main.head;
+      this.migrateFile(view,this.tree(view).nodes.find(n=>n.entry.from<=pos&&pos<=n.entry.to)?.entry);
     }});
     this.addCommand({id:"compare-version",name:"对比源码版本并迁移分析",callback:()=>{
       const view=active();if(!view)return;
@@ -199,8 +208,25 @@ export default class CodeOutlinePlugin extends Plugin {
     return (await this.index.refresh(view)).nodes.filter(n=>definitionNode(n.entry) && identicalRange(n.entry.ref,ref)).map(n=>({path:n.path,title:n.entry.title}));
   }
 
+  private shared(view:EditorView,id:string,sha:string,url?:string){
+    const path=filePath(view);
+    const snapshot=withReuse({nodes:this.tree(view).nodes.map(({entry})=>({entry,path})),failed:[]});
+    const selected=snapshot.nodes.find(n=>n.shared&&n.entry.id===id&&n.entry.ref.sha===sha);
+    if(!selected||url&&selected.entry.ref.url!==url){new Notice("共享版本已变化，请重新查找。");return;}
+    const nodes=snapshot.nodes.filter(n=>n.shared?.root===selected.shared!.root&&n.entry.ref.sha===sha);
+    this.library.remember(selected);
+    new SharedReader(this.app,this.store,nodes,id,node=>{
+      const entry=this.tree(view).byId.get(node.entry.id)?.entry;
+      if(!view.dom.isConnected||path!==filePath(view)||!entry||entry.ref.url!==node.shared?.origin.url){
+        new Notice("原分析已变化，请重新打开。");return;
+      }
+      this.read(view,entry);
+    }).open();
+  }
+
   private async openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {
     const destination=await resolveIndexedNode(this.app,node.path,node.entry.id,source);
+    if(node.shared)return this.shared(destination.view,node.entry.id,node.entry.ref.sha,node.entry.ref.url);
     if(destination.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
     if(within && this.reader===within)within.openDestination(destination);
     else this.read(destination.view,destination.entry);
@@ -381,7 +407,26 @@ export default class CodeOutlinePlugin extends Plugin {
     return true;
   }
 
-  private version(view:EditorView,entry:Entry) {
+  private migrateFile(view:EditorView,entry?:Entry,input=""){
+    const tree=this.tree(view),path=filePath(view);
+    new FileVersionModal(this.app,this.store,tree,entry,{
+      known:async()=>{
+        const snapshot=await this.index.refresh(view);
+        if(snapshot.failed.length)throw Error("部分笔记读取失败，请重建索引后重试。");
+        return snapshot.nodes.filter(n=>n.path!==path).map(n=>n.entry);
+      },
+      commit:changes=>{
+        if(path!==filePath(view)||!this.unchanged(view,tree.text))throw Error("原笔记已变化，请重新预览。");
+        view.dispatch({changes,annotations:[Transaction.userEvent.of("input.outline"),isolateHistory.of("full")]});
+        this.index.clear();this.library.changed();this.bridge.changed();
+        new Notice("迁移完成，可一次撤销。打开源码知识库切换版本。");
+        return true;
+      },
+      manual:(e,sha)=>this.version(view,e,sha)
+    },input).open();
+  }
+
+  private version(view:EditorView,entry:Entry,initial="") {
     try {
       const tree=this.tree(view),exported=tree.exportSubtree(entry.id),file=filePath(view);
       if(exported.root.entry.ref.url!==entry.ref.url)throw Error("节点已变化，请重新选择。");
@@ -391,7 +436,7 @@ export default class CodeOutlinePlugin extends Plugin {
         const saved=this.commit(view,tree,()=>[plan.change],plan.id,"",undefined,true,plan.parents);
         if(saved){this.index.clear();new Notice("已新建迁移大纲，原分析保持不变。");}
         return saved;
-      }).open();
+      },input=>this.migrateFile(view,entry,input),initial).open();
     } catch(e){new Notice(e instanceof Error?e.message:String(e));}
   }
 
@@ -436,7 +481,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private async jumpSource(ref:Ref){
-    const snapshot=await this.index.refresh();
+    const snapshot=withReuse(await this.index.refresh());
     const {matches}=sourceMatches(snapshot.nodes,ref,"find");
     const [first,second]=matches;
     if(!first||snapshot.failed.length||(second&&identicalRange(first.entry.ref,second.entry.ref))){
@@ -448,7 +493,7 @@ export default class CodeOutlinePlugin extends Plugin {
   private lookupSource(ref:Ref,mode:string) {
     const title=mode==="copy"?"选择节点复制引用":mode==="references"?"选择节点查看引用":"源码笔记";
     new IndexModal(this.app,title+" · "+ref.path+" · "+ref.sha.slice(0,8),async()=>{
-      const snapshot=await this.index.refresh();
+      const snapshot=withReuse(await this.index.refresh());
       let {matches,historical}=sourceMatches(snapshot.nodes,ref,mode);
       if(mode!=="file"&&!matches.some(n=>n.entry.kind==="function")&&
           snapshot.nodes.some(n=>n.entry.ref.repo===ref.repo&&n.entry.ref.path===ref.path&&n.entry.ref.sha!==ref.sha)){
@@ -462,7 +507,7 @@ export default class CodeOutlinePlugin extends Plugin {
       for(const node of historical)nodes.push({...node,entry:{...node.entry,title:"历史版本 · "+node.entry.title}});
       return {nodes,failed:snapshot.failed};
     },async choice=>{
-      const current=(await this.index.refresh()).nodes.find(n=>n.path===choice.path&&n.entry.id===choice.entry.id&&n.entry.ref.url===choice.entry.ref.url);
+      const current=withReuse(await this.index.refresh()).nodes.find(n=>n.path===choice.path&&n.entry.id===choice.entry.id&&n.entry.ref.url===choice.entry.ref.url);
       if(!current)throw Error("笔记已变化，请重新查找。");
       if(mode==="references")this.noteLinks(undefined,current);
       else if(mode==="copy"){await navigator.clipboard.writeText(blockLink(current.path,current.entry));new Notice("已复制节点引用");}

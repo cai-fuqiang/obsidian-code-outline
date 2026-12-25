@@ -54,13 +54,14 @@ export class IndexModal extends Modal {
         const item=row.createEl("button",{type:"button",cls:"co-index-result"});
         const heading=item.createDiv({cls:"co-index-heading"});
         heading.createSpan({cls:"co-index-title",text:entry.title});
+        if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
         if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         item.createSpan({cls:"co-index-meta",text:`${entry.kind?kinds[entry.kind].label:"普通节点"} · ${path}`});
         item.createSpan({cls:"co-index-meta",text:`${entry.ref.repo} · ${entry.ref.path} ${label(entry.ref)} · ${entry.ref.sha.slice(0,8)}`});
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);
-        if(this.markStatus){
+        if(this.markStatus&&!node.shared){
           const mark=row.createEl("button",{type:"button",cls:"co-index-mark",text:"状态",attr:{title:"修改分析状态 · "+entry.title}});
           mark.onclick=async()=>{
             if(!this.live||this.busy)return;this.busy=true;

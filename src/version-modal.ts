@@ -11,7 +11,7 @@ type NodeInput={row:Row;range:HTMLInputElement;notes:Map<number,HTMLInputElement
 export class VersionModal extends Modal {
   private live=false;
   private generation=0;
-  constructor(app:App,private store:SourceStore,private nodes:Row[],private save:(choices:MigrationChoice[])=>boolean){super(app);}
+  constructor(app:App,private store:SourceStore,private nodes:Row[],private save:(choices:MigrationChoice[])=>boolean,private batch?:(input:string)=>void,private initial=""){super(app);}
   onOpen(){
     this.live=true;
     const root=this.contentEl,original=this.nodes[0].entry;
@@ -20,6 +20,10 @@ export class VersionModal extends Modal {
     root.createDiv({cls:"co-parent-help",text:original.title+" · "+original.ref.path+" "+label(original.ref)+" · "+original.ref.sha});
     root.createDiv({cls:"co-parent-help",text:"新建独立大纲；原节点、原链接、已有引用不会修改。其它文件或提交的子节点保留原链接，请确认。"});
     const target=root.createEl("input",{type:"text",cls:"co-version-target",attr:{placeholder:"新的完整 commit SHA 或 GitHub Permalink","aria-label":"目标版本"}});
+    target.value=this.initial;
+    if(this.batch)root.createEl("button",{type:"button",cls:"co-file-open",text:"按文件检查复用与批量迁移"}).onclick=()=>{
+      this.close();this.batch?.(target.value);
+    };
     const load=root.createEl("button",{type:"button",cls:"mod-cta co-version-load",text:"查找目标源码"});
     root.createEl("button",{type:"button",cls:"co-version-cancel",text:"取消"}).onclick=()=>this.close();
     const status=root.createDiv({cls:"co-parent-help",attr:{"aria-live":"polite"}});
@@ -71,6 +75,7 @@ export class VersionModal extends Modal {
       }catch(e){if(this.live&&token===this.generation)status.textContent=e instanceof Error?e.message:String(e);}
       finally{if(this.live&&token===this.generation)load.disabled=false;}
     };
+    if(this.initial)load.click();
   }
   private renderPlan(body:HTMLElement,target:Ref,rootRange:Range,oldLines:string[],newLines:string[]){
     const original=this.nodes[0].entry,targetRoot=migratedRef(target,rootRange);

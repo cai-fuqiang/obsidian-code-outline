@@ -1,3 +1,6 @@
+import {withReuse} from "./reuse";
+import {readingVersionChanged} from "./outline";
+import type {EditorView} from "@codemirror/view";
 import {App,ItemView,Notice,setIcon,type WorkspaceLeaf} from "obsidian";
 import {matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
 import {kinds} from "./kinds";
@@ -39,7 +42,7 @@ export class KnowledgePanel {
   private snapshot:IndexSnapshot={nodes:[],failed:[]};
   private query="";
   private mode="tree";
-  private version="";
+  private get version(){return this.library.version;}
   private status:WorkFilter="all";
   private expand=new Map<string,boolean>();
   private result!:HTMLElement;
@@ -63,9 +66,9 @@ export class KnowledgePanel {
     this.filters=root.createDiv({cls:"co-k-filters"});
     const selects=root.createDiv({cls:"co-k-selects"});
     this.picker=selects.createEl("select",{attr:{"aria-label":"版本"}});
-    this.picker.onchange=()=>{this.version=this.picker.value;this.render();};
+    this.picker.onchange=()=>{this.library.select(this.picker.value);};
     const status=selects.createEl("select",{attr:{"aria-label":"分析状态"}});
-    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["unset","未标记"]])
+    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["review","待复审"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["unset","未标记"]])
       status.createEl("option",{text}).value=value;
     status.onchange=()=>{this.status=status.value as WorkFilter;this.render();};
     this.message=root.createDiv({cls:"co-k-message",attr:{"aria-live":"polite"}});
@@ -85,7 +88,7 @@ export class KnowledgePanel {
     const token=++this.token;
     this.message.textContent="正在读取本库笔记…";
     try{
-      const snapshot=await this.library.index.refresh();
+      const snapshot=withReuse(await this.library.index.refresh());
       if(!this.live||token!==this.token)return;
       this.snapshot=snapshot;
       const versions=new Map<string,string>();
@@ -96,15 +99,13 @@ export class KnowledgePanel {
       this.picker.empty();
       this.picker.createEl("option",{text:"全部版本"}).value="";
       for(const [key,text] of versions)this.picker.createEl("option",{text}).value=key;
-      if(!versions.has(this.version))this.version="";
-      this.picker.value=this.version;
       this.render();
     }catch(e){if(this.live&&token===this.token)this.message.textContent=String(e);}
   }
   private node(host:HTMLElement,node:IndexedNode,versionOnly=false,flat=false) {
     const {entry:e,path}=node;
     const rev=e.ref.sha.slice(0,8),alias=node.version;
-    const version=alias&&alias!==rev?alias+" · "+rev:rev;
+    const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
     const b=host.createEl("button",{type:"button",cls:"co-k-node"});
     b.dataset.kind=e.kind||"plain";
     b.title=[e.kind?kinds[e.kind].label:"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,e.detail].filter(Boolean).join("\n");
@@ -115,7 +116,7 @@ export class KnowledgePanel {
     if(flat||this.query||versionOnly)body.createEl("small",{text:(e.kind?kinds[e.kind].label+" · ":"")+(flat?e.ref.path+" ":"")+label(e.ref)+(versionOnly?"":" · "+version)+(e.note?" · "+e.note:"")});
     else body.createEl("small",{text:version+" · "+label(e.ref)});
     if(e.status){
-      const badge=b.createSpan({cls:"co-k-state",text:({done:"✓",todo:"○",doing:"◐",question:"?"})[e.status]});
+      const badge=b.createSpan({cls:"co-k-state",text:({done:"✓",review:"↻",todo:"○",doing:"◐",question:"?"})[e.status]});
       badge.dataset.state=e.status;badge.title=statusLabel(e.status);badge.setAttribute("aria-label",badge.title);
     }
     b.onclick=()=>void this.library.open(node).catch(err=>new Notice(String(err)));
@@ -153,6 +154,9 @@ export class KnowledgePanel {
   }
   render(){
     if(!this.live)return;
+    if(this.version&&![...this.picker.options].some(o=>o.value===this.version))
+      this.picker.createEl("option",{text:"当前版本无记录 · "+this.version.slice(-40,-32)}).value=this.version;
+    this.picker.value=this.version;
     const result=this.result,scroll=result.scrollTop;
     result.empty();this.filters.empty();
     const base=searchNodes(this.snapshot.nodes,this.query).filter(n=>(!this.version||revision(n)===this.version)&&matchesWork(n.entry,this.status));
@@ -192,10 +196,26 @@ export class KnowledgePanel {
 export class KnowledgeLibrary {
   panels=new Set<KnowledgePanel>();
   recent:string[]=[];
+  version="";
+  select(value:string){
+    this.version=value;
+    try{writeState(window.localStorage,"version:"+this.key,value);}catch{/* session only */}
+    this.panels.forEach(p=>p.render());
+    for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]){
+      const view=(leaf.view as {editor?:{cm?:EditorView}}).editor?.cm;
+      if(view?.dom.isConnected)view.dispatch({effects:readingVersionChanged.of(null)});
+    }
+  }
+  async reading(view?:EditorView){
+    const snapshot=withReuse(await this.index.refresh(view));
+    if(this.version)snapshot.nodes=snapshot.nodes.filter(n=>revision(n)===this.version);
+    return snapshot;
+  }
   private key:string;
   constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>){
     this.key="recent:"+noteScope(app,"library");
     try{
+      this.version=readState(window.localStorage,"version:"+this.key)||"";
       const ids=JSON.parse(readState(window.localStorage,this.key)||"[]");
       if(Array.isArray(ids))this.recent=ids.filter(id=>typeof id==="string").slice(0,30);
     }catch{/* keep this session in memory */}

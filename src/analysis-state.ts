@@ -1,6 +1,7 @@
 /** Explicit knowledge state; unlike folding it belongs to the Markdown note. */
 export const analysisStatuses={
   todo:{label:"待分析",icon:"circle"},
+  review:{label:"待复审",icon:"git-compare"},
   doing:{label:"分析中",icon:"clock"},
   question:{label:"有疑问",icon:"circle-help"},
   done:{label:"已理解",icon:"check-circle"},

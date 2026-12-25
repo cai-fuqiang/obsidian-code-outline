@@ -57,9 +57,9 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         (fn?fn.title+" "+label(fn.ref):parents.at(-1)?.title||"待归类")+"  ·  "+r.sha.slice(0,8)+"  ›  "+label(r)+
         (p.offline?"  ·  无源码缓存，保留原始链接":"");
       if(p.other.length){
-        const external=select("other","其他笔记有相同区间");
+        const external=select("other",p.other.some(n=>n.shared)?"该区间已有共享分析":"其他笔记有相同区间");
         option(external,"继续归档，不改动其他笔记","");
-        p.other.forEach((n,i)=>option(external,"仅复用 "+n.path+" · "+n.entry.title,String(i)));
+        p.other.forEach((n,i)=>option(external,(n.shared?"引用共享分析 "+label(n.entry.ref)+" · ":"仅复用 ")+n.path+" · "+n.entry.title,String(i)));
       }
       if(p.paths.length>1&&!folder.value){
         const dest=select("path","目标笔记");

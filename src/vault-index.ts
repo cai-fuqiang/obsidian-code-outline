@@ -5,7 +5,7 @@ import { parseScanned, scanNote, type Entry } from "./formats";
 import { targetParts } from "./kinds";
 import type { Ref } from "./source";
 
-export type IndexedNode = { path:string; entry:Entry; version?:string };
+export type IndexedNode = { path:string; entry:Entry; version?:string; shared?:{origin:Ref;root:string} };
 function indexedEntries(path:string,text:string):IndexedNode[]{
   const note=scanNote(text);
   const titles=new Map(note.markers.map(m=>[m.first,m.heading?.title]));

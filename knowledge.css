@@ -37,3 +37,4 @@
 .co-knowledge .co-k-state[data-state=question] {color:var(--color-orange);}
 .co-knowledge .co-k-state[data-state=doing] {color:var(--color-blue);}
 .co-knowledge .co-k-more {width:100%; margin-top:8px;}
+.co-knowledge .co-k-state[data-state=review] {color:var(--color-orange);}

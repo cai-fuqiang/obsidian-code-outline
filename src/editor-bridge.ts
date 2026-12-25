@@ -1,3 +1,4 @@
+import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
 import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
@@ -18,7 +19,7 @@ declare function require(name:"fs"): {promises:Files};
 declare function require(name:"os"): {homedir():string};
 export function editorSnapshot(snapshot:IndexSnapshot) {
   const files:Record<string,unknown[]>=Object.create(null);
-  for(const {path,entry:e} of snapshot.nodes){
+  for(const {path,entry:e} of withReuse(snapshot).nodes){
     const key=e.ref.repo.toLowerCase()+"/"+e.ref.url.split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
     (files[key]??=[]).push({path,id:e.id,sha:e.ref.sha,start:e.ref.start,end:e.ref.end,
       title:e.title,note:e.note,detail:e.detail,lines:Object.fromEntries(e.lineNotes),

@@ -112,7 +112,7 @@ function! CodeOutlineLocalPreview(first,last) abort
   let l:out=['Code Outline · '.strftime('%m-%d %H:%M',s:index.updated/1000)]
   if s:index.failed | call add(l:out,'部分笔记读取失败') | endif
   for l:e in l:now
-    let l:status=get({'done':'已理解','todo':'待分析','doing':'分析中','question':'有疑问'},l:e.status,'笔记')
+    let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问'},l:e.status,'笔记')
     call add(l:out,printf('%s  %s  L%d–%d',l:status,l:e.title,l:e.start,l:e.end))
     for l:n in sort(keys(l:e.lines),'n')
       if str2nr(l:n)>=a:first && str2nr(l:n)<=a:last | call add(l:out,'  💬 '.l:e.lines[l:n]) | endif

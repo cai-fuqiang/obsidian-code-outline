@@ -1,3 +1,4 @@
+import {withReuse} from "./reuse";
 import {App,MarkdownView,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
@@ -58,6 +59,7 @@ export class ArchiveService {
   async prepare(ref:Ref,source?:EditorView,folder?:string,selected?:string) {
     const [snapshot,lines]=await Promise.all([this.index.refresh(source),this.store.get(ref).catch(()=>undefined)]);
     if(snapshot.failed.length)throw Error("部分笔记读取失败，请重建索引后重试。");
+    const shared=withReuse(snapshot).nodes.filter(n=>n.shared&&contains(n.entry.ref,ref));
     const known=snapshot.nodes.filter(n=>managed(n.entry)&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
     const paths=Array.from(new Set(known.map(n=>n.path)));
     const enclosing=Array.from(new Set(known.filter(n=>contains(n.entry.ref,ref)).map(n=>n.path)));
@@ -75,10 +77,10 @@ export class ArchiveService {
     const file=this.app.vault.getFileByPath(path);
     const content=this.open(path)?.editor.state.doc.toString()??(file?await this.app.vault.read(file):"");
     const analysis=inspectArchive(content,ref,lines,this.manual(path));
-    return {analysis,path,paths,other:other.filter(n=>n.path!==path),base,folder,exists:!!file,ambiguous:!folder&&!chosen&&preferred.length>1,offline:!lines};
+    return {analysis,path,paths,other:[...shared,...other.filter(n=>n.path!==path)],base,folder,exists:!!file,ambiguous:!folder&&!chosen&&preferred.length>1,offline:!lines};
   }
   async reuse(node:IndexedNode) {
-    const snapshot=await this.index.refresh();
+    const snapshot=withReuse(await this.index.refresh());
     const current=snapshot.nodes.find(n=>n.path===node.path&&n.entry.id===node.entry.id&&identicalRange(n.entry.ref,node.entry.ref));
     if(!current)throw Error("引用目标已变化，请重新选择。");
     return current;

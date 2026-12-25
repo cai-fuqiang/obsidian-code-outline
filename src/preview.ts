@@ -43,6 +43,7 @@ export function expandedPosition(position:PreviewPosition,old:Ref,next:Ref):Prev
 }
 
 type LineEditor = {
+  readOnly?:boolean;
   editor?:object;
   annotationRenderer?:AnnotationRenderer;
   notes: ReadonlyMap<number,string>;
@@ -116,7 +117,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   };
 
   function beginNote(line: number,owner?:Entry): void {
-    if (!alive || !annotations) return;
+    if (!alive || !annotations || annotations.readOnly) return;
     if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
     picker?.reset();
     if (editing && editing.draft !== (noteAt(editing.line,editing.owner) || "")) {
@@ -182,6 +183,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
+      if(annotations?.readOnly){view.disabled=true;panel.appendChild(view);return;}
       if(!inline)view.title="编辑行批注";
       view.setAttribute("aria-description","编辑第 "+line+" 行批注");
       view.addEventListener("click", () => beginNote(line,owner));
@@ -459,7 +461,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (annotations) {
         const gutter = document.createElement("span");
         gutter.className = "co-line-gutter";
-        if (selected) {
+        if (selected && !annotations.readOnly) {
           const line = n;
           const available=notes.has(n) && ranges?.children.find(e=>e.ref.start<=n && n<=e.ref.end && !e.lineNotes.has(n));
           const add = button(gutter, "添加行批注", () => beginNote(line,available || undefined));

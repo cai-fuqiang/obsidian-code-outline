@@ -271,3 +271,8 @@
 .co-snapshots { display:flex; flex-wrap:wrap; gap:4px; margin-inline-start:6px; }
 .co-snapshots .co-snapshot { font:var(--font-ui-smaller) var(--font-monospace); height:24px; box-shadow:none; padding:0 7px; border-radius:6px; background:var(--background-secondary); color:var(--text-muted); }
 .co-snapshots .co-snapshot[aria-pressed=true] { background:var(--interactive-accent); color:var(--text-on-accent); }
+
+.co-version-fallback {color:var(--text-muted); font-size:var(--font-ui-smaller);}
+.co-outline-heading .co-shared-tab {font-size:var(--font-ui-smaller); height:24px; padding:0 7px; box-shadow:none;}
+.co-outline-heading .co-shared-tab[aria-pressed=true] {background:var(--interactive-accent); color:var(--text-on-accent);}
+.co-analysis-status[data-status=review] {--co-status-color:var(--color-orange,#c47e26);}

@@ -1,3 +1,4 @@
+import {bindings} from "./reuse";
 import {groupId} from "./archive";
 import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
@@ -31,6 +32,7 @@ type ViewState = {
   decorations: DecorationSet;
 };
 const toggle = StateEffect.define<Toggle>();
+export const readingVersionChanged=StateEffect.define<null>();
 export const revealParents = StateEffect.define<string[]>();
 export const allRows = StateEffect.define<"raw" | "outline" | "restoreSource" | "hideSource" | "expand" | "fold" | "details" | "hideDetails">();
 
@@ -78,6 +80,8 @@ export function outlineExtension(
   references?: (entry:Entry,view:EditorView)=>void,
   status?: (entry:Entry,view:EditorView)=>void,
   version?: (entry:Entry,view:EditorView)=>void,
+  perspective?:()=>string,
+  shared?:(entry:Entry,view:EditorView,sha:string)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -100,6 +104,7 @@ export function outlineExtension(
       readonly numbered:boolean,
       readonly flow?:FlowView,
       readonly tabs?:{entry:Entry;label:string}[],
+      readonly reading="",
     ) { super(); }
     eq(other: WidgetType): boolean {
       return other instanceof OutlineWidget && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
@@ -117,7 +122,7 @@ export function outlineExtension(
       if (this.flow || other.flow) {
         if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
       }
-      if(this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
+      if(this.reading!==other.reading||this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
       return this.row.ordinal===other.row.ordinal &&
         this.row.parent===other.row.parent && this.row.block===other.row.block &&
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
@@ -195,6 +200,16 @@ export function outlineExtension(
             b.setAttribute("aria-pressed",String(node.id===entry.id));
           }
           if(version)button(tabs,"co-snapshot","＋","对比并迁移到新版本",()=>version(entry,view));
+        }
+        if(shared&&entry.kind==="function"){
+          const aliases=bindings(entry);
+          for(const alias of aliases){
+            const b=button(heading,"co-snapshot co-shared-tab","共享 · "+(alias.version||alias.ref.sha.slice(0,8)),
+              "查看共享版本 "+alias.ref.sha,()=>shared(entry,view,alias.ref.sha));
+            b.setAttribute("aria-pressed",String(this.reading===alias.ref.sha));
+          }
+          if(this.reading&&entry.ref.sha!==this.reading&&!aliases.some(b=>b.ref.sha===this.reading))
+            heading.createSpan({cls:"co-version-fallback",text:"其他版本 · "+entry.ref.sha.slice(0,8)});
         }
         if (this.groupClosed) {body.remove();return host;}
         const [hasSource, folded, canRestore] = this.toolbarState.split(",");
@@ -514,9 +529,12 @@ export function outlineExtension(
       const groupClosed=ui.group.has(block);
       const root=rows[start].entry;
       const marker=starts.get(root.from);
+      const selected=perspective?.()||"",prefix=root.ref.repo.toLowerCase()+"@";
+      const reading=selected.startsWith(prefix)?selected.slice(prefix.length):"";
       const key=groupId(root),tabs=key&&groups.get(key);
       if(tabs && tabs.some(t=>t.entry===root)){
-        const active=tabs.find(t=>t.entry.id===ui.versions.get(key!))??tabs[0];
+        const active=tabs.find(t=>t.entry.id===ui.versions.get(key!))??
+          tabs.find(t=>t.entry.ref.sha===reading)??tabs.find(t=>bindings(t.entry).some(b=>b.ref.sha===reading))??tabs[0];
         if(active.entry!==root){
           ranges.push(Decoration.replace({block:true}).range(marker?.from??root.from,rows[end-1].entry.to));
           start=end;continue;
@@ -534,7 +552,7 @@ export function outlineExtension(
         const from=row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
-          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined);
+          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined,reading);
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
@@ -562,7 +580,7 @@ export function outlineExtension(
     update(value, tr) {
       const scope = scopeFor(tr.state);
       const loading = value.scope !== scope || (tr.docChanged && !tr.startState.doc.length);
-      let changed = loading || tr.docChanged || tr.effects.some(e=>e.is(orderChanged)) ||
+      let changed = loading || tr.docChanged || tr.effects.some(e=>e.is(orderChanged)||e.is(readingVersionChanged)) ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
       const focus=tr.selection && entriesFor(tr.state).find(e=>e.from<=tr.selection!.main.head&&e.to>=tr.selection!.main.head);
       if(focus)changed=true;
@@ -581,6 +599,7 @@ export function outlineExtension(
         for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
       for (const effect of tr.effects) {
+        if(effect.is(readingVersionChanged))ui.versions.clear();
         if (effect.is(showFlow)) {
           const {block,state}=effect.value;
           ui.raw.delete(block);
