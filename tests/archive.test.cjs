@@ -56,6 +56,48 @@ function setup(t) {
   t.after(()=>{v.destroy();p.onunload();document.querySelectorAll('.co-modal').forEach(m=>m.remove())});
   return {p,v,files,texts};
 }
+test('deleting the last outline leaves a reusable source heading',()=>{
+  const first=add('',ref(4)),tree=new api.OutlineTree(first.text);
+  const empty=api.applyText(first.text,tree.remove(tree.nodes[0],true));
+  assert.equal(empty,'# fs/namei.c\n\n');
+  const again=add(empty,ref(6));
+  assert.equal(again.text.split('# fs/namei.c').length,2);
+  assert.equal(api.parseEntries(again.text)[1].ref.start,6);
+  for(const text of ['# other/namei.c\n\n',empty+'my notes',empty+'<!-- keep -->',empty+first.text.replaceAll('torvalds','fork')])
+    assert.throws(()=>add(text,ref(4)),/占用/);
+});
+test('archive preview and save reuse the empty blk-mq-debugfs.h note without duplicating its heading',async t=>{
+  const {p,texts}=setup(t);
+  const r=ref(13,'a','block/blk-mq-debugfs.h'),target='Code/linux/'+r.path+'.md';
+  const empty='# block/blk-mq-debugfs.h\n\n';
+  await p.app.vault.create(target,empty);
+  host.requestUrl=async()=>({status:200,text:'\n'.repeat(10)+'struct blk_mq_debugfs_attr {\n const char *name;\n umode_t mode;\n};'});
+  p.protocol({mode:'record',url:r.url});await tick();
+  const info=document.querySelector('.co-archive-info').textContent;
+  assert.ok(info.includes(target),info);
+  assert.equal(texts.get(target),empty);
+  assert.match(document.querySelector('.co-archive-member').selectedOptions[0].textContent,/blk_mq_debugfs_attr\.mode/);
+  document.querySelector('.co-modal .mod-cta').click();await tick();
+  const saved=texts.get(target);
+  assert.ok(saved.startsWith(empty+'<!-- code-outline'));
+  assert.deepEqual(api.parseEntries(saved).map(e=>e.title),['struct blk_mq_debugfs_attr','mode']);
+});
+test('occupied archive shows the conflicting path on preview and save, refresh clears the error',async t=>{
+  const {p,texts}=setup(t);
+  await p.app.vault.create(path,'# fs/namei.c\n\nmy notes');
+  p.protocol({mode:'record',url:ref(4).url});await tick();
+  const info=document.querySelector('.co-archive-info').textContent;
+  assert.ok(info.includes(path)&&info.includes('占用'),info);
+  document.querySelector('.co-modal .mod-cta').click();await tick();
+  assert.equal(warnings.at(-1),info);
+  assert.equal(texts.get(path),'# fs/namei.c\n\nmy notes');
+  texts.set(path,'# fs/namei.c\n\n');
+  document.querySelector('.co-archive-refresh').click();await tick();
+  texts.set(path,'concurrent edit');
+  document.querySelector('.co-modal .mod-cta').click();await tick();
+  assert.match(warnings.at(-1),/已变化/);
+  assert.equal(texts.get(path),'concurrent edit');
+});
 test('preview is read-only, saving inserts an undoable link and concurrent writes cannot clobber',async t=>{
   const {p,v,files,texts}=setup(t);
   function paste(){

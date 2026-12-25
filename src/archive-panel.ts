@@ -28,7 +28,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   form.querySelector(".co-style-controls")!.before(panel);
   const urlRow=form.querySelector(".co-form-field")!;
   urlRow.after(mode);
-  let token=0,plan:DestinationPlan|undefined,busy=false,previous="",selected="";
+  let token=0,plan:DestinationPlan|undefined,busy=false,previous="",selected="",previewError="";
   const original=local.map(e=>e.hidden);
   const active=()=>mode.value!=="local";
   let pick:ReturnType<typeof declarationPicker>|undefined;
@@ -40,7 +40,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   const option=(el:HTMLSelectElement,text:string,id:string)=>el.createEl("option",{text}).value=id;
   const update=async()=>{
     const id=++token,r=ref();
-    plan=undefined;options.empty();pick=undefined;typeRow.hidden=false;suggest();
+    plan=undefined;previewError="";options.empty();pick=undefined;typeRow.hidden=false;suggest();
     panel.hidden=!active();
     local.forEach((e,i)=>e.hidden=active()||original[i]);
     if(!active())return;
@@ -55,7 +55,6 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
     try{
       const p=await service.prepare(r,source,folder.value.trim(),selected);
       if(token!==id||ref()?.url!==r.url)return;
-      plan=p;
       const {parents,fn,exact,ambiguous,groups,group,structure}=p.analysis;
       info.textContent=(p.exists?"归档到 ":"新建 ")+p.path+"\n"+
         (fn?fn.title+" "+label(fn.ref):structure?"struct "+structure.name:parents.at(-1)?.title||"原选区")+"  ·  "+r.sha.slice(0,8)+"  ›  "+label(r)+
@@ -97,7 +96,12 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         for(const e of groups)option(target,e.title+" · "+e.ref.sha.slice(0,8),groupId(e)!);
         target.value=group||"";
       }
-    }catch(e){if(token===id)info.textContent=String(e);}
+      plan=p;
+    }catch(e){
+      if(token!==id||ref()?.url!==r.url)return;
+      previewError=e instanceof Error?e.message:String(e);
+      info.textContent=previewError;
+    }
   };
   mode.onchange=()=>{if(!ctx.only)service.pref("mode",mode.value);void update();};
   folder.oninput=()=>{selected="";void update();};
@@ -106,7 +110,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   const choice=(key:string)=>options.querySelector<HTMLSelectElement>(".co-archive-"+key)?.value;
   return {active,update,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
     if(busy)return;
-    if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice("请等待归档预览完成，或检查目标路径。");return;}
+    if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice(previewError||"请等待归档预览完成。");return;}
     if(plan.ambiguous){new Notice("请选择目标笔记。");return;}
     busy=true;
     const link=mode.value==="link";

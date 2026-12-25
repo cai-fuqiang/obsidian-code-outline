@@ -76,7 +76,9 @@ export class ArchiveService {
     await this.folders(path);
     const file=this.app.vault.getFileByPath(path);
     const content=this.open(path)?.editor.state.doc.toString()??(file?await this.app.vault.read(file):"");
-    const analysis=inspectArchive(content,ref,lines,this.manual(path));
+    let analysis;
+    try{analysis=inspectArchive(content,ref,lines,this.manual(path));}
+    catch(e){throw Error(path+"\n"+(e instanceof Error?e.message:String(e)));}
     return {analysis,path,paths,other:[...shared,...other.filter(n=>n.path!==path)],base,folder,exists:!!file,ambiguous:!folder&&!chosen&&preferred.length>1,offline:!lines};
   }
   async reuse(node:IndexedNode) {

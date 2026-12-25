@@ -9,6 +9,7 @@ import {OutlineTree} from "./tree";
 import {identicalRange} from "./vault-index";
 import {declaration,hasDeclaration,scanDeclarations,validateDeclaration,type Declaration,type DeclarationScan} from "./declarations";
 
+const archiveHeading=(ref:Ref)=>"# "+ref.path;
 export function archivePath(ref:Ref,folder:string) {
   const path=folder+"/"+ref.path+".md";
   if(path.split("/").some(s=>!s || s.startsWith(".") || s.trim()!==s || s.endsWith(".") ||
@@ -55,7 +56,10 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   if(tree.markers.some(m=>!m.supported)||tree.nodes.some(n=>n.entry.unsafeMetadata)||tree.nodes.length!==tree.byId.size)
     throw Error("目标含受保护格式、重复 ID 或异常元数据。");
   const roots=tree.nodes.filter(n=>!n.parent).map(n=>n.entry);
-  if(text.trim() && !roots.some(e=>e.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&e.ref.path===ref.path))
+  // Removing the last outline leaves just the generated source heading.
+  const content=text.trimEnd();
+  if(content && content!==archiveHeading(ref) &&
+    !roots.some(e=>e.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&e.ref.path===ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
   const fn=lines && enclosing(lines,ref,scan);
@@ -154,7 +158,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       let content=nodeText(root,rootId,"");
       if(d.field){expected=rootId;added++;content+="\n"+nodeText(selected,id,"  ");}
       const {change}=tree.insertSubtree(content,"",title+" · "+version);
-      if(!tree.text)change.insert="# "+ref.path+"\n\n"+change.insert;
+      if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
   } else {
@@ -187,7 +191,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       if(rootId!==id){expected=rootId;added++;content+="\n"+nodeText(child,id,"  ");}
       const version=choice.alias?.trim()||ref.sha.slice(0,8);
       const {change}=tree.insertSubtree(content,"",title+" · "+version);
-      if(!tree.text)change.insert="# "+ref.path+"\n\n"+change.insert;
+      if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
   }
