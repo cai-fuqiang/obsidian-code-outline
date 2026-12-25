@@ -153,6 +153,45 @@ test("select line with two operands, navigate both ways, restore filters and und
   assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail).length,1);
   assert(undo(v));assert.equal(v.state.doc.toString(),saved);
 });
+test("linking a line survives Modal.open saving its own selection, even without a recorded field",async t=>{
+  const {p,v}=setup(t);
+  const line="    spin_lock_nested(&dentry->d_lock, 2);";
+  host.requestUrl=async()=>({status:200,text:code.with(2,line).join("\n")});
+  p.read(v,origin[0].entry);await tick();
+  await click('.co-reader [data-line="3"] .co-preview-number');
+  await click(".co-reader .co-link-field");
+  assert.doesNotMatch(q(".co-access-modal").textContent,/TypeError/);
+  assert.equal(q(".co-access-selection").textContent,line.trim());
+  assert.equal(q(".co-access-line").value,"3");
+  assert.equal(q(".co-access-object").value,"dentry");
+  assert.equal(q(".co-field-search").value,"d_lock");
+  assert(q(".co-access-more").open);
+  assert.match(q(".co-field-choices").textContent,/未找到同版本字段/);
+  assert.equal(v.state.doc.toString(),text);
+});
+
+test("pointer release on the field button keeps the original click target while source text remains selected",async t=>{
+  const {p,v}=setup(t);
+  p.read(v,origin[0].entry);await tick();
+  const cell=q('.co-reader [data-line="3"] .co-preview-text');
+  const node=cell.firstChild.firstChild||cell.firstChild;
+  const sel=window.getSelection(),range=document.createRange(),word="parent->d_seq",start=node.textContent.indexOf(word);
+  range.setStart(node,start);range.setEnd(node,start+word.length);
+  sel.removeAllRanges();sel.addRange(range);
+  cell.dispatchEvent(new window.MouseEvent("pointerup",{bubbles:true}));
+  const link=q(".co-reader .co-link-field");
+  sel.removeAllRanges();sel.addRange(range);
+  for(const event of ["pointerdown","pointerup"])link.dispatchEvent(new window.MouseEvent(event,{bubbles:true}));
+  assert(link.isConnected,"pointerup replaced the button before click");
+  link.click();await tick();
+  assert.equal(q(".co-access-selection").textContent,word);
+  assert.equal(q(".co-access-object").value,"parent");
+  assert.equal(q(".co-field-search").value,"d_seq");
+  await click('.co-quick-op[data-operation="读取"]');
+  const entry=api.parseEntries(v.state.doc.toString())[2];
+  assert.equal(api.accesses(entry.detail)[0].qualified,"dentry.d_seq");
+});
+
 test("inline selection prefill and first-time definition from permanent link",async t=>{
   const {p,v,texts}=setup(t,text,false);
   p.read(v,origin[0].entry);await tick();

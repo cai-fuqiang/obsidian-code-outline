@@ -28,7 +28,7 @@ export class FieldAccessModal extends Modal {
   private filters:Filters={query:"",op:"",version:"",scroll:0};
   private resolve=(link:string,path:string)=>this.app.metadataCache.getFirstLinkpathDest(link,path)?.path;
   constructor(app:App,private view:EditorView,private index:VaultIndex,private node:IndexedNode,
-    private actions:Actions,private selection?:AccessSelection){
+    private actions:Actions,private accessSelection?:AccessSelection){
     super(app);
     this.app=app;
   }
@@ -162,7 +162,7 @@ export class FieldAccessModal extends Modal {
     const edit=(prior?:Access)=>{
       editor.empty();
       const source=this.node.entry;
-      const selected=prior?undefined:this.selection;
+      const selected=prior?undefined:this.accessSelection;
       if(selected)editor.createEl("pre",{cls:"co-access-selection",text:selected.text.trim()});
       const expr=expressions(selected?.text.split("\n")[0]||"");
       const initial=expr.length===1?expr[0]:undefined;
@@ -228,7 +228,8 @@ export class FieldAccessModal extends Modal {
         if(manualPick)option(candidates,choices.length?"请选择字段":"未找到同版本字段","");
         choices.forEach((n,i)=>option(candidates,declaration(n.entry)!.qualified+" · "+n.entry.ref.path+" "+label(n.entry.ref)+" · "+n.path,String(i)));
         if(pick!==undefined&&pick>=0)candidates.value=String(pick);
-        info.textContent=choices.length?"同一提交 · "+choices.length+" 个候选":"粘贴字段声明的 GitHub 永久链接，可先创建字段。";
+        info.textContent=choices.length?"同一提交 · "+choices.length+" 个候选":
+          "未找到同版本字段。若访问的是宏或别名，请搜索实际成员。也可粘贴字段声明的 GitHub 永久链接，先归档再关联。";
         create.hidden=!parseRef(query.value.trim());
         if(!choices.length||!selected||prior||!query.value.trim()||inferred&&!exact.length)form.open=true;
         renderQuick();
@@ -276,7 +277,7 @@ export class FieldAccessModal extends Modal {
       queue.empty();
       for(const s of pending()){
         const row=queue.createDiv({cls:"co-access-bar"});
-        button(row,"待处理 · L"+s.line+" "+s.text,()=>{this.selection=s;edit();},"co-resume-access");
+        button(row,"待处理 · L"+s.line+" "+s.text,()=>{this.accessSelection=s;edit();},"co-resume-access");
         button(row,"移除",()=>{if(write(pendingKey,other(s)))showPending();});
       }
     };

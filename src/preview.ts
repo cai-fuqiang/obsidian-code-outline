@@ -445,7 +445,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         }
       };
       code.onpointercancel = () => { drag = undefined; if (picker) picker.restore(); else paint(ref.start,ref.end); };
-      code.onpointerup = () => {
+      code.onpointerup = event => {
         const span = drag;
         drag = undefined;
         if(!span&&picker&&tools?.access&&!editing&&!picker.busy()){
@@ -453,7 +453,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           const node=sel?.anchorNode;
           const cell=node?.parentElement?.closest<HTMLElement>(".co-preview-text");
           const word=sel?.toString().trim();
-          if(cell&&sel?.focusNode&&cell.contains(sel.focusNode)&&code.contains(cell)&&word&&/(?:->|\.)\s*\w/.test(word)){
+          // A retained source selection must not rebuild the toolbar between pointerup and click.
+          if(cell&&cell.contains(event.target as Node)&&sel?.focusNode&&cell.contains(sel.focusNode)&&
+            code.contains(cell)&&word&&/(?:->|\.)\s*\w/.test(word)){
             const line=Number(cell.closest<HTMLElement>(".co-preview-row")?.dataset.line);
             picker.select(line,line,word);
           }
