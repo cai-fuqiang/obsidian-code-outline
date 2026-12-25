@@ -3370,7 +3370,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         if (picker) picker.restore();
         else paint(ref.start, ref.end);
       };
-      code.onpointerup = () => {
+      code.onpointerup = (event) => {
         const span = drag;
         drag = void 0;
         if (!span && picker && tools?.access && !editing && !picker.busy()) {
@@ -3378,7 +3378,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           const node = sel?.anchorNode;
           const cell = node?.parentElement?.closest(".co-preview-text");
           const word = sel?.toString().trim();
-          if (cell && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && /(?:->|\.)\s*\w/.test(word)) {
+          if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && /(?:->|\.)\s*\w/.test(word)) {
             const line = Number(cell.closest(".co-preview-row")?.dataset.line);
             picker.select(line, line, word);
           }
@@ -5095,13 +5095,13 @@ function button2(el, text, run, cls = "") {
   return b;
 }
 var FieldAccessModal = class _FieldAccessModal extends import_obsidian9.Modal {
-  constructor(app, view, index, node, actions, selection) {
+  constructor(app, view, index, node, actions, accessSelection) {
     super(app);
     this.view = view;
     this.index = index;
     this.node = node;
     this.actions = actions;
-    this.selection = selection;
+    this.accessSelection = accessSelection;
     this.live = false;
     this.request = 0;
     this.filters = { query: "", op: "", version: "", scroll: 0 };
@@ -5249,7 +5249,7 @@ var FieldAccessModal = class _FieldAccessModal extends import_obsidian9.Modal {
     const edit = (prior) => {
       editor.empty();
       const source = this.node.entry;
-      const selected = prior ? void 0 : this.selection;
+      const selected = prior ? void 0 : this.accessSelection;
       if (selected) editor.createEl("pre", { cls: "co-access-selection", text: selected.text.trim() });
       const expr = expressions(selected?.text.split("\n")[0] || "");
       const initial = expr.length === 1 ? expr[0] : void 0;
@@ -5330,7 +5330,7 @@ var FieldAccessModal = class _FieldAccessModal extends import_obsidian9.Modal {
         if (manualPick) option(candidates, choices.length ? "请选择字段" : "未找到同版本字段", "");
         choices.forEach((n, i) => option(candidates, declaration(n.entry).qualified + " · " + n.entry.ref.path + " " + label(n.entry.ref) + " · " + n.path, String(i)));
         if (pick !== void 0 && pick >= 0) candidates.value = String(pick);
-        info.textContent = choices.length ? "同一提交 · " + choices.length + " 个候选" : "粘贴字段声明的 GitHub 永久链接，可先创建字段。";
+        info.textContent = choices.length ? "同一提交 · " + choices.length + " 个候选" : "未找到同版本字段。若访问的是宏或别名，请搜索实际成员。也可粘贴字段声明的 GitHub 永久链接，先归档再关联。";
         create.hidden = !parseRef(query.value.trim());
         if (!choices.length || !selected || prior || !query.value.trim() || inferred && !exact.length) form.open = true;
         renderQuick();
@@ -5394,7 +5394,7 @@ var FieldAccessModal = class _FieldAccessModal extends import_obsidian9.Modal {
       for (const s of pending2()) {
         const row = queue.createDiv({ cls: "co-access-bar" });
         button2(row, "待处理 · L" + s.line + " " + s.text, () => {
-          this.selection = s;
+          this.accessSelection = s;
           edit();
         }, "co-resume-access");
         button2(row, "移除", () => {
