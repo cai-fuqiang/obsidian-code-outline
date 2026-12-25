@@ -65,11 +65,12 @@ export function proseEditor(detail:string){
   }};
 }
 
-export function fieldChoices(nodes:IndexedNode[],source:IndexedNode,query:string,resolve:Resolve){
+export const fieldKey=(n:IndexedNode)=>JSON.stringify([n.path,n.entry.id,n.entry.ref.url]);
+export function fieldChoices(nodes:IndexedNode[],source:IndexedNode,query:string,resolve:Resolve,recent:string[]=[]){
   const text=query.trim(),ref=parseRef(text);
   const part=targetParts(text.replace(/^\[\[|\]\]$/g,"").split("|")[0]);
   const path=part&&(part.file?resolve(part.file,source.path):source.path);
-  return nodes.filter(n=>{
+  const results=nodes.filter(n=>{
     const d=declaration(n.entry);
     if(n.shared||!d?.field||n.entry.unsafeMetadata||!sameRevision(n.entry.ref,source.entry.ref))return false;
     if(part)return n.path===path&&n.entry.id===part.id;
@@ -77,6 +78,15 @@ export function fieldChoices(nodes:IndexedNode[],source:IndexedNode,query:string
     const haystack=["struct",d.qualified,n.entry.title,n.entry.ref.path,n.entry.note,n.path].join(" ").toLowerCase();
     return text.toLowerCase().split(/\s+/).every(term=>haystack.includes(term));
   });
+  const rank=(n:IndexedNode)=>{
+    const d=declaration(n.entry)!;
+    if(text===d.qualified)return 0;
+    if(text===d.field||text===d.field.split(".").at(-1))return 1;
+    return 2;
+  };
+  const order=new Map(recent.map((key,i)=>[key,i]));
+  const recency=(n:IndexedNode)=>order.get(fieldKey(n))??recent.length;
+  return results.sort((a,b)=>rank(a)-rank(b)||recency(a)-recency(b));
 }
 
 export function accessIndex(nodes:IndexedNode[],resolve:Resolve){

@@ -53,13 +53,23 @@ const q=sel=>{const el=document.querySelector(sel);assert(el,sel+" "+String(warn
   const first=session();
   try{
     for(const [source,target,object,operation] of links){
+      const start=performance.now();
       first.plugin.fieldAccess(first.views.get(source.path),first.entry(source),{line:source.line,text:object+"->"+target.qualified.split(".")[1]});
       await tick();
-      const search=q(".co-field-search");
-      search.value=target.qualified;search.dispatchEvent(new window.Event("input"));
-      q(".co-access-object").value=object;
-      q(".co-access-op").value=operation;
-      q(".co-access-save").click();await tick();
+      const manual=object.includes("(");
+      if(manual){
+        const search=q(".co-field-search");
+        search.value=target.qualified;search.dispatchEvent(new window.Event("input"));
+        q(".co-access-object").value=object;
+        q(".co-access-op").value=operation;
+        q(".co-access-save").click();
+      }else{
+        assert.equal(q(".co-access-object").value,object);
+        assert.equal(q('.co-quick-pick[aria-pressed="true"] strong').textContent,target.qualified);
+        q('.co-quick-op[data-operation="'+operation+'"]').click();
+      }
+      await tick();
+      console.log(target.qualified,manual?"manual":"2 actions",Math.round(performance.now()-start)+" ms (mock host)");
       assert(!document.querySelector(".co-access-modal"),String(warnings.at(-1)));
     }
   }finally{first.close();}
@@ -76,6 +86,9 @@ const q=sel=>{const el=document.querySelector(sel);assert(el,sel+" "+String(warn
       await tick();
       q(".co-access-list .co-index-result").click();await tick();
       assert.equal(Number(q(".co-reader .co-target").dataset.line),rows[0].access.line);
+      q('.co-reader [title="后退"]').click();await tick();
+      assert.equal(q(".co-access-list").querySelectorAll("button").length,total);
+      document.querySelector(".co-access-modal").remove();
       second.plugin.reader.close();
     }
     console.log(sha,links.length,"access records survived host recreation, index rebuild and navigation");

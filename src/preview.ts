@@ -49,7 +49,7 @@ type LineEditor = {
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
-  ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition)=>void;
+  ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition,lines:string[])=>void;
   onJump?: (line:number)=>void;
   selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
@@ -543,7 +543,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if(embedded || notes.size)disposeHover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
       const nav=navigation({code,rows,actions,lines,ref,folded,refresh:embedded?.refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});
-      ready=()=>annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:nav.folds()}));
+      ready=()=>annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:nav.folds()}),lines);
     }
     const prevFirst = Number(previous?.querySelector<HTMLElement>(".co-preview-row")?.dataset.line);
     const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;

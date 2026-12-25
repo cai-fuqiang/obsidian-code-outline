@@ -4,7 +4,7 @@ import { styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
 import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
-import { Notice, setIcon } from "obsidian";
+import { Menu, Notice, setIcon } from "obsidian";
 import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
 import type { Ref } from "./source";
 
@@ -176,11 +176,12 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
           owner.createEl("option",{text:"请选择访问归属"}).value="";
           for(const e of [...matches,source])owner.createEl("option",{text:e.title+" · "+label(e.ref)}).value=e.id;
         }
-        button(panel,"关联字段",()=>{
+        const link=button(panel,"关联字段",()=>{
           const entry=owner?[...matches,source].find(e=>e.id===owner!.value):target;
           if(!entry){new Notice("选区对应多个节点，请先选择访问归属。");return;}
           tools.access!(entry,{line:ref.start,text:expression||lines.slice(ref.start-1,ref.end).join("\n")});
-        },"co-link-field").title=owner?"选择访问归属后关联":"记录到 "+target.title+" · L"+ref.start;
+        },"co-link-field");
+        link.title="L · "+(owner?"选择访问归属后关联":"记录到 "+target.title+" · L"+ref.start);
       }
       button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
       button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
@@ -210,11 +211,26 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     panel.focus({preventScroll:true});
     showPanel();
   }
+  code.oncontextmenu=e=>{
+    if(!selection||editing||!(e.target instanceof Element)||!e.target.closest(".co-picked .co-preview-text"))return;
+    const link=panel.querySelector<HTMLButtonElement>(".co-link-field");
+    if(!link)return;
+    e.preventDefault();e.stopPropagation();
+    const menu=new Menu();
+    menu.addItem(i=>i.setTitle("关联字段…").onClick(()=>link.click()));
+    const text=code.ownerDocument.getSelection()?.toString();
+    if(text)menu.addItem(i=>i.setTitle("复制选中文本").onClick(()=>void navigator.clipboard.writeText(text).catch(()=>new Notice("无法访问剪贴板"))));
+    menu.addItem(i=>i.setTitle("复制永久链接").onClick(()=>panel.querySelector<HTMLButtonElement>(".co-copy-link")?.click()));
+    menu.showAtMouseEvent(e);
+  };
   panel.onkeydown = e => {
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {e.preventDefault();reset();return;}
-    if (e.target instanceof Element && e.target.closest("button")) return;
+    if (e.target instanceof Element && e.target.closest("button,select")) return;
+    if(!editing&&e.key.toLowerCase()==="l"){
+      e.preventDefault();panel.querySelector<HTMLButtonElement>(".co-link-field")?.click();return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       if (editing) panel.querySelector<HTMLButtonElement>(".co-quick-save")?.click();
@@ -386,6 +402,6 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   }
   const tree=annotationTree(code,tools.children,headers);
   refresh();
-  tools.controls?.(refresh,toggleRange);
+  tools.controls?.(refresh,toggleRange,()=>fold(()=>folded.clear(),tools.children.filter(c=>closedByTree(c.id)).map(c=>c.id)));
   return {refresh,tree};
 }

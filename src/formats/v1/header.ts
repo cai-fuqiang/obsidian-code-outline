@@ -3,7 +3,7 @@ import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
 import { parseStyle, Style, styleMarker } from "../../style";
 import type { FormValue } from "../../modal";
 import type { Entry } from "../model";
-import {declarationMarker,hasDeclaration} from "../../declarations";
+import {declaration,declarationMarker,hasDeclaration} from "../../declarations";
 
 export const heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>https:\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
 const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^\[\]|]+)\|函数定义\]\])?/g;
@@ -24,6 +24,7 @@ function parts(body:string) {
 
 export function parseMetadata(body:string) {
   const {rawNote,tokens}=parts(body);
+  let fieldGroup:string|undefined;
   let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
   const unknownMetadata:string[]=[];
   let unsafeMetadata=/<!--\s*co-/.test(rawNote);
@@ -32,6 +33,12 @@ export function parseMetadata(body:string) {
     if(key==="type") {
       if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
       else {kind=value as Kind;target=link;}
+    } else if(key==="fieldset") {
+      try {
+        const name=decodeURIComponent(value);
+        if(fieldGroup || link || !name.trim() || /[\r\n\x00]/.test(name))unsafeMetadata=true;
+        else fieldGroup=name;
+      }catch{unsafeMetadata=true;}
     } else if(key==="status") {
       if(status || link || !isAnalysisStatus(value))unsafeMetadata=true;
       else status=value;
@@ -44,7 +51,7 @@ export function parseMetadata(body:string) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  return {kind,target,status,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+  return {kind,target,status,fieldGroup,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
 export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
@@ -66,6 +73,11 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const old=heading.exec(original)?.groups;
   if (!old || old.id!==id) throw Error("节点格式已变化，无法安全写回。");
   const {rawNote,tokens}=parts(old.body);
+  // Omitting the property in a normal edit preserves the original token verbatim.
+  const group=value.fieldGroup?.trim();
+  const changeGroup=group!==undefined && group!==(current.fieldGroup||"");
+  if(changeGroup&&(!declaration(current)?.field||/[\r\n\x00]/.test(group)))throw Error("字段分组无效。");
+  const marker=changeGroup&&group?" <!-- co-fieldset "+encodeURIComponent(group).replaceAll("-","%2D")+" -->":"";
   const keepType=value.kind===current.kind && value.target===current.target;
   const keepStatus=value.status===current.status;
   const keepStyle=value.kind===current.kind && styleMarker(style)===styleMarker(current.style);
@@ -74,9 +86,11 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   for(const [raw,key] of tokens) {
     if(key==="type" && !keepType) body+=type;
     else if(key==="style" && !keepStyle) body+=custom;
+    else if(key==="fieldset" && changeGroup) body+=marker;
     else if(key==="status" && !keepStatus) body+=status;
     else body+=raw;
   }
+  if(changeGroup&&!current.fieldGroup)body+=marker;
   if (!keepType && !tokens.some(t=>t[1]==="type")) body+=type;
   if (!keepStatus && !tokens.some(t=>t[1]==="status")) body+=status;
   const url=current.ref.url===value.ref.url ? old.url : value.ref.url;

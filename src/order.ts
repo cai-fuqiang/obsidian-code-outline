@@ -65,14 +65,14 @@ export class OrderControls {
     this.drag=undefined;
   }
 
-  bind(view:EditorView,row:OrderedRow,line:HTMLElement,slot:HTMLElement,numbered:boolean,root?:string) {
+  bind(view:EditorView,row:OrderedRow,line:HTMLElement,slot:HTMLElement,numbered:boolean,root?:string,projected=false) {
     const {entry,ordinal}=row;
-    const fixed=entry.id===root;
+    const fixed=projected||entry.id===root;
     const handle=slot.createEl("button",{type:"button",cls:"co-grip"});
     handle.dataset.orderId=entry.id;
-    handle.title=fixed?"子节点排序":"拖动排序 · Shift 跨层级 · 右键更多操作";
-    handle.setAttribute("aria-label","调整顺序 "+entry.title);
-    setIcon(handle,fixed?"list-ordered":"grip-vertical");
+    handle.title=projected?"节点操作":fixed?"子节点排序":"拖动排序 · Shift 跨层级 · 右键更多操作";
+    handle.setAttribute("aria-label",(projected?"节点操作 ":"调整顺序 ")+entry.title);
+    setIcon(handle,projected?"ellipsis":fixed?"list-ordered":"grip-vertical");
     let number:HTMLElement|undefined;
     const showNumber=(on:boolean)=>{
       if(!on) {number?.remove();number=undefined;return;}
@@ -108,6 +108,7 @@ export class OrderControls {
         item((declaration(entry)?.field===""?"提升行批注为字段":"提升行批注为节点")+" · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
       popup.addSeparator();
       item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
+      if(projected){popup.showAtMouseEvent(event);return;}
       if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));
       const manual=this.settings(this.scope(view)).manual.has(entry.id);
       item(manual?"新子节点改为按源码行号插入":"新子节点改为手动排序",()=>{
@@ -120,6 +121,7 @@ export class OrderControls {
     line.addEventListener("contextmenu",event=>{
       if(!(event.target as HTMLElement).closest("a,input,textarea,select,.co-reader-detail,.co-note,.co-reader-note"))menu(event);
     });
+    if(projected)return showNumber;
     if(!fixed) {
       handle.draggable=true;
       handle.ondragstart=e=>{

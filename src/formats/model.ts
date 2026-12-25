@@ -5,6 +5,7 @@ import type { Ref } from "../source";
 
 export type Entry = Semantics & {
   id: string;
+  fieldGroup?: string;
   status?: AnalysisStatus;
   unknownMetadata: string[];
   unsafeMetadata?: boolean;

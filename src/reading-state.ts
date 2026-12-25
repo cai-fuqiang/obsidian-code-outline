@@ -6,7 +6,7 @@ import type { Entry } from "./outline";
 
 export type Bookmark = {active:string; line:number; offset:number; top:number; left:number};
 export type PanelKey = {id:string; url:string};
-type Session = Bookmark & {panel?:PanelKey; id:string; url:string; width:number; collapsed:string[]; details:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
+type Session = Bookmark & {grouped?:boolean;closedGroups?:string[];listTop?:number;panel?:PanelKey; id:string; url:string; width:number; collapsed:string[]; details:string[]; sourceHidden?:boolean; refs?:Record<string,string>; position?:PreviewPosition};
 const ids=(value:unknown):string[]=>Array.isArray(value) ? value.filter(s=>typeof s==="string") : [];
 const pixel=(v:number)=>Number.isFinite(v)?v:0;
 
@@ -34,7 +34,7 @@ export function readingState(app:App,view:EditorView) {
         const p=s.position;
         const urls=s.refs && new Map(entries().map(e=>[e.id,e.ref.url]));
         const matching=(id:string)=>!urls || (urls.has(id) && urls.get(id)===s.refs?.[id]);
-        return {...s,width:pixel(s.width)||26,collapsed:ids(s.collapsed).filter(matching),details:ids(s.details).filter(matching),
+        return {...s,grouped:s.grouped===true,closedGroups:ids(s.closedGroups),listTop:pixel(s.listTop??0),width:pixel(s.width)||26,collapsed:ids(s.collapsed).filter(matching),details:ids(s.details).filter(matching),
           top:pixel(s.top),left:pixel(s.left),line:pixel(s.line),offset:pixel(s.offset),
           position:p && {top:pixel(p.top),left:pixel(p.left),folded:ids(p.folded).filter(matching),
             before:Math.max(0,Math.floor(pixel(p.before))),after:Math.max(0,Math.floor(pixel(p.after))),

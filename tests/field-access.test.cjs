@@ -237,3 +237,84 @@ test("same-note links, version filters and re-confirmation for independently cop
   versions.selectedIndex=1;versions.onchange();
   assert.equal(q(".co-access-list").querySelectorAll("button").length,0);
 });
+
+test("keyboard shortcut picks the exact member over substrings, one operation saves and undo restores the selection source",async t=>{
+  const {p,v}=setup(t);
+  p.read(v,origin[0].entry);await tick();
+  const codePane=q(".co-reader .co-preview-code");codePane.scrollTop=54;
+  const cell=q('.co-reader [data-line="3"] .co-preview-text');
+  const node=cell.firstChild.firstChild||cell.firstChild;
+  const sel=window.getSelection(),range=document.createRange(),word="nd->seq",start=node.textContent.indexOf(word);
+  range.setStart(node,start);range.setEnd(node,start+word.length);sel.removeAllRanges();sel.addRange(range);
+  cell.dispatchEvent(new window.Event("pointerup",{bubbles:true}));
+  q(".co-reader .co-selection").dispatchEvent(new window.KeyboardEvent("keydown",{key:"l",bubbles:true}));
+  await tick();
+  assert.equal(q(".co-access-object").value,"nd");
+  assert.match(q(".co-quick-fields").textContent,/nameidata.seq/);
+  await click('.co-quick-op[data-operation="读取"]');
+  const entry=api.parseEntries(v.state.doc.toString())[2],a=api.accesses(entry.detail)[0];
+  assert.deepEqual([a.operation,a.qualified,a.object,a.line],["读取","nameidata.seq","nd",3]);
+  assert.equal(q(".co-reader .co-preview-code").scrollTop,54);
+  assert.equal(entry.target,"#^co-root");
+  const notice=warnings.at(-1);
+  notice.querySelector("button").click();await tick();
+  assert.equal(v.state.doc.toString(),text);
+});
+test("ambiguous fields require a pick even when a recent target exists, stale undo cannot affect later work",async t=>{
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage"),storage=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  const {p,v,fieldView}=setup(t);
+  const extra=add("",2).replaceAll("dentry","other");
+  fieldView.dispatch({changes:{from:fieldView.state.doc.length,insert:"\n"+extra}});
+  const open=async()=>{p.fieldAccess(v,api.parseEntries(v.state.doc.toString())[2],{line:3,text:"parent->d_seq"});await tick()};
+  await open();
+  assert.equal(q(".co-field-choices").value,"");
+  assert(q(".co-quick-op").disabled);
+  const matches=document.querySelectorAll(".co-quick-pick");assert.equal(matches.length,2);
+  matches[1].click();
+  await click('.co-quick-op[data-operation="校验"]');
+  assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail)[0].qualified,"other.d_seq");
+  const notice=warnings.at(-1);
+  v.dispatch({changes:{from:0,insert:"more\n"}});
+  const current=v.state.doc.toString();
+  notice.querySelector("button").click();
+  assert.equal(v.state.doc.toString(),current);
+  await open();
+  assert.match(q(".co-quick-pick").textContent,/other.d_seq/);
+  assert(q(".co-quick-op").disabled);
+});
+
+test("context menu and pending selection survive reopen without modifying the note or guessing a substring",async t=>{
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage"),storage=new Map(),menu=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+  const old=host.Menu;
+  host.Menu=class {
+    addItem(cb){cb({setTitle:title=>({onClick:fn=>menu.set(title,fn)})})}
+    showAtMouseEvent(){}
+  };
+  t.after(()=>{Object.defineProperty(window,"localStorage",previous);host.Menu=old});
+  const {p,v,fieldView}=setup(t);
+  p.read(v,origin[0].entry);await tick();
+  const cell=q('.co-reader [data-line="3"] .co-preview-text');
+  const node=cell.firstChild.firstChild||cell.firstChild;
+  const sel=window.getSelection(),range=document.createRange(),word="nd->seq",start=node.textContent.indexOf(word);
+  range.setStart(node,start);range.setEnd(node,start+word.length);sel.removeAllRanges();sel.addRange(range);
+  cell.dispatchEvent(new window.Event("pointerup",{bubbles:true}));
+  const original=fieldView.state.doc.toString();
+  fieldView.dispatch({changes:{from:0,to:fieldView.state.doc.length,insert:add("",2)}});
+  cell.dispatchEvent(new window.MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+  menu.get("关联字段…")();await tick();
+  assert(q(".co-quick-op").disabled);
+  await click(".co-keep-access");assert.equal(v.state.doc.toString(),text);
+  p.reader.close();
+  fieldView.dispatch({changes:{from:0,to:fieldView.state.doc.length,insert:original}});
+  p.fieldAccess(v,source.entry);await tick();
+  await click(".co-resume-access");
+  assert.equal(q(".co-access-object").value,"nd");
+  await click('.co-quick-op[data-operation="读取"]');
+  const entry=api.parseEntries(v.state.doc.toString())[2];
+  assert.equal(api.accesses(entry.detail)[0].qualified,"nameidata.seq");
+  p.fieldAccess(v,entry);await tick();
+  assert(!document.querySelector(".co-resume-access"));
+});

@@ -1,6 +1,9 @@
+import {undo} from "@codemirror/commands";
+import {noteScope} from "./reading-state";
+import {readState,writeState} from "./local-state";
 import {App,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
-import {accessIndex,editAccess,expressions,fieldChoices,operations,sameRevision,type Access,type AccessRow,type Operation} from "./field-access";
+import {accessIndex,editAccess,expressions,fieldChoices,fieldKey,operations,sameRevision,type Access,type AccessRow,type Operation} from "./field-access";
 import {declaration} from "./declarations";
 import {parseRef,type Ref} from "./source";
 import {label} from "./ranges";
@@ -113,7 +116,47 @@ export class FieldAccessModal extends Modal {
     render();list.scrollTop=filter.scroll;
   }
 
+  private saved(before:EditorView["state"]["doc"],target:IndexedNode,operation:Operation,line:number){
+    const view=this.view,after=view.state.doc;
+    const fragment=view.dom.ownerDocument.createDocumentFragment();
+    fragment.append((before===after?"已有关联":"已关联")+" · L"+line+" "+operation+" "+declaration(target.entry)!.qualified+" ");
+    if(before!==after){
+      const revert=view.dom.ownerDocument.createElement("button");
+      revert.textContent="撤销";
+      revert.onclick=()=>{
+        if(!view.dom.isConnected||view.state.doc!==after||view.state.readOnly||!undo(view)){
+          new Notice("笔记已变化，请在原笔记中撤销。");return;
+        }
+        revert.disabled=true;revert.textContent="已撤销";
+      };
+      fragment.append(revert);
+    }
+    new Notice(fragment,8000);
+  }
+
   private forward(root:HTMLElement,nodes:IndexedNode[],rows:AccessRow[]){
+    const {entry,path}=this.node;
+    const scope=(key:string)=>"access:"+noteScope(this.app,key);
+    const recentKey=scope("recent");
+    const pendingKey=scope(JSON.stringify([path,entry.id,entry.ref.url]));
+    const read=(key:string)=>{
+      try{
+        const data=JSON.parse(readState(this.view.dom.ownerDocument.defaultView?.localStorage,key)||"[]");
+        return Array.isArray(data)?data:[];
+      }catch{return [];}
+    };
+    const write=(key:string,value:unknown)=>{
+      try{
+        const storage=this.view.dom.ownerDocument.defaultView?.localStorage;
+        if(!storage)return false;
+        writeState(storage,key,JSON.stringify(value));return true;
+      }catch{return false;}
+    };
+    const recent:string[]=read(recentKey).filter(k=>typeof k==="string");
+    const pending=()=>read(pendingKey).filter((p):p is AccessSelection=>typeof p?.text==="string"&&
+      Number.isSafeInteger(p.line)&&p.line>=entry.ref.start&&p.line<=entry.ref.end);
+    const other=(s:AccessSelection)=>pending().filter(p=>p.line!==s.line||p.text!==s.text);
+    const queue=root.createDiv({cls:"co-pending-fields"});
     const editor=root.createDiv({cls:"co-access-editor"});
     const list=root.createDiv({cls:"co-index-results co-access-list"});
     const edit=(prior?:Access)=>{
@@ -123,7 +166,10 @@ export class FieldAccessModal extends Modal {
       if(selected)editor.createEl("pre",{cls:"co-access-selection",text:selected.text.trim()});
       const expr=expressions(selected?.text.split("\n")[0]||"");
       const initial=expr.length===1?expr[0]:undefined;
-      const bar=editor.createDiv({cls:"co-access-bar"});
+      const quick=editor.createDiv({cls:"co-quick-fields"});
+      const form=editor.createEl("details",{cls:"co-access-more"});
+      form.createEl("summary",{text:"搜索字段、填写说明或从声明归档"});
+      const bar=form.createDiv({cls:"co-access-bar"});
       const line=bar.createEl("label",{text:"访问行"}).createEl("input",{type:"number",cls:"co-access-line"});
       line.min=String(source.ref.start);line.max=String(source.ref.end);
       line.value=String(prior?.line??selected?.line??source.ref.start);
@@ -132,14 +178,14 @@ export class FieldAccessModal extends Modal {
       op.value=prior?.operation||"读取";
       const object=bar.createEl("label",{text:"对象表达式"}).createEl("input",{type:"text",cls:"co-access-object"});
       object.value=prior?.object||initial?.object||"";
-      const query=editor.createEl("label",{text:"字段名、块引用或定义永久链接"}).createEl("input",{type:"search",cls:"co-field-search"});
+      const query=form.createEl("label",{text:"字段名、块引用或定义永久链接"}).createEl("input",{type:"search",cls:"co-field-search"});
       query.value=prior?.qualified||initial?.field||"";
-      const candidates=editor.createEl("select",{cls:"co-field-choices",attr:{"aria-label":"同版本字段"}});
-      const info=editor.createDiv({cls:"co-parent-help"});
+      const candidates=form.createEl("select",{cls:"co-field-choices",attr:{"aria-label":"同版本字段"}});
+      const info=form.createDiv({cls:"co-parent-help"});
       let choices:IndexedNode[]=[];
-      const note=editor.createEl("label",{text:"说明（可选）"}).createEl("input",{type:"text",cls:"co-access-note"});
+      const note=form.createEl("label",{text:"说明（可选）"}).createEl("input",{type:"text",cls:"co-access-note"});
       note.value=prior?.note||"";
-      const controls=editor.createDiv({cls:"co-access-bar"});
+      const controls=form.createDiv({cls:"co-access-bar"});
       const create=button(controls,"从声明归档…",()=>{
         const ref=parseRef(query.value.trim());
         if(!ref||!sameRevision(ref,source.ref)){new Notice("请粘贴同仓库、同提交的字段声明永久链接。");return;}
@@ -152,31 +198,60 @@ export class FieldAccessModal extends Modal {
           info.textContent="字段已保存至 "+n.path+"，确认下方关联后写入来源。";
         });
       });
-      const render=(preferred?:IndexedNode)=>{
-        choices=fieldChoices(nodes,this.node,query.value,this.resolve);
+      const renderQuick=()=>{
+        quick.empty();quick.hidden=!!prior||!selected||!choices.length||!query.value.trim();
+        if(quick.hidden)return;
+        const picks=quick.createDiv({cls:"co-quick-picks"});
+        for(const [i,n] of choices.entries()){
+          const d=declaration(n.entry)!;
+          const pick=button(picks,"",()=>{candidates.value=String(i);renderQuick();},"co-quick-pick");
+          pick.setAttribute("aria-pressed",String(candidates.value===String(i)));
+          pick.createEl("strong",{text:d.qualified});
+          pick.createSpan({text:n.entry.ref.path+" "+label(n.entry.ref)+(recent.includes(fieldKey(n))?" · 最近":"")});
+          if(choices.length>1)pick.createSpan({text:n.path});
+        }
+        const actions=quick.createDiv({cls:"co-quick-ops"});
+        actions.createSpan({text:candidates.value?"选择操作并保存":"先选择字段"});
+        for(const operation of operations){
+          const b=button(actions,operation,()=>{op.value=operation;save.click();},"co-quick-op");
+          b.dataset.operation=operation;b.disabled=!candidates.value;
+        }
+      };
+      candidates.onchange=renderQuick;
+      const render=(preferred?:IndexedNode,inferred=false)=>{
+        choices=fieldChoices(nodes,this.node,query.value,this.resolve,recent);
+        const exact=inferred?choices.filter(n=>declaration(n.entry)!.field.split(".").at(-1)===query.value):[];
+        if(exact.length)choices=exact;
         candidates.empty();
         const pick=preferred&&choices.findIndex(n=>n.path===preferred.path&&n.entry.id===preferred.entry.id);
-        if(choices.length!==1||!query.value.trim())option(candidates,choices.length?"请选择字段":"未找到同版本字段","");
+        const manualPick=choices.length!==1||!query.value.trim()||(inferred&&!exact.length);
+        if(manualPick)option(candidates,choices.length?"请选择字段":"未找到同版本字段","");
         choices.forEach((n,i)=>option(candidates,declaration(n.entry)!.qualified+" · "+n.entry.ref.path+" "+label(n.entry.ref)+" · "+n.path,String(i)));
         if(pick!==undefined&&pick>=0)candidates.value=String(pick);
         info.textContent=choices.length?"同一提交 · "+choices.length+" 个候选":"粘贴字段声明的 GitHub 永久链接，可先创建字段。";
         create.hidden=!parseRef(query.value.trim());
+        if(!choices.length||!selected||prior||!query.value.trim()||inferred&&!exact.length)form.open=true;
+        renderQuick();
       };
       query.oninput=()=>render();
       if(expr.length>1){
         const options=editor.createDiv({cls:"co-access-bar"});
         for(const x of expr)button(options,x.object+" → "+x.field,()=>{
-          query.value=x.field;object.value=x.object;render();
+          query.value=x.field;object.value=x.object;render(undefined,true);
         });
-        bar.after(options);
+        quick.before(options);
       }
-      render(prior&&rows.find(r=>r.access===prior&&!r.error)?.target);
+      if(selected)button(editor,"保留待处理选区",()=>{
+        if(!write(pendingKey,[selected,...other(selected)])){new Notice("本机存储不可用，选区未保存。");return;}
+        new Notice("已保存在本机，重新打开此节点的字段关联即可继续。");this.close();
+      },"co-keep-access");
+      render(prior&&rows.find(r=>r.access===prior&&!r.error)?.target,!!initial);
       if(prior)button(controls,"取消修改",()=>edit());
       const save=button(controls,prior?"更新关联":"保存关联",async()=>{
         if(!candidates.value){new Notice("请选择字段。");return;}
         const chosen=choices[Number(candidates.value)];
         const input={line:Number(line.value),object:object.value,operation:op.value as Operation,note:note.value};
-        save.disabled=true;
+        save.disabled=true;editor.inert=true;
         try{
           const {nodes:latest,current}=await this.snapshot();
           if(!this.live||!editor.contains(query))return;
@@ -186,11 +261,26 @@ export class FieldAccessModal extends Modal {
           const link=this.index.target(target,current.path);
           if(!link)throw Error("字段链接尚无法解析，请稍后重试。");
           const detail=editAccess(current,accessIndex(latest,this.resolve).from(current),prior,{target,link,input});
-          if(this.actions.commit(current,detail))this.close();
+          const before=this.view.state.doc;
+          if(this.actions.commit(current,detail)){
+            const key=fieldKey(target);
+            write(recentKey,[key,...read(recentKey).filter(x=>x!==key)].slice(0,24));
+            if(selected&&pending().length)write(pendingKey,other(selected));
+            this.close();this.saved(before,target,input.operation,input.line);
+          }
         }catch(err){message(err);}
-        finally{save.disabled=false;}
+        finally{save.disabled=false;editor.inert=false;}
       },"mod-cta co-access-save");
     };
+    const showPending=()=>{
+      queue.empty();
+      for(const s of pending()){
+        const row=queue.createDiv({cls:"co-access-bar"});
+        button(row,"待处理 · L"+s.line+" "+s.text,()=>{this.selection=s;edit();},"co-resume-access");
+        button(row,"移除",()=>{if(write(pendingKey,other(s)))showPending();});
+      }
+    };
+    showPending();
     edit();
     for(const r of rows){
       const a=r.access,row=list.createDiv({cls:"co-index-result-row"});

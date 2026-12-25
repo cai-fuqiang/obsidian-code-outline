@@ -10,7 +10,7 @@ export type RangeActions = {
   inlineOnly: boolean;
   reader?:boolean;
   onFold?:(ids:string[])=>void;
-  controls?:(refresh:()=>void,toggle:(id:string)=>void)=>void;
+  controls?:(refresh:()=>void,toggle:(id:string)=>void,expandAll:()=>void)=>void;
   tree?:{closed:ReadonlySet<string>; expand:(ids:string[])=>void};
   toggleLayout: () => void;
   edit: (entry: Entry) => void;

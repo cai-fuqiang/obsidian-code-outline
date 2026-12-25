@@ -131,3 +131,20 @@
 .co-access-modal .co-access-list .co-index-result {flex-shrink:0; gap:4px;}
 .co-access-modal .co-index-result-row .co-index-result {flex:1;}
 .co-access-modal .co-access-selection {overflow:auto; max-height:6em; margin:0; padding:6px 8px; font-size:var(--font-ui-small); white-space:pre;}
+
+.co-field-group-modal ul {max-height:32vh;overflow:auto;font-family:var(--font-monospace);font-size:var(--font-ui-small)}
+.co-field-group-modal label input {display:block;width:100%;margin:6px 0}
+.co-field-group-modal .co-group-options {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.co-field-group-modal .co-group-options button {white-space:normal;overflow-wrap:anywhere;height:auto;padding:5px 8px}
+
+.co-access-modal .co-access-more summary {cursor:pointer;color:var(--text-muted);font-size:var(--font-ui-small);padding:7px 0}
+.co-access-modal .co-quick-picks {display:grid;gap:6px;max-height:26vh;overflow:auto;padding:2px;margin:8px 0}
+.co-access-modal .co-quick-pick {display:flex;align-items:start;flex-direction:column;gap:3px;padding:9px 12px;height:auto;white-space:normal;text-align:left;overflow-wrap:anywhere;box-shadow:none;border:1px solid var(--background-modifier-border)}
+.co-access-modal .co-quick-pick[aria-pressed=true] {border-color:var(--co-purple);background:var(--co-tint)}
+.co-access-modal .co-quick-pick strong {font-family:var(--font-monospace)}
+.co-access-modal .co-quick-pick span,.co-access-modal .co-quick-ops span {color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.co-access-modal .co-quick-ops {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-block:10px}
+.co-access-modal .co-quick-ops button {flex:1;padding-inline:6px}
+.co-access-modal .co-quick-op:enabled:hover {color:var(--text-on-accent);background:var(--co-purple)}
+.co-access-modal .co-keep-access {padding:0;color:var(--text-accent);font-size:var(--font-ui-small);background:none;box-shadow:none}
+.co-access-modal .co-resume-access {min-width:0;max-width:80%;height:auto;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}

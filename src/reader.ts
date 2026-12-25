@@ -1,3 +1,4 @@
+import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
 import { styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
@@ -18,12 +19,14 @@ import { SourceStore } from "./source";
 type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
   restoreList?:()=>void;
+  grouped:boolean;closedGroups:Set<string>;
   panel?:PanelKey;
   file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>; sourceHidden:boolean;
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
   orders:OrderControls;
+  group?:(entries:Entry[],name:string)=>boolean;
   visited?:(view:EditorView,entry:Entry)=>void;
   access?:(entry:Entry,selection?:{line:number;text:string})=>void;
   link:(entry:Entry)=>void;
@@ -81,6 +84,9 @@ export class FunctionReader extends Modal {
   private code?:HTMLElement;
   private position?:()=>PreviewPosition;
   private state?:PreviewPosition;
+  private grouped=false;
+  private closedGroups=new Set<string>();
+  private restoreListTop?:number;
   private collapsed=new Set<string>();
   private sourceHidden=false;
   private active:string;
@@ -107,6 +113,9 @@ export class FunctionReader extends Modal {
     this.collapsed=new Set(saved?.collapsed);
     this.details=new Set(saved?.details);
     this.sourceHidden=saved?.sourceHidden===true;
+    this.grouped=!!saved?.grouped;
+    this.closedGroups=new Set(saved?.closedGroups);
+    this.restoreListTop=saved?.listTop;
     this.resume=saved;
   }
   onOpen() {
@@ -216,6 +225,7 @@ export class FunctionReader extends Modal {
 
   private frame():Frame {
     return {view:this.view,file:this.file,entry:this.root,active:this.active,panel:this.panel,
+      grouped:this.grouped,closedGroups:this.closedGroups,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
   }
@@ -223,6 +233,7 @@ export class FunctionReader extends Modal {
   private persist() {
     const mark=this.code ? bookmark(this.code,this.active) : this.resume;
     this.storage.save({line:mark?.line||0,offset:mark?.offset||0,top:mark?.top||0,left:mark?.left||0,
+      grouped:this.grouped,closedGroups:[...this.closedGroups],listTop:this.list.scrollTop,
       active:this.active,panel:this.panel,id:this.root.id,url:this.root.ref.url,width:this.width,collapsed:[...this.collapsed],details:[...this.details],
       sourceHidden:this.sourceHidden,position:this.position?.() || this.state},this.path);
   }
@@ -240,6 +251,9 @@ export class FunctionReader extends Modal {
     this.pendingJump=false;this.accessLine=undefined;
     this.state=prior ? prior.position : saved?.position;
     this.resume=prior ? prior.mark : saved;
+    this.grouped=prior?.grouped??!!saved?.grouped;
+    this.closedGroups=prior?.closedGroups??new Set(saved?.closedGroups);
+    this.restoreListTop=prior?.listTop??saved?.listTop??0;
     this.active=prior?.active||saved?.active||entry.id;
     this.collapsed=prior?.collapsed||new Set(saved?.collapsed);
     this.sourceHidden=prior?.sourceHidden ?? (saved?.sourceHidden===true);
@@ -247,7 +261,7 @@ export class FunctionReader extends Modal {
     this.past=prior?.past||[];this.future=prior?.future||[];
     this.updateButtons();
     this.refresh();
-    this.list.scrollTop=prior?.listTop||0;
+
   }
 
   private returnTo(index:number) {
@@ -378,6 +392,9 @@ export class FunctionReader extends Modal {
     this.active=entry.id;
     this.sourceHidden=false;
     this.collapsed.delete(owner.id);
+    if(this.grouped)for(let e:Entry|undefined=entry;e;e=this.byId.get(this.parents.get(e.id)||"")){
+      if(declaration(e)?.field)this.closedGroups.delete(e.fieldGroup||"");
+    }
     for(let p=this.parents.get(entry.id);p;p=this.parents.get(p)) this.collapsed.delete(p);
     if(switchPane || !this.nav) {
       if(switchPane) {
@@ -436,6 +453,7 @@ export class FunctionReader extends Modal {
     this.root=outline;
     const root=(this.panel && selected) || outline;
     if(!this.byId.has(this.active))this.active=root.id;
+    if(this.code)this.restoreListTop=this.list.scrollTop;
     this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
     const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id));
     const childrenById=new Set(children.map(e=>e.id));
@@ -467,6 +485,20 @@ export class FunctionReader extends Modal {
     for(let id:string|undefined=root.id;id;id=this.parents.get(id))ancestry.push(id);
     const rootClosed=()=>this.sourceHidden || ancestry.some(id=>this.collapsed.has(id));
     const initiallyClosed=rootClosed();
+    const layout=declaration(outline)?.field===""?fieldLayout(scope):undefined;
+    let sourceLines:string[]=[];
+    let expandAll:(()=>void)|undefined;
+    const changeGroup=(fields:Entry[],rename=false)=>{
+      const snapshot=this.snapshot,view=this.view;
+      new FieldGroupModal(this.hostApp,layout!.fields,fields,rename,name=>{
+        if(!this.live||this.view!==view||this.root.id!==outline.id||view.state.doc.toString()!==snapshot){
+          new Notice("笔记已变化，请重新打开分组。");return false;
+        }
+        if(!this.actions.group?.(fields,name))return false;
+        this.closedGroups.delete(name);
+        return true;
+      }).open();
+    };
     let refreshRanges:(()=>void)|undefined, toggleRange:((id:string)=>void)|undefined;
     const updateFolds=()=>{
       if (rootClosed() !== initiallyClosed) {
@@ -493,11 +525,63 @@ export class FunctionReader extends Modal {
       this.unloadNotes();
       const {markdown,unload}=noteRenderer(this.hostApp,this.view);
       this.unloadNotes=unload;
-      const top=this.list.scrollTop;
+      const top=this.restoreListTop??this.list.scrollTop;
+      this.code?.querySelectorAll(".co-field-hover").forEach(r=>r.classList.remove("co-field-hover"));
       this.list.replaceChildren();
+      this.list.classList.toggle("co-structure-list",!!layout);
+      const display:Array<typeof scope[number]|(()=>void)>=layout?[...layout.flat]:scope;
+      if(layout){
+        const summary=this.list.createDiv({cls:"co-struct-summary"});
+        summary.createEl("strong",{text:"已记录 "+layout.fields.length+" 个字段"});
+        const all=summary.createEl("button",{type:"button",text:"查看全部源码"});
+        all.onclick=()=>{
+          if(this.panel||rootClosed()){
+            this.panel=undefined;this.sourceHidden=false;this.collapsed.clear();
+            this.state=undefined;this.position=undefined;this.resume=undefined;this.pendingJump=true;this.active=outline.id;
+            this.refresh();
+          }else{
+            expandAll?.();
+            if(this.code)this.code.scrollTop=0;
+          }
+        };
+        const modes=summary.createDiv({cls:"co-field-modes"});
+        for(const grouped of [false,true]){
+          const mode=modes.createEl("button",{type:"button",text:grouped?"按分组":"声明顺序"});
+          mode.setAttribute("aria-pressed",String(grouped===this.grouped));
+          mode.onclick=()=>{
+            if(this.grouped===grouped)return;
+            this.grouped=grouped;this.renderTree();this.persist();
+          };
+        }
+        if(this.grouped){
+          display.length=1;
+          if(!this.collapsed.has(outline.id)){
+            for(const [key,sections] of layout.groups){
+              const closed=this.closedGroups.has(key);
+              // Insert the title independently of its rows, even for collapsed groups.
+              display.push(()=>{
+                const bar=this.list.createDiv({cls:"co-group-heading"});
+                const b=bar.createEl("button",{type:"button",text:(key||"未分组")+" · "+sections.length});
+                b.setAttribute("aria-expanded",String(!closed));
+                b.onclick=()=>{
+                  if(!this.closedGroups.delete(key))this.closedGroups.add(key);
+                  this.renderTree();this.persist();
+                };
+                if(key&&this.actions.group)control(bar,"pencil","重命名分组 "+key,()=>changeGroup(sections.map(s=>s[0].entry),true));
+              });
+              if(!closed)display.push(...sections.flat());
+            }
+            if(layout.other.length){
+              display.push(()=>this.list.createDiv({cls:"co-group-heading",text:"其他节点"}));
+              display.push(...layout.other);
+            }
+          }
+        }
+      }
       const hiddenRanges=new Set(this.nav?.folds() || this.state?.folded);
       let skip=Infinity;
-      for (const row of scope) {
+      for (const row of display) {
+        if(typeof row==="function"){row();continue;}
         if (row.depth>skip) continue;
         const entry=row.entry;
         const folded=this.collapsed.has(entry.id);
@@ -507,7 +591,7 @@ export class FunctionReader extends Modal {
         line.dataset.node=entry.id;line.dataset.color=entry.style.color;
         line.style.setProperty("--level",String(row.depth-rows[at].depth));
         line.classList.toggle("is-active",this.active===entry.id);
-        orders.bind(this.view,row,line,line,numbered,outline.id);
+        orders.bind(this.view,row,line,line,numbered,outline.id,!!layout);
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
@@ -539,6 +623,31 @@ export class FunctionReader extends Modal {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+name.title});
         }
         const decl=declaration(entry);
+        if(layout&&decl?.field){
+          line.addClass("co-field-row");
+          if(entry.title!==decl.field)name.createSpan({cls:"co-field-id",text:decl.field});
+          const meta=body.createDiv({cls:"co-field-meta"});
+          meta.createSpan({text:label(entry.ref)});
+          if(sourceLines.length&&contains(root.ref,entry.ref)){
+            const description=fieldDescription(entry,sourceLines);
+            const type=meta.createEl("code",{text:description.caption});
+            type.title=description.raw;
+            name.title+="\n"+description.raw;
+            const preview=(on:boolean)=>{
+              for(let n=entry.ref.start;n<=entry.ref.end;n++)
+                this.code?.querySelector('.co-preview-row[data-line="'+n+'"]')?.classList.toggle("co-field-hover",on);
+            };
+            line.onmouseenter=()=>preview(true);
+            line.onmouseleave=()=>preview(false);
+            name.onfocus=()=>preview(true);
+            name.onblur=()=>preview(false);
+          }
+          name.after(meta);
+          if(this.actions.group){
+            const b=body.createEl("button",{type:"button",cls:"co-group-assign",text:entry.fieldGroup||"＋ 分组"});
+            b.title="设置分组 "+decl.qualified;b.onclick=()=>changeGroup([entry]);
+          }
+        }
         if(decl)name.title="struct "+decl.qualified+" · "+name.title;
         else if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
         name.onclick=()=>{
@@ -592,6 +701,7 @@ export class FunctionReader extends Modal {
         control(actions,"trash-2","删除 "+entry.title,()=>this.actions.remove(entry));
       }
       this.list.scrollTop=top;
+      if(this.code||rootClosed())this.restoreListTop=undefined;
     };
     this.renderTree();
     this.source.replaceChildren();
@@ -616,7 +726,7 @@ export class FunctionReader extends Modal {
           for(const id of ids) this.collapsed.delete(id);
           updateFolds();
         }},
-        controls:(refresh,toggle)=>{refreshRanges=refresh;toggleRange=toggle;},
+        controls:(refresh,toggle,expand)=>{refreshRanges=refresh;toggleRange=toggle;expandAll=expand;},
         onFold:()=>{this.renderTree();this.persist();},
         access:this.actions.access,
         locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
@@ -626,7 +736,8 @@ export class FunctionReader extends Modal {
         },
       },
       onJump:()=>this.record(),
-      ready:(nav,code,position)=>{
+      ready:(nav,code,position,lines)=>{
+        sourceLines=lines;
         this.nav=nav;this.code=code;this.position=position;
         this.renderTree();
         const active=this.byId.get(this.active);
@@ -635,9 +746,10 @@ export class FunctionReader extends Modal {
           else if(active.id!==root.id)nav.highlight(active.ref.start,active.ref.end);
         }
         if(this.pendingJump || this.resume) {
+          const jumping=this.pendingJump;
           this.pendingJump=false;
           if(this.resume)restorePosition(code,this.resume);
-          this.list.querySelector<HTMLElement>(".is-active")?.scrollIntoView?.({block:"nearest"});
+          if(jumping)this.list.querySelector<HTMLElement>(".is-active")?.scrollIntoView?.({block:"nearest"});
           this.resume=undefined;
         }
       },

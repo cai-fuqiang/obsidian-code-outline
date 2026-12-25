@@ -33,7 +33,7 @@ export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) 
   return nodes.filter(({path,entry,version})=>{
     if(definitions && !definitionNode(entry))return false;
     const decl=declaration(entry);
-    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
     return terms.every(term=>corpus.includes(term));
   });
 }

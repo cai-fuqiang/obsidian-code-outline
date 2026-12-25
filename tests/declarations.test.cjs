@@ -208,3 +208,85 @@ test('previously confirmed fields stay selectable without re-parsing or guessing
   assert.equal(again.stored[0].field,'hidden');
   assert.equal(api.archiveEdit(again,form(ref(9)),{manual:again.stored[0]}).entry.id,manual.entry.id);
 });
+
+test('field group round-trip preserves unknown tokens, comments, ID, permalink and transfer',()=>{
+  const r=ref(4),v=form(r,'原简注');v.lineNotes.set(4,'行批注');
+  const orig=api.archiveEdit(inspect('',4),v,{}).text.replace(' <!-- co-field ',' <!-- co-future xyz --> <!-- co-field ');
+  const update=(text,fieldGroup)=>{
+    const tree=new api.OutlineTree(text),n=tree.nodes[1];
+    return api.applyText(text,tree.edit(n,{...n.entry,fieldGroup,parentId:n.parent.entry.id}));
+  };
+  const name='并发 / RCU -- > % # [x] 🧪',grouped=update(orig,name);
+  assert.equal(api.parseEntries(grouped)[1].fieldGroup,name);
+  assert.equal(update(grouped,''),orig);
+  const tree=new api.OutlineTree(grouped),n=tree.nodes[1];
+  const edit=api.applyText(grouped,tree.edit(n,{...form(r,'修改'),kind:n.entry.kind,title:'序列',parentId:n.parent.entry.id}));
+  assert.equal(api.parseEntries(edit)[1].fieldGroup,name);
+  const copy=api.planTransfer(new Map([['x.md',grouped],['y.md','']]),{source:'x.md',destination:'y.md',id:n.parent.entry.id,mode:'copy'},()=>undefined);
+  assert.equal(api.parseEntries(copy.edits.find(e=>e.path==='y.md').after)[1].fieldGroup,name);
+  for(const token of ['<!-- co-fieldset %ZZ -->','<!-- co-fieldset x --> <!-- co-fieldset y -->']){
+    const bad=grouped.replace(/<!-- co-fieldset .*? -->/,token);
+    assert.throws(()=>update(bad,'new'),/元数据/);
+  }
+});
+
+test('structure reader groups nonadjacent fields, previews types, restores folds and renames atomically',async t=>{
+  const {p,view}=setup(t);
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage"),storage=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  const doc=add(add(add('',4,{},'校验目录项').text,6).text,17).text;
+  const cm=view(doc),read=()=>p.read(cm,api.parseEntries(cm.state.doc.toString())[0]);
+  const q=s=>{const el=document.querySelector(s);assert(el,s+' '+String(warnings.at(-1)));return el};
+  const click=async s=>{q(s).click();await tick()};
+  const entries=()=>api.parseEntries(cm.state.doc.toString());
+  const data=()=>entries().slice(1).map(e=>[e.id,e.ref.url,e.title,e.note]);
+  const names=()=>[...document.querySelectorAll('.co-reader-list .co-field-row .co-reader-name')].map(b=>b.textContent);
+  const save=async name=>{q('.co-field-group-modal input').value=name;await click('.co-field-group-modal .mod-cta')};
+  const assign=async(field,name)=>{await click('[title="设置分组 dentry.'+field+'"]');await save(name)};
+  const original=data();
+  read();await tick();
+  assert.deepEqual(names(),['d_seq','d_inode','name']);
+  assert.match(q('.co-struct-summary').textContent,/3 个字段/);
+  assert.match(q('.co-field-meta').textContent,/seqcount_spinlock_t/);
+  const inode=q('[title="设置分组 dentry.d_inode"]').closest('.co-field-row');
+  assert.match(inode.textContent,/const struct inode \*/);
+  inode.dispatchEvent(new window.Event('mouseenter'));
+  assert.equal(document.querySelectorAll('.co-field-hover').length,2);
+  inode.dispatchEvent(new window.Event('mouseleave'));
+  assert.equal(document.querySelectorAll('.co-field-hover').length,0);
+  await assign('d_seq','并发');await assign('name','并发');
+  const before=cm.state.doc.toString();
+  await click('.co-field-modes button:last-child');
+  assert.deepEqual(names(),['d_seq','name','d_inode']);
+  assert.equal(cm.state.doc.toString(),before);
+  assert.match(q('.co-structure-list').textContent,/未分组/);
+  await click('[title="重命名分组 并发"]');
+  assert.equal(document.querySelectorAll('.co-field-group-modal li').length,2);
+  await save('控制 % -- 组');
+  assert.deepEqual(data(),original);
+  assert.deepEqual(entries().slice(1).map(e=>e.fieldGroup),['控制 % -- 组',undefined,'控制 % -- 组']);
+  assert(undo(cm));await tick();assert.equal(cm.state.doc.toString(),before);
+  await assign('name','文件');
+  assert.deepEqual(data(),original);
+  await click('.co-group-heading button');
+  assert.deepEqual(names(),['name','d_inode']);
+  q('.co-reader-list').scrollTop=42;
+  p.reader.close();read();await tick();
+  assert.deepEqual(names(),['name','d_inode']);
+  assert.equal(q('.co-reader-list').scrollTop,42);
+  p.reader.focusField(entries()[1]);await tick();
+  assert.equal(+q('.co-reader .co-target').dataset.line,4);
+  assert.equal(q('.co-reader-list .is-active').dataset.node,original[0][0]);
+  await click('.co-field-modes button:first-child');
+  assert.deepEqual(names(),['d_seq','d_inode','name']);
+  await click('.co-structure-list .co-field-row .co-source-toggle');
+  assert(document.querySelector('.co-reader .co-folded-code'));
+  await click('.co-struct-summary>button');
+  assert(!document.querySelector('.co-reader .co-folded-code'));
+  await click('[title="设置分组 dentry.name"]');
+  cm.dispatch({changes:{from:0,insert:'changed\n'}});
+  await save('覆盖');
+  assert.match(warnings.at(-1),/已变化/);
+  assert.equal(entries()[3].fieldGroup,'文件');
+});

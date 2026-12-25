@@ -288,6 +288,17 @@ export default class CodeOutlinePlugin extends Plugin {
     const owner=parent&&declaration(parent)?.qualified===field?.name&&contains(parent.ref,entry.ref)?parent:entry;
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
       orders:this.orders,
+      group:(fields,name)=>{
+        const view=reader.view,tree=this.tree(view);
+        const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;
+        if(!parentId)return false;
+        return this.commit(view,tree,()=>fields.flatMap(e=>{
+          const n=tree.byId.get(e.id);
+          if(!n||n.parent?.entry.id!==parentId||!declaration(n.entry)?.field||n.entry.ref.url!==e.ref.url)
+            throw Error("字段归属已变化，请重新打开分组。");
+          return tree.edit(n,{...n.entry,fieldGroup:name,parentId});
+        }),fields[0].id,parentId,undefined,true);
+      },
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
