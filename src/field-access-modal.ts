@@ -3,13 +3,13 @@ import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
 import {App,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
-import {accessIndex,editAccess,expressions,fieldChoices,fieldKey,operations,sameRevision,type Access,type AccessRow,type Operation} from "./field-access";
+import {accessIndex,editAccess,expressions,fieldChoices,fieldKey,operations,sameRevision,type Access,type AccessSelection,type AccessRow,type Operation} from "./field-access";
 import {declaration} from "./declarations";
 import {parseRef,type Ref} from "./source";
 import {label} from "./ranges";
 import type {IndexedNode,VaultIndex} from "./vault-index";
 
-export type AccessSelection={line:number;text:string};
+export type {AccessSelection} from "./field-access";
 type Filters={query:string;op:string;version:string;scroll:number};
 type Actions={
   commit:(entry:IndexedNode,detail:string)=>boolean;
@@ -281,9 +281,17 @@ export class FieldAccessModal extends Modal {
         button(row,"移除",()=>{if(write(pendingKey,other(s)))showPending();});
       }
     };
-    showPending();
-    edit();
-    for(const r of rows){
+    const focus=rows.find(r=>r.access.raw===this.accessSelection?.record);
+    if(focus){
+      button(queue,"管理本节点全部关联",()=>{
+        this.accessSelection=undefined;
+        void this.load();
+      },"co-access-all");
+    }else{
+      showPending();
+      edit();
+    }
+    for(const r of focus?[focus]:rows){
       const a=r.access,row=list.createDiv({cls:"co-index-result-row"});
       const dest=button(row,"",()=>{if(r.target&&!r.error)void this.jump(r.target);},"co-index-result");
       dest.createEl("strong",{text:[a.operation,a.object,a.qualified,"L"+a.line].filter(Boolean).join(" · ")});

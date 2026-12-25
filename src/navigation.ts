@@ -150,7 +150,7 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
   function point(e:MouseEvent) {
     const cell=(e.target as Element).closest<HTMLElement>(".co-preview-text");
     if (!cell) return;
-    const line=Number(cell.parentElement!.dataset.line);
+    const line=Number(cell.closest<HTMLElement>(".co-preview-row")?.dataset.line);
     if (!rows.has(line)) return;
     const range=doc.caretRangeFromPoint?.(e.clientX,e.clientY);
     const prefix=doc.createRange();prefix.selectNodeContents(cell);

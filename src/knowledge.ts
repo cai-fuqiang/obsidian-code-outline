@@ -104,7 +104,7 @@ export class KnowledgePanel {
       this.render();
     }catch(e){if(this.live&&token===this.token)this.message.textContent=String(e);}
   }
-  private node(host:HTMLElement,node:IndexedNode,versionOnly=false,flat=false) {
+  private node(host:HTMLElement,node:IndexedNode,versionOnly=false) {
     const {entry:e,path}=node;
     const rev=e.ref.sha.slice(0,8),alias=node.version;
     const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
@@ -112,17 +112,12 @@ export class KnowledgePanel {
     const decl=declaration(e);
     const type=decl?"struct "+decl.qualified:e.kind?kinds[e.kind].label:"";
     b.dataset.kind=decl?(decl.field?"field":"struct"):e.kind||"plain";
-    b.title=[type||"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
-    const glyph=b.createSpan({cls:"co-k-glyph"});
-    setIcon(glyph,versionOnly?"git-commit-horizontal":decl?(decl.field?"square-dot":"box"):e.kind==="function"?"square-function":e.kind==="call"?"arrow-up-right":e.kind==="flow"?"git-branch":"layers");
-    const body=b.createSpan({cls:"co-k-text"});
-    body.createSpan({text:versionOnly?version:e.title});
-    if(flat||this.query||versionOnly)body.createEl("small",{text:(type?type+" · ":"")+(flat?e.ref.path+" ":"")+label(e.ref)+(versionOnly?"":" · "+version)+(e.note?" · "+e.note:"")});
-    else body.createEl("small",{text:version+" · "+label(e.ref)});
-    if(e.status){
-      const badge=b.createSpan({cls:"co-k-state",text:({done:"✓",review:"↻",todo:"○",doing:"◐",question:"?"})[e.status]});
-      badge.dataset.state=e.status;badge.title=statusLabel(e.status);badge.setAttribute("aria-label",badge.title);
-    }
+    const title=versionOnly?version:e.title;
+    const description=[type||"节点",path,e.ref.path+" "+label(e.ref),version,e.ref.sha,
+      e.status&&statusLabel(e.status),e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
+    b.title=e.title+"\n"+description;
+    b.setAttribute("aria-description",description);
+    b.createSpan({cls:"co-k-text",text:title});
     b.onclick=()=>void this.library.open(node).catch(err=>new Notice(String(err)));
   }
   private folder(parent:HTMLElement,key:string,title:string,icon:string,count:number,defaultOpen:boolean,fill:(container:HTMLElement)=>void){
@@ -188,7 +183,7 @@ export class KnowledgePanel {
       const more=result.createEl("button",{type:"button",cls:"co-k-more"});
       const next=()=>{
         more.remove();
-        rows.slice(pos,pos+80).forEach(n=>this.node(result,n,false,true));pos+=80;
+        rows.slice(pos,pos+80).forEach(n=>this.node(result,n));pos+=80;
         if(pos<rows.length){more.textContent="继续显示 · 剩余 "+(rows.length-pos);result.append(more);}
       };
       more.onclick=next;next();

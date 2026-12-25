@@ -1,10 +1,10 @@
 import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
-import { styleStatus,statusLabel } from "./analysis-state";
+import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
-import {accesses,accessDetail} from "./field-access";
+import {accesses,accessDetail,proseEditor,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
 import { readingState, bookmark, restorePosition, Bookmark, PanelKey } from "./reading-state";
 import { App, Modal, Notice, setIcon } from "obsidian";
@@ -28,7 +28,7 @@ type Actions = {
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
   visited?:(view:EditorView,entry:Entry)=>void;
-  access?:(entry:Entry,selection?:{line:number;text:string})=>void;
+  access?:(entry:Entry,selection?:AccessSelection)=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
   status?:(entry:Entry)=>void;
@@ -589,7 +589,9 @@ export class FunctionReader extends Modal {
         const line=this.list.createDiv({cls:"co-reader-item"});
         if(entry.kind)line.dataset.kind=entry.kind;
         line.dataset.node=entry.id;line.dataset.color=entry.style.color;
-        line.style.setProperty("--level",String(row.depth-rows[at].depth));
+        const level=row.depth-rows[at].depth;
+        line.style.setProperty("--level",String(level));
+        if(level>0)line.addClass("co-nested");
         line.classList.toggle("is-active",this.active===entry.id);
         orders.bind(this.view,row,line,line,numbered,outline.id,!!layout);
         if (row.hasChildren) {
@@ -600,9 +602,12 @@ export class FunctionReader extends Modal {
           arrow.setAttribute("aria-expanded",String(!folded));
         } else line.createSpan({cls:"co-reader-dot"});
         const body=line.createDiv({cls:"co-reader-caption"});
-        const name=body.createEl("button",{type:"button",cls:"co-reader-name"});
+        const headline=layout?body:body.createDiv({cls:"co-reader-headline"});
+        const name=headline.createEl("button",{type:"button",cls:"co-reader-name"});
         const title=name.createSpan();
-        if (entry.style.icon!=="none") setIcon(title.createSpan(),entry.style.icon);
+        const redundantIcon=!layout&&((entry.kind==="block"&&entry.style.icon==="layers")||
+          (entry.kind==="call"&&entry.target&&entry.style.icon==="arrow-up-right"));
+        if (entry.style.icon!=="none"&&!redundantIcon) setIcon(title.createSpan(),entry.style.icon);
         title.createSpan({text:entry.title});
         const render=(cls:string,text:string)=>{
           const el=body.createDiv({cls});
@@ -612,15 +617,19 @@ export class FunctionReader extends Modal {
           };
         };
         if(entry.status){
-          const badge=this.actions.status?body.createEl("button",{type:"button",attr:{title:"修改分析状态 · "+statusLabel(entry.status)}}):body.createSpan();
+          const badge=this.actions.status?headline.createEl("button",{type:"button",attr:{title:"修改分析状态 · "+statusLabel(entry.status)}}):headline.createSpan();
           styleStatus(badge,entry.status);
+          if(!layout){
+            badge.setAttribute("aria-label",badge.title||statusLabel(entry.status));
+            badge.empty();setIcon(badge,analysisStatuses[entry.status].icon);
+          }
           if(this.actions.status)badge.onclick=()=>this.actions.status?.(entry);
         }
         if (entry.note) render("co-reader-note",entry.note);
         name.title=entry.ref.path+" "+label(entry.ref);
         const parent=row.parent && this.byId.get(row.parent);
         if(parent && !contains(parent.ref,entry.ref)) {
-          name.createSpan({cls:"co-reader-outside",text:"↗ "+name.title});
+          name.createSpan({cls:"co-reader-outside",text:"↗ "+label(entry.ref),attr:{title:name.title}});
         }
         const decl=declaration(entry);
         if(layout&&decl?.field){
@@ -655,7 +664,10 @@ export class FunctionReader extends Modal {
           else show(entry);
         };
         if(entry.kind==="call") {
-          const go=body.createEl("button",{type:"button",cls:"co-call-target",text:entry.target?"进入定义":"关联定义"});
+          const action=entry.target?"进入定义":"关联定义";
+          const go=headline.createEl("button",{type:"button",cls:"co-call-target",attr:{title:action,"aria-label":action}});
+          if(layout||!entry.target)go.textContent=action;
+          else setIcon(go,"arrow-up-right");
           go.onclick=()=>void this.follow(entry);
         }
         const isRoot=entry.id===root.id;
@@ -671,10 +683,32 @@ export class FunctionReader extends Modal {
           source.disabled=!isRoot && !toggleRange;
         }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
+        if(!layout){
+          const more=control(line,"ellipsis","更多操作 "+entry.title,()=>{
+            const open=actions.hidden;
+            for(const other of this.list.querySelectorAll<HTMLElement>(".co-reader-item-tools:not([hidden])")){
+              other.hidden=true;
+              other.parentElement?.querySelector(".co-reader-more")?.setAttribute("aria-expanded","false");
+            }
+            actions.hidden=!open;
+            more.setAttribute("aria-expanded",String(open));
+          });
+          more.addClass("co-reader-more");
+          more.setAttribute("aria-expanded","false");
+          actions.hidden=true;
+          line.appendChild(actions);
+          actions.onkeydown=event=>{
+            if(event.key==="Escape"){event.stopPropagation();actions.hidden=true;more.setAttribute("aria-expanded","false");more.focus();}
+          };
+        }
         if(this.actions.access&&(!decl||decl.field)){
-          const count=accesses(entry.detail).length;
-          if(decl||count){
-            const link=body.createEl("button",{type:"button",cls:"co-call-target co-access-open",text:decl?"已记录访问":"字段 · "+count});
+          const records=accesses(entry.detail);
+          if(decl||records.length){
+            const names=[...new Set(records.map(a=>a.qualified))];
+            const short=names[0]?.split(".").at(-1)||"字段";
+            const link=headline.createEl("button",{type:"button",cls:"co-call-target co-access-open",
+              text:decl?"已记录访问":short+(names.length>1?" +"+(names.length-1):"")});
+            link.setAttribute("aria-description",records.map(a=>"L"+a.line+" "+a.operation+" "+a.qualified).join("\n"));
             link.title=(decl?"已记录访问 ":"关联字段 ")+entry.title;
             link.onclick=()=>this.actions.access?.(entry);
           }else control(actions,"list-plus","关联字段 "+entry.title,()=>this.actions.access?.(entry));
@@ -685,7 +719,8 @@ export class FunctionReader extends Modal {
           if(entry.target)control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
         }
         if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
-        if(entry.detail) {
+        const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;
+        if(detail.trim()) {
           const expanded=this.details.has(entry.id);
           const toggle=control(line,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{
             if(!this.details.delete(entry.id))this.details.add(entry.id);
@@ -693,9 +728,10 @@ export class FunctionReader extends Modal {
             this.persist();
           });
           toggle.addClass("co-detail-toggle");
-          line.insertBefore(toggle,actions);
+          if(layout)line.insertBefore(toggle,actions);
+          else headline.appendChild(toggle);
           toggle.setAttribute("aria-expanded",String(expanded));
-          if(expanded)render("co-reader-detail",accessDetail(entry.detail));
+          if(expanded)render("co-reader-detail",detail);
         }
         control(actions,"pencil","编辑 "+entry.title,()=>this.actions.edit(entry));
         control(actions,"trash-2","删除 "+entry.title,()=>this.actions.remove(entry));

@@ -357,3 +357,56 @@ test("context menu and pending selection survive reopen without modifying the no
   p.fieldAccess(v,entry);await tick();
   assert(!document.querySelector(".co-resume-access"));
 });
+
+test("source labels resolve the exact record across nested nodes, preserve code and update on unlink and undo",async t=>{
+  let initial=save(record(source));
+  initial=save(record(indexed(initial,sourcePath)[0],seq,"nd","读取","访问当前值"),initial);
+  const {p,v}=setup(t,initial);
+  p.read(v,api.parseEntries(initial)[0]);await tick();
+  const tag='.co-reader .co-preview-row[data-line="3"] .co-line-field';
+  const tags=()=>[...document.querySelectorAll(tag)];
+  assert.deepEqual(tags().map(x=>x.textContent),["读取nameidata.seq","校验dentry.d_seq"]);
+  assert.equal(document.querySelectorAll(".co-reader .co-line-field").length,2);
+  assert.match(tags()[1].title,/parent[\s\S]*复核父目录/);
+  assert.equal(q('.co-reader [data-line="3"] .co-preview-text').textContent,code[2]);
+  assert(!document.querySelector('.co-reader [data-node="co-root"] .co-detail-toggle'));
+  assert.equal(q('.co-reader [data-node="co-call"] .co-access-open').textContent,"d_seq");
+  await click('.co-reader [data-node="co-call"] .co-detail-toggle');
+  assert.match(q(".co-reader-detail").textContent,/保留说明/);
+  assert.doesNotMatch(q(".co-reader-detail").textContent,/co-access|复核父目录/);
+  const tools=q('.co-reader [data-node="co-call"] .co-reader-item-tools');
+  assert(tools.hidden);
+  await click('.co-reader [data-node="co-call"] .co-reader-more');
+  assert(!tools.hidden);
+  await click('.co-reader [data-node="co-root"] .co-reader-more');
+  assert(tools.hidden);
+  tags()[1].click();await tick();
+  assert.equal(document.querySelectorAll(".co-access-list .co-index-result").length,1);
+  assert.match(q(".co-access-list").textContent,/dentry.d_seq/);
+  assert(!document.querySelector(".co-access-line"));
+  await click(".co-access-unlink");await tick();
+  assert.deepEqual(tags().map(x=>x.textContent),["读取nameidata.seq"]);
+  assert(undo(v));await tick();await tick();
+  assert.equal(tags().length,2);
+  assert.equal(v.state.doc.toString(),initial);
+});
+test("focused access opens one of several records on a line and offers the full list",async t=>{
+  const doc=save(record(record(source),seq,"nd","写入","写入当前值"));
+  const {v,p}=setup(t,doc);
+  p.read(v,api.parseEntries(doc)[0]);await tick();
+  await click('.co-reader .co-line-field[data-operation="写入"]');
+  assert.match(q(".co-access-list").textContent,/nameidata.seq/);
+  assert.doesNotMatch(q(".co-access-list").textContent,/dentry.d_seq/);
+  await click(".co-access-all");
+  assert.equal(document.querySelectorAll(".co-access-list .co-index-result").length,2);
+  assert(q(".co-access-line"));
+});
+test("only live source coordinates receive labels, including inline previews",async t=>{
+  const src=record(source),doc=save(src),{v}=setup(t,doc);
+  const entry=src.entry;
+  assert.equal(api.lineAccesses({...entry,ref:ref(c,3,"b")},[]).size,0);
+  assert.equal(api.lineAccesses({...entry,ref:ref(c,2)},[]).size,0);
+  await click('[data-co-id="co-root"] .co-title');
+  assert.equal(q('[data-co-id="co-root"] [data-line="3"] .co-line-field').textContent,"校验dentry.d_seq");
+  assert.equal(v.state.doc.toString(),doc);
+});

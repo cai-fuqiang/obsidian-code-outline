@@ -1,4 +1,4 @@
-import {accessDetail} from "./field-access";
+import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
 import { styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
@@ -380,9 +380,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
     summary.createSpan({cls:"co-embedded-label",text:label(ref)});
     if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
-    if(!note && child.detail) summary.createSpan({text:accessDetail(child.detail).trim().split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
+    const prose=child.detail&&proseEditor(child.detail).prose.trim();
+    if(!note && prose) summary.createSpan({text:prose.split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
     if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
-    if(child.detail){
+    if(prose){
       const indicator=chip.createSpan({cls:"co-embedded-info"});
       setIcon(indicator,"text");
     }

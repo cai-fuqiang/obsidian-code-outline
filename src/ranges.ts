@@ -1,3 +1,4 @@
+import type {AccessSelection} from "./field-access";
 import type { Kind } from "./kinds";
 import { Ref } from "./source";
 import type { Entry } from "./outline";
@@ -17,7 +18,7 @@ export type RangeActions = {
   locate: (entry: Entry) => void;
   follow?: (entry:Entry)=>void;
   addField?:(line:number)=>void;
-  access?:(entry:Entry,selection:{line:number;text:string})=>void;
+  access?:(entry:Entry,selection:AccessSelection)=>void;
   apply: (draft: RangeDraft, more: boolean) => boolean;
 };
 

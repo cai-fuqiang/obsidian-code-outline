@@ -20,21 +20,14 @@
 .co-knowledge .co-k-filters button[aria-pressed=true] {color: var(--text-accent); background: var(--background-primary); font-weight: 600;}
 .co-knowledge .co-k-message {color:var(--text-muted); font-size: var(--font-ui-smaller);}
 .co-knowledge .co-k-results {min-height: 0; overflow: auto; flex: 1; padding-bottom: 18px;}
-.co-knowledge .co-k-label, .co-knowledge .co-k-text, .co-knowledge .co-k-text > * {overflow:hidden; text-overflow: ellipsis; white-space: nowrap;}
+.co-knowledge .co-k-label, .co-knowledge .co-k-text {overflow:hidden; text-overflow: ellipsis; white-space: nowrap;}
 .co-knowledge .co-k-glyph, .co-knowledge .co-k-chevron {display: flex; flex-shrink:0; color:var(--text-faint);}
 .co-knowledge .co-k-glyph svg {width:15px; height:15px;}
 .co-knowledge .co-k-chevron svg {width:12px; height:12px; transition: transform .12s;}
 .co-knowledge details[open] > summary .co-k-chevron svg {transform: rotate(90deg);}
 .co-knowledge .co-k-count {margin-left:auto; padding-inline:4px; font-size:var(--font-ui-smaller); font-variant-numeric:tabular-nums; color:var(--text-faint);}
 .co-knowledge .co-k-indent {margin-left:8px; border-left:1px solid var(--background-modifier-border); padding-left:4px;}
-.co-knowledge button.co-k-node {width:100%; text-align:left; color:var(--text-normal); gap:8px;}
+.co-knowledge button.co-k-node {width:100%; justify-content:flex-start; text-align:left; color:var(--text-normal); padding:5px 8px;}
 .co-knowledge button.co-k-node:hover, .co-knowledge summary:hover {background:var(--background-modifier-hover); color:var(--text-normal);}
-.co-knowledge .co-k-node .co-k-glyph {color:var(--text-accent);}
-.co-knowledge .co-k-text {display:flex; min-width:0; flex-direction:column; gap:3px; font-family:var(--font-monospace);}
-.co-knowledge .co-k-text small {color:var(--text-muted); font:var(--font-ui-smaller) var(--font-interface);}
-.co-knowledge .co-k-state {margin-left:auto; font-weight:600; padding-inline:4px; color:var(--text-muted);}
-.co-knowledge .co-k-state[data-state=done] {color:var(--color-green);}
-.co-knowledge .co-k-state[data-state=question] {color:var(--color-orange);}
-.co-knowledge .co-k-state[data-state=doing] {color:var(--color-blue);}
+.co-knowledge .co-k-text {display:block; min-width:0; font:500 var(--font-ui-small)/1.5 var(--font-monospace);}
 .co-knowledge .co-k-more {width:100%; margin-top:8px;}
-.co-knowledge .co-k-state[data-state=review] {color:var(--color-orange);}

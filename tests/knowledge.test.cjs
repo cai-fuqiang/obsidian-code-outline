@@ -75,3 +75,19 @@ test('left leaf is created only once and disposed on close',async t=>{
   assert.equal(leaf.view.getDisplayText(),'源码知识库');
   await leaf.view.onClose();leaf.view.contentEl.remove();
 });
+
+test("knowledge rows show only the node title while preserving hover details and searchable notes",async t=>{
+  const {input,q,el}=setup(t);await tick();
+  input("缓存验证");
+  const hit=q(".co-k-node");
+  assert.equal(hit.textContent,"d_revalidate()");
+  assert(!hit.querySelector("small, .co-k-state, .co-k-glyph"));
+  assert.match(hit.title,/L1645/);assert.match(hit.title,/6\.12/);
+  assert.match(hit.title,/缓存验证/);assert.match(hit.title,/有疑问/);
+  assert.match(hit.getAttribute("aria-description"),/缓存验证/);
+  for(const mode of ["pending","question"]){
+    q('[data-mode="'+mode+'"]').click();
+    assert.equal(el.querySelectorAll(".co-k-node").length,1);
+    assert.equal(q(".co-k-node").textContent,"d_revalidate()");
+  }
+});

@@ -9,6 +9,7 @@ import type {IndexedNode} from "./vault-index";
 
 export const operations=["读取","写入","初始化","校验","其他"] as const;
 export type Operation=typeof operations[number];
+export type AccessSelection={line:number;text:string;record?:string};
 export type AccessInput={line:number;operation:Operation;object:string;note:string};
 export type Access=AccessInput&{row:number;raw:string;origin:string;qualified:string;link:string};
 export type AccessRow={source:IndexedNode;owner:IndexedNode;access:Access;target?:IndexedNode;error?:string};
@@ -42,6 +43,23 @@ export function accesses(detail:string):Access[]{
       object:m[5]||"",link,note:m[7]||""});
   }
   return found;
+}
+
+// Only paint a stored line on the file and commit where it was recorded.
+// Link resolution (including broken targets) stays in the access dialog.
+export function lineAccesses(root:Entry,children:Entry[]){
+  const lines=new Map<number,{entry:Entry;access:Access}[]>();
+  const file=origin(root.ref);
+  for(const entry of [root,...children]){
+    if(entry.unsafeMetadata||!contains(root.ref,entry.ref))continue;
+    for(const access of accesses(entry.detail)){
+      if(access.origin!==file||access.line<entry.ref.start||access.line>entry.ref.end)continue;
+      const records=lines.get(access.line)??[];
+      records.push({entry,access});
+      lines.set(access.line,records);
+    }
+  }
+  return lines;
 }
 
 // Keep the machine marker out of hover text, Vim previews and rich Markdown.

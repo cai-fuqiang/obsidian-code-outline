@@ -1,4 +1,4 @@
-import {accessDetail} from "./field-access";
+import {accessDetail,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
 import {bindings} from "./reuse";
 import {groupId} from "./archive";
@@ -84,7 +84,7 @@ export function outlineExtension(
   version?: (entry:Entry,view:EditorView)=>void,
   perspective?:()=>string,
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
-  access?:(entry:Entry,view:EditorView,selection?:{line:number;text:string})=>void,
+  access?:(entry:Entry,view:EditorView,selection?:AccessSelection)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();

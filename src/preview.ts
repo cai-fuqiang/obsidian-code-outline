@@ -1,3 +1,4 @@
+import {lineAccesses} from "./field-access";
 import { annotationHover, initialMode, modeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
 import { bookmark, restorePosition } from "./reading-state";
 import { navigation, Navigation } from "./navigation";
@@ -65,6 +66,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
+  const accessLines=ranges&&lineAccesses(ranges.entry,ranges.children);
   const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
   let submitting=false;
   const editor=annotations?.editor;
@@ -356,7 +358,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       })),
     };
     const rows=new Map<number,HTMLElement>();
-    if(tools && (tools.children.length || notes.size)) {
+    if(tools && (tools.children.length || notes.size || accessLines?.size)) {
       const modes=modeSwitch(actions,code,mode,next=>{mode=next;});
       const toggle=iconButton("message-square","隐藏注释",()=>{
         const mark=bookmark(code,"");
@@ -553,6 +555,23 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         add.classList.toggle("has-note",hasNote);
         add.title=hasNote?"将第 "+n+" 行批注转为字段简注":"将第 "+n+" 行声明记录为字段";
         add.setAttribute("aria-label",add.title);
+      }else if(selected&&accessLines?.has(n)){
+        const cell=row.createSpan({cls:"co-access-source"});
+        cell.appendChild(text);
+        const tags=cell.createSpan({cls:"co-line-fields"});
+        for(const {entry,access:a} of accessLines.get(n)!){
+          const hint=["L"+n+" · "+a.operation+" "+a.qualified,a.object&&"对象 "+a.object,a.note,entry.title].filter(Boolean).join("\n");
+          const tag=tags.createEl("button",{type:"button",cls:"co-line-field",attr:{title:hint,"aria-label":hint}});
+          tag.dataset.operation=a.operation;
+          tag.createSpan({text:a.operation});
+          tag.createSpan({text:a.qualified});
+          tag.disabled=!tools?.access;
+          tag.onclick=event=>{
+            event.stopPropagation();
+            if(!alive||editing||picker?.busy()){new obsidian.Notice("请先完成当前编辑。");return;}
+            tools?.access?.(entry,{line:n,text:lines[n-1],record:a.raw});
+          };
+        }
       }else row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
