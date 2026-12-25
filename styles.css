@@ -1013,3 +1013,8 @@
 .co-knowledge button.co-k-node:hover, .co-knowledge summary:hover {background:var(--background-modifier-hover); color:var(--text-normal);}
 .co-knowledge .co-k-text {display:block; min-width:0; font:500 var(--font-ui-small)/1.5 var(--font-monospace);}
 .co-knowledge .co-k-more {width:100%; margin-top:8px;}
+.co-knowledge .co-k-owner {
+  padding:5px 8px; color:var(--text-muted); font:500 var(--font-ui-small)/1.5 var(--font-monospace);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.co-knowledge .co-k-matches {margin-bottom:4px;}

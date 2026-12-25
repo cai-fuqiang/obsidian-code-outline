@@ -6008,6 +6008,29 @@ function knowledgeTree(nodes) {
   }
   return root;
 }
+function outlineOwners(nodes) {
+  const owners = /* @__PURE__ */ new Map();
+  const notes = /* @__PURE__ */ new Map();
+  const shared = /* @__PURE__ */ new Map();
+  for (const n of nodes) {
+    if (n.shared) {
+      const key2 = JSON.stringify([n.path, n.shared.root, revision(n)]);
+      if (n.entry.id === n.shared.root) shared.set(key2, n);
+      else if (shared.has(key2)) owners.set(n, shared.get(key2));
+    } else {
+      if (!notes.has(n.path)) notes.set(n.path, []);
+      notes.get(n.path).push(n);
+    }
+  }
+  for (const entries of notes.values()) {
+    let root;
+    rowsFor(entries.map((n) => n.entry)).forEach((row, i) => {
+      if (!row.depth) root = entries[i];
+      else owners.set(entries[i], root);
+    });
+  }
+  return owners;
+}
 var KnowledgePanel = class {
   constructor(root, library) {
     this.root = root;
@@ -6015,6 +6038,7 @@ var KnowledgePanel = class {
     this.live = false;
     this.token = 0;
     this.snapshot = { nodes: [], failed: [] };
+    this.owners = /* @__PURE__ */ new Map();
     this.query = "";
     this.mode = "tree";
     this.status = "all";
@@ -6079,6 +6103,7 @@ var KnowledgePanel = class {
       const snapshot = withReuse(await this.library.index.refresh());
       if (!this.live || token !== this.token) return;
       this.snapshot = snapshot;
+      this.owners = outlineOwners(snapshot.nodes);
       const versions = /* @__PURE__ */ new Map();
       for (const node of snapshot.nodes) {
         const key2 = revision(node);
@@ -6139,7 +6164,7 @@ var KnowledgePanel = class {
       expand();
     };
   }
-  tree(parent, branch2, parts2, filtered) {
+  tree(parent, branch2, parts2, filtered, matching) {
     for (const [name, next] of [...branch2.children].sort(([a], [b]) => compare(a, b))) {
       const path = [...parts2, name];
       const key2 = JSON.stringify([filtered, path]);
@@ -6151,11 +6176,21 @@ var KnowledgePanel = class {
         icon,
         next.count,
         filtered || !parts2.length && branch2.children.size === 1,
-        (body) => this.tree(body, next, path, filtered)
+        (body) => this.tree(body, next, path, filtered, matching)
       );
     }
     for (const [key2, nodes] of [...branch2.groups].sort(([, a], [, b]) => Number(b[0].entry.kind === "function") - Number(a[0].entry.kind === "function") || a[0].entry.ref.start - b[0].entry.ref.start)) {
-      if (nodes.length === 1) this.node(parent, nodes[0]);
+      const render = (host, root, versionOnly = false) => {
+        const hits = matching.get(root);
+        const children = hits.filter((n) => n !== root);
+        if (hits.includes(root)) this.node(host, root, versionOnly);
+        else host.createDiv({ cls: "co-k-owner", text: versionOnly ? root.version || root.entry.ref.sha.slice(0, 8) : root.entry.title });
+        if (children.length) {
+          const group = host.createDiv({ cls: "co-k-indent co-k-matches", attr: { role: "group", "aria-label": root.entry.title } });
+          for (const child of children) this.node(group, child);
+        }
+      };
+      if (nodes.length === 1) render(parent, nodes[0]);
       else this.folder(
         parent,
         JSON.stringify([filtered, parts2, key2]),
@@ -6163,7 +6198,7 @@ var KnowledgePanel = class {
         "square-function",
         nodes.length,
         filtered,
-        (body) => nodes.forEach((n) => this.node(body, n, true))
+        (body) => nodes.forEach((n) => render(body, n, true))
       );
     }
   }
@@ -6176,11 +6211,20 @@ var KnowledgePanel = class {
     result.empty();
     this.filters.empty();
     const base = searchNodes(this.snapshot.nodes, this.query).filter((n) => (!this.version || revision(n) === this.version) && matchesWork(n.entry, this.status));
-    const filtered = !!this.query || !!this.version || this.status !== "all";
+    const searching = !!this.query || this.status !== "all";
+    const filtered = searching || !!this.version;
+    const matching = /* @__PURE__ */ new Map();
+    for (const node of base) {
+      const owner = this.owners.get(node);
+      if (owner && !searching) continue;
+      const root = owner || node;
+      if (!matching.has(root)) matching.set(root, []);
+      matching.get(root).push(node);
+    }
     const indexed = new Map(base.map((n) => [identity(n), n]));
     const recent = this.library.recent.flatMap((key2) => indexed.get(key2) || []);
     const views = {
-      tree: filtered ? base : base.filter((n) => n.entry.kind === "function" || !n.entry.indent),
+      tree: [...matching.keys()],
       recent,
       pending: base.filter((n) => matchesWork(n.entry, "pending")),
       question: base.filter((n) => n.entry.status === "question")
@@ -6196,8 +6240,8 @@ var KnowledgePanel = class {
     }
     const rows = views[this.mode];
     const failed = this.snapshot.failed.length;
-    this.message.textContent = (failed ? failed + " 篇笔记读取失败 · " : "") + (rows.length ? this.mode === "tree" && !filtered ? "函数、结构体与独立节点 · 搜索可查子节点" : rows.length + " 条记录" : !this.snapshot.nodes.length ? "暂无记录，粘贴源码永久链接开始" : "没有符合条件的记录");
-    if (this.mode === "tree") this.tree(result, knowledgeTree(rows), [], filtered && rows.length <= 120);
+    this.message.textContent = (failed ? failed + " 篇笔记读取失败 · " : "") + (rows.length ? this.mode !== "tree" ? rows.length + " 条记录" : rows.length + " 个主节点" + (searching ? " · " + base.length + " 条匹配" : "") : !this.snapshot.nodes.length ? "暂无记录，粘贴源码永久链接开始" : "没有符合条件的记录");
+    if (this.mode === "tree") this.tree(result, knowledgeTree(rows), [], filtered && (searching ? base.length : rows.length) <= 120, matching);
     else {
       let pos = 0;
       const more = result.createEl("button", { type: "button", cls: "co-k-more" });
