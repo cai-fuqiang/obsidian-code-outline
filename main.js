@@ -1623,7 +1623,113 @@ function sectionFolds(scope, parent, children) {
 // src/outline.ts
 var import_state2 = require("@codemirror/state");
 var import_view = require("@codemirror/view");
-var import_obsidian7 = require("obsidian");
+
+// src/flow.ts
+var import_obsidian5 = require("obsidian");
+function level({ rows, state }) {
+  const index = /* @__PURE__ */ new Map();
+  const children = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    index.set(row.entry.id, row);
+    const parent = row.parent ?? "";
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(row.entry);
+  }
+  let focus = state.focus ?? "";
+  if (state.focus === void 0 || !children.has(focus)) {
+    focus = "";
+    while (true) {
+      const list = children.get(focus);
+      if (list.length !== 1 || !children.has(list[0].id)) break;
+      focus = list[0].id;
+    }
+  }
+  const path = [];
+  for (let id = focus; id; id = index.get(id).parent ?? "") path.push(index.get(id).entry);
+  const steps = children.get(focus);
+  const sortable = steps.length > 1 && steps.every((e) => sameFile(e.ref, steps[0].ref));
+  if (sortable && state.byLine) steps.sort((a, b) => a.ref.start - b.ref.start);
+  return { path: path.reverse(), steps, children, sortable };
+}
+function renderFlow(body, view, actions) {
+  const { path, steps, children, sortable } = level(view);
+  const focus = path.at(-1);
+  const go = (id) => actions.navigate({ focus: id, byLine: view.state.byLine });
+  const control2 = (parent, cls, text, title, run) => {
+    const button2 = parent.createEl("button", { cls, text, attr: { type: "button", title, "aria-label": title } });
+    button2.onmousedown = (e) => e.preventDefault();
+    button2.onclick = (e) => {
+      e.stopPropagation();
+      run();
+    };
+    return button2;
+  };
+  const code = (parent, entry) => {
+    const cls = "co-flow-code";
+    const read2 = actions.read;
+    return read2 ? control2(parent, cls, entry.title, "进入函数阅读 · " + entry.title, () => read2(entry)) : parent.createSpan({ cls, text: entry.title });
+  };
+  const frame = body.createDiv({ cls: "co-flow-view" });
+  const head = frame.createDiv({ cls: "co-flow-head" });
+  const trail = head.createEl("nav", { cls: "co-flow-path", attr: { "aria-label": "流程路径" } });
+  const crumb = (id, text, title) => {
+    const back = control2(trail, "co-flow-crumb", text, "返回 " + title, () => go(id));
+    back.dataset.crumb = id;
+    (0, import_obsidian5.setIcon)(trail.createSpan({ attr: { "aria-hidden": "true" } }), "chevron-right");
+  };
+  if (focus && children.get("").length > 1) crumb("", "顶层", "顶层");
+  for (const [i, e] of path.slice(0, -1).entries()) {
+    const text = e.kind === "call" && e.title === path[i + 1].title ? "调用 " + label(e.ref) : e.title;
+    crumb(e.id, text, e.title + " · " + label(e.ref));
+  }
+  if (focus) code(trail, focus).setAttribute("aria-current", "location");
+  else trail.createSpan({ text: "顶层" });
+  const meta = head.createDiv({ cls: "co-flow-meta" });
+  meta.createSpan({ text: steps.length + " 项" });
+  const byLine = sortable && !!view.state.byLine;
+  if (sortable) {
+    const order = control2(
+      meta,
+      "co-flow-order",
+      byLine ? "源码行号" : "笔记顺序",
+      byLine ? "恢复笔记顺序" : "临时按源码行号排列",
+      () => actions.navigate({ focus: focus?.id ?? "", byLine: !byLine })
+    );
+    (0, import_obsidian5.setIcon)(order.createSpan(), "arrow-up-down");
+  } else meta.createSpan({ text: "笔记顺序" });
+  if (focus?.note) actions.markdown(head.createDiv({ cls: "co-flow-intro" }), focus.note);
+  const list = frame.createEl("ol", { cls: "co-flow-list", attr: { "aria-label": "本层节点" } });
+  for (const [i, entry] of steps.entries()) {
+    const row = list.createEl("li", { cls: "co-flow-step" });
+    row.dataset.step = entry.id;
+    const number = row.createSpan({ cls: "co-flow-number", text: String(i + 1), attr: { "aria-hidden": "true" } });
+    if (entry.kind) {
+      row.dataset.kind = entry.kind;
+      number.title = kinds[entry.kind].label;
+    }
+    const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
+    if (entry.kind && entry.kind !== "block") {
+      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "flow" ? "控制流" : entry.kind === "call" ? "调用" : "定义" });
+    }
+    if (entry.note) actions.markdown(main.createDiv({ cls: "co-flow-summary" }), entry.note);
+    code(entry.note ? row : main, entry);
+    const count = children.get(entry.id)?.length;
+    if (count) {
+      const next = control2(row, "co-flow-next", count + " 项", "查看子流程 · " + entry.title, () => go(entry.id));
+      (0, import_obsidian5.setIcon)(next.createSpan(), "chevron-right");
+    }
+    const ref = row.createEl("a", { cls: "co-flow-ref", text: label(entry.ref), attr: {
+      href: entry.ref.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      title: entry.ref.path + " · 在 GitHub 打开"
+    } });
+    ref.onclick = (e) => e.stopPropagation();
+  }
+}
+
+// src/outline.ts
+var import_obsidian8 = require("obsidian");
 
 // src/annotation-display.ts
 function initialMode(host) {
@@ -1835,7 +1941,7 @@ function annotationHover(root, code, tools, rows, tree, renderer) {
 }
 
 // src/navigation.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 function navigation({ rows, ref, lines, code, actions, folded, refresh, select, selected, onJump }) {
   const doc = code.ownerDocument;
   let focus = ref.start, hits = [], current = -1, revealed = false;
@@ -1848,7 +1954,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
   code.before(tools);
   const icon = (parent, name, title, act) => {
     const button2 = parent.createEl("button", { type: "button", cls: "co-preview-icon", attr: { title, "aria-label": title } });
-    (0, import_obsidian5.setIcon)(button2, name);
+    (0, import_obsidian6.setIcon)(button2, name);
     button2.onclick = act;
     return button2;
   };
@@ -1913,7 +2019,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
   function jump(line, end = line, record = true) {
     const row = rows.get(line);
     if (!row) {
-      new import_obsidian5.Notice("行号超出当前函数范围");
+      new import_obsidian6.Notice("行号超出当前函数范围");
       return;
     }
     if (record) onJump?.(line);
@@ -2048,7 +2154,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     const range = selected(), first = range?.start ?? focus, last = range?.end ?? focus;
     const block = scan().blockAt(first, last, !!range);
     if (!block || block.start < ref.start || block.close.line > ref.end) {
-      new import_obsidian5.Notice("没有可确认的更大代码块，请手动选行。");
+      new import_obsidian6.Notice("没有可确认的更大代码块，请手动选行。");
       return;
     }
     select(block.start, block.close.line);
@@ -2130,7 +2236,7 @@ function annotationTree(code, children, headers) {
 }
 
 // src/selection.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 function button(el, text, run, cls = "") {
   const b = el.createEl("button", { cls, text, type: "button" });
   b.onclick = (event) => {
@@ -2185,7 +2291,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     if (!selection || editing) return;
     const area = relation(source.ref, selection);
     if (area === "overlap") {
-      new import_obsidian6.Notice("请先选择归属，再选择节点类型。");
+      new import_obsidian7.Notice("请先选择归属，再选择节点类型。");
       return;
     }
     const mode = area === "inside" ? "child" : "sibling";
@@ -2197,7 +2303,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
         startQuick(mode, kind, flow.title, flow.end !== start);
         return;
       }
-      new import_obsidian6.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
+      new import_obsidian7.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
     }
     startQuick(mode, kind);
   }
@@ -2212,7 +2318,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     }
     const split = mode === "split";
     if (split && ref.url === source.ref.url) {
-      new import_obsidian6.Notice("请选择原区间的一部分再拆分。");
+      new import_obsidian7.Notice("请选择原区间的一部分再拆分。");
       return;
     }
     editing = true;
@@ -2275,7 +2381,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     }, "co-adjust-flow").title = "回到起始行，点击新的结束行";
     const save = (more) => {
       if (parent && !parent.value) {
-        new import_obsidian6.Notice("请选择父节点");
+        new import_obsidian7.Notice("请选择父节点");
         parent.focus();
         return;
       }
@@ -2291,7 +2397,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
   }
   function select(a, b) {
     if (editing) {
-      new import_obsidian6.Notice("请先保存或取消正在编辑的节点。");
+      new import_obsidian7.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
     if (!rows.has(a) || !rows.has(b)) return;
@@ -2322,9 +2428,9 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     button(panel, "复制链接", async () => {
       try {
         await navigator.clipboard.writeText(ref.url);
-        new import_obsidian6.Notice("已复制 " + label(ref) + " 的永久链接");
+        new import_obsidian7.Notice("已复制 " + label(ref) + " 的永久链接");
       } catch {
-        new import_obsidian6.Notice("无法访问剪贴板");
+        new import_obsidian7.Notice("无法访问剪贴板");
       }
     }, "co-copy-link");
     button(panel, "取消", reset).title = "Esc";
@@ -2352,7 +2458,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
         const kind = relation(source.ref, selection);
         if (e.shiftKey || kind === "outside") startQuick("sibling");
         else if (kind === "inside") startQuick("child");
-        else new import_obsidian6.Notice("选区跨越边界，请先选择添加方式。");
+        else new import_obsidian7.Notice("选区跨越边界，请先选择添加方式。");
       }
     } else if (!editing && /^[bfc]$/i.test(e.key)) {
       e.preventDefault();
@@ -2397,7 +2503,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
   const closedByTree = (id) => !!tools.tree?.closed.has(id);
   const fold = (change, expand = []) => {
     if (busy()) {
-      new import_obsidian6.Notice("请先完成正在编辑的内容。");
+      new import_obsidian7.Notice("请先完成正在编辑的内容。");
       return;
     }
     change();
@@ -2410,7 +2516,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
   }, closedByTree(id) ? [id] : []);
   const layout = button(actions, tools.inlineOnly ? "同时显示大纲" : "仅嵌入", () => {
     if (busy()) {
-      new import_obsidian6.Notice("请先完成正在编辑的内容。");
+      new import_obsidian7.Notice("请先完成正在编辑的内容。");
       return;
     }
     tools.toggleLayout();
@@ -2493,7 +2599,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     if (style.icon !== "none") {
       const icon = chip.createSpan({ cls: "co-embedded-icon" });
       if (style.icon === kindStyle(child.kind).icon) icon.classList.add("co-kind-icon");
-      (0, import_obsidian6.setIcon)(icon, style.icon);
+      (0, import_obsidian7.setIcon)(icon, style.icon);
     }
     const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
     headers.set(child.id, toggle2);
@@ -2504,7 +2610,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
     if (child.detail) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
-      (0, import_obsidian6.setIcon)(indicator, "text");
+      (0, import_obsidian7.setIcon)(indicator, "text");
     }
     if (child.kind === "call" && tools.follow) {
       const follow = button(chip, child.target ? "进入定义" : "关联定义", () => tools.follow?.(child), "co-call-target");
@@ -2513,10 +2619,10 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     }
     const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
     const locate = button(actions2, "", () => tools.locate(child));
-    (0, import_obsidian6.setIcon)(locate, "list-tree");
+    (0, import_obsidian7.setIcon)(locate, "list-tree");
     locate.setAttribute("aria-label", "定位子节点 " + label(ref));
     const edit = button(actions2, "", () => tools.edit(child));
-    (0, import_obsidian6.setIcon)(edit, "pencil");
+    (0, import_obsidian7.setIcon)(edit, "pencil");
     edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
   }
@@ -3218,6 +3324,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
 var toggle = import_state2.StateEffect.define();
 var revealParents = import_state2.StateEffect.define();
 var allRows = import_state2.StateEffect.define();
+var showFlow = import_state2.StateEffect.define();
 var blockAction = import_state2.StateEffect.define();
 function rowsFor(entries, folded = /* @__PURE__ */ new Set()) {
   const rows = [];
@@ -3252,7 +3359,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
   const cleanup = /* @__PURE__ */ new WeakMap();
   const refreshRow = /* @__PURE__ */ new WeakMap();
   class OutlineWidget extends import_view.WidgetType {
-    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered) {
+    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow) {
       super();
       this.scope = scope;
       this.row = row;
@@ -3268,6 +3375,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       this.inlineOnly = inlineOnly;
       this.collapsed = collapsed;
       this.numbered = numbered;
+      this.flow = flow;
     }
     eq(other) {
       return other instanceof OutlineWidget && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
@@ -3279,6 +3387,9 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       return true;
     }
     sameContent(other) {
+      if (this.flow || other.flow) {
+        if (this.flow?.state !== other.flow?.state || this.row.entry !== other.row.entry) return false;
+      }
       return this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
@@ -3304,20 +3415,35 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         return b;
       };
       const change = (kind) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
+      const navigate = (state) => {
+        const effects = [showFlow.of({ block: this.row.block, state })];
+        if (!this.row.first || this.flow) {
+          const root = entriesFor(view.state).find((e) => e.id === this.row.block);
+          if (root) effects.push(import_view.EditorView.scrollIntoView(root.from, { y: "nearest" }));
+        }
+        const focused = host.contains(document.activeElement);
+        const sorting = document.activeElement?.classList.contains("co-flow-order");
+        view.dispatch({ effects });
+        if (focused) {
+          const target = view.dom.querySelector('[data-co-id="' + this.row.block + '"]');
+          const button3 = target?.querySelector(sorting ? ".co-flow-order" : ".co-flow-path button:last-child") ?? target?.querySelector(".co-tab[title='流程']");
+          button3?.focus({ preventScroll: true });
+        }
+      };
       let detailTool, numberTool;
       if (this.row.first) {
         const toolbar = host.createDiv({ cls: "co-toolbar" });
         host.prepend(toolbar);
         const heading3 = toolbar.createDiv({ cls: "co-outline-heading" });
         const fold = button2(heading3, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
-        (0, import_obsidian7.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
+        (0, import_obsidian8.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
         fold.setAttribute("aria-expanded", String(!this.groupClosed));
         const name = heading3.createSpan({ cls: "co-outline-title", text: this.groupTitle });
         name.title = this.groupTitle;
         if (rename) {
           const editName = () => rename(entry, view, this.groupTitle);
           name.ondblclick = editName;
-          (0, import_obsidian7.setIcon)(button2(heading3, "co-rename-outline", "", "重命名大纲", editName), "pencil");
+          (0, import_obsidian8.setIcon)(button2(heading3, "co-rename-outline", "", "重命名大纲", editName), "pencil");
         }
         if (this.groupClosed) {
           body.remove();
@@ -3327,15 +3453,16 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         const raw = this.markdown !== null;
         const tool = (label2, icon, action, cls = "") => {
           const b = button2(toolbar, "co-tool " + cls, "", label2, action);
-          (0, import_obsidian7.setIcon)(b.createSpan(), icon);
+          (0, import_obsidian8.setIcon)(b.createSpan(), icon);
           b.createSpan({ cls: "co-tool-label", text: label2 });
           return b;
         };
         const select = (action) => () => view.dispatch({ effects: blockAction.of({ block: this.row.block, action }) });
-        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw));
+        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
+        tool("流程", "list-tree", () => navigate({}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({ cls: "co-spacer" });
-        if (!raw) {
+        if (!raw && !this.flow) {
           if (orders) numberTool = tool("显示编号", "list-ordered", () => orders.toggleNumbers(view), "co-icon");
           detailTool = tool(
             "显示详情",
@@ -3354,6 +3481,13 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         tool("新建独立大纲", "list-plus", () => add(view, entry, true, true), "co-new-outline");
         tool("添加源码", "plus", () => add(view, entry, true), "co-new");
       }
+      if (this.flow) {
+        body.replaceChildren();
+        const renderer = noteRenderer(app, view);
+        renderFlow(body, this.flow, { navigate, markdown: renderer.markdown, read: read2 ? (item) => read2(item, view) : void 0 });
+        cleanup.set(host, renderer.unload);
+        return host;
+      }
       if (this.markdown !== null) {
         body.replaceChildren();
         body.createEl("pre", { cls: "co-markdown", text: this.markdown });
@@ -3367,7 +3501,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       const showNumber = orders?.bind(view, this.row, row, left, this.numbered);
       if (hasChildren) {
         const arrow = button2(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
-        (0, import_obsidian7.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
+        (0, import_obsidian8.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else left.createSpan({ cls: "co-dot" });
       if (entry.kind) {
@@ -3375,7 +3509,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         left.title = kinds[entry.kind].label;
       }
       left.dataset.color = entry.style.color;
-      if (entry.style.icon !== "none") (0, import_obsidian7.setIcon)(left.createSpan({ cls: "co-node-icon" }), entry.style.icon);
+      if (entry.style.icon !== "none") (0, import_obsidian8.setIcon)(left.createSpan({ cls: "co-node-icon" }), entry.style.icon);
       const title = button2(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
@@ -3392,7 +3526,10 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       });
       const note = row.createDiv({ cls: "co-note", attr: { tabindex: "0", title: "双击编辑注释" } });
       if (entry.note) markdown(note, entry.note);
-      else note.textContent = "添加注释";
+      else {
+        note.addClass("co-note-empty");
+        note.textContent = "添加注释";
+      }
       editOnDoubleClick(note);
       note.onkeydown = (e) => {
         if (e.target === note && e.key === "Enter") {
@@ -3402,9 +3539,9 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       };
       const actions = row.createDiv({ cls: "co-actions" });
       const detailButton = entry.detail ? button2(actions, "co-action co-detail-toggle", "", "显示详情", () => change("detail")) : void 0;
-      if (detailButton) (0, import_obsidian7.setIcon)(detailButton, "message-square-text");
+      if (detailButton) (0, import_obsidian8.setIcon)(detailButton, "message-square-text");
       const extras = actions.createDiv({ cls: "co-extras" });
-      if (status && !entry.status) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
+      if (status && !entry.status) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
       const sourceButton = button2(
         actions,
         "co-source-toggle",
@@ -3412,27 +3549,28 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
         this.sourceOpen ? "收起本节点源码" : "展开本节点源码",
         () => change("source")
       );
-      (0, import_obsidian7.setIcon)(sourceButton, "code-xml");
+      (0, import_obsidian8.setIcon)(sourceButton, "code-xml");
       sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
       const link = actions.createEl("a", {
         cls: "co-ref",
         text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" }
       });
-      (0, import_obsidian7.setIcon)(link.createSpan(), "arrow-up-right");
+      (0, import_obsidian8.setIcon)(link.createSpan(), "arrow-up-right");
       link.addEventListener("click", (e) => e.stopPropagation());
       if (entry.kind === "call" && definition) {
         const action = entry.target ? "进入定义" : "关联定义";
         const go = button2(left, "co-call-target", action, action, () => definition(entry, view, entry, false));
         go.title = entry.target ? "进入定义 · " + entry.target : "关联已有节点或粘贴函数定义";
-        if (entry.target) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-relink", "", "更改定义关联", () => definition(entry, view, entry, true)), "link");
+        if (entry.target) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-relink", "", "更改定义关联", () => definition(entry, view, entry, true)), "link");
       }
-      if (references && (!entry.kind || entry.kind === "function")) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
-      (0, import_obsidian7.setIcon)(button2(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
-      (0, import_obsidian7.setIcon)(button2(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
-      if (version) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-version", "", "对比源码版本", () => version(entry, view)), "git-compare");
-      if (read2) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
-      if (remove) (0, import_obsidian7.setIcon)(button2(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
+      if (references && (!entry.kind || entry.kind === "function")) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
+      (0, import_obsidian8.setIcon)(button2(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
+      (0, import_obsidian8.setIcon)(button2(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if (version) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-version", "", "对比源码版本", () => version(entry, view)), "git-compare");
+      if (hasChildren) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-show-flow", "", "查看流程", () => navigate({ focus: entry.id })), "list-tree");
+      if (read2) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
+      if (remove) (0, import_obsidian8.setIcon)(button2(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose;
       if (this.sourceOpen) {
         const saved = positions.get(view) || /* @__PURE__ */ new Map();
@@ -3624,7 +3762,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
   const entriesFor = (state) => snapshot(state).entries;
   function decorate(state, ui) {
     const numbered = orders?.settings(ui.scope).numbered ?? false;
-    if (!state.field(import_obsidian7.editorLivePreviewField, false)) return import_view.Decoration.none;
+    if (!state.field(import_obsidian8.editorLivePreviewField, false)) return import_view.Decoration.none;
     const { entries, markers } = snapshot(state);
     const rows = rowsFor(entries, ui.tree);
     const ranges = [];
@@ -3635,7 +3773,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       } else if (m.first !== void 0) starts.set(m.first, m);
     }
     const closed = (row) => row.hasChildren && ui.tree.has(row.entry.id);
-    const showSource = (row) => !ui.group.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
+    const showSource = (row) => !ui.group.has(row.block) && !ui.flow.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
     const collapsed = new Set(rows.filter(closed).map((r) => r.entry.id));
     const linked = /* @__PURE__ */ new Map();
     const embedded = /* @__PURE__ */ new Set();
@@ -3667,10 +3805,12 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       const marker = starts.get(root.from);
       const title = marker?.heading?.title || root.title;
       const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : ""].join(",");
+      const flowState = ui.flow.get(block);
+      const flow = flowState && !groupClosed ? { state: flowState, rows: rows.slice(start, end) } : void 0;
       const items = [];
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
-        if (groupClosed) i = end - 1;
+        if (groupClosed || flow) i = end - 1;
         else if (!raw) while (i + 1 < end && (rows[i + 1].hidden || embedded.has(rows[i + 1].entry.id))) i++;
         const from = row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(
@@ -3687,7 +3827,8 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           linked.get(entry.id) || [],
           ui.inline.has(entry.id),
           collapsed,
-          numbered
+          numbered,
+          flow
         );
         if (callout) items.push(widget);
         else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
@@ -3699,10 +3840,11 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     }
     return import_view.Decoration.set(ranges, true);
   }
-  const scopeFor = (state) => noteScope(app, state.field(import_obsidian7.editorInfoField, false)?.file?.path);
+  const scopeFor = (state) => noteScope(app, state.field(import_obsidian8.editorInfoField, false)?.file?.path);
   function initial(state, scope) {
     const ui = {
       scope,
+      flow: /* @__PURE__ */ new Map(),
       group: /* @__PURE__ */ new Set(),
       inline: /* @__PURE__ */ new Set(),
       raw: /* @__PURE__ */ new Set(),
@@ -3722,13 +3864,19 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     update(value, tr) {
       const scope = scopeFor(tr.state);
       const loading = value.scope !== scope || tr.docChanged && !tr.startState.doc.length;
-      let changed = loading || tr.docChanged || tr.effects.some((e) => e.is(orderChanged)) || tr.startState.field(import_obsidian7.editorLivePreviewField, false) !== tr.state.field(import_obsidian7.editorLivePreviewField, false);
-      if (!changed && !tr.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state, scope) : { scope, group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      let changed = loading || tr.docChanged || tr.effects.some((e) => e.is(orderChanged)) || tr.startState.field(import_obsidian8.editorLivePreviewField, false) !== tr.state.field(import_obsidian8.editorLivePreviewField, false);
+      if (!changed && !tr.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      const ui = loading ? initial(tr.state, scope) : { scope, flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       if (tr.docChanged && ui.tree.size) {
         for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
       for (const effect of tr.effects) {
+        if (effect.is(showFlow)) {
+          const { block, state } = effect.value;
+          ui.raw.delete(block);
+          ui.flow.set(block, state);
+          changed = true;
+        }
         if (effect.is(revealParents)) {
           for (const id2 of effect.value.slice(1)) {
             ui.tree.delete(id2);
@@ -3738,6 +3886,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           if (block) {
             ui.group.delete(block);
             ui.raw.delete(block);
+            ui.flow.delete(block);
           }
           changed = true;
         }
@@ -3753,9 +3902,11 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
             const id2 = row.entry.id;
             switch (action) {
               case "raw":
+                ui.flow.delete(row.block);
                 ui.raw.add(row.block);
                 break;
               case "outline":
+                ui.flow.delete(row.block);
                 ui.raw.delete(row.block);
                 break;
               case "restoreSource":
@@ -3807,7 +3958,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
   return [field, persist, import_view.EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
 }
 function noteRenderer(app, view) {
-  const sourcePath = view.state.field(import_obsidian7.editorInfoField, false)?.file?.path || "";
+  const sourcePath = view.state.field(import_obsidian8.editorInfoField, false)?.file?.path || "";
   let component;
   const markdown = (el, text) => {
     if (!app || !text) {
@@ -3815,11 +3966,11 @@ function noteRenderer(app, view) {
       return;
     }
     if (!component) {
-      component = new import_obsidian7.Component();
+      component = new import_obsidian8.Component();
       component.load();
     }
     el.addClass("markdown-rendered");
-    void import_obsidian7.MarkdownRenderer.render(app, text, el, sourcePath, component).catch(() => {
+    void import_obsidian8.MarkdownRenderer.render(app, text, el, sourcePath, component).catch(() => {
       el.textContent = text;
     });
     el.addEventListener("click", (e) => {
@@ -4482,13 +4633,13 @@ function versionCopy(tree, id, choices) {
 }
 
 // src/definitions.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 
 // src/index-modal.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/vault-index.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 var norm = (s) => s.toLowerCase();
 function definitionNode(entry) {
   return !entry.kind || entry.kind === "function";
@@ -4535,7 +4686,7 @@ var VaultIndex = class {
     const result = { nodes: [], failed: [] };
     const live = /* @__PURE__ */ new Map();
     const capture = (cm) => {
-      const path = cm?.state.field(import_obsidian8.editorInfoField, false)?.file?.path;
+      const path = cm?.state.field(import_obsidian9.editorInfoField, false)?.file?.path;
       if (path && cm?.dom.isConnected) live.set(path, cm.state.doc.toString());
     };
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
@@ -4593,7 +4744,7 @@ var VaultIndex = class {
 };
 
 // src/index-modal.ts
-var IndexModal = class extends import_obsidian9.Modal {
+var IndexModal = class extends import_obsidian10.Modal {
   constructor(app, title, load, pick, query = "", definitions = false, workFilter, markStatus) {
     super(app);
     this.title = title;
@@ -4636,7 +4787,7 @@ var IndexModal = class extends import_obsidian9.Modal {
         await this.pick(node);
         if (this.live) this.close();
       } catch (e) {
-        if (this.live) new import_obsidian9.Notice(e instanceof Error ? e.message : "无法打开节点");
+        if (this.live) new import_obsidian10.Notice(e instanceof Error ? e.message : "无法打开节点");
       } finally {
         this.busy = false;
       }
@@ -4675,7 +4826,7 @@ var IndexModal = class extends import_obsidian9.Modal {
             try {
               await this.markStatus?.(node, reload);
             } catch (e) {
-              if (this.live) new import_obsidian9.Notice(e instanceof Error ? e.message : String(e));
+              if (this.live) new import_obsidian10.Notice(e instanceof Error ? e.message : String(e));
             } finally {
               this.busy = false;
             }
@@ -4731,7 +4882,7 @@ var IndexModal = class extends import_obsidian9.Modal {
 
 // src/definitions.ts
 function filePath(view) {
-  return view.state.field(import_obsidian10.editorInfoField, false)?.file?.path || "";
+  return view.state.field(import_obsidian11.editorInfoField, false)?.file?.path || "";
 }
 var canDefine = definitionNode;
 async function editorForFile(app, file, source) {
@@ -4774,7 +4925,7 @@ async function resolveTarget(app, source, target) {
   if (!canDefine(entry)) throw Error("请选择函数定义或未标注类型的旧版节点。");
   return { view, entry };
 }
-var DefinitionModal = class extends import_obsidian10.Modal {
+var DefinitionModal = class extends import_obsidian11.Modal {
   constructor(app, store, call, entries, apply, index, view) {
     super(app);
     this.store = store;
@@ -4883,11 +5034,11 @@ var DefinitionModal = class extends import_obsidian10.Modal {
       const target = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts2 = target && targetParts(target);
       if (!target || !parts2) {
-        new import_obsidian10.Notice("请粘贴完整永久链接或带块 ID 的双链。");
+        new import_obsidian11.Notice("请粘贴完整永久链接或带块 ID 的双链。");
         return;
       }
       if (!parts2.file && !this.entries.some((e) => canDefine(e) && e.id === parts2.id)) {
-        new import_obsidian10.Notice("请选择已存在的定义节点。");
+        new import_obsidian11.Notice("请选择已存在的定义节点。");
         return;
       }
       submit({ type: "existing", target });
@@ -5028,8 +5179,8 @@ var TransferService = class {
 };
 
 // src/transfer-modal.ts
-var import_obsidian11 = require("obsidian");
-var TransferModal = class extends import_obsidian11.Modal {
+var import_obsidian12 = require("obsidian");
+var TransferModal = class extends import_obsidian12.Modal {
   constructor(app, view, entry, service, mode = "copy", completed = () => {
   }) {
     super(app);
@@ -5150,12 +5301,12 @@ var TransferModal = class extends import_obsidian11.Modal {
         const result = await this.service.run(plan, snapshot, this.view);
         if (!result.ok) {
           const message = result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") + "。请勿重启插件，先运行「恢复上次跨笔记转移」。" : "");
-          new import_obsidian11.Notice(message, 15e3);
+          new import_obsidian12.Notice(message, 15e3);
           if (this.live) status.textContent = message;
           clearPlan();
           return;
         }
-        new import_obsidian11.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
+        new import_obsidian12.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
         this.completed();
         if (this.live) this.close();
       } catch (e) {
@@ -5187,7 +5338,7 @@ var TransferModal = class extends import_obsidian11.Modal {
 };
 
 // src/comparison.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 var import_commands2 = require("@codemirror/commands");
 var ComparisonPane = class {
   constructor(app, host, destination, store, actions) {
@@ -5230,7 +5381,7 @@ var ComparisonPane = class {
     const controls = head.createDiv({ cls: "co-compare-controls" });
     const button2 = (name, icon, run) => {
       const b = controls.createEl("button", { type: "button", cls: "co-reader-control", attr: { title: name, "aria-label": name } });
-      (0, import_obsidian12.setIcon)(b, icon);
+      (0, import_obsidian13.setIcon)(b, icon);
       b.onclick = run;
       return b;
     };
@@ -5279,7 +5430,7 @@ var ComparisonPane = class {
     const children = descendants(rows, at);
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
-      new import_obsidian12.Notice("对照笔记已变化，请重新选择后保存。");
+      new import_obsidian13.Notice("对照笔记已变化，请重新选择后保存。");
       return false;
     };
     this.dispose = renderPreview(body, entry.ref, this.store, void 0, () => this.actions.edit(this.view, entry), {
@@ -5321,15 +5472,15 @@ var ComparisonPane = class {
 };
 
 // src/reader.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 var import_commands3 = require("@codemirror/commands");
 function control(host, icon, title, run) {
   const b = host.createEl("button", { type: "button", cls: "co-reader-control", attr: { title, "aria-label": title } });
-  (0, import_obsidian13.setIcon)(b, icon);
+  (0, import_obsidian14.setIcon)(b, icon);
   b.onclick = run;
   return b;
 }
-var FunctionReader = class extends import_obsidian13.Modal {
+var FunctionReader = class extends import_obsidian14.Modal {
   constructor(app, view, store, root, actions) {
     super(app);
     this.view = view;
@@ -5564,7 +5715,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
     const { view, file } = prior;
     const entry = view.dom.isConnected && filePath(view) === file && parseEntries(view.state.doc.toString()).find((n) => n.id === prior.entry.id);
     if (!entry) {
-      new import_obsidian13.Notice("原笔记已关闭或阅读节点已删除。");
+      new import_obsidian14.Notice("原笔记已关闭或阅读节点已删除。");
       return;
     }
     this.trail.length = index;
@@ -5599,7 +5750,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
       if (!this.live || token !== this.navigationId || this.view.state.doc.toString() !== snapshot) return;
       this.openDestination(dest);
     } catch (error) {
-      if (this.live && token === this.navigationId) new import_obsidian13.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
+      if (this.live && token === this.navigationId) new import_obsidian14.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
     }
   }
   includesNode(id) {
@@ -5705,7 +5856,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
     const rows = rowsFor(parseEntries(this.snapshot));
     const at = rows.findIndex((r) => r.entry.id === this.root.id);
     if (at < 0) {
-      new import_obsidian13.Notice("阅读节点已移除，已返回笔记。");
+      new import_obsidian14.Notice("阅读节点已移除，已返回笔记。");
       this.close();
       return;
     }
@@ -5831,7 +5982,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
         const body = line.createDiv({ cls: "co-reader-caption" });
         const name = body.createEl("button", { type: "button", cls: "co-reader-name" });
         const title = name.createSpan();
-        if (entry.style.icon !== "none") (0, import_obsidian13.setIcon)(title.createSpan(), entry.style.icon);
+        if (entry.style.icon !== "none") (0, import_obsidian14.setIcon)(title.createSpan(), entry.style.icon);
         title.createSpan({ text: entry.title });
         const render = (cls, text) => {
           const el = body.createDiv({ cls });
@@ -5911,7 +6062,7 @@ var FunctionReader = class extends import_obsidian13.Modal {
     }
     const fresh = () => {
       if (this.view.state.doc.toString() === this.snapshot && !this.view.state.readOnly) return true;
-      new import_obsidian13.Notice("笔记已变化，请重新确认后保存。");
+      new import_obsidian14.Notice("笔记已变化，请重新确认后保存。");
       return false;
     };
     this.dispose = renderPreview(this.source, root.ref, this.store, void 0, () => this.actions.edit(root), {
@@ -5987,14 +6138,14 @@ var FunctionReader = class extends import_obsidian13.Modal {
 };
 
 // src/main.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 var import_view2 = require("@codemirror/view");
 var import_state4 = require("@codemirror/state");
 var import_commands4 = require("@codemirror/commands");
 
 // src/modal.ts
-var import_obsidian14 = require("obsidian");
-var OutlineModal = class extends import_obsidian14.Modal {
+var import_obsidian15 = require("obsidian");
+var OutlineModal = class extends import_obsidian15.Modal {
   constructor(app, store, initial, editing, parents, saveValue, remove, newBlock = false, descendants2 = [], defining = false, findDuplicates) {
     super(app);
     this.store = store;
@@ -6080,7 +6231,7 @@ var OutlineModal = class extends import_obsidian14.Modal {
         option.dataset.group = kind2;
         option.setAttribute("aria-pressed", String(style[kind2] === key));
         if (kind2 === "color") option.createSpan({ cls: "co-swatch" }).dataset.color = key;
-        else (0, import_obsidian14.setIcon)(option, key === "none" ? "minus" : key);
+        else (0, import_obsidian15.setIcon)(option, key === "none" ? "minus" : key);
         option.onclick = () => {
           Object.assign(style, { [kind2]: key });
           group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === option)));
@@ -6210,7 +6361,7 @@ var OutlineModal = class extends import_obsidian14.Modal {
         selectRange: (next, whole) => {
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
-            new import_obsidian14.Notice("选区将排除行批注 " + [...notes.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
+            new import_obsidian15.Notice("选区将排除行批注 " + [...notes.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
             return false;
           }
           if (whole && !kind) updateKind("function");
@@ -6225,7 +6376,7 @@ var OutlineModal = class extends import_obsidian14.Modal {
             try {
               encodeAnnotation(parseRef(current), line, text);
             } catch (e) {
-              new import_obsidian14.Notice(String(e));
+              new import_obsidian15.Notice(String(e));
               return false;
             }
             noteSource = current;
@@ -6265,33 +6416,33 @@ var OutlineModal = class extends import_obsidian14.Modal {
     const submit = (again) => {
       const ref = parseRef(url.value.trim());
       if (!ref) {
-        new import_obsidian14.Notice("请输入包含完整提交 SHA 和行号的 GitHub 链接");
+        new import_obsidian15.Notice("请输入包含完整提交 SHA 和行号的 GitHub 链接");
         url.focus();
         return;
       }
       const draft = preview.querySelector(".co-line-input");
       if (draft?.value.trim()) {
-        new import_obsidian14.Notice("请先保存或取消行批注，再保存节点。");
+        new import_obsidian15.Notice("请先保存或取消行批注，再保存节点。");
         draft.focus();
         return;
       }
       if (!compatible(ref)) {
-        new import_obsidian14.Notice("新链接不包含原行批注，未保存修改。");
+        new import_obsidian15.Notice("新链接不包含原行批注，未保存修改。");
         return;
       }
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
       if (!confirmRange.hidden && !confirmBox.checked) {
-        new import_obsidian14.Notice("请确认范围外的子节点。");
+        new import_obsidian15.Notice("请确认范围外的子节点。");
         return;
       }
       if (!title.value.trim()) {
-        new import_obsidian14.Notice("请填写标题");
+        new import_obsidian15.Notice("请填写标题");
         title.focus();
         return;
       }
       if (/<!-- co-(?:style|type|status) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
-        new import_obsidian14.Notice("注释中包含插件保留的格式标记。");
+        new import_obsidian15.Notice("注释中包含插件保留的格式标记。");
         return;
       }
       const value = {
@@ -6325,7 +6476,7 @@ var OutlineModal = class extends import_obsidian14.Modal {
     this.contentEl.empty();
   }
 };
-var DeleteModal = class extends import_obsidian14.Modal {
+var DeleteModal = class extends import_obsidian15.Modal {
   constructor(app, title, descendants2, confirmed, ownNotes = 0, totalNotes = 0) {
     super(app);
     this.title = title;
@@ -6374,7 +6525,7 @@ var DeleteModal = class extends import_obsidian14.Modal {
     this.contentEl.empty();
   }
 };
-var OutlineTitleModal = class extends import_obsidian14.Modal {
+var OutlineTitleModal = class extends import_obsidian15.Modal {
   constructor(app, initialTitle, saveTitle) {
     super(app);
     this.initialTitle = initialTitle;
@@ -6401,7 +6552,7 @@ var OutlineTitleModal = class extends import_obsidian14.Modal {
     this.contentEl.empty();
   }
 };
-var StatusModal = class extends import_obsidian14.Modal {
+var StatusModal = class extends import_obsidian15.Modal {
   constructor(app, title, current, apply) {
     super(app);
     this.title = title;
@@ -6441,7 +6592,7 @@ function freshId(used) {
   } while (used.has(id));
   return id;
 }
-var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
+var CodeOutlinePlugin = class extends import_obsidian16.Plugin {
   constructor() {
     super(...arguments);
     this.store = new SourceStore();
@@ -6484,7 +6635,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       }),
       import_view2.EditorView.domEventHandlers({
         paste: (event, view) => {
-          if (!view.state.field(import_obsidian15.editorLivePreviewField, false)) return false;
+          if (!view.state.field(import_obsidian16.editorLivePreviewField, false)) return false;
           const selection = view.state.selection;
           if (selection.ranges.length !== 1 || !selection.main.empty) return false;
           const line = view.state.doc.lineAt(selection.main.head);
@@ -6499,14 +6650,14 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       })
     ]);
     const active = () => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian15.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian16.MarkdownView);
       const view = md && md.editor.cm;
       if (!view) {
-        new import_obsidian15.Notice("请先打开 Markdown 笔记");
+        new import_obsidian16.Notice("请先打开 Markdown 笔记");
         return;
       }
       if (md?.getMode() !== "source" || view.state.readOnly) {
-        new import_obsidian15.Notice("请先切换到编辑视图");
+        new import_obsidian16.Notice("请先切换到编辑视图");
         return;
       }
       return view;
@@ -6530,7 +6681,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     } });
     this.addCommand({ id: "check-format", name: "检查笔记格式版本", callback: () => {
       const view = active();
-      if (view) new import_obsidian15.Notice(this.tree(view).formatReport(), 1e4);
+      if (view) new import_obsidian16.Notice(this.tree(view).formatReport(), 1e4);
     } });
     const openReader = (resume) => {
       const view = active();
@@ -6539,18 +6690,18 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       const pos = view.state.selection.main.head;
       const last = resume && readingState(this.app, view).last();
       const previous = last && tree.byId.get(last);
-      if (last && !previous) new import_obsidian15.Notice("上次阅读的节点已移除，回到光标附近。");
+      if (last && !previous) new import_obsidian16.Notice("上次阅读的节点已移除，回到光标附近。");
       const node = previous || tree.nodes.find((n) => n.entry.from <= pos && n.entry.to >= pos) || tree.nodes.find((n) => n.entry.from >= pos) || tree.nodes.at(-1);
       if (node) this.read(view, node.entry);
-      else new import_obsidian15.Notice("请先添加源码节点。");
+      else new import_obsidian16.Notice("请先添加源码节点。");
     };
     this.addCommand({ id: "search-index", name: "全库源码节点搜索", callback: () => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian15.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian16.MarkdownView);
       const view = md?.editor?.cm;
       new IndexModal(this.app, "全库源码节点搜索", () => this.index.refresh(view), (node) => this.openIndexed(node, view), "", false, "all").open();
     } });
     this.addCommand({ id: "analysis-queue", name: "全局待分析与疑问列表", callback: () => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian15.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian16.MarkdownView);
       const view = md?.editor?.cm;
       new IndexModal(this.app, "全局分析进度", () => this.index.refresh(view), (node) => this.openIndexed(node, view), "", false, "pending", async (node, refresh) => {
         const dest = await resolveIndexedNode(this.app, node.path, node.entry.id, view);
@@ -6560,7 +6711,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     } });
     this.addCommand({ id: "rebuild-index", name: "重建全库源码索引", callback: () => {
       this.index.clear();
-      void this.index.refresh().then((s) => new import_obsidian15.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian15.Notice("索引重建失败"));
+      void this.index.refresh().then((s) => new import_obsidian16.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian16.Notice("索引重建失败"));
     } });
     this.addCommand({ id: "transfer-subtree", name: "复制或移动当前源码子树到其他笔记", callback: () => {
       const view = active();
@@ -6568,7 +6719,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       const pos = view.state.selection.main.head;
       const node = this.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
       if (!node) {
-        new import_obsidian15.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
+        new import_obsidian16.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
         return;
       }
       this.transfer(view, node.entry);
@@ -6578,20 +6729,20 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       if (!view) return;
       const pos = view.state.selection.main.head, node = this.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
       if (node) this.version(view, node.entry);
-      else new import_obsidian15.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
+      else new import_obsidian16.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
     } });
     this.addCommand({ id: "recover-transfer", name: "恢复上次跨笔记转移", callback: () => {
       void this.transfers.recover().then((result) => {
         this.index.clear();
-        new import_obsidian15.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
-      }, (e) => new import_obsidian15.Notice(e instanceof Error ? e.message : String(e), 1e4));
+        new import_obsidian16.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
+      }, (e) => new import_obsidian16.Notice(e instanceof Error ? e.message : String(e), 1e4));
     } });
     this.addCommand({ id: "function-reader", name: "进入函数阅读", callback: () => openReader(false) });
     this.addCommand({ id: "resume-reader", name: "继续上次函数阅读", callback: () => openReader(true) });
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
-      void this.store.clear().then(() => new import_obsidian15.Notice("源码缓存已清除"), () => new import_obsidian15.Notice("本地缓存清除失败，请重试"));
+      void this.store.clear().then(() => new import_obsidian16.Notice("源码缓存已清除"), () => new import_obsidian16.Notice("本地缓存清除失败，请重试"));
     } });
   }
   async duplicates(view, ref) {
@@ -6617,7 +6768,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.kind !== "call" || n.entry.ref.url !== entry.ref.url || n.entry.target !== entry.target) {
-      new import_obsidian15.Notice("调用点已变化，请重新选择。");
+      new import_obsidian16.Notice("调用点已变化，请重新选择。");
       return;
     }
     const call = n.entry, parentId = n.parent?.entry.id || "";
@@ -6631,7 +6782,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       const initial = { ref: action.ref, parentId: call.id, title: call.title, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map() };
       new OutlineModal(this.app, this.store, initial, false, tree.parents(void 0, n.block), (value) => {
         if (value.kind !== "function") {
-          new import_obsidian15.Notice("请保持节点类型为函数定义。");
+          new import_obsidian16.Notice("请保持节点类型为函数定义。");
           return false;
         }
         const id = freshId(tree.byId);
@@ -6680,7 +6831,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
   }
   unchanged(view, snapshot) {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
-    new import_obsidian15.Notice("笔记已变化，请重新打开后再保存");
+    new import_obsidian16.Notice("笔记已变化，请重新打开后再保存");
     return false;
   }
   commit(view, tree, build, id, parentId, deleting, keepPosition = false, reassigned) {
@@ -6714,7 +6865,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       });
       return true;
     } catch (err) {
-      new import_obsidian15.Notice(err instanceof Error ? err.message : "未能更新大纲");
+      new import_obsidian16.Notice(err instanceof Error ? err.message : "未能更新大纲");
       return false;
     }
   }
@@ -6722,11 +6873,11 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url || !sameFile(n.entry.ref, draft.ref) || !this.unchanged(view, tree.text)) {
-      new import_obsidian15.Notice("源码节点已变化，请重新选择。");
+      new import_obsidian16.Notice("源码节点已变化，请重新选择。");
       return false;
     }
     if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type|status) /.test(draft.note)) {
-      new import_obsidian15.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
+      new import_obsidian16.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
       return false;
     }
     const used = new Map(tree.byId);
@@ -6741,7 +6892,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
         const plan = tree.split(n, draft, allocate);
         return this.commit(view, tree, () => plan.changes, entry.id, sibling, void 0, false, plan.parents);
       } catch (e) {
-        new import_obsidian15.Notice(e instanceof Error ? e.message : "拆分失败");
+        new import_obsidian16.Notice(e instanceof Error ? e.message : "拆分失败");
         return false;
       }
     }
@@ -6751,7 +6902,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     if (draft.mode === "child") {
       const parent = tree.byId.get(parentId);
       if (!parent || parent.index < n.index || parent.index > n.index + n.count || !contains(parent.entry.ref, draft.ref)) {
-        new import_obsidian15.Notice("父节点范围已改变，请重新选择。");
+        new import_obsidian16.Notice("父节点范围已改变，请重新选择。");
         return false;
       }
     }
@@ -6769,7 +6920,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       }, id, value.parentId, void 0, true));
       this.placed(view, value, saved);
       if (saved && this.reader?.view === view && !this.reader.includesNode(value.parentId))
-        new import_obsidian15.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
+        new import_obsidian16.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = this.tree(view).byId.get(id);
         setTimeout(() => {
@@ -6792,18 +6943,18 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
         const saved = this.commit(view, tree, () => [plan.change], plan.id, "", void 0, true, plan.parents);
         if (saved) {
           this.index.clear();
-          new import_obsidian15.Notice("已新建迁移大纲，原分析保持不变。");
+          new import_obsidian16.Notice("已新建迁移大纲，原分析保持不变。");
         }
         return saved;
       }).open();
     } catch (e) {
-      new import_obsidian15.Notice(e instanceof Error ? e.message : String(e));
+      new import_obsidian16.Notice(e instanceof Error ? e.message : String(e));
     }
   }
   changeStatus(view, entry, after) {
     const tree = this.tree(view), node = tree.byId.get(entry.id);
     if (!node || node.entry.ref.url !== entry.ref.url || node.entry.status !== entry.status) {
-      new import_obsidian15.Notice("节点状态已变化，请重新选择。");
+      new import_obsidian16.Notice("节点状态已变化，请重新选择。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
@@ -6818,7 +6969,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.ref.url !== entry.ref.url || n.entry.lineNotes.get(line) !== entry.lineNotes.get(line)) {
-      new import_obsidian15.Notice("批注已变化，请重新展开源码。");
+      new import_obsidian16.Notice("批注已变化，请重新展开源码。");
       return false;
     }
     const lineNotes = new Map(n.entry.lineNotes);
@@ -6837,7 +6988,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
   }
   transfer(view, entry) {
     if (this.transfers.running || this.transfers.needsRecovery) {
-      new import_obsidian15.Notice("请先完成正在执行的操作或恢复上次转移。");
+      new import_obsidian16.Notice("请先完成正在执行的操作或恢复上次转移。");
       return;
     }
     new TransferModal(this.app, view, entry, this.transfers, "copy", () => this.index.clear()).open();
@@ -6845,7 +6996,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
   order(view, entry, request, root) {
     const tree = this.tree(view), n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url) {
-      new import_obsidian15.Notice("节点已变化，请重新选择。");
+      new import_obsidian16.Notice("节点已变化，请重新选择。");
       return;
     }
     try {
@@ -6862,7 +7013,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
           const changes = tree.sortChildren(n);
           if (!changes.length || this.commit(view, tree, () => changes, entry.id, n.parent?.entry.id || "", void 0, true)) {
             this.orders.manual(view, entry.id, false);
-            new import_obsidian15.Notice("子节点已按源码行号整理，后续按行号插入。");
+            new import_obsidian16.Notice("子节点已按源码行号整理，后续按行号插入。");
           }
           return;
         }
@@ -6880,14 +7031,14 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
       const host = reader?.contentEl || view.dom;
       setTimeout(() => host.querySelector('.co-grip[data-order-id="' + entry.id + '"]')?.focus({ preventScroll: true }), 0);
     } catch (err) {
-      new import_obsidian15.Notice(err instanceof Error ? err.message : "调整顺序失败");
+      new import_obsidian16.Notice(err instanceof Error ? err.message : "调整顺序失败");
     }
   }
   edit(view, entry, placement) {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian15.Notice("节点已变化，请重新打开");
+      new import_obsidian16.Notice("节点已变化，请重新打开");
       return;
     }
     const { ref, title, note, detail, id, lineNotes, style, kind, target, status } = n.entry;
@@ -6909,7 +7060,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian15.Notice("节点已变化，请重新打开");
+      new import_obsidian16.Notice("节点已变化，请重新打开");
       return;
     }
     new DeleteModal(
@@ -6925,7 +7076,7 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.block !== entry.id) {
-      new import_obsidian15.Notice("大纲已变化，请重新选择。");
+      new import_obsidian16.Notice("大纲已变化，请重新选择。");
       return;
     }
     new OutlineTitleModal(
@@ -6938,16 +7089,16 @@ var CodeOutlinePlugin = class extends import_obsidian15.Plugin {
     const tree = this.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number - 1)) {
-      new import_obsidian15.Notice("请在代码块或属性之外插入源码");
+      new import_obsidian16.Notice("请在代码块或属性之外插入源码");
       return;
     }
     if (!after && tree.blocked(line.from)) {
-      new import_obsidian15.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
+      new import_obsidian16.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
       return;
     }
     const target = after ? tree.byId.get(after.id) : !pastedUrl ? tree.nodes.find((n) => n.entry.from <= line.from && n.entry.to >= line.from) : void 0;
     if (after && target?.entry.from !== after.from) {
-      new import_obsidian15.Notice("节点已变化，请重新添加");
+      new import_obsidian16.Notice("节点已变化，请重新添加");
       return;
     }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
