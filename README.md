@@ -1,8 +1,30 @@
-# Code Outline 0.6.5
+# Code Outline 0.6.6
 
 用于 Obsidian 桌面版的源码阅读笔记插件。一个条目可以指向函数、调用点、循环、分支或单行返回值。使用者自己决定注释的层级。
 
 此版本按 HTML 原型的三列、引导线、紫色高亮、行号和源码面板排版。配色跟随 Obsidian 明暗模式。按实际编辑器宽度自适应，620 像素及以下将简注放到标题下一行。插件不改动 Obsidian 原生文件树、标签页和其他笔记的布局。离线对照页为便于试读会预先展开一个分支，正式插件首次打开笔记时默认收起所有源码。
+
+## Vim 和 Neovim 本机联动（v0.6.6）
+
+只想复制链接或使用原来的 URI 命令时，无需启用本机联动。要在编辑器里看注释和记录，请先在 Obsidian 命令面板运行 **启用本机 Vim 联动并复制目录**。在加载插件前配置复制的目录，每个笔记库单独设置。
+
+```lua
+-- LazyVim 的 code-outline 插件配置
+opts = { key = "<leader>gy", local_dir = "/复制的完整目录", vault = "笔记库名称" }
+```
+
+传统 Vim 将 `editors/code-outline-local.vim` 与 `code-outline.vim`、`permalink.py` 放在一起，在 source 前设置 `let g:code_outline_dir = '/复制的完整目录'` 和 `let g:code_outline_vault = '笔记库名称'`。重启编辑器或在当前源码执行 `:CodeOutlineRefresh`。
+
+| 快捷键 | 命令 | 效果 |
+| --- | --- | --- |
+| `<leader>cn` | `:CodeOutlineQuickNote` | 输入简注，Enter 加入本机队列，Esc 取消。也可直接在命令后写简注 |
+| `<leader>cp` | `:CodeOutlinePreview` | 编辑器浮窗显示包含光标或选区的节点、行批注和历史函数候选 |
+| `<leader>co` | `:CodeOutlineJump` | 进入 Obsidian 的对应分析。同范围多条分析或没有精确结果时打开选择窗口 |
+| `<leader>cr` | `:CodeOutlineReferences` | 查看引用这条记录的笔记 |
+
+仅在启用时绑定空闲键位。设置 `local_keys = false` 或 `let g:code_outline_keys = 0` 可关闭新增映射。行号旁的 ✓ 表示已理解，? 表示有疑问，● 表示其他笔记，◇ 表示其他版本有同名函数。历史标记只在当前文件能找到唯一匹配的常见 C 或 Rust 定义行时展示，行号不会从旧提交照搬。修改源码时清除标记，精确定位要求文件与 HEAD 一致。切换分支后可以主动刷新。
+
+**存储与恢复**　本机模式在 `~/.cache/code-outline/<随机目录>/` 保存明文索引与草稿，目录请仅给本机受信任的编辑器使用。索引含节点标题、路径、简注、详情和行批注。Obsidian 关闭时可读上次快照、排队记录。运行时约每两秒检查一次，自动归档会按需读取 GitHub 固定版本的源码。无法确定归属、文件冲突或中断的草稿保留为 `.review`，运行「处理 Vim 草稿」确认。需要逐条预览时可用原有 `:CodeOutlineRecord`。停用并清除索引会保留未处理草稿，重新启用沿用同一目录。
 
 ## 从 Vim 走读到 Obsidian 归档（v0.6.5）
 

@@ -2,7 +2,7 @@ const {buildSync} = require('esbuild');
 const fs = require('node:fs');
 const config = {
   bundle: true, platform: 'browser', format: 'cjs', target: 'es2020',
-  external: ['obsidian', '@codemirror/*'], charset: 'utf8', logLevel: 'warning'
+  external: ['fs', 'os', 'obsidian', '@codemirror/*'], charset: 'utf8', logLevel: 'warning'
 };
 module.exports = config;
 if (require.main === module) {

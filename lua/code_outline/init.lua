@@ -2,6 +2,7 @@
 local M = {}
 local options = {}
 local mapped_key
+local local_script = vim.fn.fnamemodify(vim.fn.resolve(debug.getinfo(1, "S").source:sub(2)), ":h:h:h") .. "/editors/code-outline-local.vim"
 
 local function fail(message)
   error(message, 0)
@@ -110,6 +111,11 @@ end
 
 -- Obsidian owns both the index and the write. A URI can only open a preview.
 function M.note(mode, first, last, note)
+  if mode == "preview" and (vim.b.code_outline_dir or vim.g.code_outline_dir or "") ~= "" then
+    local ok, err = pcall(vim.fn.CodeOutlineLocalPreview, first, last)
+    if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
+    return
+  end
   local ok, link = pcall(M.permalink, first, last)
   if not ok then
     vim.notify(link, vim.log.levels.WARN)
@@ -124,10 +130,52 @@ function M.note(mode, first, last, note)
   if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
 end
 
+function M.preview(lines)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local source = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].modifiable = false
+  local win = vim.api.nvim_open_win(buf, false, {
+    relative = "cursor", row = 1, col = 0, width = math.min(78, vim.o.columns - 4),
+    height = math.min(18, vim.o.lines - 4, #lines + 1), border = "rounded", style = "minimal",
+  })
+  vim.wo[win].wrap = true
+  vim.api.nvim_create_autocmd({ "CursorMoved", "BufLeave", "InsertEnter", "TextChanged" }, {
+    buffer = source, once = true, callback = function()
+      if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+    end,
+  })
+end
+
+function M.quick(dir, link)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "cursor", row = 1, col = 0, width = math.min(64, vim.o.columns - 4), height = 1,
+    border = "rounded", title = " 简注 · Enter 保存 · Esc 取消 ", style = "minimal",
+  })
+  local function close()
+    vim.cmd.stopinsert()
+    vim.api.nvim_win_close(win, true)
+  end
+  vim.keymap.set({ "n", "i" }, "<Esc>", close, {buffer = buf})
+  vim.keymap.set({ "n", "i" }, "<CR>", function()
+    local note = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), " ")
+    local ok, result = pcall(vim.fn.CodeOutlineEnqueue, dir, link, note)
+    if not ok then vim.notify(tostring(result), vim.log.levels.WARN)
+    elseif result == 1 then close() end
+  end, {buffer = buf})
+  vim.cmd.startinsert()
+end
+
 function M.setup(opts)
   options = opts or {}
+  if options.local_dir then vim.g.code_outline_dir = options.local_dir end
+  if options.local_keys == false then vim.g.code_outline_keys = 0 end
+  vim.cmd.source(vim.fn.fnameescape(local_script))
   for suffix, mode in pairs({
-    Find="find", Preview="preview", Function="function", File="file",
+    Jump="jump", Find="find", Preview="preview", Function="function", File="file",
     References="references", Link="copy", Record="record",
   }) do
     vim.api.nvim_create_user_command("CodeOutline" .. suffix, function(args)

@@ -1,3 +1,4 @@
+import {EditorBridge} from "./editor-bridge";
 import {GroupModal,LinkReader} from "./note-links";
 import {localFunctions} from "./structure";
 import {fileRange} from "./ranges";
@@ -42,22 +43,32 @@ export default class CodeOutlinePlugin extends Plugin {
   private index!:VaultIndex;
   private transfers!:TransferService;
   private archives!:ArchiveService;
+  private bridge!:EditorBridge;
 
   onload(): void {
     this.index=new VaultIndex(this.app);
     this.transfers=new TransferService(this.app);
+    const invalidate=(path:string)=>{this.index.invalidate(path);this.bridge?.changed();};
     if(this.app.vault) {
-      this.registerEvent(this.app.vault.on("modify",file=>this.index.invalidate(file.path)));
-      this.registerEvent(this.app.vault.on("create",file=>this.index.invalidate(file.path)));
-      this.registerEvent(this.app.vault.on("delete",file=>this.index.invalidate(file.path)));
-      this.registerEvent(this.app.vault.on("rename",(file,old)=>{this.index.invalidate(old);this.index.invalidate(file.path);}));
+      this.registerEvent(this.app.vault.on("modify",file=>invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("create",file=>invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("delete",file=>invalidate(file.path)));
+      this.registerEvent(this.app.vault.on("rename",(file,old)=>{invalidate(old);invalidate(file.path);}));
     }
     this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
     this.archives=new ArchiveService(this.app,this.store,this.index,path=>this.orders.settings(noteScope(this.app,path)).manual);
+    this.bridge=new EditorBridge(this.app,this.index,this.archives,(draft,done)=>this.archiveOnly(undefined,draft,done));
+    this.app.workspace.onLayoutReady?.(()=>this.bridge.restore());
+    for(const [id,name,action] of [
+      ["enable-vim","启用本机 Vim 联动并复制目录",()=>this.bridge.enable()],
+      ["disable-vim","停用本机 Vim 联动并清除索引",()=>this.bridge.disable()],
+      ["review-vim","处理 Vim 草稿",()=>this.bridge.retry()]
+    ] as const)this.addCommand({id,name,callback:()=>void action().catch(e=>new Notice(String(e)))});
     this.registerObsidianProtocolHandler?.("code-outline",data=>{
       const ref=parseRef(data.url||"");
       if(!ref){new Notice("请输入带提交 SHA 和行号的 GitHub 永久链接。");return;}
       if(data.mode==="record")this.archiveOnly(undefined,{ref,note:(data.note||"").replace(/[\r\n]/g," ")});
+      else if(data.mode==="jump")void this.jumpSource(ref).catch(e=>new Notice(String(e)));
       else this.lookupSource(ref,data.mode);
     });
     this.addCommand({id:"read-note-links",name:"阅读本篇引用流程",callback:()=>{
@@ -150,7 +161,7 @@ export default class CodeOutlinePlugin extends Plugin {
       }).open();
     }});
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
-      this.index.clear();
+      this.index.clear();this.bridge.changed();
       void this.index.refresh().then(s=>new Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length?`，${s.failed.length} 篇读取失败`:""}`),()=>new Notice("索引重建失败"));
     }});
     this.addCommand({id:"transfer-subtree",name:"复制或移动当前源码子树到其他笔记",callback:()=>{
@@ -254,7 +265,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.reader=reader;reader.open();return reader;
   }
 
-  onunload(): void { this.reader?.close(); this.index?.clear(); this.store.close(); }
+  onunload(): void { this.bridge?.stop(); this.reader?.close(); this.index?.clear(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
@@ -414,6 +425,16 @@ export default class CodeOutlinePlugin extends Plugin {
   private transfer(view:EditorView,entry:Entry) {
     if(this.transfers.running||this.transfers.needsRecovery){new Notice("请先完成正在执行的操作或恢复上次转移。");return;}
     new TransferModal(this.app,view,entry,this.transfers,"copy",()=>this.index.clear()).open();
+  }
+
+  private async jumpSource(ref:Ref){
+    const snapshot=await this.index.refresh();
+    const {matches}=sourceMatches(snapshot.nodes,ref,"find");
+    const [first,second]=matches;
+    if(!first||snapshot.failed.length||(second&&identicalRange(first.entry.ref,second.entry.ref))){
+      this.lookupSource(ref,"find");return;
+    }
+    await this.openIndexed(first);
   }
 
   private lookupSource(ref:Ref,mode:string) {

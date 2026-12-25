@@ -22,6 +22,11 @@ function! s:CodeOutlineCopy(first, last, ...) abort
     echoerr l:link
     return
   endif
+  if a:0 && a:1 ==# 'raw' | return l:link | endif
+  if a:0 && a:1 ==# 'preview' && !empty(get(b:,'code_outline_dir',get(g:,'code_outline_dir','')))
+    call CodeOutlineLocalPreview(a:first,a:last)
+    return
+  endif
   if a:0
     let l:uri = 'obsidian://code-outline?mode=' . a:1 . '&url=' . s:Encode(l:link)
     if !empty(get(g:, 'code_outline_vault', ''))
@@ -58,6 +63,7 @@ function! s:Encode(value) abort
   endfor
   return l:encoded
 endfunction
+command! -range CodeOutlineJump call <SID>CodeOutlineCopy(<line1>, <line2>, 'jump')
 command! -range CodeOutlineFind call <SID>CodeOutlineCopy(<line1>, <line2>, 'find')
 command! -range CodeOutlinePreview call <SID>CodeOutlineCopy(<line1>, <line2>, 'preview')
 command! -range CodeOutlineFunction call <SID>CodeOutlineCopy(<line1>, <line2>, 'function')
@@ -65,3 +71,11 @@ command! -range CodeOutlineFile call <SID>CodeOutlineCopy(<line1>, <line2>, 'fil
 command! -range CodeOutlineReferences call <SID>CodeOutlineCopy(<line1>, <line2>, 'references')
 command! -range CodeOutlineLink call <SID>CodeOutlineCopy(<line1>, <line2>, 'copy')
 command! -range -nargs=* CodeOutlineRecord call <SID>CodeOutlineCopy(<line1>, <line2>, 'record', <q-args>)
+
+function! CodeOutlineLocalLink(first,last) abort
+  return s:CodeOutlineCopy(a:first,a:last,'raw')
+endfunction
+let s:local = expand('<sfile>:p:h') . '/code-outline-local.vim'
+if filereadable(s:local)
+  execute 'source ' . fnameescape(s:local)
+endif
