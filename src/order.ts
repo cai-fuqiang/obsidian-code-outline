@@ -8,7 +8,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
+export type OrderRequest=Move|{type:"copyLink"|"deep"|"associate"|"later"|"incoming"|"group"}|{type:"promote";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -93,6 +93,17 @@ export class OrderControls {
           item(label,()=>run({type}));
         popup.addSeparator();
       }
+      item("复制节点引用",()=>run({type:"copyLink"}));
+      item("查看引用笔记",()=>run({type:"incoming"}));
+      if(entry.kind==="function"&&!row.parent)item("管理函数版本组…",()=>run({type:"group"}));
+      if(entry.kind==="call"){
+        item("深入分析此函数",()=>run({type:"deep"}));
+        item("关联已有分析",()=>run({type:"associate"}));
+        item("稍后分析",()=>run({type:"later"}));
+      }
+      for(const [line,note] of entry.lineNotes)
+        item("提升行批注为节点 · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
+      popup.addSeparator();
       item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
       if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));
       const manual=this.settings(this.scope(view)).manual.has(entry.id);

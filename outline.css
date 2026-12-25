@@ -267,3 +267,7 @@
   .co-entry .co-flow-summary,.co-entry .co-flow-summary p {display:inline}
   .co-entry .co-flow-meta {margin-left:0}
 }
+
+.co-snapshots { display:flex; flex-wrap:wrap; gap:4px; margin-inline-start:6px; }
+.co-snapshots .co-snapshot { font:var(--font-ui-smaller) var(--font-monospace); height:24px; box-shadow:none; padding:0 7px; border-radius:6px; background:var(--background-secondary); color:var(--text-muted); }
+.co-snapshots .co-snapshot[aria-pressed=true] { background:var(--interactive-accent); color:var(--text-on-accent); }

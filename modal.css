@@ -85,3 +85,17 @@
 .co-version-modal .co-version-hits {max-height:14vh;overflow:auto;display:grid;gap:.15em;}
 .co-version-modal .co-version-hits button {text-align:left;justify-content:flex-start;white-space:normal;height:auto;}
 .co-version-modal :is(.co-version-old-line,.co-version-new-line) {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85em;}
+
+.co-archive {padding: 8px 12px; border-radius: 8px; background: var(--background-secondary);}
+.co-archive select, .co-archive input {width:100%; min-width:0; text-overflow:ellipsis;}
+.co-archive-info {white-space:pre-line; overflow-wrap:anywhere; font-size:var(--font-ui-small); margin:8px 0; color:var(--text-muted);}
+.co-archive summary {cursor:pointer; color:var(--text-muted); font-size:var(--font-ui-small);}
+.co-archive label {display:block; margin:8px 0;}
+.co-archive .co-archive-refresh {margin-top:6px; font-size:var(--font-ui-smaller);}
+.co-modal [hidden] {display:none !important;}
+.co-link-reader .co-link-item {padding:10px 0; border-bottom:1px solid var(--background-modifier-border);}
+.co-link-reader summary {cursor:pointer; font-weight:500; overflow-wrap:anywhere;}
+.co-link-reader details details {border-inline-start:2px solid var(--background-modifier-border); margin:6px 0 0 6px; padding-inline-start:12px;}
+.co-link-reader .co-link-detail {white-space:pre-wrap; margin-block:6px;}
+.co-link-reader button {display:block; margin:4px 0; max-width:100%; white-space:normal; height:auto; padding:6px;}
+.co-modal select.co-archive-mode {margin-top:8px; font-size:var(--font-ui-small); color:var(--text-accent);}

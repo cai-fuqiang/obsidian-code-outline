@@ -1,3 +1,5 @@
+import {archivePanel} from "./archive-panel";
+import type {ArchiveContext} from "./archive-service";
 import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
@@ -14,6 +16,7 @@ export type ParentOption = { parentId:string; id: string; title: string; depth: 
 export class OutlineModal extends Modal {
   private disposePreview?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
+  private routing?:ReturnType<typeof archivePanel>;
   private alive = false;
   private manualTitle = false;
   private previewUrl = "";
@@ -21,7 +24,7 @@ export class OutlineModal extends Modal {
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
     private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false,
-    private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>) {
+    private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext) {
     super(app);
   }
 
@@ -30,7 +33,7 @@ export class OutlineModal extends Modal {
     const root = this.contentEl;
     root.empty();
     root.addClass("co-modal");
-    root.createEl("h2", { text: this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
+    root.createEl("h2", { text: this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
     const form = root.createEl("form");
     const field = (label: string) => {
       const row = form.createDiv({ cls: "co-form-field" });
@@ -197,12 +200,21 @@ export class OutlineModal extends Modal {
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
+    if(this.archive) {
+      const local=[...form.querySelectorAll<HTMLElement>(".co-parent-path,.co-duplicate-hint")];
+      for(const input of [outlineTitle,search,parentSelect,...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
+        const row=input?.closest<HTMLElement>(".co-form-field");
+        if(row)local.push(row);
+      }
+      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close());
+    }
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
       checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
+      void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = undefined;
       this.previewUrl = ref?.url || "";
@@ -227,6 +239,7 @@ export class OutlineModal extends Modal {
           if(whole && !kind)updateKind("function");
           review(next);
           current = this.previewUrl = url.value = next.url;
+          void this.routing?.update();
           checkDuplicates();
           return true;
         },
@@ -276,13 +289,14 @@ export class OutlineModal extends Modal {
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
-      if (!title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
+      if (!this.routing?.active() && !title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
       if (/<!-- co-(?:style|type|status) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
       const value: FormValue = { ref, style, kind, status:(analysis.value || undefined) as AnalysisStatus|undefined, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
+      if(this.routing?.active()){void this.routing.save(value,again);return;}
       if (this.saveValue(value, again)) this.close();
     };
     form.addEventListener("submit", event => { event.preventDefault(); submit(false); });
@@ -292,6 +306,7 @@ export class OutlineModal extends Modal {
   }
 
   onClose(): void {
+    this.routing?.dispose();
     this.alive = false;
     if (this.timer) clearTimeout(this.timer);
     this.disposePreview?.();

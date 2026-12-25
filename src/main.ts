@@ -1,8 +1,14 @@
+import {GroupModal,LinkReader} from "./note-links";
+import {localFunctions} from "./structure";
+import {fileRange} from "./ranges";
+import {ArchiveService,archiveNotice,retryLink,type ArchiveContext} from "./archive-service";
+import {blockLink,enclosing} from "./archive";
+import {noteScope} from "./reading-state";
 import { VersionModal } from "./version-modal";
 import { versionCopy } from "./version-copy";
 import { OrderControls, OrderRequest } from "./order";
 import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
-import { VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
+import { sourceMatches,VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
 import { IndexModal } from "./index-modal";
 import { TransferService } from "./transfer-service";
 import { TransferModal } from "./transfer-modal";
@@ -35,6 +41,7 @@ export default class CodeOutlinePlugin extends Plugin {
   private store = new SourceStore();
   private index!:VaultIndex;
   private transfers!:TransferService;
+  private archives!:ArchiveService;
 
   onload(): void {
     this.index=new VaultIndex(this.app);
@@ -46,6 +53,21 @@ export default class CodeOutlinePlugin extends Plugin {
       this.registerEvent(this.app.vault.on("rename",(file,old)=>{this.index.invalidate(old);this.index.invalidate(file.path);}));
     }
     this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
+    this.archives=new ArchiveService(this.app,this.store,this.index,path=>this.orders.settings(noteScope(this.app,path)).manual);
+    this.registerObsidianProtocolHandler?.("code-outline",data=>{
+      const ref=parseRef(data.url||"");
+      if(!ref){new Notice("请输入带提交 SHA 和行号的 GitHub 永久链接。");return;}
+      if(data.mode==="record")this.archiveOnly(undefined,{ref,note:(data.note||"").replace(/[\r\n]/g," ")});
+      else this.lookupSource(ref,data.mode);
+    });
+    this.addCommand({id:"read-note-links",name:"阅读本篇引用流程",callback:()=>{
+      const view=active();if(view)this.noteLinks(view);
+    }});
+    this.addCommand({id:"archive-source",name:"按源码归档",callback:()=>{
+      const md=this.app.workspace.getActiveViewOfType(MarkdownView);
+      const view=md?.getMode()==="source"?(md.editor as unknown as {cm?:EditorView}).cm:undefined;
+      this.archiveOnly(view);
+    }});
     this.registerEditorExtension([
       outlineExtension(this.store, (entry, view) => this.edit(view, entry), (view, after, top, separate) => this.add(view, after, undefined, top ? "" : undefined, separate),
         (entry, view) => this.remove(view, entry),
@@ -394,6 +416,65 @@ export default class CodeOutlinePlugin extends Plugin {
     new TransferModal(this.app,view,entry,this.transfers,"copy",()=>this.index.clear()).open();
   }
 
+  private lookupSource(ref:Ref,mode:string) {
+    const title=mode==="copy"?"选择节点复制引用":mode==="references"?"选择节点查看引用":"源码笔记";
+    new IndexModal(this.app,title+" · "+ref.path+" · "+ref.sha.slice(0,8),async()=>{
+      const snapshot=await this.index.refresh();
+      let {matches,historical}=sourceMatches(snapshot.nodes,ref,mode);
+      if(mode!=="file"&&!matches.some(n=>n.entry.kind==="function")&&
+          snapshot.nodes.some(n=>n.entry.ref.repo===ref.repo&&n.entry.ref.path===ref.path&&n.entry.ref.sha!==ref.sha)){
+        const symbol=await this.store.get(ref).then(lines=>enclosing(lines,ref)?.title,()=>undefined);
+        historical=sourceMatches(snapshot.nodes,ref,mode,symbol).historical;
+      }
+      const nodes=matches.map(node=>{
+        const note=node.entry.lineNotes.get(ref.start);
+        return note?{...node,entry:{...node.entry,note:"L"+ref.start+" · "+note+"  "+node.entry.note}}:node;
+      });
+      for(const node of historical)nodes.push({...node,entry:{...node.entry,title:"历史版本 · "+node.entry.title}});
+      return {nodes,failed:snapshot.failed};
+    },async choice=>{
+      const current=(await this.index.refresh()).nodes.find(n=>n.path===choice.path&&n.entry.id===choice.entry.id&&n.entry.ref.url===choice.entry.ref.url);
+      if(!current)throw Error("笔记已变化，请重新查找。");
+      if(mode==="references")this.noteLinks(undefined,current);
+      else if(mode==="copy"){await navigator.clipboard.writeText(blockLink(current.path,current.entry));new Notice("已复制节点引用");}
+      else await this.openIndexed(current);
+    }).open();
+  }
+
+  private noteLinks(view?:EditorView,node?:IndexedNode) {
+    new LinkReader(this.app,this.transfers,this.index,n=>this.openIndexed(n,view),view,node).open();
+  }
+
+  private async deep(view:EditorView,entry:Entry) {
+    if(entry.target){await this.read(view,entry).follow(entry);return;}
+    const name=/^([a-zA-Z_]\w*)(?:\(\))?$/.exec(entry.title)?.[1];
+    const lines=await this.store.get(entry.ref).catch(()=>[]);
+    const found=name?localFunctions(lines,name,entry.ref.path):[];
+    const ref=found.length===1?fileRange(entry.ref,found[0].start,found[0].end):undefined;
+    const snapshot=await this.index.refresh(view);
+    const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function" && (ref?identicalRange(n.entry.ref,ref):
+      n.entry.ref.repo===entry.ref.repo&&n.entry.ref.sha===entry.ref.sha&&n.entry.title===entry.title));
+    const connect=(node:IndexedNode)=>{
+      const tree=this.tree(view),n=tree.byId.get(entry.id);
+      const target=filePath(view)===node.path?"#^"+node.entry.id:this.index.target(node,filePath(view));
+      if(!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
+        throw Error("无法自动关联，请在调用点选择已有定义。");
+      const parentId=n.parent?.entry.id||"";
+      if(this.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,target}),entry.id,parentId,undefined,true))
+        void this.openIndexed(node,view,this.reader).catch(e=>new Notice(String(e)));
+    };
+    if(definitions.length){
+      new IndexModal(this.app,"关联并进入已有定义",async()=>({...snapshot,nodes:definitions}),async choice=>{
+        connect(await this.archives.reuse(choice));
+      },"",true).open();
+      return;
+    }
+    if(!ref)new Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
+    this.archiveOnly(undefined,{ref,title:entry.title,kind:"function"},node=>{
+      try{connect(node);}catch(e){new Notice(String(e));}
+    });
+  }
+
   private order(view:EditorView,entry:Entry,request:OrderRequest,root?:string) {
     const tree=this.tree(view),n=tree.byId.get(entry.id);
     if(!n || n.entry.from!==entry.from || n.entry.ref.url!==entry.ref.url) {
@@ -403,6 +484,26 @@ export default class CodeOutlinePlugin extends Plugin {
       switch(request.type) {
         case "edit":return this.edit(view,entry);
         case "transfer":return this.transfer(view,entry);
+        case "group":return new GroupModal(this.app,view,tree,n.entry).open();
+        case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
+        case "deep":return void this.deep(view,n.entry).catch(e=>new Notice(String(e)));
+        case "incoming":return this.noteLinks(view,{path:filePath(view),entry:n.entry});
+        case "associate":return this.linkDefinition(view,n.entry);
+        case "later":{
+          const parentId=n.parent?.entry.id||"";
+          this.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,status:"todo"}),entry.id,parentId);
+          return;
+        }
+        case "promote":{
+          const line=request.line,lineNotes=new Map(n.entry.lineNotes),note=lineNotes.get(line);
+          if(!note||note!==entry.lineNotes.get(line))throw Error("批注已变化。");
+          lineNotes.delete(line);
+          const id=freshId(tree.byId);
+          const value:FormValue={title:"L"+line,ref:fileRange(n.entry.ref,line,line),kind:"block",lineNotes:new Map(),note,detail:"",parentId:entry.id};
+          this.commit(view,tree,()=>[...tree.edit(n,{...n.entry,lineNotes,parentId:n.parent?.entry.id||""}),
+            ...tree.add(value,id,view.state.doc.lineAt(n.entry.from),n)],id,entry.id);
+          return;
+        }
         case "chooseBefore":return this.edit(view,entry,{at:"before"});
         case "chooseAfter":return this.edit(view,entry,{at:"after"});
         case "sort": {
@@ -466,6 +567,43 @@ export default class CodeOutlinePlugin extends Plugin {
     ).open();
   }
 
+  private archiveOnly(view?:EditorView,initial:Partial<FormValue>={},after?:(node:IndexedNode)=>void) {
+    const ctx=this.archiveContext(view,true,after);
+    new OutlineModal(this.app,this.store,initial,false,[],()=>false,undefined,true,[],false,undefined,ctx).open();
+  }
+
+  private archiveContext(view?:EditorView,only=false,after?:(node:IndexedNode)=>void):ArchiveContext {
+    const doc=view?.state.doc, pos=view?.state.selection.main.head??0;
+    const line=doc?.lineAt(pos), path=view?filePath(view):"";
+    const source=view&&line&&!view.state.readOnly&&!line.text.trim()&&view.state.selection.main.empty&&
+      !literalLines(doc!.toString()).has(line.number-1)&&!this.tree(view).blocked(pos)?view:undefined;
+    return {service:this.archives,source,only,done:(node,link,again)=>{
+      const open=()=>void this.openIndexed(node,view).catch(e=>new Notice(String(e)));
+      let failed=false;
+      if(view&&view.dom.isConnected&&filePath(view)===node.path){
+        const n=this.tree(view).byId.get(node.entry.id);
+        if(n){
+          const ids=[n.entry.id];
+          for(let parent=n.parent;parent;parent=parent.parent)ids.push(parent.entry.id);
+          view.dispatch({effects:[revealParents.of(ids),EditorView.scrollIntoView(n.entry.from,{y:"nearest"})]});
+        }
+      }
+      if(link&&source&&node.path!==path) {
+        try{
+          if(!source.dom.isConnected||source.state.doc!==doc||source.state.readOnly||filePath(source)!==path)
+            throw Error("原笔记已变化");
+          const resolved=this.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);
+          if(!resolved||resolved.path!==node.path)throw Error("尚无法确认引用目标");
+          const insert=blockLink(node.path,node.entry)+(again?"\n":"");
+          source.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
+        }catch{failed=true;}
+      }
+      archiveNotice(node,open,failed?()=>void retryLink(this.app,node).catch(e=>new Notice(String(e))):undefined);
+      after?.(node);
+      if(again&&!failed)setTimeout(()=>this.archiveOnly(source),0);
+    }};
+  }
+
   private add(view: EditorView, after?: Entry, pastedUrl?: string, preferredParent?: string, separate = false): void {
     const tree = this.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
@@ -491,6 +629,7 @@ export default class CodeOutlinePlugin extends Plugin {
         setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
-    },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref)).open();
+    },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref),
+      !after && preferredParent===undefined?this.archiveContext(view):undefined).open();
   }
 }

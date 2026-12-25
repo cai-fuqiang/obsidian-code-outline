@@ -1,0 +1,110 @@
+import {Notice} from "obsidian";
+import {groupId} from "./archive";
+import type {ArchiveContext,DestinationPlan} from "./archive-service";
+import type {FormValue} from "./modal";
+import {label} from "./ranges";
+import type {Ref} from "./source";
+
+export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|null,
+  local:HTMLElement[],canLink:boolean,close:()=>void) {
+  const {service,source}=ctx;
+  const panel=form.createDiv({cls:"co-archive"});
+  const mode=panel.createEl("select",{cls:"co-archive-mode",attr:{"aria-label":"保存位置"}});
+  if(!ctx.only)mode.createEl("option",{text:"插入当前位置"}).value="local";
+  if(canLink)mode.createEl("option",{text:"按源码归档，插入引用"}).value="link";
+  mode.createEl("option",{text:"仅归档"}).value="archive";
+  const last=service.pref("mode");
+  if(last&&Array.from(mode.options).some(o=>o.value===last))mode.value=last;
+  const body=panel.createDiv({cls:"co-archive-body"});
+  const info=body.createDiv({cls:"co-archive-info"});
+  const options=body.createDiv({cls:"co-archive-options"});
+  const more=body.createEl("details");
+  more.createEl("summary",{text:"归档目录与版本别名"});
+  const folder=more.createEl("label",{text:"仓库目录"}).createEl("input",{cls:"co-archive-folder",type:"text"});
+  const alias=more.createEl("label",{text:"新章节版本别名"}).createEl("input",{cls:"co-archive-alias",type:"text"});
+  const refresh=body.createEl("button",{cls:"co-archive-refresh",type:"button",text:"刷新预览"});
+  form.querySelector(".co-style-controls")!.before(panel);
+  const urlRow=form.querySelector(".co-form-field")!;
+  urlRow.after(mode);
+  let token=0,plan:DestinationPlan|undefined,busy=false,previous="",selected="";
+  const original=local.map(e=>e.hidden);
+  const active=()=>mode.value!=="local";
+  const select=(cls:string,text:string)=>{
+    const field=options.createEl("label",{text});
+    return field.createEl("select",{cls:"co-archive-"+cls});
+  };
+  const option=(el:HTMLSelectElement,text:string,id:string)=>el.createEl("option",{text}).value=id;
+  const update=async()=>{
+    const id=++token,r=ref();
+    plan=undefined;options.empty();
+    panel.hidden=!active();
+    local.forEach((e,i)=>e.hidden=active()||original[i]);
+    if(!active())return;
+    info.textContent=r?"正在定位函数和已有笔记…":"粘贴固定链接后预览归档位置";
+    if(!r)return;
+    if(previous!==r.repo+"#"+r.path) {
+      if(!previous.startsWith(r.repo+"#"))folder.value="";
+      selected="";alias.value="";previous=r.repo+"#"+r.path;
+    }
+    folder.placeholder=service.folder(r);
+    alias.placeholder=r.sha.slice(0,8);
+    try{
+      const p=await service.prepare(r,source,folder.value.trim(),selected);
+      if(token!==id||ref()?.url!==r.url)return;
+      plan=p;
+      const {parents,fn,exact,ambiguous,groups,group}=p.analysis;
+      info.textContent=(p.exists?"归档到 ":"新建 ")+p.path+"\n"+
+        (fn?fn.title+" "+label(fn.ref):parents.at(-1)?.title||"待归类")+"  ·  "+r.sha.slice(0,8)+"  ›  "+label(r)+
+        (p.offline?"  ·  无源码缓存，保留原始链接":"");
+      if(p.other.length){
+        const external=select("other","其他笔记有相同区间");
+        option(external,"继续归档，不改动其他笔记","");
+        p.other.forEach((n,i)=>option(external,"仅复用 "+n.path+" · "+n.entry.title,String(i)));
+      }
+      if(p.paths.length>1&&!folder.value){
+        const dest=select("path","目标笔记");
+        if(p.ambiguous)option(dest,"请选择已有笔记","");
+        for(const path of p.paths)option(dest,path,path);
+        dest.value=p.ambiguous?"":p.path;
+        dest.onchange=()=>{selected=dest.value;void update();};
+      }
+      if(exact.length){
+        const duplicate=select("duplicate","已有记录 · 新注释将追加到详情");
+        if(exact.length>1)option(duplicate,"请选择记录","");
+        for(const e of exact)option(duplicate,e.title+" · "+(e.note||e.id),e.id);
+        option(duplicate,"另存为独立节点","new");
+      }
+      if(parents.length){
+        const parent=select("parent","归属节点");
+        if(ambiguous)option(parent,"请选择父节点","");
+        for(const e of parents)option(parent,e.title+" · "+label(e.ref),e.id);
+      }else if(groups.length&&fn){
+        const target=select("group","跨版本函数组");
+        option(target,"独立函数组","");
+        for(const e of groups)option(target,e.title+" · "+e.ref.sha.slice(0,8),groupId(e)!);
+        target.value=group||"";
+      }
+    }catch(e){if(token===id)info.textContent=String(e);}
+  };
+  mode.onchange=()=>{if(!ctx.only)service.pref("mode",mode.value);void update();};
+  folder.oninput=()=>{selected="";void update();};
+  refresh.onclick=()=>void update();
+  if(!ref())void update();
+  const choice=(key:string)=>options.querySelector<HTMLSelectElement>(".co-archive-"+key)?.value;
+  return {active,update,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
+    if(busy)return;
+    if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice("请等待归档预览完成，或检查目标路径。");return;}
+    if(plan.ambiguous){new Notice("请选择目标笔记。");return;}
+    busy=true;
+    const link=mode.value==="link";
+    form.inert=true;
+    try{
+      const other=choice("other");
+      if(other && (value.note||value.detail||value.lineNotes.size))
+        throw Error("仅复用不会写入新注释。请改选继续归档，或清空注释再复用。");
+      const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,{parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value});
+      close();ctx.done(node,link,again);
+    }catch(e){new Notice(String(e));}
+    finally{busy=false;form.inert=false;}
+  }};
+}

@@ -108,8 +108,32 @@ local function execute(args, open)
   vim.notify("系统剪贴板不可用，已写入无名寄存器 " .. url, vim.log.levels.WARN)
 end
 
+-- Obsidian owns both the index and the write. A URI can only open a preview.
+function M.note(mode, first, last, note)
+  local ok, link = pcall(M.permalink, first, last)
+  if not ok then
+    vim.notify(link, vim.log.levels.WARN)
+    return
+  end
+  local escape = function(s) return (encode(s):gsub("/", "%%2F")) end
+  local vault = options.vault or vim.g.code_outline_vault
+  local uri = "obsidian://code-outline?mode=" .. escape(mode) .. "&url=" .. escape(link)
+  if vault and vault ~= "" then uri = uri .. "&vault=" .. escape(vault) end
+  if note and note ~= "" then uri = uri .. "&note=" .. escape(note) end
+  local _, err = vim.ui.open(uri)
+  if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
+end
+
 function M.setup(opts)
   options = opts or {}
+  for suffix, mode in pairs({
+    Find="find", Preview="preview", Function="function", File="file",
+    References="references", Link="copy", Record="record",
+  }) do
+    vim.api.nvim_create_user_command("CodeOutline" .. suffix, function(args)
+      M.note(mode, args.line1, args.line2, args.args)
+    end, { range = true, nargs = mode == "record" and "*" or 0, force = true })
+  end
   for _, name in ipairs({ "CodeOutlineCopy", "CodeOutlineOpen" }) do
     local open = name == "CodeOutlineOpen"
     vim.api.nvim_create_user_command(name, function(args) execute(args, open) end, {

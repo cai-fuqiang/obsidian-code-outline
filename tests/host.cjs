@@ -58,7 +58,7 @@ function load(src){
  const mod={exports:{}};
  new Function('module','exports','require',out.outputFiles[0].text)(mod,mod.exports,name=>name==='obsidian'?host:require(name));return mod.exports
 }
-const api=load('export * from "./src/version";export * from "./src/version-copy";export * from "./src/rust-structure";export * from "./src/vault-index";export * from "./src/transfer";export * from "./src/transfer-service";export * from "./src/structure";export * from "./src/tree";export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
+const api=load('export * from "./src/note-links";export * from "./src/archive";export * from "./src/archive-service";export * from "./src/version";export * from "./src/version-copy";export * from "./src/rust-structure";export * from "./src/vault-index";export * from "./src/transfer";export * from "./src/transfer-service";export * from "./src/structure";export * from "./src/tree";export * from "./src/source";export * from "./src/outline";export * from "./src/preview";export * from "./src/modal";export {default as Plugin} from "./src/main"');
 function mount(doc,ext,path='Sample.md') {
  const view=new EditorView({parent:document.body,state:EditorState.create({doc,extensions:[editorLivePreviewField,host.editorInfoField.init(()=>({file:{path}})),history(),ext]})});
  return view;

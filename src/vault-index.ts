@@ -88,3 +88,15 @@ export class VaultIndex {
     }
   }
 }
+
+/** Match ranges only within the exact revision. Other revisions are reading candidates. */
+export function sourceMatches(nodes:IndexedNode[],ref:Ref,mode:string,symbol?:string) {
+  const samePath=nodes.filter(n=>n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
+  const matches=samePath.filter(({entry:e})=>e.ref.sha===ref.sha&&(mode==="file"||
+    (e.ref.start<=ref.start&&e.ref.end>=ref.end&&(mode!=="function"||e.kind==="function"))));
+  const rank=(e:Entry)=>e.lineNotes.has(ref.start)?0:e.kind==="function"?2:1;
+  if(mode!=="file")matches.sort(({entry:a},{entry:b})=>rank(a)-rank(b)||(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+  const name=matches.find(n=>n.entry.kind==="function")?.entry.title||symbol;
+  const historical=samePath.filter(({entry:e})=>e.ref.sha!==ref.sha&&e.kind==="function"&&(mode==="file"||name===e.title));
+  return {matches,historical};
+}

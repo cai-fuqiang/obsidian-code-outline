@@ -1,3 +1,4 @@
+import {groupId} from "./archive";
 import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
@@ -22,6 +23,7 @@ type ViewState = {
   inline: Set<string>;
   raw: Set<string>;
   flow: Map<string,FlowState>;
+  versions: Map<string,string>;
   lastSource: Set<string>;
   source: Set<string>;
   tree: Set<string>;
@@ -97,6 +99,7 @@ export function outlineExtension(
       readonly collapsed: ReadonlySet<string>,
       readonly numbered:boolean,
       readonly flow?:FlowView,
+      readonly tabs?:{entry:Entry;label:string}[],
     ) { super(); }
     eq(other: WidgetType): boolean {
       return other instanceof OutlineWidget && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
@@ -114,6 +117,7 @@ export function outlineExtension(
       if (this.flow || other.flow) {
         if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
       }
+      if(this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
       return this.row.ordinal===other.row.ordinal &&
         this.row.parent===other.row.parent && this.row.block===other.row.block &&
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
@@ -180,6 +184,17 @@ export function outlineExtension(
           const editName=()=>rename(entry,view,this.groupTitle);
           name.ondblclick=editName;
           setIcon(button(heading,"co-rename-outline","","重命名大纲",editName),"pencil");
+        }
+        if(this.tabs) {
+          const tabs=heading.createDiv({cls:"co-snapshots"});
+          for(const tab of this.tabs) {
+            const node=tab.entry;
+            const b=button(tabs,"co-snapshot",tab.label,node.ref.sha,()=>{
+              view.dispatch({selection:{anchor:node.from},scrollIntoView:true});
+            });
+            b.setAttribute("aria-pressed",String(node.id===entry.id));
+          }
+          if(version)button(tabs,"co-snapshot","＋","对比并迁移到新版本",()=>version(entry,view));
         }
         if (this.groupClosed) {body.remove();return host;}
         const [hasSource, folded, canRestore] = this.toolbarState.split(",");
@@ -465,6 +480,23 @@ export function outlineExtension(
         if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
       });
     }
+    // Never hide mixed lists, nested definitions or two independent analyses of one commit.
+    const groups=new Map<string,{entry:Entry;label:string}[]>();
+    const mixed=new Set(rows.filter(r=>!r.first&&!r.depth).map(r=>r.block));
+    for(const {entry,first,block} of rows){
+      if(!first||entry.kind!=="function"||mixed.has(block))continue;
+      const key=groupId(entry);
+      if(!key)continue;
+      const tabs=groups.get(key)??[];
+      const title=starts.get(entry.from)?.heading?.title;
+      tabs.push({entry,label:title?.split(" · ").slice(1).join(" · ")||entry.ref.sha.slice(0,8)});
+      groups.set(key,tabs);
+    }
+    for(const [key,tabs] of groups){
+      if(tabs.length<2 || new Set(tabs.map(t=>t.entry.ref.sha)).size!==tabs.length)groups.delete(key);
+      else if(new Set(tabs.map(t=>t.label)).size!==tabs.length)
+        for(const tab of tabs)tab.label=tab.entry.ref.sha.slice(0,12);
+    }
     for (let start = 0; start < rows.length;) {
       const block = rows[start].block;
       const raw = ui.raw.has(block);
@@ -482,6 +514,14 @@ export function outlineExtension(
       const groupClosed=ui.group.has(block);
       const root=rows[start].entry;
       const marker=starts.get(root.from);
+      const key=groupId(root),tabs=key&&groups.get(key);
+      if(tabs && tabs.some(t=>t.entry===root)){
+        const active=tabs.find(t=>t.entry.id===ui.versions.get(key!))??tabs[0];
+        if(active.entry!==root){
+          ranges.push(Decoration.replace({block:true}).range(marker?.from??root.from,rows[end-1].entry.to));
+          start=end;continue;
+        }
+      }
       const title=marker?.heading?.title || root.title;
       const toolbar = [source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(",");
       const flowState=ui.flow.get(block);
@@ -494,7 +534,7 @@ export function outlineExtension(
         const from=row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
-          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow);
+          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined);
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
@@ -509,7 +549,7 @@ export function outlineExtension(
 
   const scopeFor = (state:EditorState) => noteScope(app,state.field(editorInfoField,false)?.file?.path);
   function initial(state:EditorState,scope:string) {
-    const ui = {scope,flow:new Map<string,FlowState>(),group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
+    const ui = {scope,versions:new Map<string,string>(),flow:new Map<string,FlowState>(),group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
       source:new Set<string>(),tree:new Set<string>(),detail:new Set<string>()};
     loadFolds(scope,entriesFor(state),ui);
     return ui;
@@ -524,8 +564,18 @@ export function outlineExtension(
       const loading = value.scope !== scope || (tr.docChanged && !tr.startState.doc.length);
       let changed = loading || tr.docChanged || tr.effects.some(e=>e.is(orderChanged)) ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
+      const focus=tr.selection && entriesFor(tr.state).find(e=>e.from<=tr.selection!.main.head&&e.to>=tr.selection!.main.head);
+      if(focus)changed=true;
       if (!changed && !tr.effects.some(e => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state,scope) : {scope, flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = loading ? initial(tr.state,scope) : {scope, versions:new Map(value.versions),flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const activate=(id:string)=>{
+        const rows=rowsFor(entriesFor(tr.state));
+        const block=rows.find(r=>r.entry.id===id)?.block;
+        const root=rows.find(r=>r.entry.id===block)?.entry;
+        const key=root&&groupId(root);
+        if(key&&root)ui.versions.set(key,root.id);
+      };
+      if(focus)activate(focus.id);
       if (tr.docChanged && ui.tree.size) {
         // A parent promoted to a leaf has no arrow to reopen it.
         for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
@@ -538,6 +588,7 @@ export function outlineExtension(
           changed=true;
         }
         if (effect.is(revealParents)) {
+          activate(effect.value[0]);
           for (const id of effect.value.slice(1)) { ui.tree.delete(id); ui.inline.delete(id); }
           const block = rowsFor(entriesFor(tr.state)).find(r => effect.value[0] === r.entry.id)?.block;
           if (block) { ui.group.delete(block);ui.raw.delete(block);ui.flow.delete(block); }
