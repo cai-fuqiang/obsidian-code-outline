@@ -91,3 +91,64 @@ test("knowledge rows show only the node title while preserving hover details and
     assert.equal(q(".co-k-node").textContent,"d_revalidate()");
   }
 });
+
+test("choosing a version keeps nested functions, calls and branches out of the source catalogue",async t=>{
+  const {docs,library,panel,el,q,input,opened}=setup(t);
+  const path="Code/linux/fs/namei.c.md";
+  docs[path]=root('d_move()','1-L90','a','fs/dcache.c','move','6.12',[
+    '  - [__d_move()](URL3) <!-- co-type call --> ^co-call',
+    '    - [__d_move()](URL4-L60) <!-- co-type function --> ^co-inner',
+    '      - [if (p == target)](URL7) 分支 <!-- co-type flow --> <!-- co-status question --> ^co-if',
+    '      - [else](URL9) 回退分支 ^co-else',
+    '- [standalone](URL91) ^co-standalone',
+  ].join('\n'));
+  delete docs["Other.md"];
+  library.index.clear();await panel.reload();
+  const titles=()=>[...el.querySelectorAll('.co-k-node')].map(b=>b.textContent);
+  const version=q('[aria-label="版本"]');
+  version.value='demo/linux@'+'a'.repeat(40);version.onchange();
+  assert.deepEqual(titles(),['d_move()','standalone']);
+  assert.equal(q('[data-mode="tree"]').textContent,'源码 2');
+  assert.deepEqual([...el.querySelectorAll('.co-k-count')].map(b=>b.textContent),['2','2','2']);
+  assert.equal(q('[data-mode="question"]').textContent,'疑问 1');
+  input('分支');
+  assert.deepEqual(titles(),['if (p == target)','else']);
+  assert.equal(q('.co-k-owner').textContent,'d_move()');
+  q('.co-k-node').click();await tick();
+  assert.equal(opened[0].entry.id,'co-if');
+  input('');
+  assert.deepEqual(titles(),['d_move()','standalone']);
+  q('[data-mode="recent"]').click();
+  assert.deepEqual(titles(),['if (p == target)']);
+  q('[data-mode="tree"]').click();
+  const status=q('[aria-label="分析状态"]');
+  status.value='question';status.onchange();
+  assert.equal(q('.co-k-owner').textContent,'d_move()');
+  assert.deepEqual(titles(),['if (p == target)']);
+  status.value='all';status.onchange();
+  version.value='';version.onchange();
+  assert.equal(q('[data-mode="tree"]').textContent,'源码 2');
+});
+
+test("shared revisions and indented lists keep their own roots and searchable children",async t=>{
+  const {docs,library,panel,el,q,input,opened}=setup(t);
+  const path="Code/linux/fs/namei.c.md",sha="c".repeat(40);
+  const source=api.parseEntries(docs[path])[0].ref;
+  const shifted=api.migratedRef(api.versionTarget(source,sha).ref,{start:1630,end:1676});
+  docs[path]=docs[path].replace(" ^co-lookup-a"," "+api.reuseMarker(source,shifted,"6.19")+" ^co-lookup-a");
+  docs["Other.md"]=[
+    "<!-- code-outline format=1 -->","## 独立大纲",
+    "  - [独立片段]("+shifted.url+") ^co-separate",
+    "    - [内层函数]("+shifted.url+") <!-- co-type function --> ^co-nested",
+  ].join("\n");
+  library.index.clear();await panel.reload();
+  library.select("demo/linux@"+sha);
+  assert.deepEqual([...el.querySelectorAll('.co-k-node')].map(b=>b.textContent),['lookup_fast()','独立片段']);
+  input("缓存验证");
+  assert.equal(q(".co-k-owner").textContent,"lookup_fast()");
+  q(".co-k-node").click();await tick();
+  assert.equal(opened[0].entry.ref.sha,sha);assert.equal(opened[0].entry.ref.start,1655);
+  input("内层函数");
+  assert.equal(q(".co-k-owner").textContent,"独立片段");
+  assert.equal(q(".co-k-node").textContent,"内层函数");
+});
