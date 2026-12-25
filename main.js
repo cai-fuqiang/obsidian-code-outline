@@ -438,8 +438,23 @@ function scanDeclarations(lines, ref, scan = scanC(lines)) {
   if (ref.start === first && ref.end === close.line || ref.end <= open.line)
     declarations.push({ name, root, ref: root });
   if (ref.start < open.line || ref.end > close.line) return { structure, declarations };
+  const anonymous = /* @__PURE__ */ new Map();
+  for (const p of enclosing2) {
+    if (p === pair || p.uncertain || p.open.line >= p.close.line) continue;
+    if (/^\s*union\s*\{\s*$/.test(clean[p.open.line - 1]) && /^\s*};\s*$/.test(clean[p.close.line - 1]))
+      anonymous.set(p.open.line, p.close.line);
+  }
+  let unionEnd = 0;
   let depth = 0, conditional = 0, start = 0, statement = "", uncertain = false;
   for (let line = open.line; line <= close.line; line++) {
+    if (line === unionEnd) {
+      unionEnd = 0;
+      continue;
+    }
+    if (!start && !depth && !conditional && !unionEnd && anonymous.has(line)) {
+      unionEnd = anonymous.get(line);
+      continue;
+    }
     const raw = lines[line - 1];
     const directive = /^\s*#\s*(\w*)/.exec(raw);
     if (directive) {
@@ -1567,6 +1582,9 @@ var OrderControls = class {
     this.app = app;
     this.run = run;
     this.cache = /* @__PURE__ */ new Map();
+  }
+  addField(view, entry, line) {
+    this.run(view, entry, { type: "field", line });
   }
   scope(view) {
     return noteScope(this.app, view.state.field(import_obsidian4.editorInfoField, false)?.file?.path);
@@ -3281,6 +3299,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const grammar = prism?.languages[language(ref.path)];
     const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
     let indent = Infinity;
+    const fieldLines = tools?.addField && !annotations?.readOnly && declaration(tools.entry)?.field === "" ? scanC(snippet(lines, ref)).clean : void 0;
+    const recorded = /* @__PURE__ */ new Set();
+    if (fieldLines) for (const child of tools.children) {
+      if (!declaration(child)?.field) continue;
+      for (let n = child.ref.start; n <= child.ref.end; n++) recorded.add(n);
+    }
     for (let n = first; n <= last; n++) {
       const line = lines[n - 1];
       if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
@@ -3441,7 +3465,24 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       const text = fragments[n - first] || document.createElement("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
-      row.append(number, text);
+      row.appendChild(number);
+      const memberLine = fieldLines?.[n - ref.start]?.trim();
+      const hasNote = notes.has(n);
+      if (fieldLines && selected && !editing && (hasNote || memberLine && /\w/.test(memberLine) && !/[{}]/.test(memberLine) && (!recorded.has(n) || /[,;].*\w/.test(memberLine)))) {
+        const cell = row.createSpan({ cls: "co-field-source" });
+        cell.appendChild(text);
+        const add = button3(cell, hasNote ? "转为字段" : "＋ 字段", () => {
+          if (!alive || editing || picker?.busy()) {
+            new obsidian.Notice("请先完成当前编辑。");
+            return;
+          }
+          tools.addField(n);
+        });
+        add.className = "co-field-add";
+        add.classList.toggle("has-note", hasNote);
+        add.title = hasNote ? "将第 " + n + " 行批注转为字段简注" : "将第 " + n + " 行声明记录为字段";
+        add.setAttribute("aria-label", add.title);
+      } else row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
         renderNote(code, row, n);
@@ -3873,6 +3914,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
             toggleLayout: () => change("inline"),
             tree: { closed: this.collapsed, expand: (ids3) => view.dispatch({ effects: revealParents.of([entry.id, ...ids3]) }) },
             edit: (child) => edit(child, view),
+            addField: orders ? (line) => orders.addField(view, entry, line) : void 0,
             access: access ? (e, selection) => access(e, view, selection) : void 0,
             follow: definition ? (child) => definition(entry, view, child, false) : void 0,
             locate: (child) => {
@@ -7099,15 +7141,18 @@ function declarationPicker(host, a, update, promote = false) {
   return read2;
 }
 var PromoteFieldModal = class extends import_obsidian18.Modal {
-  constructor(app, analysis, save) {
+  constructor(app, analysis, save, hasNote) {
     super(app);
     this.analysis = analysis;
     this.save = save;
+    this.hasNote = hasNote;
   }
   onOpen() {
     const root = this.contentEl;
     root.addClass("co-modal");
-    root.createEl("h2", { text: "提升行批注为字段" });
+    root.createEl("h2", { text: this.hasNote ? "转为字段" : "添加字段" });
+    const { ref, lines } = this.analysis;
+    if (lines) root.createEl("pre", { text: "L" + ref.start + "  " + lines[ref.start - 1].trim() });
     const read2 = declarationPicker(root, this.analysis, () => {
     }, true);
     root.createEl("button", { type: "button", text: "保存字段", cls: "mod-cta" }).onclick = () => {
@@ -8627,6 +8672,9 @@ var FunctionReader = class extends import_obsidian23.Modal {
           this.renderTree();
           this.persist();
         },
+        addField: (line) => {
+          if (fresh()) this.actions.orders.addField(this.view, root, line);
+        },
         access: this.actions.access,
         locate: show,
         edit: this.actions.edit,
@@ -9943,6 +9991,7 @@ var CodeOutlinePlugin = class extends import_obsidian26.Plugin {
     if (!this.unchanged(view, tree.text)) return;
     const analysis = inspectArchive(tree.text, ref, lines);
     const root = analysis.tree.byId.get(entry.id);
+    if (!root || root.parent || !contains(entry.ref, ref)) throw Error("请在结构体定义范围内选择字段。");
     const name = declaration(entry).name;
     analysis.structure = { name, root: entry.ref };
     const belongs = (d) => !!d.field && d.root.url === entry.ref.url && d.name === name;
@@ -9951,15 +10000,16 @@ var CodeOutlinePlugin = class extends import_obsidian26.Plugin {
     const save = (choice) => {
       const draft = { ref, note, title: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" };
       const result = archiveEdit(analysis, draft, choice);
+      if (!result.changes.length) {
+        new import_obsidian26.Notice("该字段已记录。");
+        return true;
+      }
       const lineNotes = new Map(entry.lineNotes);
-      lineNotes.delete(line);
-      return this.commit(view, tree, () => [
-        ...analysis.tree.edit(root, { ...entry, lineNotes, parentId: "" }),
-        ...result.changes
-      ], result.entry.id, entry.id);
+      const changes = lineNotes.delete(line) ? [...analysis.tree.edit(root, { ...entry, lineNotes, parentId: "" }), ...result.changes] : result.changes;
+      return this.commit(view, tree, () => changes, result.entry.id, entry.id, void 0, true);
     };
     if (analysis.declarations.length === 1) save({});
-    else new PromoteFieldModal(this.app, analysis, save).open();
+    else new PromoteFieldModal(this.app, analysis, save, !!note).open();
   }
   order(view, entry, request, root) {
     const tree = this.tree(view), n = tree.byId.get(entry.id);
@@ -9990,11 +10040,13 @@ var CodeOutlinePlugin = class extends import_obsidian26.Plugin {
           this.commit(view, tree, () => tree.edit(n, { ...n.entry, parentId, status: "todo" }), entry.id, parentId);
           return;
         }
+        case "field":
         case "promote": {
           const line = request.line, lineNotes = new Map(n.entry.lineNotes), note = lineNotes.get(line);
-          if (!note || note !== entry.lineNotes.get(line)) throw Error("批注已变化。");
+          if (note !== entry.lineNotes.get(line) || !note && request.type === "promote") throw Error("批注已变化。");
           if (declaration(n.entry)?.field === "")
-            return void this.promoteField(view, tree, n.entry, line, note).catch((e) => new import_obsidian26.Notice(String(e)));
+            return void this.promoteField(view, tree, n.entry, line, note || "").catch((e) => new import_obsidian26.Notice(String(e)));
+          if (request.type === "field" || !note) throw Error("请选择结构体中的字段声明。");
           lineNotes.delete(line);
           const id = freshId(tree.byId);
           const value = { title: "L" + line, ref: fileRange(n.entry.ref, line, line), kind: "block", lineNotes: /* @__PURE__ */ new Map(), note, detail: "", parentId: entry.id };
