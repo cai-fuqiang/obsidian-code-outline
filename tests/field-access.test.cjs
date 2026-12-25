@@ -1,0 +1,239 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {api,host,mount,window,warnings,tick,undo}=require("./host.cjs");
+const base="https://github.com/test/linux/blob/";
+const ref=(file,lines,sha="a")=>api.parseRef(base+sha.repeat(40)+"/"+file+"#L"+lines);
+const c="fs/namei.c",h="include/linux/dcache.h",sourcePath="Namei.md",targetPath="Dcache.md";
+const code=["int lookup_fast() {","  if (rcu) {","    check(parent->d_seq, nd->seq);","  }","}"];
+const fields=["struct dentry {","  int d_seq;","  int d_flags;","};","struct nameidata {","  unsigned seq;","};"];
+const text=[
+  "<!-- code-outline format=1 -->","## lookup_fast",
+  "- [lookup_fast()]("+ref(c,"1-L5").url+") <!-- co-type function --> ^co-root",
+  "  - [RCU]("+ref(c,"2-L4").url+") <!-- co-type flow --> ^co-rcu",
+  "    - [check()]("+ref(c,3).url+") 原简注 <!-- co-type call --> [[#^co-root|函数定义]] ^co-call",
+  "      <!-- co-detail -->","      保留说明 [[Dcache#^co-test]]","      <!-- /co-detail -->"
+].join("\n");
+const blank=r=>({ref:r,note:"",detail:"",title:"",lineNotes:new Map(),parentId:""});
+const add=(s,line,sha)=>{const r=ref(h,line,sha);return api.archiveEdit(api.inspectArchive(s,r,fields),blank(r),{}).text;};
+const header=add(add(add("",2),3),6);
+const indexed=(s,path)=>api.parseEntries(s).map(entry=>({path,entry}));
+const resolve=file=>file.endsWith(".md")?file:file+".md";
+const nodes=indexed(header,targetPath),dseq=nodes[1],flags=nodes[2],seq=nodes[4];
+const origin=indexed(text,sourcePath),source=origin[2];
+const record=(src,target=dseq,object="parent",operation="校验",note="复核父目录")=>{
+  const rows=api.accessIndex([src,...nodes],resolve).from(src);
+  const detail=api.editAccess(src,rows,undefined,{target,link:"Dcache#^"+target.entry.id,input:{line:3,object,operation,note}});
+  return {...src,entry:{...src.entry,detail}};
+};
+const save=(src,doc=text)=>{
+  const tree=new api.OutlineTree(doc),n=tree.byId.get(src.entry.id);
+  return api.applyText(doc,tree.edit(n,{...src.entry,parentId:n.parent?.entry.id||""}));
+};
+test("one call, multiple objects and fields, deduplication, edits and unlink preserve hand-written prose",()=>{
+  const first=record(source),both=record(first,seq,"nd","读取","比较值");
+  const full=record(record(both,dseq,"child"),dseq,"parent","读取");
+  assert.equal(record(full).entry.detail,full.entry.detail);
+  const doc=save(full),entries=indexed(doc,sourcePath),lookup=api.accessIndex([...entries,...nodes],resolve);
+  assert.equal(entries[2].entry.target,"#^co-root");
+  assert.equal(lookup.to(dseq).length,3);assert.equal(lookup.to(seq).length,1);
+  assert.equal(lookup.to(dseq)[0].owner.entry.title,"lookup_fast()");
+  const rows=lookup.from(entries[2]);assert.equal(rows.length,4);
+  let detail=entries[2].entry.detail;
+  for(const r of rows.reverse())detail=api.editAccess({...source,entry:{...source.entry,detail}},[],r.access);
+  assert.equal(detail,source.entry.detail);
+  assert.equal(save({...source,entry:{...source.entry,detail}},doc),text);
+  const revised=record(first,dseq,"parent","校验","补充");
+  assert.equal(api.accesses(revised.entry.detail).length,1);
+  assert.equal(api.accesses(revised.entry.detail)[0].note,"补充");
+});
+test("ordinary links, fenced examples and inline code are not accesses; distinguish broken and stale links",()=>{
+  const src=record(source),raw=api.accesses(src.entry.detail)[0].raw;
+  assert.deepEqual(api.accesses(["[[Dcache#^"+dseq.entry.id+"]]","~~~markdown",raw,"~~~","    "+raw,"plain "+raw].join("\n")),[]);
+  const changed=(s)=>({...src,entry:{...src.entry,detail:s}});
+  const check=(s,all)=>api.accessIndex([s,...all],resolve).from(s)[0];
+  assert.match(check(src,[]).error,/目标/);
+  const broken=check(changed(raw.replace(/\[\[Dcache[^\]]+\]\]/,"")),nodes);
+  assert.match(broken.error,/目标/);assert.equal(broken.access.note,"复核父目录");
+  assert.match(check(changed(raw.replace(dseq.entry.id,flags.entry.id)),nodes).error,/不匹配/);
+  assert.match(check(changed(raw.replace("L3 ","L4 ")),nodes).error,/范围/);
+  const copied={...src,entry:{...src.entry,ref:ref(c,3,"b")}};
+  assert.match(check(copied,nodes).error,/来源版本/);
+  const shared={...src,shared:{origin:src.entry.ref,root:"co-root"}};
+  assert.equal(api.accessIndex([src,shared,...nodes],resolve).to(dseq).length,1);
+  assert.throws(()=>record(copied),/同一提交/);
+  assert.throws(()=>record({...src,entry:{...src.entry,detail:"~~~"}}),/未闭合/);
+});
+test("field picker respects exact versions, permalink ranges and block links",()=>{
+  const other=indexed(add("",2,"b"),"Other.md");
+  const choices=q=>api.fieldChoices([...nodes,...other],source,q,resolve);
+  for(const q of ["dentry.d_seq",ref(h,2).url,"[[Dcache#^"+dseq.entry.id+"|自定义]]"])assert.deepEqual(choices(q),[dseq]);
+  assert.deepEqual(choices(ref(h,2,"b").url),[]);
+  assert.deepEqual(api.expressions(code[2]),[{object:"parent",field:"d_seq"},{object:"nd",field:"seq"}]);
+  assert.deepEqual(api.expressions("obj.field"),[{object:"obj",field:"field"}]);
+});
+test("move field tree and rename file, rebuild access index from Markdown after ID collision",()=>{
+  const docs=new Map([[sourcePath,save(record(source))],[targetPath,header],["Moved.md","existing ^"+dseq.entry.id]]);
+  const plan=api.planTransfer(docs,{source:targetPath,id:nodes[0].entry.id,destination:"Moved.md",mode:"move"},resolve);
+  for(const e of plan.edits)docs.set(e.path,e.after);
+  const all=[...docs].flatMap(([path,s])=>indexed(s,path));
+  const moved=all.find(n=>n.entry.id===plan.idMap.get(dseq.entry.id));
+  assert.notEqual(moved.entry.id,dseq.entry.id);
+  assert.equal(api.accessIndex(all,resolve).to(moved).length,1);
+  const renamed={...moved,path:"Renamed.md"};
+  const updated=indexed(docs.get(sourcePath).replaceAll("Moved#","Renamed#"),sourcePath);
+  assert.equal(api.accessIndex([...updated,renamed],resolve).to(renamed).length,1);
+});
+
+function setup(t,initial=text,include=true){
+  const p=new api.Plugin(),views=[],files=new Map(),texts=new Map();
+  const file=(path,s)=>{
+    const f={path,extension:"md",stat:{mtime:1,size:s.length}};
+    files.set(path,f);texts.set(path,s);return f;
+  };
+  p.app.vault={on(){},getMarkdownFiles:()=>[...files.values()].filter(f=>f.extension),
+    getFileByPath:path=>files.get(path),getAbstractFileByPath:path=>files.get(path),
+    read:async f=>texts.get(f.path),cachedRead:async f=>texts.get(f.path),
+    createFolder:async path=>files.set(path,{path,children:[]}),create:async(path,s)=>file(path,s),
+    process:async(f,fn)=>{texts.set(f.path,fn(texts.get(f.path)));f.stat.mtime++}};
+  p.app.workspace.getLeavesOfType=()=>views;
+  p.app.metadataCache={getFirstLinkpathDest:key=>files.get(resolve(key))};
+  host.requestUrl=async({url})=>({status:200,text:(url.endsWith(h)?fields:code).join("\n")});
+  p.onload();
+  const open=(path,s)=>{
+    const cm=mount(s,p.extension,path);
+    views.push({view:{file:file(path,s),getMode:()=>"source",editor:{cm},save:async()=>texts.set(path,cm.state.doc.toString())}});
+    return cm;
+  };
+  const v=open(sourcePath,initial),fieldView=include&&open(targetPath,header);
+  t.after(()=>{p.onunload();for(const l of views)l.view.editor.cm.destroy();document.querySelectorAll(".co-modal").forEach(m=>m.remove())});
+  return {v,fieldView,p,texts,views};
+}
+const q=sel=>{const el=document.querySelector(sel);assert(el,sel+" "+String(warnings.at(-1)));return el;};
+const click=async sel=>{q(sel).click();await tick()};
+const type=(sel,value)=>{const el=q(sel);el.value=value;el.dispatchEvent(new window.Event("input",{bubbles:true}))};
+test("select line with two operands, navigate both ways, restore filters and undo only one access",async t=>{
+  const {p,v,fieldView}=setup(t);
+  p.read(v,origin[0].entry);await tick();
+  await click('.co-reader [data-line="3"] .co-preview-number');
+  await click(".co-reader .co-link-field");
+  const choose=async(object,op)=>{
+    const button=[...document.querySelectorAll(".co-access-bar button")].find(b=>b.textContent.startsWith(object+" →"));
+    assert(button);button.click();q(".co-access-op").value=op;
+    assert.equal(q(".co-access-object").value,object);
+    if(object==="nd")type(".co-field-search","nameidata.seq");
+    await click(".co-access-save");
+  };
+  await choose("parent","校验");
+  assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail).length,1);
+  await click('.co-reader [data-line="3"] .co-preview-number');
+  await click(".co-reader .co-link-field");await choose("nd","读取");
+  const saved=v.state.doc.toString();p.index.clear();
+  const entry=api.parseEntries(saved)[2];
+  assert.equal(api.accesses(entry.detail).length,2);
+  assert.equal(entry.target,"#^co-root");assert.equal(fieldView.state.doc.toString(),header);
+  await click('.co-reader [title="关联字段 check()"]');
+  await click(".co-access-list .co-index-result");
+  assert.equal(p.reader.root.title,"struct dentry");
+  assert.equal(+q(".co-reader .co-target").dataset.line,2);
+  await click('.co-reader [title="已记录访问 d_seq"]');
+  type('.co-access-bar input[type="search"]',"lookup_fast");
+  const op=q('.co-access-bar select[aria-label="筛选操作"]');op.value="校验";op.onchange();
+  q(".co-access-list").scrollTop=32;
+  await click(".co-access-list .co-index-result");
+  assert.equal(p.reader.root.title,"lookup_fast()");
+  assert.equal(+q(".co-reader .co-target").dataset.line,3);
+  await click('.co-reader [title="后退"]');
+  assert.equal(p.reader.root.title,"struct dentry");
+  assert.equal(q('.co-access-bar input[type="search"]').value,"lookup_fast");
+  assert.equal(q('.co-access-bar select[aria-label="筛选操作"]').value,"校验");
+  assert.equal(q(".co-access-list").scrollTop,32);
+  document.querySelector(".co-access-modal").remove();
+  await click('.co-reader [title="后退"]');
+  assert.equal(p.reader.root.title,"lookup_fast()");
+  await click(".co-access-unlink");
+  assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail).length,1);
+  assert(undo(v));assert.equal(v.state.doc.toString(),saved);
+});
+test("inline selection prefill and first-time definition from permanent link",async t=>{
+  const {p,v,texts}=setup(t,text,false);
+  p.read(v,origin[0].entry);await tick();
+  const cell=q('.co-reader [data-line="3"] .co-preview-text');
+  const node=cell.firstChild.firstChild||cell.firstChild;
+  const sel=window.getSelection(),range=document.createRange();
+  const pos=node.textContent.indexOf("parent->d_seq");
+  range.setStart(node,pos);range.setEnd(node,pos+"parent->d_seq".length);
+  sel.removeAllRanges();sel.addRange(range);
+  cell.dispatchEvent(new window.Event("pointerup",{bubbles:true}));
+  await click(".co-link-field");
+  assert.equal(q(".co-access-object").value,"parent");
+  assert.equal(q(".co-field-search").value,"d_seq");
+  type(".co-field-search",ref(h,2).url);
+  await click(".co-access-bar button");
+  await click(".co-archive-mode ~ .co-form-actions .mod-cta");
+  assert.equal(texts.size>=2,true);assert.equal(v.state.doc.toString(),text);
+  await click(".co-access-save");
+  assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail).length,1);
+});
+test("edit ordinary prose without exposing or losing access metadata, stale range needs repair",async t=>{
+  const doc=save(record(source));
+  const {p,v}=setup(t,doc);
+  p.edit(v,api.parseEntries(doc)[2]);await tick();
+  const detail=q(".co-modal textarea");
+  assert.equal(detail.value,source.entry.detail);
+  detail.value="新说明";
+  await click(".co-modal .mod-cta");
+  const next=api.parseEntries(v.state.doc.toString())[2];
+  assert.equal(api.accesses(next.detail).length,1);
+  assert.equal(api.accessDetail(next.detail).includes("<!-- co-access"),false);
+  assert.equal(api.accessDetail(next.detail).startsWith("新说明"),true);
+  assert(undo(v));assert.equal(v.state.doc.toString(),doc);
+});
+test("replace dangling target and preserve both the call and scenario text, undo restores the broken record",async t=>{
+  const doc=save(record(source)).replace("Dcache#^"+dseq.entry.id,"Deleted#^co-gone");
+  const {p,v}=setup(t,doc);
+  p.fieldAccess(v,api.parseEntries(doc)[2]);await tick();
+  assert.match(q(".co-access-list").textContent,/待修复/);
+  await click(".co-access-edit");
+  assert.equal(q(".co-access-note").value,"复核父目录");
+  await click(".co-access-save");
+  const after=api.parseEntries(v.state.doc.toString())[2];
+  assert.equal(after.target,"#^co-root");
+  assert.equal(api.accesses(after.detail)[0].link,"Dcache#^"+dseq.entry.id);
+  assert(undo(v));assert.equal(v.state.doc.toString(),doc);
+});
+test("source and target are rechecked at submit; no clobber or dangling association",async t=>{
+  const {p,v,fieldView}=setup(t);
+  p.fieldAccess(v,source.entry,{line:3,text:"parent->d_seq"});await tick();
+  fieldView.dispatch({changes:{from:0,to:fieldView.state.doc.length,insert:""}});
+  await click(".co-access-save");
+  assert.match(String(warnings.at(-1)),/目标已变化/);
+  assert.equal(v.state.doc.toString(),text);
+  assert(undo(fieldView));
+  v.dispatch({changes:{from:v.state.doc.toString().indexOf("保留说明"),insert:"新"}});
+  await click(".co-access-save");
+  assert.match(String(warnings.at(-1)),/来源已变化/);
+  assert.equal(v.state.doc.toString(),text.replace("保留说明","新保留说明"));
+});
+test("same-note links, version filters and re-confirmation for independently copied versions",async t=>{
+  const local={...dseq,path:sourcePath};
+  const input={line:3,object:"parent",operation:"校验",note:""};
+  const detail=api.editAccess(source,[],undefined,{target:local,link:"#^"+local.entry.id,input});
+  const localSrc={...source,entry:{...source.entry,detail}};
+  assert.equal(api.accessIndex([localSrc,local],resolve).to(local).length,1);
+  const headerB=add("",2,"b");
+  const next=indexed(headerB,targetPath)[1];
+  const migrated={...source,entry:{...source.entry,detail:record(source).entry.detail,ref:ref(c,3,"b")}};
+  const all=[...nodes,next,migrated],stale=api.accessIndex(all,resolve);
+  assert.equal(stale.to(next).length,0);assert.equal(stale.to(dseq).length,0);
+  const rows=stale.from(migrated);
+  const fixed=api.editAccess(migrated,rows,rows[0].access,{target:next,link:"Dcache#^"+next.entry.id,input});
+  const repaired={...migrated,entry:{...migrated.entry,detail:fixed}};
+  assert.equal(api.accessIndex([repaired,next],resolve).to(next).length,1);
+  const {p,fieldView}=setup(t,save(record(source)));
+  fieldView.dispatch({changes:{from:fieldView.state.doc.length,insert:"\n"+headerB}});
+  p.fieldAccess(fieldView,dseq.entry);await tick();
+  const versions=q('.co-access-bar select[aria-label="字段版本"]');
+  assert.equal(versions.options.length,2);
+  assert.equal(q(".co-access-list").querySelectorAll("button").length,1);
+  versions.selectedIndex=1;versions.onchange();
+  assert.equal(q(".co-access-list").querySelectorAll("button").length,0);
+});

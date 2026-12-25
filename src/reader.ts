@@ -3,6 +3,7 @@ import { styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
 import { kinds } from "./kinds";
+import {accesses,accessDetail} from "./field-access";
 import {declaration} from "./declarations";
 import { readingState, bookmark, restorePosition, Bookmark, PanelKey } from "./reading-state";
 import { App, Modal, Notice, setIcon } from "obsidian";
@@ -16,6 +17,7 @@ import { SourceStore } from "./source";
 
 type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
+  restoreList?:()=>void;
   panel?:PanelKey;
   file:string; mark?:Bookmark; active:string; position?:PreviewPosition; collapsed:Set<string>; sourceHidden:boolean;
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
@@ -23,6 +25,7 @@ type Frame=Destination & {
 type Actions = {
   orders:OrderControls;
   visited?:(view:EditorView,entry:Entry)=>void;
+  access?:(entry:Entry,selection?:{line:number;text:string})=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
   status?:(entry:Entry)=>void;
@@ -63,6 +66,7 @@ export class FunctionReader extends Modal {
   // an out-of-range branch to its containing definition.
   private panel?:PanelKey;
   private pendingJump=false;
+  private accessLine?:number;
   private past:Stop[]=[];
   private future:Stop[]=[];
   private updateButtons=()=>{};
@@ -233,7 +237,7 @@ export class FunctionReader extends Modal {
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
     this.panel=prior ? prior.panel : saved?.panel;
-    this.pendingJump=false;
+    this.pendingJump=false;this.accessLine=undefined;
     this.state=prior ? prior.position : saved?.position;
     this.resume=prior ? prior.mark : saved;
     this.active=prior?.active||saved?.active||entry.id;
@@ -256,6 +260,17 @@ export class FunctionReader extends Modal {
     if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}
     this.trail.length=index;
     this.switchRoot({view,entry},prior);
+    prior.restoreList?.();
+  }
+
+  openAccess(dest:Destination,focus:Entry,line:number|undefined,restoreList:()=>void) {
+    if(!this.live)throw Error("原阅读窗口已关闭。");
+    ++this.navigationId;
+    this.trail.push({...this.frame(),restoreList});
+    this.switchRoot(dest);
+    this.accessLine=line;
+    this.locate(focus,undefined,false);
+    this.actions.visited?.(this.view,focus);
   }
 
   /** Reverse references enter the selected call site, not the function it calls. */
@@ -344,13 +359,17 @@ export class FunctionReader extends Modal {
 
   private jump(nav:Navigation,entry:Entry,owner:Entry) {
     const {start,end}=entry.ref;
+    const accessLine=this.accessLine;
+    this.accessLine=undefined;
+    if(accessLine!==undefined&&accessLine>=start&&accessLine<=end){nav.jump(accessLine,accessLine,false);return;}
     nav.jump(start,entry.id===owner.id && (entry.kind==="function"||declaration(entry)?.field==="") ? start : end,false);
   }
 
-  private locate(entry:Entry,target?:Stop) {
+  private locate(entry:Entry,target?:Stop,record=true) {
     if(!this.byId.has(entry.id))return;
     ++this.navigationId;
-    if(!target)this.record();
+    if(record)this.accessLine=undefined;
+    if(!target&&record)this.record();
     const owner=this.panelFor(entry);
     const next=owner.id===this.root.id ? undefined : {id:owner.id,url:owner.ref.url};
     const switchPane=next?.id!==this.panel?.id;
@@ -543,6 +562,14 @@ export class FunctionReader extends Modal {
           source.disabled=!isRoot && !toggleRange;
         }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
+        if(this.actions.access&&(!decl||decl.field)){
+          const count=accesses(entry.detail).length;
+          if(decl||count){
+            const link=body.createEl("button",{type:"button",cls:"co-call-target co-access-open",text:decl?"已记录访问":"字段 · "+count});
+            link.title=(decl?"已记录访问 ":"关联字段 ")+entry.title;
+            link.onclick=()=>this.actions.access?.(entry);
+          }else control(actions,"list-plus","关联字段 "+entry.title,()=>this.actions.access?.(entry));
+        }
         if(this.actions.status&&!entry.status)control(actions,"list-checks","设置分析状态 "+entry.title,()=>this.actions.status?.(entry));
         if(entry.kind==="call"){
           control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
@@ -559,7 +586,7 @@ export class FunctionReader extends Modal {
           toggle.addClass("co-detail-toggle");
           line.insertBefore(toggle,actions);
           toggle.setAttribute("aria-expanded",String(expanded));
-          if(expanded)render("co-reader-detail",entry.detail);
+          if(expanded)render("co-reader-detail",accessDetail(entry.detail));
         }
         control(actions,"pencil","编辑 "+entry.title,()=>this.actions.edit(entry));
         control(actions,"trash-2","删除 "+entry.title,()=>this.actions.remove(entry));
@@ -591,6 +618,7 @@ export class FunctionReader extends Modal {
         }},
         controls:(refresh,toggle)=>{refreshRanges=refresh;toggleRange=toggle;},
         onFold:()=>{this.renderTree();this.persist();},
+        access:this.actions.access,
         locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{
           this.state=position;

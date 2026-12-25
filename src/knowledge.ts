@@ -1,3 +1,4 @@
+import {accessDetail} from "./field-access";
 import {declaration} from "./declarations";
 import {withReuse} from "./reuse";
 import {readingVersionChanged} from "./outline";
@@ -111,7 +112,7 @@ export class KnowledgePanel {
     const decl=declaration(e);
     const type=decl?"struct "+decl.qualified:e.kind?kinds[e.kind].label:"";
     b.dataset.kind=decl?(decl.field?"field":"struct"):e.kind||"plain";
-    b.title=[type||"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,e.detail].filter(Boolean).join("\n");
+    b.title=[type||"节点",path,e.ref.path+" "+label(e.ref),e.ref.sha,e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
     const glyph=b.createSpan({cls:"co-k-glyph"});
     setIcon(glyph,versionOnly?"git-commit-horizontal":decl?(decl.field?"square-dot":"box"):e.kind==="function"?"square-function":e.kind==="call"?"arrow-up-right":e.kind==="flow"?"git-branch":"layers");
     const body=b.createSpan({cls:"co-k-text"});

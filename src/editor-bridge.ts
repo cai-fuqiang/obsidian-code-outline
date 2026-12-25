@@ -1,3 +1,4 @@
+import {accessDetail} from "./field-access";
 import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
 import {readState,writeState} from "./local-state";
@@ -23,7 +24,7 @@ export function editorSnapshot(snapshot:IndexSnapshot) {
   for(const {path,entry:e} of withReuse(snapshot).nodes){
     const key=e.ref.repo.toLowerCase()+"/"+e.ref.url.split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
     (files[key]??=[]).push({path,id:e.id,sha:e.ref.sha,start:e.ref.start,end:e.ref.end,
-      title:e.title,note:e.note,detail:e.detail,lines:Object.fromEntries(e.lineNotes),
+      title:e.title,note:e.note,detail:accessDetail(e.detail),lines:Object.fromEntries(e.lineNotes),
       kind:e.kind||"",status:e.status||""});
   }
   return {format:1,updated:Date.now(),failed:snapshot.failed.length,files};

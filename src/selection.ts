@@ -1,9 +1,11 @@
+import {accessDetail} from "./field-access";
+import {hasDeclaration} from "./declarations";
 import { styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
 import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Notice, setIcon } from "obsidian";
-import { expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
+import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -152,7 +154,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     title.select();
     showPanel();
   }
-  function select(a:number,b:number) {
+  function select(a:number,b:number,expression?:string) {
     if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
     if (!rows.has(a) || !rows.has(b)) return;
     anchor = a;
@@ -164,6 +166,22 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     panel.createSpan({cls:"co-range-label",text:label(ref)});
     for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
     if (kind==="inside") {
+      if(tools.access&&!hasDeclaration(source)){
+        const matches=tools.children.filter(c=>!hasDeclaration(c)&&c.ref.start<=ref.start&&c.ref.end>=ref.end)
+          .sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+        const target=matches[0]||source;
+        let owner:HTMLSelectElement|undefined;
+        if(matches.slice(1).some(e=>!contains(e.ref,target.ref)||e.ref.url===target.ref.url)){
+          owner=panel.createEl("select",{attr:{"aria-label":"字段访问归属"}});
+          owner.createEl("option",{text:"请选择访问归属"}).value="";
+          for(const e of [...matches,source])owner.createEl("option",{text:e.title+" · "+label(e.ref)}).value=e.id;
+        }
+        button(panel,"关联字段",()=>{
+          const entry=owner?[...matches,source].find(e=>e.id===owner!.value):target;
+          if(!entry){new Notice("选区对应多个节点，请先选择访问归属。");return;}
+          tools.access!(entry,{line:ref.start,text:expression||lines.slice(ref.start-1,ref.end).join("\n")});
+        },"co-link-field").title=owner?"选择访问归属后关联":"记录到 "+target.title+" · L"+ref.start;
+      }
       button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
       button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
       button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
@@ -346,7 +364,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
     summary.createSpan({cls:"co-embedded-label",text:label(ref)});
     if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
-    if(!note && child.detail) summary.createSpan({text:child.detail.trim().split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
+    if(!note && child.detail) summary.createSpan({text:accessDetail(child.detail).trim().split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
     if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
     if(child.detail){
       const indicator=chip.createSpan({cls:"co-embedded-info"});

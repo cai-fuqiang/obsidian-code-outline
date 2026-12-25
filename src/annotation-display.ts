@@ -1,3 +1,4 @@
+import {accessDetail} from "./field-access";
 import { bookmark, restorePosition } from "./reading-state";
 import { styleStatus } from "./analysis-state";
 import { kinds } from "./kinds";
@@ -112,7 +113,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
       if(render)render.markdown(part,text);else part.textContent=text;
     };
     if(entry.note)section("co-annotation-brief",entry.note);
-    if(entry.detail)section("co-annotation-detail",entry.detail);
+    if(entry.detail)section("co-annotation-detail",accessDetail(entry.detail));
     if(entry.lineNotes.size){
       const list=panel.createDiv({cls:"co-annotation-lines"});
       const line=Number(target.closest<HTMLElement>("[data-line]")?.dataset.line);

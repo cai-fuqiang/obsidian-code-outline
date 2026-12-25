@@ -1,3 +1,5 @@
+import {proseEditor} from "./field-access";
+import {FieldAccessModal,type AccessSelection} from "./field-access-modal";
 import {FileVersionModal} from "./file-version-modal";
 import {SharedReader} from "./shared-reader";
 import {withReuse} from "./reuse";
@@ -103,7 +105,8 @@ export default class CodeOutlinePlugin extends Plugin {
         },
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
-        ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha)),
+        ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
+        (entry,view,selection)=>this.fieldAccess(view,entry,selection)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.reader?.editorChanged(update.view);this.library.changed();}
       }),
@@ -285,6 +288,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const owner=parent&&declaration(parent)?.qualified===field?.name&&contains(parent.ref,entry.ref)?parent:entry;
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
       orders:this.orders,
+      access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
       references:target=>this.references(reader.view,target),
@@ -556,6 +560,40 @@ export default class CodeOutlinePlugin extends Plugin {
     });
   }
 
+  private fieldAccess(view:EditorView,entry:Entry,selection?:AccessSelection) {
+    const path=filePath(view);
+    if(!path){new Notice("请先保存来源笔记。");return;}
+    const current=this.tree(view).byId.get(entry.id)?.entry;
+    if(!current||current.ref.url!==entry.ref.url||current.detail!==entry.detail){new Notice("节点已变化，请重新选择。");return;}
+    new FieldAccessModal(this.app,view,this.index,{entry:current,path},{
+      create:(ref,done)=>this.archiveOnly(undefined,{ref},done),
+      commit:(source,detail)=>{
+        const tree=this.tree(view),node=tree.byId.get(entry.id);
+        if(filePath(view)!==path||!node||node.entry.ref.url!==source.entry.ref.url||node.entry.detail!==source.entry.detail){
+          new Notice("来源已变化，未覆盖原笔记。请重新打开关联窗口。");return false;
+        }
+        if(detail===node.entry.detail)return true;
+        const parentId=node.parent?.entry.id||"";
+        return this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true);
+      },
+      visit:async(target,line,back)=>{
+        const dest=await resolveIndexedNode(this.app,target.path,target.entry.id,view);
+        if(target.entry.ref.url!==dest.entry.ref.url||target.entry.detail!==dest.entry.detail||
+           declaration(target.entry)?.qualified!==declaration(dest.entry)?.qualified)
+          throw Error("目标已变化，请重新查询。");
+        const node=this.tree(dest.view).byId.get(dest.entry.id)!;
+        let owner=dest.entry;
+        for(let p=node.parent;p;p=p.parent){
+          if(contains(p.entry.ref,dest.entry.ref)&&(p.entry.kind==="function"||declaration(p.entry)?.field==="")){
+            owner=p.entry;break;
+          }
+        }
+        const reader=this.reader?.view===view?this.reader:this.read(view,current);
+        reader.openAccess({view:dest.view,entry:owner},dest.entry,line,back);
+      }
+    },selection).open();
+  }
+
   private async promoteField(view:EditorView,tree:OutlineTree,entry:Entry,line:number,note:string) {
     const ref=fileRange(entry.ref,line,line);
     const lines=await this.store.get(ref);
@@ -592,6 +630,7 @@ export default class CodeOutlinePlugin extends Plugin {
         case "group":return new GroupModal(this.app,view,tree,n.entry).open();
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
         case "deep":return void this.deep(view,n.entry).catch(e=>new Notice(String(e)));
+        case "access":return this.fieldAccess(view,n.entry);
         case "incoming":return this.noteLinks(view,{path:filePath(view),entry:n.entry});
         case "associate":return this.linkDefinition(view,n.entry);
         case "later":{
@@ -646,10 +685,11 @@ export default class CodeOutlinePlugin extends Plugin {
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
     const {ref,title,note,detail,id,lineNotes,style,kind,target,status} = n.entry;
     const d=declaration(n.entry);
+    const editor=proseEditor(detail);
     const identity=d?{name:d.name,field:d.field||undefined,ref,root:n.parent?.entry.ref||ref}:undefined;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail,lineNotes,style,kind,target,status,declaration:identity,placement,parentId:n.parent?.entry.id || ""},
+    new OutlineModal(this.app,this.store,{ref,title,note,detail:editor.prose,lineNotes,style,kind,target,status,declaration:identity,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
-      value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,value),id,value.parentId)),
+      value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
     ).open();

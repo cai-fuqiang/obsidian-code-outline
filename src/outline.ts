@@ -1,3 +1,4 @@
+import {accessDetail} from "./field-access";
 import {declaration} from "./declarations";
 import {bindings} from "./reuse";
 import {groupId} from "./archive";
@@ -83,6 +84,7 @@ export function outlineExtension(
   version?: (entry:Entry,view:EditorView)=>void,
   perspective?:()=>string,
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
+  access?:(entry:Entry,view:EditorView,selection?:{line:number;text:string})=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -309,6 +311,10 @@ export function outlineExtension(
       if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if(access&&(!decl||decl.field)){
+        const incoming=!!decl?.field;
+        setIcon(button(extras,"co-action co-fields","",incoming?"已记录访问":"关联字段",()=>access(entry,view)),incoming?"list-tree":"list-plus");
+      }
       if(version)setIcon(button(extras,"co-action co-version","","对比源码版本",()=>version(entry,view)),"git-compare");
       if (hasChildren) setIcon(button(extras,"co-action co-show-flow","","查看流程",()=>navigate({focus:entry.id})),"list-tree");
       if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");
@@ -343,6 +349,7 @@ export function outlineExtension(
             entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
             edit:child=>edit(child,view),
+            access:access?(e,selection)=>access(e,view,selection):undefined,
             follow:definition?child=>definition(entry,view,child,false):undefined,
             locate:child=>{
               view.dispatch({effects:[revealParents.of([child.id,...this.children.find(e=>e.id===child.id)?.ancestors || [entry.id]]),
@@ -387,7 +394,7 @@ export function outlineExtension(
           detail=body.createDiv({cls:"co-detail"});
           const renderer=noteRenderer(app,view);
           unloadDetail=renderer.unload;
-          renderer.markdown(detail,entry.detail);
+          renderer.markdown(detail,accessDetail(entry.detail));
           editOnDoubleClick(detail);
         } else if(!open && detail) {
           unloadDetail?.();unloadDetail=undefined;

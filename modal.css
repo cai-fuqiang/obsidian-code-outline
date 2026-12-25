@@ -119,3 +119,15 @@
 .co-file-save, .co-shared-reader .co-preview {margin-top:12px;}
 .co-shared-reader .co-line-note-text:disabled {opacity:1; cursor:text;}
 .co-shared-note {white-space:pre-wrap; margin:8px 0; overflow-wrap:anywhere;}
+
+.co-access-modal .co-access-bar {display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:10px 0;}
+.co-access-modal .co-access-bar > :is(label,input,select) {flex:1 1 7rem; min-width:0;}
+.co-access-modal label {display:block; font-size:var(--font-ui-small); color:var(--text-muted);}
+.co-access-modal label :is(input,select), .co-access-modal .co-field-choices {display:block; width:100%; min-width:0; margin:4px 0; text-overflow:ellipsis;}
+.co-access-modal .co-access-editor {margin-top:12px; padding:10px 14px; background:var(--background-secondary); border-radius:8px;}
+.co-access-modal .co-access-save {margin-left:auto;}
+.co-access-modal .co-access-editor .co-access-bar:last-child {margin-bottom:0;}
+.co-access-modal .co-access-list {max-height:42vh;}
+.co-access-modal .co-access-list .co-index-result {flex-shrink:0; gap:4px;}
+.co-access-modal .co-index-result-row .co-index-result {flex:1;}
+.co-access-modal .co-access-selection {overflow:auto; max-height:6em; margin:0; padding:6px 8px; font-size:var(--font-ui-small); white-space:pre;}

@@ -440,6 +440,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       code.onpointerup = () => {
         const span = drag;
         drag = undefined;
+        if(!span&&picker&&tools?.access&&!editing&&!picker.busy()){
+          const sel=code.ownerDocument.getSelection();
+          const node=sel?.anchorNode;
+          const cell=node?.parentElement?.closest<HTMLElement>(".co-preview-text");
+          const word=sel?.toString().trim();
+          if(cell&&sel?.focusNode&&cell.contains(sel.focusNode)&&code.contains(cell)&&word&&/(?:->|\.)\s*\w/.test(word)){
+            const line=Number(cell.closest<HTMLElement>(".co-preview-row")?.dataset.line);
+            picker.select(line,line,word);
+          }
+        }
         if (span && span.start !== span.end) {
           if (picker) {
             dragged = true;
