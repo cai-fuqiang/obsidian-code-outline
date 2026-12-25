@@ -6,6 +6,7 @@ import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import { FlowState, FlowView, renderFlow } from "./flow";
 import { kinds } from "./kinds";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { SourceStore } from "./source";
@@ -20,6 +21,7 @@ type ViewState = {
   group: Set<string>;
   inline: Set<string>;
   raw: Set<string>;
+  flow: Map<string,FlowState>;
   lastSource: Set<string>;
   source: Set<string>;
   tree: Set<string>;
@@ -30,6 +32,7 @@ const toggle = StateEffect.define<Toggle>();
 export const revealParents = StateEffect.define<string[]>();
 export const allRows = StateEffect.define<"raw" | "outline" | "restoreSource" | "hideSource" | "expand" | "fold" | "details" | "hideDetails">();
 
+const showFlow = StateEffect.define<{block:string; state:FlowState}>();
 const blockAction = StateEffect.define<{block:string; action:Parameters<typeof allRows.of>[0]}>();
 type Row = { ordinal:string; block:string; first: boolean; entry: Entry; depth: number; parent?: string; hasChildren: boolean; hidden: boolean };
 export function rowsFor(entries: Entry[], folded: Set<string> = new Set()): Row[] {
@@ -93,6 +96,7 @@ export function outlineExtension(
       readonly inlineOnly: boolean,
       readonly collapsed: ReadonlySet<string>,
       readonly numbered:boolean,
+      readonly flow?:FlowView,
     ) { super(); }
     eq(other: WidgetType): boolean {
       return other instanceof OutlineWidget && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
@@ -105,6 +109,11 @@ export function outlineExtension(
       return true;
     }
     private sameContent(other:OutlineWidget) {
+      // Parsed entries are shared until the document changes. A flow widget
+      // covers its whole block, so a change to any descendant must refresh it.
+      if (this.flow || other.flow) {
+        if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
+      }
       return this.row.ordinal===other.row.ordinal &&
         this.row.parent===other.row.parent && this.row.block===other.row.block &&
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
@@ -141,6 +150,22 @@ export function outlineExtension(
         return b;
       };
       const change = (kind: Toggle["kind"]) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
+      const navigate=(state:FlowState)=>{
+        const effects:StateEffect<unknown>[]=[showFlow.of({block:this.row.block,state})];
+        if (!this.row.first || this.flow) {
+          const root=entriesFor(view.state).find(e=>e.id===this.row.block);
+          if (root) effects.push(EditorView.scrollIntoView(root.from,{y:"nearest"}));
+        }
+        const focused=host.contains(document.activeElement);
+        const sorting=document.activeElement?.classList.contains("co-flow-order");
+        view.dispatch({effects});
+        if (focused) {
+          const target=view.dom.querySelector<HTMLElement>('[data-co-id="'+this.row.block+'"]');
+          const button=target?.querySelector<HTMLElement>(sorting ? ".co-flow-order" : ".co-flow-path button:last-child")
+            ?? target?.querySelector<HTMLElement>(".co-tab[title='流程']");
+          button?.focus({preventScroll:true});
+        }
+      };
       let detailTool:HTMLButtonElement|undefined,numberTool:HTMLButtonElement|undefined;
       if (this.row.first) {
         const toolbar = host.createDiv({cls:"co-toolbar"});
@@ -167,10 +192,11 @@ export function outlineExtension(
         };
         const select = (action: Parameters<typeof allRows.of>[0]) => () =>
           view.dispatch({effects: blockAction.of({block:this.row.block,action})});
-        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw));
+        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
+        tool("流程", "list-tree", ()=>navigate({}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({cls:"co-spacer"});
-        if (!raw) {
+        if (!raw && !this.flow) {
           if(orders) numberTool=tool("显示编号","list-ordered",()=>orders.toggleNumbers(view),"co-icon");
           detailTool=tool("显示详情", "message-square-text",
             ()=>select(detailTool?.getAttribute("aria-pressed")==="true" ? "hideDetails" : "details")(), "co-icon");
@@ -181,6 +207,13 @@ export function outlineExtension(
         }
         tool("新建独立大纲", "list-plus", () => add(view, entry, true, true), "co-new-outline");
         tool("添加源码", "plus", () => add(view, entry, true), "co-new");
+      }
+      if (this.flow) {
+        body.replaceChildren();
+        const renderer=noteRenderer(app,view);
+        renderFlow(body,this.flow,{navigate,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
+        cleanup.set(host,renderer.unload);
+        return host;
       }
       if (this.markdown !== null) {
         body.replaceChildren();
@@ -214,7 +247,7 @@ export function outlineExtension(
         e.preventDefault(); e.stopPropagation(); edit(entry,view);
       });
       const note = row.createDiv({cls:"co-note",attr:{tabindex:"0",title:"双击编辑注释"}});
-      if (entry.note) markdown(note,entry.note); else note.textContent = "添加注释";
+      if (entry.note) markdown(note,entry.note); else {note.addClass("co-note-empty"); note.textContent = "添加注释";}
       editOnDoubleClick(note);
       note.onkeydown = e => {
         if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(entry,view);}
@@ -244,6 +277,7 @@ export function outlineExtension(
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if(version)setIcon(button(extras,"co-action co-version","","对比源码版本",()=>version(entry,view)),"git-compare");
+      if (hasChildren) setIcon(button(extras,"co-action co-show-flow","","查看流程",()=>navigate({focus:entry.id})),"list-tree");
       if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose: (() => void) | undefined;
@@ -418,7 +452,7 @@ export function outlineExtension(
       } else if (m.first!==undefined) starts.set(m.first,m);
     }
     const closed = (row:Row) => row.hasChildren && ui.tree.has(row.entry.id);
-    const showSource = (row:Row) => !ui.group.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
+    const showSource = (row:Row) => !ui.group.has(row.block) && !ui.flow.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
     const collapsed = new Set(rows.filter(closed).map(r=>r.entry.id));
     const linked = new Map<string,LinkedEntry[]>();
     const embedded = new Set<string>();
@@ -450,15 +484,17 @@ export function outlineExtension(
       const marker=starts.get(root.from);
       const title=marker?.heading?.title || root.title;
       const toolbar = [source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(",");
+      const flowState=ui.flow.get(block);
+      const flow=flowState && !groupClosed ? {state:flowState,rows:rows.slice(start,end)} : undefined;
       const items: OutlineWidget[] = [];
       for (let i = start; i < end; i++) {
         const row = rows[i], entry = row.entry;
-        if (groupClosed) i=end-1;
+        if (groupClosed || flow) i=end-1;
         else if (!raw) while (i+1 < end && (rows[i+1].hidden || embedded.has(rows[i+1].entry.id))) i++;
         const from=row.first && marker ? marker.from : entry.from;
         const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
-          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered);
+          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow);
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
@@ -473,7 +509,7 @@ export function outlineExtension(
 
   const scopeFor = (state:EditorState) => noteScope(app,state.field(editorInfoField,false)?.file?.path);
   function initial(state:EditorState,scope:string) {
-    const ui = {scope,group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
+    const ui = {scope,flow:new Map<string,FlowState>(),group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
       source:new Set<string>(),tree:new Set<string>(),detail:new Set<string>()};
     loadFolds(scope,entriesFor(state),ui);
     return ui;
@@ -488,17 +524,23 @@ export function outlineExtension(
       const loading = value.scope !== scope || (tr.docChanged && !tr.startState.doc.length);
       let changed = loading || tr.docChanged || tr.effects.some(e=>e.is(orderChanged)) ||
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
-      if (!changed && !tr.effects.some(e => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state,scope) : {scope, group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      if (!changed && !tr.effects.some(e => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      const ui = loading ? initial(tr.state,scope) : {scope, flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       if (tr.docChanged && ui.tree.size) {
         // A parent promoted to a leaf has no arrow to reopen it.
         for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
       for (const effect of tr.effects) {
+        if (effect.is(showFlow)) {
+          const {block,state}=effect.value;
+          ui.raw.delete(block);
+          ui.flow.set(block,state);
+          changed=true;
+        }
         if (effect.is(revealParents)) {
           for (const id of effect.value.slice(1)) { ui.tree.delete(id); ui.inline.delete(id); }
           const block = rowsFor(entriesFor(tr.state)).find(r => effect.value[0] === r.entry.id)?.block;
-          if (block) { ui.group.delete(block);ui.raw.delete(block); }
+          if (block) { ui.group.delete(block);ui.raw.delete(block);ui.flow.delete(block); }
           changed = true;
         }
         if (effect.is(allRows) || effect.is(blockAction)) {
@@ -512,8 +554,8 @@ export function outlineExtension(
           for (const row of rows) {
             const id = row.entry.id;
             switch (action) {
-              case "raw": ui.raw.add(row.block); break;
-              case "outline": ui.raw.delete(row.block); break;
+              case "raw": ui.flow.delete(row.block); ui.raw.add(row.block); break;
+              case "outline": ui.flow.delete(row.block); ui.raw.delete(row.block); break;
               case "restoreSource":
                 if (restore ? ui.lastSource.has(id) : row.first) {
                   ui.source.add(id);

@@ -1,0 +1,111 @@
+import { setIcon } from "obsidian";
+import type { Entry } from "./formats";
+import { kinds } from "./kinds";
+import { label, sameFile } from "./ranges";
+
+type FlowRow = {entry:Entry; parent?:string};
+// An omitted focus follows the initial chain. "" explicitly selects the root list.
+export type FlowState = {focus?:string; byLine?:boolean};
+export type FlowView = {rows:FlowRow[]; state:FlowState};
+
+function level({rows,state}:FlowView) {
+  const index=new Map<string,FlowRow>();
+  const children=new Map<string,Entry[]>();
+  for (const row of rows) {
+    index.set(row.entry.id,row);
+    const parent=row.parent ?? "";
+    if (!children.has(parent)) children.set(parent,[]);
+    children.get(parent)!.push(row.entry);
+  }
+  let focus=state.focus ?? "";
+  if (state.focus===undefined || !children.has(focus)) {
+    focus="";
+    while (true) {
+      const list=children.get(focus)!;
+      if (list.length!==1 || !children.has(list[0].id)) break;
+      focus=list[0].id;
+    }
+  }
+  const path:Entry[]=[];
+  for (let id=focus;id;id=index.get(id)!.parent ?? "") path.push(index.get(id)!.entry);
+  const steps=children.get(focus)!;
+  const sortable=steps.length>1 && steps.every(e=>sameFile(e.ref,steps[0].ref));
+  // Each array is local to this projection. Never reorder the editor's rows.
+  if (sortable && state.byLine) steps.sort((a,b)=>a.ref.start-b.ref.start);
+  return {path:path.reverse(),steps,children,sortable};
+}
+
+type Actions = {
+  navigate:(state:FlowState)=>void;
+  markdown:(el:HTMLElement,text:string)=>void;
+  read?:(entry:Entry)=>void;
+};
+
+export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
+  const {path,steps,children,sortable}=level(view);
+  const focus=path.at(-1);
+  const go=(id:string)=>actions.navigate({focus:id,byLine:view.state.byLine});
+  const control=(parent:HTMLElement,cls:string,text:string,title:string,run:()=>void)=>{
+    const button=parent.createEl("button",{cls,text,attr:{type:"button",title,"aria-label":title}});
+    button.onmousedown=e=>e.preventDefault();
+    button.onclick=e=>{e.stopPropagation();run()};
+    return button;
+  };
+  const code=(parent:HTMLElement,entry:Entry)=>{
+    const cls="co-flow-code";
+    const read=actions.read;
+    return read ? control(parent,cls,entry.title,"进入函数阅读 · "+entry.title,()=>read(entry))
+      : parent.createSpan({cls,text:entry.title});
+  };
+  const frame=body.createDiv({cls:"co-flow-view"});
+  const head=frame.createDiv({cls:"co-flow-head"});
+  const trail=head.createEl("nav",{cls:"co-flow-path",attr:{"aria-label":"流程路径"}});
+  const crumb=(id:string,text:string,title:string)=>{
+    const back=control(trail,"co-flow-crumb",text,"返回 "+title,()=>go(id));
+    back.dataset.crumb=id;
+    setIcon(trail.createSpan({attr:{"aria-hidden":"true"}}),"chevron-right");
+  };
+  if (focus && children.get("")!.length>1) crumb("","顶层","顶层");
+  for (const [i,e] of path.slice(0,-1).entries()) {
+    // A call and its nested definition often share the same display name.
+    const text=e.kind==="call" && e.title===path[i+1].title ? "调用 "+label(e.ref) : e.title;
+    crumb(e.id,text,e.title+" · "+label(e.ref));
+  }
+  if (focus) code(trail,focus).setAttribute("aria-current","location");
+  else trail.createSpan({text:"顶层"});
+  const meta=head.createDiv({cls:"co-flow-meta"});
+  meta.createSpan({text:steps.length+" 项"});
+  const byLine=sortable && !!view.state.byLine;
+  if (sortable) {
+    const order=control(meta,"co-flow-order",byLine?"源码行号":"笔记顺序",
+      byLine?"恢复笔记顺序":"临时按源码行号排列",()=>actions.navigate({focus:focus?.id ?? "",byLine:!byLine}));
+    setIcon(order.createSpan(),"arrow-up-down");
+  } else meta.createSpan({text:"笔记顺序"});
+  if (focus?.note) actions.markdown(head.createDiv({cls:"co-flow-intro"}),focus.note);
+
+  const list=frame.createEl("ol",{cls:"co-flow-list",attr:{"aria-label":"本层节点"}});
+  for (const [i,entry] of steps.entries()) {
+    const row=list.createEl("li",{cls:"co-flow-step"});
+    row.dataset.step=entry.id;
+    const number=row.createSpan({cls:"co-flow-number",text:String(i+1),attr:{"aria-hidden":"true"}});
+    if (entry.kind) {
+      row.dataset.kind=entry.kind;
+      number.title=kinds[entry.kind].label;
+    }
+    const main=row.createDiv({cls:entry.note?"co-flow-main":"co-flow-main co-flow-title-only"});
+    if (entry.kind && entry.kind!=="block") {
+      main.createSpan({cls:"co-flow-kind",text:entry.kind==="flow"?"控制流":entry.kind==="call"?"调用":"定义"});
+    }
+    if (entry.note) actions.markdown(main.createDiv({cls:"co-flow-summary"}),entry.note);
+    code(entry.note ? row : main,entry);
+    const count=children.get(entry.id)?.length;
+    if (count) {
+      const next=control(row,"co-flow-next",count+" 项","查看子流程 · "+entry.title,()=>go(entry.id));
+      setIcon(next.createSpan(),"chevron-right");
+    }
+    const ref=row.createEl("a",{cls:"co-flow-ref",text:label(entry.ref),attr:{
+      href:entry.ref.url,target:"_blank",rel:"noopener noreferrer",title:entry.ref.path+" · 在 GitHub 打开",
+    }});
+    ref.onclick=e=>e.stopPropagation();
+  }
+}
