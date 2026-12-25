@@ -1231,6 +1231,7 @@ function sourceMatches(nodes, ref, mode, symbol) {
 }
 
 // src/archive.ts
+var archiveHeading = (ref) => "# " + ref.path;
 function archivePath(ref, folder) {
   const path = folder + "/" + ref.path + ".md";
   if (path.split("/").some((s) => !s || s.startsWith(".") || s.trim() !== s || s.endsWith(".") || /[\\:*?"<>|#^\[\]\x00-\x1f\x7f]/.test(s))) throw Error("归档路径包含空目录、隐藏目录或不支持的字符。");
@@ -1276,7 +1277,8 @@ function inspectArchive(text, ref, lines, manual) {
   if (tree.markers.some((m) => !m.supported) || tree.nodes.some((n) => n.entry.unsafeMetadata) || tree.nodes.length !== tree.byId.size)
     throw Error("目标含受保护格式、重复 ID 或异常元数据。");
   const roots = tree.nodes.filter((n) => !n.parent).map((n) => n.entry);
-  if (text.trim() && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
+  const content = text.trimEnd();
+  if (content && content !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan = lines && /\.(c|h)$/i.test(ref.path) ? scanC(lines) : void 0;
   const fn = lines && enclosing(lines, ref, scan);
@@ -1389,7 +1391,7 @@ function archiveEdit(a, value, choice) {
         content += "\n" + nodeText(selected, id, "  ");
       }
       const { change } = tree.insertSubtree(content, "", title + " · " + version);
-      if (!tree.text) change.insert = "# " + ref.path + "\n\n" + change.insert;
+      if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
   } else {
@@ -1424,7 +1426,7 @@ function archiveEdit(a, value, choice) {
       }
       const version = choice.alias?.trim() || ref.sha.slice(0, 8);
       const { change } = tree.insertSubtree(content, "", title + " · " + version);
-      if (!tree.text) change.insert = "# " + ref.path + "\n\n" + change.insert;
+      if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
   }
@@ -6769,7 +6771,12 @@ var ArchiveService = class {
     await this.folders(path);
     const file = this.app.vault.getFileByPath(path);
     const content = this.open(path)?.editor.state.doc.toString() ?? (file ? await this.app.vault.read(file) : "");
-    const analysis = inspectArchive(content, ref, lines, this.manual(path));
+    let analysis;
+    try {
+      analysis = inspectArchive(content, ref, lines, this.manual(path));
+    } catch (e) {
+      throw Error(path + "\n" + (e instanceof Error ? e.message : String(e)));
+    }
     return { analysis, path, paths, other: [...shared, ...other.filter((n) => n.path !== path)], base, folder, exists: !!file, ambiguous: !folder && !chosen && preferred.length > 1, offline: !lines };
   }
   async reuse(node) {
@@ -8332,7 +8339,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   form.querySelector(".co-style-controls").before(panel);
   const urlRow = form.querySelector(".co-form-field");
   urlRow.after(mode);
-  let token = 0, plan, busy = false, previous = "", selected = "";
+  let token = 0, plan, busy = false, previous = "", selected = "", previewError = "";
   const original = local.map((e) => e.hidden);
   const active = () => mode.value !== "local";
   let pick;
@@ -8345,6 +8352,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   const update = async () => {
     const id = ++token, r = ref();
     plan = void 0;
+    previewError = "";
     options.empty();
     pick = void 0;
     typeRow.hidden = false;
@@ -8365,7 +8373,6 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
     try {
       const p = await service.prepare(r, source, folder.value.trim(), selected);
       if (token !== id || ref()?.url !== r.url) return;
-      plan = p;
       const { parents, fn, exact, ambiguous, groups, group, structure } = p.analysis;
       info.textContent = (p.exists ? "归档到 " : "新建 ") + p.path + "\n" + (fn ? fn.title + " " + label(fn.ref) : structure ? "struct " + structure.name : parents.at(-1)?.title || "原选区") + "  ·  " + r.sha.slice(0, 8) + "  ›  " + label(r) + (p.offline ? "  ·  无源码缓存，可刷新重试或保存原选区" : "");
       if (p.other.length) {
@@ -8408,8 +8415,11 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
         for (const e of groups) option2(target, e.title + " · " + e.ref.sha.slice(0, 8), groupId(e));
         target.value = group || "";
       }
+      plan = p;
     } catch (e) {
-      if (token === id) info.textContent = String(e);
+      if (token !== id || ref()?.url !== r.url) return;
+      previewError = e instanceof Error ? e.message : String(e);
+      info.textContent = previewError;
     }
   };
   mode.onchange = () => {
@@ -8428,7 +8438,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   }, save: async (value, again) => {
     if (busy) return;
     if (!plan || plan.analysis.ref.url !== value.ref.url) {
-      new import_obsidian23.Notice("请等待归档预览完成，或检查目标路径。");
+      new import_obsidian23.Notice(previewError || "请等待归档预览完成。");
       return;
     }
     if (plan.ambiguous) {
