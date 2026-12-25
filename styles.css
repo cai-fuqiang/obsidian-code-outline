@@ -272,6 +272,11 @@
 .co-snapshots .co-snapshot { font:var(--font-ui-smaller) var(--font-monospace); height:24px; box-shadow:none; padding:0 7px; border-radius:6px; background:var(--background-secondary); color:var(--text-muted); }
 .co-snapshots .co-snapshot[aria-pressed=true] { background:var(--interactive-accent); color:var(--text-on-accent); }
 
+.co-version-fallback {color:var(--text-muted); font-size:var(--font-ui-smaller);}
+.co-outline-heading .co-shared-tab {font-size:var(--font-ui-smaller); height:24px; padding:0 7px; box-shadow:none;}
+.co-outline-heading .co-shared-tab[aria-pressed=true] {background:var(--interactive-accent); color:var(--text-on-accent);}
+.co-analysis-status[data-status=review] {--co-status-color:var(--color-orange,#c47e26);}
+
 .co-preview {
   position:relative; margin:.48em 0 .6em; border:1px solid var(--co-line); border-radius:8px;
   overflow:hidden; color:var(--co-fg); background:var(--co-sub);
@@ -721,6 +726,22 @@
 .co-link-reader button {display:block; margin:4px 0; max-width:100%; white-space:normal; height:auto; padding:6px;}
 .co-modal select.co-archive-mode {margin-top:8px; font-size:var(--font-ui-small); color:var(--text-accent);}
 
+.co-file-version > select, .co-file-version > input, .co-shared-reader > select {width:100%;}
+.co-file-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center;
+  padding:12px 0; border-bottom:1px solid var(--background-modifier-border);
+  font-size:var(--font-ui-small); overflow-wrap:anywhere; color:var(--text-muted);
+}
+.co-file-row strong {color:var(--text-normal);}
+.co-file-row[data-kind="review"] strong, .co-file-row[data-kind="manual"] strong {color:var(--text-warning);}
+.co-file-row details {grid-column:1 / -1; min-width:0;}
+.co-file-row summary {cursor:pointer; color:var(--text-accent);}
+.co-file-summary {font-weight:600; margin:12px 0;}
+.co-file-actions {display:flex; gap:8px; flex-wrap:wrap;}
+.co-file-save, .co-shared-reader .co-preview {margin-top:12px;}
+.co-shared-reader .co-line-note-text:disabled {opacity:1; cursor:text;}
+.co-shared-note {white-space:pre-wrap; margin:8px 0; overflow-wrap:anywhere;}
+
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal:has(.co-reader) {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;
@@ -856,3 +877,4 @@
 .co-knowledge .co-k-state[data-state=question] {color:var(--color-orange);}
 .co-knowledge .co-k-state[data-state=doing] {color:var(--color-blue);}
 .co-knowledge .co-k-more {width:100%; margin-top:8px;}
+.co-knowledge .co-k-state[data-state=review] {color:var(--color-orange);}
