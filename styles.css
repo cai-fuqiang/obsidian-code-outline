@@ -816,3 +816,43 @@
   .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-reader-source {grid-column:3;}
   .co-reader .co-reader-shell.co-compare-active.co-show-tree .co-compare-divider {grid-column:3;}
 }
+
+.co-knowledge {
+  display: flex; flex-direction: column; gap: 9px; height: 100%; min-width: 0;
+  padding: 12px 10px 0; font-size: var(--font-ui-small); color: var(--text-normal);
+}
+.co-knowledge .co-k-head, .co-knowledge .co-k-selects, .co-knowledge .co-k-filters {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+}
+.co-knowledge .co-k-head input, .co-knowledge select {
+  flex: 1; min-width: 0; max-width: 100%; font: inherit; text-overflow: ellipsis;
+}
+.co-knowledge select:last-child { flex: 0 0 38%; }
+.co-knowledge .co-k-filters {gap: 2px; padding: 3px; border-radius: 8px; background: var(--background-primary-alt); flex-wrap: wrap;}
+.co-knowledge .co-k-filters button, .co-knowledge button.co-k-node, .co-knowledge summary {
+  display: flex; align-items: center; height: auto; gap: 6px; margin: 0; border: 0;
+  box-shadow: none; background: transparent; border-radius: 5px; color: var(--text-muted);
+  min-width: 0; padding: 6px 4px; cursor: pointer; font-size: inherit;
+}
+.co-knowledge summary::-webkit-details-marker {display:none}
+.co-knowledge .co-k-filters button {flex: 1 0 auto; justify-content: center; font-size: var(--font-ui-smaller);}
+.co-knowledge .co-k-filters button[aria-pressed=true] {color: var(--text-accent); background: var(--background-primary); font-weight: 600;}
+.co-knowledge .co-k-message {color:var(--text-muted); font-size: var(--font-ui-smaller);}
+.co-knowledge .co-k-results {min-height: 0; overflow: auto; flex: 1; padding-bottom: 18px;}
+.co-knowledge .co-k-label, .co-knowledge .co-k-text, .co-knowledge .co-k-text > * {overflow:hidden; text-overflow: ellipsis; white-space: nowrap;}
+.co-knowledge .co-k-glyph, .co-knowledge .co-k-chevron {display: flex; flex-shrink:0; color:var(--text-faint);}
+.co-knowledge .co-k-glyph svg {width:15px; height:15px;}
+.co-knowledge .co-k-chevron svg {width:12px; height:12px; transition: transform .12s;}
+.co-knowledge details[open] > summary .co-k-chevron svg {transform: rotate(90deg);}
+.co-knowledge .co-k-count {margin-left:auto; padding-inline:4px; font-size:var(--font-ui-smaller); font-variant-numeric:tabular-nums; color:var(--text-faint);}
+.co-knowledge .co-k-indent {margin-left:8px; border-left:1px solid var(--background-modifier-border); padding-left:4px;}
+.co-knowledge button.co-k-node {width:100%; text-align:left; color:var(--text-normal); gap:8px;}
+.co-knowledge button.co-k-node:hover, .co-knowledge summary:hover {background:var(--background-modifier-hover); color:var(--text-normal);}
+.co-knowledge .co-k-node .co-k-glyph {color:var(--text-accent);}
+.co-knowledge .co-k-text {display:flex; min-width:0; flex-direction:column; gap:3px; font-family:var(--font-monospace);}
+.co-knowledge .co-k-text small {color:var(--text-muted); font:var(--font-ui-smaller) var(--font-interface);}
+.co-knowledge .co-k-state {margin-left:auto; font-weight:600; padding-inline:4px; color:var(--text-muted);}
+.co-knowledge .co-k-state[data-state=done] {color:var(--color-green);}
+.co-knowledge .co-k-state[data-state=question] {color:var(--color-orange);}
+.co-knowledge .co-k-state[data-state=doing] {color:var(--color-blue);}
+.co-knowledge .co-k-more {width:100%; margin-top:8px;}
