@@ -97,6 +97,18 @@ async function fields(path,name,members){
       plugin.reader.close();
       console.log(name,line,'replay and jump OK');
     }
+    const cm=leaves.find(l=>l.view.file.path.endsWith('/dcache.h.md')).view.editor.cm;
+    const entries=()=>api.parseEntries(cm.state.doc.toString());
+    plugin.read(cm,entries()[0]);await tick();
+    const dcache=sources.get('include/linux/dcache.h').split('\n');
+    for(const member of ['d_lru','d_wait']){
+      const line=dcache.findIndex(s=>s.includes(member+';'))+1;
+      const action=document.querySelector('.co-reader .co-preview-row[data-line="'+line+'"] .co-field-add');
+      assert(action,member);action.click();await tick();
+      assert(entries().some(e=>e.title===member&&e.ref.start===line),member);
+      console.log('dentry.'+member,line,'inline anonymous union action OK');
+    }
+    plugin.reader.close();
     console.log(sha,'archive, tree, open and recent OK');
   }finally{
     panel.dispose();plugin.onunload();el.remove();

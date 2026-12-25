@@ -349,6 +349,7 @@ export function outlineExtension(
             entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
             edit:child=>edit(child,view),
+            addField:orders?line=>orders.addField(view,entry,line):undefined,
             access:access?(e,selection)=>access(e,view,selection):undefined,
             follow:definition?child=>definition(entry,view,child,false):undefined,
             locate:child=>{

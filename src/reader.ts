@@ -728,6 +728,7 @@ export class FunctionReader extends Modal {
         }},
         controls:(refresh,toggle,expand)=>{refreshRanges=refresh;toggleRange=toggle;expandAll=expand;},
         onFold:()=>{this.renderTree();this.persist();},
+        addField:line=>{if(fresh())this.actions.orders.addField(this.view,root,line);},
         access:this.actions.access,
         locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{

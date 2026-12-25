@@ -77,8 +77,22 @@ export function scanDeclarations(lines:string[],ref:Ref,scan=scanC(lines)):Decla
     declarations.push({name,root,ref:root});
   if(ref.start<open.line||ref.end>close.line)return {structure,declarations};
 
+  // Only flatten a complete anonymous union. A declarator after the closing
+  // brace (e.g. "} names;") changes the access path, so leave it manual.
+  const anonymous=new Map<number,number>();
+  for(const p of enclosing){
+    if(p===pair||p.uncertain||p.open.line>=p.close.line)continue;
+    if(/^\s*union\s*\{\s*$/.test(clean[p.open.line-1])&&/^\s*};\s*$/.test(clean[p.close.line-1]))
+      anonymous.set(p.open.line,p.close.line);
+  }
+  let unionEnd=0;
   let depth=0,conditional=0,start=0,statement="",uncertain=false;
   for(let line=open.line;line<=close.line;line++){
+    if(line===unionEnd){unionEnd=0;continue;}
+    if(!start&&!depth&&!conditional&&!unionEnd&&anonymous.has(line)){
+      unionEnd=anonymous.get(line)!;
+      continue;
+    }
     const raw=lines[line-1];
     const directive=/^\s*#\s*(\w*)/.exec(raw);
     if(directive){

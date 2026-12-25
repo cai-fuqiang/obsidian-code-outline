@@ -83,11 +83,13 @@ export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:str
 }
 
 export class PromoteFieldModal extends Modal {
-  constructor(app:App,private analysis:Analysis,private save:(choice:ArchiveChoice)=>boolean){super(app);}
+  constructor(app:App,private analysis:Analysis,private save:(choice:ArchiveChoice)=>boolean,private hasNote:boolean){super(app);}
   onOpen(){
     const root=this.contentEl;
     root.addClass("co-modal");
-    root.createEl("h2",{text:"提升行批注为字段"});
+    root.createEl("h2",{text:this.hasNote?"转为字段":"添加字段"});
+    const {ref,lines}=this.analysis;
+    if(lines)root.createEl("pre",{text:"L"+ref.start+"  "+lines[ref.start-1].trim()});
     const read=declarationPicker(root,this.analysis,()=>{},true);
     root.createEl("button",{type:"button",text:"保存字段",cls:"mod-cta"}).onclick=()=>{
       try{if(this.save(read().choice))this.close();}

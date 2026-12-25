@@ -9,7 +9,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"copyLink"|"deep"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
+export type OrderRequest=Move|{type:"copyLink"|"deep"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -19,6 +19,10 @@ export class OrderControls {
   private cache=new Map<string,Prefs>();
   private drag?:Drag;
   constructor(private app:App,private run:(view:EditorView,entry:Entry,request:OrderRequest,root?:string)=>void) {}
+
+  addField(view:EditorView,entry:Entry,line:number) {
+    this.run(view,entry,{type:"field",line});
+  }
 
   scope(view:EditorView) {
     return noteScope(this.app,view.state.field(editorInfoField,false)?.file?.path);

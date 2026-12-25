@@ -1,7 +1,8 @@
 import { annotationHover, initialMode, modeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
 import { bookmark, restorePosition } from "./reading-state";
 import { navigation, Navigation } from "./navigation";
-import { scanSource, supportsStructure } from "./structure";
+import { declaration } from "./declarations";
+import { scanC, scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { annotationColumn, embedChildren, selectionPanel } from "./selection";
 import { label, type RangeActions, type RangeDraft } from "./ranges";
@@ -386,6 +387,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const grammar = prism?.languages[language(ref.path)];
     const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
     let indent = Infinity;
+    const fieldLines=tools?.addField&&!annotations?.readOnly&&declaration(tools.entry)?.field===""
+      ?scanC(snippet(lines,ref)).clean:undefined;
+    const recorded=new Set<number>();
+    if(fieldLines)for(const child of tools!.children){
+      if(!declaration(child)?.field)continue;
+      for(let n=child.ref.start;n<=child.ref.end;n++)recorded.add(n);
+    }
     for (let n = first; n <= last; n++) {
       const line = lines[n - 1];
       if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
@@ -527,7 +535,23 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const text = fragments[n - first] || document.createElement("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
-      row.append(number, text);
+      row.appendChild(number);
+      const memberLine=fieldLines?.[n-ref.start]?.trim();
+      const hasNote=notes.has(n);
+      // Keep controls outside <code> so selection, search and source offsets stay exact.
+      if(fieldLines&&selected&&!editing&&(hasNote||memberLine&&/\w/.test(memberLine)&&
+        !/[{}]/.test(memberLine)&&(!recorded.has(n)||/[,;].*\w/.test(memberLine)))){
+        const cell=row.createSpan({cls:"co-field-source"});
+        cell.appendChild(text);
+        const add=button(cell,hasNote?"转为字段":"＋ 字段",()=>{
+          if(!alive||editing||picker?.busy()){new obsidian.Notice("请先完成当前编辑。");return;}
+          tools!.addField!(n);
+        });
+        add.className="co-field-add";
+        add.classList.toggle("has-note",hasNote);
+        add.title=hasNote?"将第 "+n+" 行批注转为字段简注":"将第 "+n+" 行声明记录为字段";
+        add.setAttribute("aria-label",add.title);
+      }else row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
         renderNote(code,row,n);

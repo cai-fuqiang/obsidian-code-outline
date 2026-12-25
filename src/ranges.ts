@@ -16,6 +16,7 @@ export type RangeActions = {
   edit: (entry: Entry) => void;
   locate: (entry: Entry) => void;
   follow?: (entry:Entry)=>void;
+  addField?:(line:number)=>void;
   access?:(entry:Entry,selection:{line:number;text:string})=>void;
   apply: (draft: RangeDraft, more: boolean) => boolean;
 };

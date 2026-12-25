@@ -344,3 +344,21 @@
   }
   .co-preview .co-branching:not(.co-hide-annotations) .co-preview-row .co-annotations {grid-column:3}
 }
+
+/* Keep the action next to the declaration, separate from the annotation column. */
+.co-preview .co-field-source {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.co-preview .co-field-source button.co-field-add {
+  display:inline-flex;vertical-align:middle;margin-inline-start:.85em;padding:0 .55em;
+  font:600 .82em/1.55 var(--font-text,system-ui);white-space:nowrap;
+  color:var(--co-purple);background:var(--co-tint);border-radius:5px;
+  user-select:none;opacity:0;pointer-events:none;
+}
+.co-preview .co-field-source button.co-field-add.has-note,
+.co-preview .co-preview-row:is(:hover,:focus-within,.co-picked) .co-field-add {
+  opacity:1;pointer-events:auto;
+}
+.co-preview .co-field-source button.co-field-add:hover {color:#fff;background:var(--co-cta)}
+.co-preview .co-folded-code .co-field-source {display:none}
+@media (hover:none) {
+  .co-preview .co-field-source button.co-field-add {opacity:1;pointer-events:auto}
+}

@@ -610,7 +610,8 @@ export default class CodeOutlinePlugin extends Plugin {
     const lines=await this.store.get(ref);
     if(!this.unchanged(view,tree.text))return;
     const analysis=inspectArchive(tree.text,ref,lines);
-    const root=analysis.tree.byId.get(entry.id)!;
+    const root=analysis.tree.byId.get(entry.id);
+    if(!root||root.parent||!contains(entry.ref,ref))throw Error("请在结构体定义范围内选择字段。");
     const name=declaration(entry)!.name;
     analysis.structure={name,root:entry.ref};
     const belongs=(d:typeof analysis.declarations[number])=>!!d.field&&d.root.url===entry.ref.url&&d.name===name;
@@ -619,14 +620,15 @@ export default class CodeOutlinePlugin extends Plugin {
     const save=(choice:ArchiveChoice)=>{
       const draft:FormValue={ref,note,title:"",detail:"",lineNotes:new Map(),parentId:""};
       const result=archiveEdit(analysis,draft,choice);
+      if(!result.changes.length){new Notice("该字段已记录。");return true;}
       const lineNotes=new Map(entry.lineNotes);
-      lineNotes.delete(line);
-      return this.commit(view,tree,()=>[
-        ...analysis.tree.edit(root,{...entry,lineNotes,parentId:""}),...result.changes
-      ],result.entry.id,entry.id);
+      const changes=lineNotes.delete(line)
+        ? [...analysis.tree.edit(root,{...entry,lineNotes,parentId:""}),...result.changes]
+        : result.changes;
+      return this.commit(view,tree,()=>changes,result.entry.id,entry.id,undefined,true);
     };
     if(analysis.declarations.length===1)save({});
-    else new PromoteFieldModal(this.app,analysis,save).open();
+    else new PromoteFieldModal(this.app,analysis,save,!!note).open();
   }
 
   private order(view:EditorView,entry:Entry,request:OrderRequest,root?:string) {
@@ -649,11 +651,13 @@ export default class CodeOutlinePlugin extends Plugin {
           this.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,status:"todo"}),entry.id,parentId);
           return;
         }
+        case "field":
         case "promote":{
           const line=request.line,lineNotes=new Map(n.entry.lineNotes),note=lineNotes.get(line);
-          if(!note||note!==entry.lineNotes.get(line))throw Error("批注已变化。");
+          if(note!==entry.lineNotes.get(line)||(!note&&request.type==="promote"))throw Error("批注已变化。");
           if(declaration(n.entry)?.field==="")
-            return void this.promoteField(view,tree,n.entry,line,note).catch(e=>new Notice(String(e)));
+            return void this.promoteField(view,tree,n.entry,line,note||"").catch(e=>new Notice(String(e)));
+          if(request.type==="field"||!note)throw Error("请选择结构体中的字段声明。");
           lineNotes.delete(line);
           const id=freshId(tree.byId);
           const value:FormValue={title:"L"+line,ref:fileRange(n.entry.ref,line,line),kind:"block",lineNotes:new Map(),note,detail:"",parentId:entry.id};

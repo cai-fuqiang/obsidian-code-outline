@@ -3,7 +3,7 @@ const {api}=require('./host.cjs');
 const lines=[
   'struct dentry;', 'struct dentry *ptr;', 'struct dentry {',
   '  seqcount_spinlock_t d_seq; /* } */', '  const struct inode', '     *d_inode;',
-  '  int a, *b;', '  union {', '    int hidden;', '  };',
+  '  int a, *b;', '  union {', '    int hidden;', '  } inner;',
   '#ifdef CONFIG_TEST','  int conditional;', '#endif',
   '  unsigned flag:1;', '  void (*call)(void);','  DECLARE_BITMAP(bits, 32);',
   '  char name[32];','} __randomize_layout;',
@@ -289,4 +289,84 @@ test('structure reader groups nonadjacent fields, previews types, restores folds
   await save('覆盖');
   assert.match(warnings.at(-1),/已变化/);
   assert.equal(entries()[3].fieldGroup,'文件');
+});
+
+const dentryLines=[
+  'struct dentry {',
+  '  unsigned int d_flags;',
+  '  union {',
+  '    struct qstr __d_name; /* for use ONLY in fs/dcache.c */',
+  '    const struct qstr d_name;',
+  '  };',
+  '  int a, *b;',
+  '  unsigned flag:1;',
+  '};'
+];
+test('anonymous union members belong to dentry, named and conditional unions still need confirmation',()=>{
+  const scan=(rows,line)=>api.inspectArchive('',ref(line),rows).declarations.map(d=>[d.name,d.field,d.ref.start,d.ref.end]);
+  assert.deepEqual(scan(dentryLines,4),[['dentry','__d_name',4,4]]);
+  assert.deepEqual(scan(dentryLines,5),[['dentry','d_name',5,5]]);
+  const named=dentryLines.slice();named[5]='  } names;';
+  assert.deepEqual(scan(named,4),[]);
+  const conditional=dentryLines.slice();conditional.splice(4,0,'#ifdef OPT','int extra;','#endif');
+  assert.deepEqual(scan(conditional,4),[]);
+  assert.deepEqual(scan(dentryLines,7).map(d=>d[1]),['a','b']);
+});
+
+test('inline field action promotes a note or bare member from the reader, undo and ambiguity are safe',async t=>{
+  const {p,view}=setup(t);
+  host.requestUrl=async()=>({status:200,text:dentryLines.join('\n')});
+  const r=ref(2),draft=form(r);
+  const first=api.archiveEdit(api.inspectArchive('',r,dentryLines),draft,{});
+  const tree=new api.OutlineTree(first.text),root=tree.nodes[0];
+  const initial=api.applyText(first.text,tree.edit(root,{...root.entry,parentId:'',lineNotes:new Map([[4,'缓存名'],[8,'位域']])}));
+  const cm=view(initial),entries=()=>api.parseEntries(cm.state.doc.toString());
+  p.read(cm,entries()[0]);await tick();
+  const btn=n=>document.querySelector('.co-reader .co-preview-row[data-line="'+n+'"] .co-field-add');
+  assert.equal(btn(1),null);assert.equal(btn(2),null);assert.equal(btn(3),null);
+  assert.equal(btn(4)?.textContent,'转为字段');
+  assert.equal(btn(5)?.textContent,'＋ 字段');
+  const pane=()=>document.querySelector('.co-reader .co-preview-code');
+  pane().scrollTop=32;
+  btn(4).click();await tick();
+  assert.deepEqual(entries().map(e=>e.title),['struct dentry','d_flags','__d_name'],String(warnings.at(-1)));
+  assert.equal(entries()[2].note,'缓存名');assert.equal(entries()[2].ref.start,4);
+  assert.deepEqual([...entries()[0].lineNotes],[[8,'位域']]);
+  assert.equal(btn(4),null);assert.equal(pane().scrollTop,32);
+  assert(undo(cm));await tick();assert.equal(cm.state.doc.toString(),initial);
+  btn(5).click();await tick();
+  assert.equal(entries()[2].title,'d_name');assert.equal(entries()[0].lineNotes.get(4),'缓存名');
+  const saved=cm.state.doc.toString();
+  btn(7).click();await tick();
+  assert.equal(cm.state.doc.toString(),saved);
+  const pick=document.querySelector('.co-archive-member');
+  assert.match(pick.textContent,/dentry.a/);assert.match(pick.textContent,/dentry.b/);
+  pick.value='1';pick.onchange();document.querySelector('.co-modal .mod-cta').click();await tick();
+  assert.equal(entries()[3].title,'b');
+  btn(8).click();await tick();
+  assert(document.querySelector('.co-decl-manual input'));
+  assert.equal(entries()[0].lineNotes.get(8),'位域');
+});
+
+test('expanded outline offers field actions only on structure lines, preserves scroll and rejects stale choices',async t=>{
+  const {view}=setup(t);
+  const original=add('',3).text,cm=view(original);
+  const q=s=>cm.dom.querySelector(s);
+  q('.co-title').click();await tick();
+  const btn=n=>q('.co-preview-row[data-line="'+n+'"] .co-field-add');
+  assert.equal(btn(11),null);
+  assert.equal(q('.co-preview-row[data-line="6"] code').textContent,lines[5]);
+  q('.co-preview-code').scrollTop=58;
+  btn(6).click();await tick();
+  const saved=cm.state.doc.toString();
+  assert.equal(api.parseEntries(saved)[1].title,'d_inode');
+  assert.equal(q('.co-preview-code').scrollTop,58);
+  assert.equal(btn(5),null);assert.equal(btn(6),null);
+  btn(7).click();await tick();
+  const picker=document.querySelector('.co-archive-member');
+  picker.value='0';picker.onchange();
+  cm.dispatch({changes:{from:0,insert:'修改\n'}});
+  document.querySelector('.co-modal .mod-cta').click();await tick();
+  assert.equal(cm.state.doc.toString(),'修改\n'+saved);
+  assert.match(warnings.at(-1),/已变化/);
 });
