@@ -13,6 +13,15 @@ export class ReferenceCatalog {
   private paths=new Map<string,string|undefined>();
   private fields?:ReturnType<typeof accessIndex>;
   constructor(private app:App,private nodes:IndexedNode[]){
+    const paths=new Set(nodes.filter(n=>!n.shared).map(n=>n.path));
+    for(const path of paths){
+      this.paths.set(path,path);
+      const parts=path.split("/");
+      for(let i=1;i<parts.length;i++){
+        const suffix=parts.slice(i).join("/");
+        if(!paths.has(suffix))this.paths.set(suffix,this.paths.has(suffix)?undefined:path);
+      }
+    }
     let last:IndexedNode|undefined;
     const stack:IndexedNode[]=[];
     for(const n of nodes){
@@ -23,22 +32,16 @@ export class ReferenceCatalog {
       while(stack.length&&width(stack.at(-1)!.entry.indent)>=width(n.entry.indent))stack.pop();
       if(stack.length)this.parent.set(n,stack.at(-1)!);
       stack.push(n);last=n;
-      if(!this.paths.has(n.path)){
-        this.paths.set(n.path,n.path);
-        const pieces=n.path.split("/");
-        while(pieces.length>1){
-          pieces.shift();
-          const suffix=pieces.join("/");
-          if(this.paths.get(suffix)!==suffix)this.paths.set(suffix,this.paths.has(suffix)?undefined:n.path);
-        }
-      }else this.paths.set(n.path,n.path);
     }
   }
   private resolve=(file:string,from:string)=>{
     const full=file.endsWith(".md")?file:file+".md";
     const path=this.paths.get(full);
     const host=this.app.metadataCache?.getFirstLinkpathDest(file,from)?.path;
-    if(this.paths.has(full))return (!host||host===path)?path:undefined;
+    if(this.paths.has(full)){
+      if(host)return host===path?path:undefined;
+      return path===full?path:undefined;
+    }
     if(file.startsWith("./")||file.startsWith("../"))return host;
   };
   lookup(link:string,from:string){

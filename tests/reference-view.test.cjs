@@ -99,3 +99,28 @@ test("field records stay out of details and read-only line tags open the exact f
   assert.match(v.dom.querySelector(".co-ref-field").textContent,/L3.*parent.*dentry.d_lock/);
   v.dom.querySelector(".co-line-field").click();assert.equal(opened,target.entry.id);
 });
+test("reading mode renders 30 identical card paragraphs together with zero requests and one index batch",async t=>{
+  const {p}=setup(t),el=document.body.createDiv(),children=[];
+  let downloads=0,reads=0;
+  host.requestUrl=async()=>{downloads++;throw Error("offline");};
+  const refresh=p.index.refresh.bind(p.index);
+  p.index.refresh=(...args)=>{reads++;return refresh(...args);};
+  const text=Array(30).fill(card).join("\n");
+  for(let i=0;i<30;i++)el.createEl("p").createEl("a",{cls:"internal-link",text:"调用位置",attr:{"data-href":"Code/Caller#^co-call"}});
+  p.post(el,{sourcePath:"Topic.md",getSectionInfo:()=>({text,lineStart:0,lineEnd:89}),addChild:c=>children.push(c)});
+  await wait();
+  assert.equal(el.querySelectorAll(".co-ref-title").length,30);
+  assert.equal(reads,1);assert.equal(downloads,0);
+  for(const child of children)child.onunload();
+  assert.equal(p.refs.mounts.size,0);
+});
+test("abbreviated paths and duplicate IDs cannot redirect cards to same-name entries",()=>{
+  const original=api.parseEntries(source)[0];
+  const entries=["A/Caller.md","B/Caller.md"].map(path=>({path,entry:original}));
+  const app={metadataCache:{getFirstLinkpathDest:()=>({path:"A/Caller.md"})}};
+  const index=new api.ReferenceCatalog(app,entries);
+  assert.equal(index.lookup("Caller#^co-move","Topic.md"),undefined);
+  assert.equal(index.lookup("A/Caller#^co-move","Topic.md"),entries[0]);
+  const collision=new api.ReferenceCatalog(app,[entries[0],{...entries[0]}]);
+  assert.equal(collision.lookup("A/Caller#^co-move","Topic.md"),undefined);
+});

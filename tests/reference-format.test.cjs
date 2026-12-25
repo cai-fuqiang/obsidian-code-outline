@@ -25,3 +25,12 @@ test("damaged or literal references leave all source text alone",()=>{
     assert.equal(api.parseReferences(text).length,0,text);
   }
 });
+test("flow accepts exact native lists, including repeated nodes, rejects malformed or nested blocks",()=>{
+  const flow=lines=>["<!-- co-ref flow v=1 -->",...lines,"<!-- /co-ref -->"].join("\r\n");
+  const item="- "+link,valid=flow([item,"  "+item,"    "+item,item]);
+  const [r]=api.parseReferences(valid);assert.equal(r.kind,"flow");
+  assert.deepEqual(r.links.map(l=>l.depth),[0,1,2,0]);
+  for(const l of r.links)assert.equal(valid.slice(l.from,l.to),link);
+  for(const lines of [[],[link],["  "+item],[item,"    "+item],[" "+item],[item,card],[item,"正文"],[item,"- !"+link]])
+    assert.equal(api.parseReferences(flow(lines)).length,0);
+});

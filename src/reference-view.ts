@@ -2,6 +2,7 @@ import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,ty
 import {StateField,type EditorState} from "@codemirror/state";
 import {Decoration,WidgetType,type DecorationSet,EditorView} from "@codemirror/view";
 import {editorForFile,filePath} from "./definitions";
+import {relation,stepContext} from "./excerpt";
 import {proseEditor} from "./field-access";
 import {repairLink} from "./note-links";
 import {renderPreview} from "./preview";
@@ -37,6 +38,8 @@ export class ReferenceView {
   private mounts=new Map<HTMLElement,Mount>();
   private timer?:ReturnType<typeof setTimeout>;
   private generation=0;
+  private sections=new WeakMap<MarkdownPostProcessorContext,{source:string;text:string;blocks:ReferenceBlock[]}>();
+  private pendingMount=false;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
     private open:(node:IndexedNode,source?:EditorView)=>Promise<void>){}
   extension(){
@@ -64,32 +67,52 @@ export class ReferenceView {
   // Obsidian may split the two HTML comments from the paragraph. Match the link
   // section against the complete source, and never replace unrelated siblings.
   reading(el:HTMLElement,ctx:MarkdownPostProcessorContext){
+    if(!el.querySelector("a.internal-link[data-href]"))return;
     const section=ctx.getSectionInfo(el);
     if(!section||!section.text.includes("<!-- co-ref "))return;
-    const text=section.text.replace(/\r\n/g,"\n");
-    const blocks=parseReferences(text).filter(r=>r.lineStart+1>=section.lineStart&&r.lineEnd-1<=section.lineEnd);
+    let cached=this.sections.get(ctx);
+    if(!cached||cached.source!==section.text){
+      const text=section.text.replace(/\r\n/g,"\n");
+      cached={source:section.text,text,blocks:parseReferences(text)};
+      this.sections.set(ctx,cached);
+    }
+    const {text}=cached;
+    const blocks=cached.blocks.filter(r=>r.lineStart+1>=section.lineStart&&r.lineEnd-1<=section.lineEnd);
     if(!blocks.length)return;
     const candidates=el.matches("p,ul")?[el]:Array.from(el.querySelectorAll<HTMLElement>("p,ul"));
+    // Two equal links can appear as ordinary prose and as a card. Only pair
+    // repeated paragraphs when every candidate has an explicit source block.
+    const groups=new Map<string,ReferenceBlock[]>();
     for(const block of blocks){
+      const key=JSON.stringify([block.kind,block.links.map(l=>l.link)]);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key)!.push(block);
+    }
+    for(const group of groups.values()){
+      const [block]=group;
       const matches=candidates.filter(p=>{
-        if(!el.contains(p)||p.closest("pre,blockquote,.co-reference,li")||p.tagName!=="P")return false;
+        if(!el.contains(p)||p.closest("pre,blockquote,.co-reference,li")||p.tagName!==(block.kind==="flow"?"UL":"P"))return false;
+        if(block.kind==="flow"&&p.querySelectorAll("li").length!==block.links.length)return false;
         const links=p.querySelectorAll("a.internal-link[data-href]");
         if(links.length!==block.links.length||!Array.from(links).every((a,i)=>a.getAttribute("data-href")===block.links[i].link))return false;
         const copy=p.cloneNode(true) as HTMLElement;
-        copy.querySelectorAll("a.internal-link").forEach(a=>a.remove());
+        copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach(a=>a.remove());
         return !copy.textContent?.trim()&&!copy.querySelector("img,code,button,.internal-embed");
       });
-      if(matches.length!==1)continue;
-      const root=el.ownerDocument.createElement("div");
-      if(matches[0]===el)el.replaceChildren(root);else matches[0].replaceWith(root);
-      const service=this;
-      ctx.addChild(new class extends MarkdownRenderChild {onunload(){service.remove(root);}}(root));
-      this.mount({el:root,path:ctx.sourcePath,raw:text.slice(block.from,block.to),block,disposers:new Set()});
+      if(matches.length!==group.length)continue;
+      for(const [i,paragraph] of matches.entries()){
+        const ref=group[i],root=el.ownerDocument.createElement("div");
+        if(paragraph===el)el.replaceChildren(root);else paragraph.replaceWith(root);
+        const service=this;
+        ctx.addChild(new class extends MarkdownRenderChild {onunload(){service.remove(root);}}(root));
+        this.mount({el:root,path:ctx.sourcePath,raw:text.slice(ref.from,ref.to),block:ref,disposers:new Set()});
+      }
     }
   }
   mount(m:Mount){
     this.mounts.set(m.el,m);m.el.addClass("co-reference","co-entry");
     m.el.textContent=m.block.links.map(l=>l.alias.slice(1)||l.link).join(" · ");
+    this.pendingMount=true;
     this.changed(0);
   }
   remove(el:HTMLElement){
@@ -107,13 +130,14 @@ export class ReferenceView {
     clearTimeout(this.timer);
     this.timer=setTimeout(async()=>{
       try{
+        this.pendingMount=false;
         if(!this.mounts.size)return;
         const {nodes}=await this.index.refresh();
         if(generation!==this.generation)return;
         const catalog=new ReferenceCatalog(this.app,nodes);
         for(const m of this.mounts.values())this.draw(m,catalog);
       }catch(e){if(generation===this.generation)new Notice("无法刷新源码引用 · "+String(e));}
-    },delay);
+    },this.pendingMount?0:delay);
   }
   private async repair(m:Mount,link:ReferenceLink){
     try{
@@ -127,15 +151,45 @@ export class ReferenceView {
   private draw(m:Mount,catalog:ReferenceCatalog){
     const {el,view,block}=m;
     const nodes=block.links.map(l=>catalog.lookup(l.link,m.path));
-    const signature=JSON.stringify(nodes.map(n=>n&&[n,Array.from(n.entry.lineNotes),catalog.definition(n),
+    const labels=block.kind==="flow"?nodes.map((n,i)=>relation(catalog,nodes[i-1],n,i)):[];
+    const signature=JSON.stringify(nodes.map((n,i)=>n&&[labels[i],n,Array.from(n.entry.lineNotes),catalog.definition(n),
       catalog.owner(n)?.entry.title,catalog.accesses(n).map(r=>[r.error,r.target?.path,r.target?.entry.ref.url])]));
     if(signature===m.signature)return;
+    const folded=el.querySelector<HTMLDetailsElement>(".co-ref-flow")?.open===false;
+    const expanded=Array.from(el.querySelectorAll<HTMLDetailsElement>(".co-ref-step-body > details"),d=>d.open);
     m.signature=signature;cleanup(m);el.empty();
     if(view)button(el,"编辑引用",()=>{
       view.dispatch({selection:{anchor:block.from+1}});view.focus();
     },"co-ref-edit");
-    this.card(m,el,block.links[0],nodes[0],catalog);
+    if(block.kind==="card")this.card(m,el,block.links[0],nodes[0],catalog);
+    else this.flow(m,catalog,nodes,labels,folded,expanded);
     view?.requestMeasure();
+  }
+  private flow(m:Mount,catalog:ReferenceCatalog,nodes:(IndexedNode|undefined)[],labels:string[],folded:boolean,expanded:boolean[]){
+    const {el,block}=m;
+    const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
+    group.createEl("summary",{text:"调用链摘录 · "+nodes.length+" 步"});
+    group.ontoggle=()=>m.view?.requestMeasure();
+    for(const [i,link] of block.links.entries()){
+      const node=nodes[i],row=group.createDiv("co-ref-step");
+      row.style.setProperty("--step-depth",String(Math.min(4,link.depth)));
+      row.createSpan({cls:"co-ref-number",text:String(i+1)});
+      const content=row.createDiv("co-ref-step-body");
+      content.createDiv({cls:"co-ref-relation",text:labels[i]});
+      const step=content.createEl("details");
+      if(!node){step.open=true;step.createEl("summary",{text:link.alias.slice(1)||link.link});this.card(m,step,link,node,catalog);continue;}
+      step.open=!!expanded[i];
+      const summary=step.createEl("summary");
+      summary.createSpan({cls:"co-ref-step-title",text:node.entry.title});
+      if(node.entry.note)summary.createSpan({cls:"co-ref-step-note",text:node.entry.note});
+      const context=stepContext(catalog,node);
+      if(context)summary.createSpan({cls:"co-ref-context",text:context});
+      step.ontoggle=()=>{
+        if(!this.mounts.has(el)||!el.contains(step))return;
+        if(step.open&&!step.querySelector(".co-ref-card"))this.card(m,step,link,node,catalog);
+        m.view?.requestMeasure();
+      };
+    }
   }
   private card(m:Mount,parent:HTMLElement,link:ReferenceLink,node:IndexedNode|undefined,catalog:ReferenceCatalog){
     const body=parent.createDiv("co-ref-card");

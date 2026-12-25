@@ -292,12 +292,17 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private read(view:EditorView,entry:Entry):FunctionReader {
-    this.reader?.close();
     const field=declaration(entry);
     const parent=field?.field?this.tree(view).byId.get(entry.id)?.parent?.entry:undefined;
     const owner=parent&&declaration(parent)?.qualified===field?.name&&contains(parent.ref,entry.ref)?parent:entry;
+    if(this.reader?.hasExcerpt()){
+      this.reader.openDestination({view,entry:owner});
+      if(owner!==entry)this.reader.focusField(entry);
+      return this.reader;
+    }
+    this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
-      orders:this.orders,
+      orders:this.orders,index:this.index,
       group:(fields,name)=>{
         const view=reader.view,tree=this.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;
@@ -331,7 +336,7 @@ export default class CodeOutlinePlugin extends Plugin {
     return reader;
   }
 
-  onunload(): void { this.refs?.close(); this.bridge?.stop(); this.reader?.close(); this.index?.clear(); this.store.close(); }
+  onunload(): void { this.refs?.close(); this.bridge?.stop(); this.reader?.shutdown(); this.index?.clear(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;

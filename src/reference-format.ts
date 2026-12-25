@@ -6,9 +6,9 @@ import type {IndexedNode} from "./vault-index";
 
 export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number};
 export type ReferenceBlock={
-  kind:"card"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
+  kind:"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
 };
-const start="<!-- co-ref card v=1 -->",end="<!-- /co-ref -->";
+const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=1 -->",end="<!-- /co-ref -->";
 export function referenceLink(node:IndexedNode,target?:string){
   const native=blockLink(node.path,node.entry);
   return target?"[["+target+native.slice(native.indexOf("|")):native;
@@ -17,11 +17,16 @@ export function cardText(node:IndexedNode,target?:string){
   return [start,referenceLink(node,target),end].join("\n");
 }
 
+export function flowText(steps:{node:IndexedNode;depth:number}[]){
+  if(!steps.length)throw Error("请先选择摘录节点。");
+  return [flow,...steps.map(({node,depth})=>"  ".repeat(depth)+"- "+referenceLink(node)),end].join("\n");
+}
+
 // Probe the marker positions through the same literal/comment scanner as native links.
 // Keep every offset intact, including CRLF and non-BMP titles.
 export function parseReferences(text:string):ReferenceBlock[]{
-  if(!text.includes(start))return [];
-  const skip=literalLines(text);
+  if(!text.includes(start)&&!text.includes(flow))return [];
+  const skip=literalLines(text.replace(/\r\n/g,"\n"));
   const probe=text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm,s=>"[[x]]".padEnd(s.length));
   const visible=new Map(wikiLinks(probe).map(l=>[l.from,l]));
   const result:ReferenceBlock[]=[];
@@ -31,16 +36,20 @@ export function parseReferences(text:string):ReferenceBlock[]{
     offset+=raw.length+1;
     if(skip.has(i)){open=undefined;continue;}
     if(visible.has(from)&&/^<!-- co-ref\b.* -->$/.test(line)){
-      open=(!nested&&line===start)?{kind:"card",from,to:0,lineStart:i,lineEnd:0,links:[]}:undefined;
+      open=(!nested&&(line===start||line===flow))?{kind:line===start?"card":"flow",from,to:0,lineStart:i,lineEnd:0,links:[]}:undefined;
       nested++;
     }else if(line===end&&visible.has(from)){
       if(nested)nested--;
-      if(open&&open.links.length===1)result.push({...open,lineEnd:i,to:from+line.length});
+      if(open&&open.links.length&&(open.kind==="flow"||open.links.length===1))result.push({...open,lineEnd:i,to:from+line.length});
       open=undefined;
     }else if(open){
-      const link=visible.get(from);
+      const prefix=open.kind==="flow"?/^(?:  )*- /.exec(line)?.[0]:"";
+      if(prefix===undefined){open=undefined;continue;}
+      const depth=prefix?prefix.length/2-1:0;
+      if(depth>(open.links.at(-1)?.depth??-1)+1){open=undefined;continue;}
+      const link=visible.get(from+prefix.length);
       if(!link||link.to!==from+line.length||!targetParts(link.link))open=undefined;
-      else open.links.push({...link,depth:0});
+      else open.links.push({...link,depth});
     }
   }
   return result;

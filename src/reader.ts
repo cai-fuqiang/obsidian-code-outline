@@ -1,3 +1,7 @@
+import {Excerpt,type Arrival} from "./excerpt";
+import {DiscardExcerpt,ExcerptModal} from "./excerpt-modal";
+import {ReferenceCatalog} from "./reference-catalog";
+import type {VaultIndex} from "./vault-index";
 import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
@@ -18,6 +22,7 @@ import { SourceStore } from "./source";
 
 type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
+  via?:Arrival;
   restoreList?:()=>void;
   grouped:boolean;closedGroups:Set<string>;
   panel?:PanelKey;
@@ -25,6 +30,7 @@ type Frame=Destination & {
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
+  index?:VaultIndex;
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
   visited?:(view:EditorView,entry:Entry)=>void;
@@ -53,6 +59,12 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 
 export class FunctionReader extends Modal {
   private live=false;
+  private excerpt=new Excerpt();
+  private selecting=false;
+  private via?:Arrival;
+  private discard?:DiscardExcerpt;
+  private preview?:ExcerptModal;
+  private updateExcerpt=()=>{};
   private comparison?:ComparisonPane;
   private compareHost?:HTMLElement;
   private compareDivider?:HTMLElement;
@@ -149,8 +161,9 @@ export class FunctionReader extends Modal {
     if(this.actions.version)control(bar,"git-compare","对比源码版本",()=>this.actions.version?.(this.byId.get(this.panel?.id||this.active)||this.root));
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
-    control(bar,"x","退出阅读",()=>this.close());
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
+    if(this.actions.index)this.excerptControls(bar,host,this.actions.index);
+    control(bar,"x","退出阅读",()=>this.close());
     this.list=shell.createDiv({cls:"co-reader-list"});
     const divider=shell.createDiv({cls:"co-divider"});
     divider.setAttribute("role","separator");
@@ -191,6 +204,33 @@ export class FunctionReader extends Modal {
     this.refresh();
   }
 
+  private excerptControls(bar:HTMLElement,host:HTMLElement,index:VaultIndex){
+    const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"摘录"});
+    const footer=host.createDiv("co-excerpt-footer");
+    const count=footer.createSpan();
+    const review=footer.createEl("button",{type:"button",text:"预览摘录"});
+    const clear=footer.createEl("button",{type:"button",text:"清空"});
+    this.updateExcerpt=()=>{
+      footer.hidden=!this.selecting;
+      toggle.setAttribute("aria-pressed",String(this.selecting));
+      count.textContent="已选 "+this.excerpt.size+" 步";
+      clear.disabled=review.disabled=!this.excerpt.size;
+    };
+    toggle.onclick=()=>{
+      this.selecting=!this.selecting;
+      this.renderTree();this.updateExcerpt();
+    };
+    clear.onclick=()=>{this.excerpt.clear();this.renderTree();this.updateExcerpt();};
+    review.onclick=()=>{
+      if(this.preview)return;
+      this.preview=new ExcerptModal(this.hostApp,this.excerpt,
+        async()=>new ReferenceCatalog(this.hostApp,(await index.refresh(this.view)).nodes),
+        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}});
+      this.preview.open();
+    };
+    this.updateExcerpt();
+  }
+
   /** A pinned second pane never navigates or replaces the primary reader. */
   openComparison(destination:Destination) {
     if(!this.live||!this.actions.compareEdit||!this.actions.compareAnnotate||!this.actions.compareApply)return;
@@ -224,7 +264,7 @@ export class FunctionReader extends Modal {
   }
 
   private frame():Frame {
-    return {view:this.view,file:this.file,entry:this.root,active:this.active,panel:this.panel,
+    return {view:this.view,file:this.file,entry:this.root,via:this.via,active:this.active,panel:this.panel,
       grouped:this.grouped,closedGroups:this.closedGroups,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
@@ -238,11 +278,12 @@ export class FunctionReader extends Modal {
       sourceHidden:this.sourceHidden,position:this.position?.() || this.state},this.path);
   }
 
-  private switchRoot({view,entry}:Destination,prior?:Frame) {
+  private switchRoot({view,entry}:Destination,prior?:Frame,via?:Arrival) {
     this.persist();
     this.dispose?.();this.dispose=undefined;this.position=undefined;this.code=undefined;this.nav=undefined;
     this.view=view;this.file=filePath(view);
     this.root=entry;
+    this.via=prior?.via||via;
     this.actions.visited?.(view,entry);
     this.storage=readingState(this.hostApp,view);
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
@@ -288,14 +329,14 @@ export class FunctionReader extends Modal {
   }
 
   /** Reverse references enter the selected call site, not the function it calls. */
-  openDestination(dest:Destination) {
+  openDestination(dest:Destination,via?:Arrival) {
     if(!this.live)return;
     ++this.navigationId;
     if(dest.view===this.view && dest.entry.id===this.root.id){this.locate(this.root);return;}
     const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
     if(index>=0){this.returnTo(index);return;}
     this.trail.push(this.frame());
-    this.switchRoot(dest);
+    this.switchRoot(dest,undefined,via);
   }
 
   async follow(call:Entry) {
@@ -306,11 +347,15 @@ export class FunctionReader extends Modal {
     try {
       const dest=call.kind==="call" ? await resolveTarget(this.hostApp,this.view,call.target!) : {view:this.view,entry:call};
       if(!this.live || token!==this.navigationId || this.view.state.doc.toString()!==snapshot)return;
-      this.openDestination(dest);
+      this.openDestination(dest,call.kind==="call"?{
+        call:{path:this.file,entry:call},definition:{path:filePath(dest.view),entry:dest.entry}
+      }:undefined);
     } catch(error) {
       if(this.live && token===this.navigationId)new Notice(error instanceof Error?error.message:"无法进入函数定义，请检查关联。");
     }
   }
+
+  hasExcerpt(){return this.selecting||this.excerpt.size>0;}
 
   includesNode(id:string) {
     return this.byId.has(id);
@@ -594,6 +639,12 @@ export class FunctionReader extends Modal {
         if(level>0)line.addClass("co-nested");
         line.classList.toggle("is-active",this.active===entry.id);
         orders.bind(this.view,row,line,line,numbered,outline.id,!!layout);
+        if(this.selecting){
+          const node={path:this.file,entry},via=this.via;
+          const box=line.createEl("input",{type:"checkbox",cls:"co-excerpt-check",attr:{"aria-label":"摘录 "+entry.title}});
+          box.checked=this.excerpt.has(node,via);
+          box.onchange=()=>{this.excerpt.toggle(node,via);this.updateExcerpt();};
+        }
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
@@ -793,8 +844,19 @@ export class FunctionReader extends Modal {
     });
   }
 
+  close(){
+    if(!this.live)return;
+    if(!this.excerpt.dirty)return super.close();
+    if(this.discard)return;
+    this.discard=new DiscardExcerpt(this.hostApp,()=>this.shutdown(),()=>{this.discard=undefined;});
+    this.discard.open();
+  }
+
+  shutdown(){if(this.live)super.close();}
+
   onClose() {
     this.live=false;
+    this.preview?.close();this.discard?.close();this.excerpt.clear();
     this.closeComparison();
     this.persist();
     this.dispose?.();
