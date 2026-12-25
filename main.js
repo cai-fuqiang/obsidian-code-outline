@@ -2304,7 +2304,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
   function point(e) {
     const cell = e.target.closest(".co-preview-text");
     if (!cell) return;
-    const line = Number(cell.parentElement.dataset.line);
+    const line = Number(cell.closest(".co-preview-row")?.dataset.line);
     if (!rows.has(line)) return;
     const range = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
     const prefix3 = doc.createRange();
@@ -2828,9 +2828,10 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
     summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
     if (note) summary.createSpan({ text: note, cls: "co-embedded-note" });
-    if (!note && child.detail) summary.createSpan({ text: accessDetail(child.detail).trim().split("\n")[0], cls: "co-embedded-note co-detail-excerpt" });
+    const prose = child.detail && proseEditor(child.detail).prose.trim();
+    if (!note && prose) summary.createSpan({ text: prose.split("\n")[0], cls: "co-embedded-note co-detail-excerpt" });
     if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
-    if (child.detail) {
+    if (prose) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
       (0, import_obsidian7.setIcon)(indicator, "text");
     }
@@ -2891,6 +2892,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
+  const accessLines = ranges && lineAccesses(ranges.entry, ranges.children);
   const folded = new Set(annotations?.position?.folded?.filter((id) => ranges?.children.some((c) => c.id === id)));
   let submitting = false;
   const editor = annotations?.editor;
@@ -3267,7 +3269,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }))
     };
     const rows = /* @__PURE__ */ new Map();
-    if (tools && (tools.children.length || notes.size)) {
+    if (tools && (tools.children.length || notes.size || accessLines?.size)) {
       const modes = modeSwitch(actions, code, mode, (next) => {
         mode = next;
       });
@@ -3482,6 +3484,26 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         add.classList.toggle("has-note", hasNote);
         add.title = hasNote ? "将第 " + n + " 行批注转为字段简注" : "将第 " + n + " 行声明记录为字段";
         add.setAttribute("aria-label", add.title);
+      } else if (selected && accessLines?.has(n)) {
+        const cell = row.createSpan({ cls: "co-access-source" });
+        cell.appendChild(text);
+        const tags = cell.createSpan({ cls: "co-line-fields" });
+        for (const { entry, access: a } of accessLines.get(n)) {
+          const hint = ["L" + n + " · " + a.operation + " " + a.qualified, a.object && "对象 " + a.object, a.note, entry.title].filter(Boolean).join("\n");
+          const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
+          tag2.dataset.operation = a.operation;
+          tag2.createSpan({ text: a.operation });
+          tag2.createSpan({ text: a.qualified });
+          tag2.disabled = !tools?.access;
+          tag2.onclick = (event) => {
+            event.stopPropagation();
+            if (!alive || editing || picker?.busy()) {
+              new obsidian.Notice("请先完成当前编辑。");
+              return;
+            }
+            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a.raw });
+          };
+        }
       } else row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
@@ -4980,6 +5002,20 @@ function accesses(detail) {
   }
   return found;
 }
+function lineAccesses(root, children) {
+  const lines = /* @__PURE__ */ new Map();
+  const file = origin(root.ref);
+  for (const entry of [root, ...children]) {
+    if (entry.unsafeMetadata || !contains(root.ref, entry.ref)) continue;
+    for (const access of accesses(entry.detail)) {
+      if (access.origin !== file || access.line < entry.ref.start || access.line > entry.ref.end) continue;
+      const records = lines.get(access.line) ?? [];
+      records.push({ entry, access });
+      lines.set(access.line, records);
+    }
+  }
+  return lines;
+}
 function accessDetail(detail) {
   if (!detail.includes("<!-- co-access ")) return detail;
   const lines = detail.split("\n");
@@ -5402,9 +5438,17 @@ var FieldAccessModal = class _FieldAccessModal extends import_obsidian9.Modal {
         });
       }
     };
-    showPending();
-    edit();
-    for (const r of rows) {
+    const focus = rows.find((r) => r.access.raw === this.accessSelection?.record);
+    if (focus) {
+      button2(queue, "管理本节点全部关联", () => {
+        this.accessSelection = void 0;
+        void this.load();
+      }, "co-access-all");
+    } else {
+      showPending();
+      edit();
+    }
+    for (const r of focus ? [focus] : rows) {
       const a = r.access, row = list.createDiv({ cls: "co-index-result-row" });
       const dest = button2(row, "", () => {
         if (r.target && !r.error) void this.jump(r.target);
@@ -6048,7 +6092,7 @@ var KnowledgePanel = class {
       if (this.live && token === this.token) this.message.textContent = String(e);
     }
   }
-  node(host, node, versionOnly = false, flat = false) {
+  node(host, node, versionOnly = false) {
     const { entry: e, path } = node;
     const rev = e.ref.sha.slice(0, 8), alias = node.version;
     const version = (node.shared ? "共享 · " : "") + (alias && alias !== rev ? alias + " · " + rev : rev);
@@ -6056,19 +6100,20 @@ var KnowledgePanel = class {
     const decl = declaration(e);
     const type = decl ? "struct " + decl.qualified : e.kind ? kinds[e.kind].label : "";
     b.dataset.kind = decl ? decl.field ? "field" : "struct" : e.kind || "plain";
-    b.title = [type || "节点", path, e.ref.path + " " + label(e.ref), e.ref.sha, e.note, accessDetail(e.detail)].filter(Boolean).join("\n");
-    const glyph = b.createSpan({ cls: "co-k-glyph" });
-    (0, import_obsidian12.setIcon)(glyph, versionOnly ? "git-commit-horizontal" : decl ? decl.field ? "square-dot" : "box" : e.kind === "function" ? "square-function" : e.kind === "call" ? "arrow-up-right" : e.kind === "flow" ? "git-branch" : "layers");
-    const body = b.createSpan({ cls: "co-k-text" });
-    body.createSpan({ text: versionOnly ? version : e.title });
-    if (flat || this.query || versionOnly) body.createEl("small", { text: (type ? type + " · " : "") + (flat ? e.ref.path + " " : "") + label(e.ref) + (versionOnly ? "" : " · " + version) + (e.note ? " · " + e.note : "") });
-    else body.createEl("small", { text: version + " · " + label(e.ref) });
-    if (e.status) {
-      const badge = b.createSpan({ cls: "co-k-state", text: { done: "✓", review: "↻", todo: "○", doing: "◐", question: "?" }[e.status] });
-      badge.dataset.state = e.status;
-      badge.title = statusLabel(e.status);
-      badge.setAttribute("aria-label", badge.title);
-    }
+    const title = versionOnly ? version : e.title;
+    const description = [
+      type || "节点",
+      path,
+      e.ref.path + " " + label(e.ref),
+      version,
+      e.ref.sha,
+      e.status && statusLabel(e.status),
+      e.note,
+      accessDetail(e.detail)
+    ].filter(Boolean).join("\n");
+    b.title = e.title + "\n" + description;
+    b.setAttribute("aria-description", description);
+    b.createSpan({ cls: "co-k-text", text: title });
     b.onclick = () => void this.library.open(node).catch((err) => new import_obsidian12.Notice(String(err)));
   }
   folder(parent, key2, title, icon, count, defaultOpen, fill) {
@@ -6158,7 +6203,7 @@ var KnowledgePanel = class {
       const more = result.createEl("button", { type: "button", cls: "co-k-more" });
       const next = () => {
         more.remove();
-        rows.slice(pos, pos + 80).forEach((n) => this.node(result, n, false, true));
+        rows.slice(pos, pos + 80).forEach((n) => this.node(result, n));
         pos += 80;
         if (pos < rows.length) {
           more.textContent = "继续显示 · 剩余 " + (rows.length - pos);
@@ -8510,7 +8555,9 @@ var FunctionReader = class extends import_obsidian23.Modal {
         if (entry.kind) line.dataset.kind = entry.kind;
         line.dataset.node = entry.id;
         line.dataset.color = entry.style.color;
-        line.style.setProperty("--level", String(row.depth - rows[at].depth));
+        const level2 = row.depth - rows[at].depth;
+        line.style.setProperty("--level", String(level2));
+        if (level2 > 0) line.addClass("co-nested");
         line.classList.toggle("is-active", this.active === entry.id);
         orders.bind(this.view, row, line, line, numbered, outline.id, !!layout);
         if (row.hasChildren) {
@@ -8521,9 +8568,11 @@ var FunctionReader = class extends import_obsidian23.Modal {
           arrow.setAttribute("aria-expanded", String(!folded));
         } else line.createSpan({ cls: "co-reader-dot" });
         const body = line.createDiv({ cls: "co-reader-caption" });
-        const name = body.createEl("button", { type: "button", cls: "co-reader-name" });
+        const headline = layout ? body : body.createDiv({ cls: "co-reader-headline" });
+        const name = headline.createEl("button", { type: "button", cls: "co-reader-name" });
         const title = name.createSpan();
-        if (entry.style.icon !== "none") (0, import_obsidian23.setIcon)(title.createSpan(), entry.style.icon);
+        const redundantIcon = !layout && (entry.kind === "block" && entry.style.icon === "layers" || entry.kind === "call" && entry.target && entry.style.icon === "arrow-up-right");
+        if (entry.style.icon !== "none" && !redundantIcon) (0, import_obsidian23.setIcon)(title.createSpan(), entry.style.icon);
         title.createSpan({ text: entry.title });
         const render = (cls, text) => {
           const el = body.createDiv({ cls });
@@ -8533,15 +8582,20 @@ var FunctionReader = class extends import_obsidian23.Modal {
           };
         };
         if (entry.status) {
-          const badge = this.actions.status ? body.createEl("button", { type: "button", attr: { title: "修改分析状态 · " + statusLabel(entry.status) } }) : body.createSpan();
+          const badge = this.actions.status ? headline.createEl("button", { type: "button", attr: { title: "修改分析状态 · " + statusLabel(entry.status) } }) : headline.createSpan();
           styleStatus(badge, entry.status);
+          if (!layout) {
+            badge.setAttribute("aria-label", badge.title || statusLabel(entry.status));
+            badge.empty();
+            (0, import_obsidian23.setIcon)(badge, analysisStatuses[entry.status].icon);
+          }
           if (this.actions.status) badge.onclick = () => this.actions.status?.(entry);
         }
         if (entry.note) render("co-reader-note", entry.note);
         name.title = entry.ref.path + " " + label(entry.ref);
         const parent = row.parent && this.byId.get(row.parent);
         if (parent && !contains(parent.ref, entry.ref)) {
-          name.createSpan({ cls: "co-reader-outside", text: "↗ " + name.title });
+          name.createSpan({ cls: "co-reader-outside", text: "↗ " + label(entry.ref), attr: { title: name.title } });
         }
         const decl = declaration(entry);
         if (layout && decl?.field) {
@@ -8577,7 +8631,10 @@ var FunctionReader = class extends import_obsidian23.Modal {
           else show(entry);
         };
         if (entry.kind === "call") {
-          const go = body.createEl("button", { type: "button", cls: "co-call-target", text: entry.target ? "进入定义" : "关联定义" });
+          const action = entry.target ? "进入定义" : "关联定义";
+          const go = headline.createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
+          if (layout || !entry.target) go.textContent = action;
+          else (0, import_obsidian23.setIcon)(go, "arrow-up-right");
           go.onclick = () => void this.follow(entry);
         }
         const isRoot = entry.id === root.id;
@@ -8599,10 +8656,40 @@ var FunctionReader = class extends import_obsidian23.Modal {
           source.disabled = !isRoot && !toggleRange;
         }
         const actions = line.createDiv({ cls: "co-reader-item-tools" });
+        if (!layout) {
+          const more = control(line, "ellipsis", "更多操作 " + entry.title, () => {
+            const open = actions.hidden;
+            for (const other of this.list.querySelectorAll(".co-reader-item-tools:not([hidden])")) {
+              other.hidden = true;
+              other.parentElement?.querySelector(".co-reader-more")?.setAttribute("aria-expanded", "false");
+            }
+            actions.hidden = !open;
+            more.setAttribute("aria-expanded", String(open));
+          });
+          more.addClass("co-reader-more");
+          more.setAttribute("aria-expanded", "false");
+          actions.hidden = true;
+          line.appendChild(actions);
+          actions.onkeydown = (event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              actions.hidden = true;
+              more.setAttribute("aria-expanded", "false");
+              more.focus();
+            }
+          };
+        }
         if (this.actions.access && (!decl || decl.field)) {
-          const count = accesses(entry.detail).length;
-          if (decl || count) {
-            const link = body.createEl("button", { type: "button", cls: "co-call-target co-access-open", text: decl ? "已记录访问" : "字段 · " + count });
+          const records = accesses(entry.detail);
+          if (decl || records.length) {
+            const names = [...new Set(records.map((a) => a.qualified))];
+            const short = names[0]?.split(".").at(-1) || "字段";
+            const link = headline.createEl("button", {
+              type: "button",
+              cls: "co-call-target co-access-open",
+              text: decl ? "已记录访问" : short + (names.length > 1 ? " +" + (names.length - 1) : "")
+            });
+            link.setAttribute("aria-description", records.map((a) => "L" + a.line + " " + a.operation + " " + a.qualified).join("\n"));
             link.title = (decl ? "已记录访问 " : "关联字段 ") + entry.title;
             link.onclick = () => this.actions.access?.(entry);
           } else control(actions, "list-plus", "关联字段 " + entry.title, () => this.actions.access?.(entry));
@@ -8613,7 +8700,8 @@ var FunctionReader = class extends import_obsidian23.Modal {
           if (entry.target) control(actions, "link", "更改定义关联 " + entry.title, () => this.actions.link(entry));
         }
         if (this.actions.references && (!entry.kind || entry.kind === "function")) control(actions, "git-merge", "查看反向引用 " + entry.title, () => this.actions.references?.(entry));
-        if (entry.detail) {
+        const detail = layout ? accessDetail(entry.detail) : proseEditor(entry.detail).prose;
+        if (detail.trim()) {
           const expanded2 = this.details.has(entry.id);
           const toggle2 = control(line, "message-square-text", (expanded2 ? "隐藏详情 " : "显示详情 ") + entry.title, () => {
             if (!this.details.delete(entry.id)) this.details.add(entry.id);
@@ -8621,9 +8709,10 @@ var FunctionReader = class extends import_obsidian23.Modal {
             this.persist();
           });
           toggle2.addClass("co-detail-toggle");
-          line.insertBefore(toggle2, actions);
+          if (layout) line.insertBefore(toggle2, actions);
+          else headline.appendChild(toggle2);
           toggle2.setAttribute("aria-expanded", String(expanded2));
-          if (expanded2) render("co-reader-detail", accessDetail(entry.detail));
+          if (expanded2) render("co-reader-detail", detail);
         }
         control(actions, "pencil", "编辑 " + entry.title, () => this.actions.edit(entry));
         control(actions, "trash-2", "删除 " + entry.title, () => this.actions.remove(entry));
