@@ -110,6 +110,64 @@ test("six selections survive view changes, reader close and reload, insert as a 
   assert.equal(struct.state.doc.toString(),fields);
 });
 
+test("selection reveals the reader outline temporarily and respects manual toggles",t=>{
+  const {open,p}=setup(t);
+  host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});
+  for(const [path,text,id] of [["Def.md",def,"lock"],["Struct.md",fields,"seq"]]){
+    const reader=p.read(open(path,text),api.parseEntries(text)[0]),root=reader.contentEl;
+    // jsdom doesn't evaluate the narrow reader's container query.
+    root.createEl("style",{text:".co-reader-list {display:none} .co-show-tree .co-reader-list {display:block}"});
+    const shell=root.querySelector(".co-reader-shell"),toggle=root.querySelector('[title="切换大纲"]');
+    const select=()=>byText(root,"选择步骤").click(),finish=()=>byText(root,"收起选择").click();
+    const visible=()=>getComputedStyle(root.querySelector(".co-reader-list")).display!=="none";
+    const hidden=()=>shell.classList.contains("co-hide-tree");
+    assert.ok(!visible()&&!hidden());
+    select();
+    assert.ok(visible()&&!hidden());
+    pick(root,id).click();
+    finish();
+    assert.ok(!visible()&&!hidden());
+    assert.equal(pick(root,id),null);
+
+    toggle.click();
+    assert.ok(visible());
+    toggle.click();
+    assert.ok(hidden());
+    select();
+    assert.ok(visible()&&!hidden());
+    assert.ok(pick(root,id).checked);
+    finish();
+    assert.ok(hidden()&&!visible());
+
+    select();
+    toggle.click();
+    assert.ok(hidden()&&!visible());
+    toggle.click();
+    finish();
+    assert.ok(visible()&&!hidden());
+    reader.close();
+  }
+});
+
+test("back restores the call site but a direct jump to a historical root selects independently",async t=>{
+  const {open,p}=setup(t);
+  host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});
+  const dest=open("Def.md"),struct=open("Struct.md",fields),caller=open("Code/Caller.md");
+  const reader=p.read(caller,api.parseEntries(source)[0]),root=reader.contentEl;
+  byText(root,"选择步骤").click();
+  await reader.follow(api.parseEntries(source)[1]);
+  pick(root,"lock").click();
+  p.read(struct,api.parseEntries(fields)[0]);
+  root.querySelector('[title="后退"]').click();
+  assert.ok(pick(root,"lock").checked);
+  p.read(struct,api.parseEntries(fields)[0]);
+  p.read(dest,api.parseEntries(def)[0]);
+  assert.equal(pick(root,"lock").checked,false);
+  pick(root,"lock").click();
+  const rows=p.basket.review(new api.ReferenceCatalog({},all()));
+  assert.deepEqual(rows.map(row=>row.item.via?.call.id),["co-call",undefined]);
+});
+
 test("two mounted flows and the direct reader share checks and clean up subscriptions",async t=>{
   const {open,p}=setup(t);
   host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});

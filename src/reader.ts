@@ -58,6 +58,7 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 export class FunctionReader extends Modal {
   private live=false;
   private selecting=false;
+  private treePreference?:boolean;
   private via?:Arrival;
   private unsubscribe?:()=>void;
   private checkUpdates:(()=>void)[]=[];
@@ -137,8 +138,8 @@ export class FunctionReader extends Modal {
     this.crumbs=bar.createDiv({cls:"co-crumbs"});
     const toggle=control(bar,"panel-left","切换大纲",()=>{
       const visible=this.list.ownerDocument.defaultView?.getComputedStyle(this.list).display!=="none";
-      this.shell.classList.toggle("co-hide-tree",visible);
-      this.shell.classList.toggle("co-show-tree",!visible);
+      this.treePreference=!visible;
+      this.showTree(this.treePreference);
     });
     bar.prepend(toggle);
     bar.createSpan({cls:"co-spacer"});
@@ -200,6 +201,12 @@ export class FunctionReader extends Modal {
     this.refresh();
   }
 
+  // Without a manual preference, let the responsive layout decide outside selection.
+  private showTree(visible:boolean|undefined){
+    this.shell.classList.toggle("co-hide-tree",visible===false);
+    this.shell.classList.toggle("co-show-tree",visible===true);
+  }
+
   private excerptControls(bar:HTMLElement,controls:BasketControls){
     const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"选择步骤",attr:{"aria-pressed":"false"}});
     const review=bar.createEl("button",{type:"button",cls:"co-basket",text:"摘录篮"});
@@ -209,6 +216,7 @@ export class FunctionReader extends Modal {
     this.unsubscribe=()=>{stopCount();stopChecks();};
     toggle.onclick=()=>{
       this.selecting=!this.selecting;
+      this.showTree(this.selecting||this.treePreference);
       toggle.textContent=this.selecting?"收起选择":"选择步骤";
       toggle.setAttribute("aria-pressed",String(this.selecting));
       this.renderTree();
@@ -267,7 +275,7 @@ export class FunctionReader extends Modal {
     this.dispose?.();this.dispose=undefined;this.position=undefined;this.code=undefined;this.nav=undefined;
     this.view=view;this.file=filePath(view);
     this.root=entry;
-    this.via=prior?.via||via;
+    this.via=via;
     this.actions.visited?.(view,entry);
     this.storage=readingState(this.hostApp,view);
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
@@ -289,7 +297,7 @@ export class FunctionReader extends Modal {
 
   }
 
-  private returnTo(index:number,via?:Arrival) {
+  private returnTo(index:number,arrival?:Pick<Frame,"via">) {
     ++this.navigationId;
     const prior=this.trail[index];
     if(!prior)return;
@@ -298,7 +306,8 @@ export class FunctionReader extends Modal {
       parseEntries(view.state.doc.toString()).find(n=>n.id===prior.entry.id);
     if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}
     this.trail.length=index;
-    this.switchRoot({view,entry},via?{...prior,via}:prior);
+    // Back restores the old call site. A fresh direct jump explicitly clears it.
+    this.switchRoot({view,entry},prior,(arrival??prior).via);
     prior.restoreList?.();
   }
 
@@ -320,7 +329,7 @@ export class FunctionReader extends Modal {
       this.via=via;this.renderTree();this.locate(this.root);return;
     }
     const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
-    if(index>=0){this.returnTo(index,via);return;}
+    if(index>=0){this.returnTo(index,{via});return;}
     this.trail.push(this.frame());
     this.switchRoot(dest,undefined,via);
   }
