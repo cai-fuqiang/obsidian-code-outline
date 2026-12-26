@@ -9469,8 +9469,8 @@ var FunctionReader = class extends import_obsidian28.Modal {
     this.crumbs = bar.createDiv({ cls: "co-crumbs" });
     const toggle2 = control(bar, "panel-left", "切换大纲", () => {
       const visible = this.list.ownerDocument.defaultView?.getComputedStyle(this.list).display !== "none";
-      this.shell.classList.toggle("co-hide-tree", visible);
-      this.shell.classList.toggle("co-show-tree", !visible);
+      this.treePreference = !visible;
+      this.showTree(this.treePreference);
     });
     bar.prepend(toggle2);
     bar.createSpan({ cls: "co-spacer" });
@@ -9539,6 +9539,11 @@ var FunctionReader = class extends import_obsidian28.Modal {
     };
     this.refresh();
   }
+  // Without a manual preference, let the responsive layout decide outside selection.
+  showTree(visible) {
+    this.shell.classList.toggle("co-hide-tree", visible === false);
+    this.shell.classList.toggle("co-show-tree", visible === true);
+  }
   excerptControls(bar, controls) {
     const toggle2 = bar.createEl("button", { type: "button", cls: "co-excerpt-toggle", text: "选择步骤", attr: { "aria-pressed": "false" } });
     const review = bar.createEl("button", { type: "button", cls: "co-basket", text: "摘录篮" });
@@ -9551,6 +9556,7 @@ var FunctionReader = class extends import_obsidian28.Modal {
     };
     toggle2.onclick = () => {
       this.selecting = !this.selecting;
+      this.showTree(this.selecting || this.treePreference);
       toggle2.textContent = this.selecting ? "收起选择" : "选择步骤";
       toggle2.setAttribute("aria-pressed", String(this.selecting));
       this.renderTree();
@@ -9650,7 +9656,7 @@ var FunctionReader = class extends import_obsidian28.Modal {
     this.view = view;
     this.file = filePath(view);
     this.root = entry;
-    this.via = prior?.via || via;
+    this.via = via;
     this.actions.visited?.(view, entry);
     this.storage = readingState(this.hostApp, view);
     const saved = this.storage.load(entry, () => parseEntries(view.state.doc.toString()));
@@ -9672,7 +9678,7 @@ var FunctionReader = class extends import_obsidian28.Modal {
     this.updateButtons();
     this.refresh();
   }
-  returnTo(index, via) {
+  returnTo(index, arrival) {
     ++this.navigationId;
     const prior = this.trail[index];
     if (!prior) return;
@@ -9683,7 +9689,7 @@ var FunctionReader = class extends import_obsidian28.Modal {
       return;
     }
     this.trail.length = index;
-    this.switchRoot({ view, entry }, via ? { ...prior, via } : prior);
+    this.switchRoot({ view, entry }, prior, (arrival ?? prior).via);
     prior.restoreList?.();
   }
   openAccess(dest, focus, line, restoreList) {
@@ -9707,7 +9713,7 @@ var FunctionReader = class extends import_obsidian28.Modal {
     }
     const index = this.trail.findIndex((frame) => frame.view === dest.view && frame.entry.id === dest.entry.id);
     if (index >= 0) {
-      this.returnTo(index, via);
+      this.returnTo(index, { via });
       return;
     }
     this.trail.push(this.frame());
