@@ -29,7 +29,9 @@
 .co-excerpt-footer span {margin-right:auto}
 .co-excerpt-footer button:first-of-type {color:var(--co-purple);background:var(--co-tint)}
 .co-excerpt-list {max-height:55vh;overflow:auto}
-.co-excerpt-row {border-bottom:1px solid var(--co-line);padding:.6em .1em;overflow-wrap:anywhere}
+.co-excerpt-row {border-bottom:1px solid var(--co-line);padding:.6em .1em;overflow-wrap:anywhere;
+  margin-left:min(18%,calc(var(--step-depth) * 1.15em))}
+.co-excerpt-note {color:var(--co-soft);margin:.2em 0}
 .co-excerpt-row .co-ref-actions strong {flex:1;min-width:7em}
 .co-excerpt-row .co-ref-actions button {font-size:.86em}
 .co-ref-relation {font-size:.85em;color:var(--co-purple)}

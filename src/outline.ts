@@ -11,6 +11,7 @@ import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { FlowState, FlowView, renderFlow } from "./flow";
+import type { Excerpt } from "./excerpt";
 import { kinds } from "./kinds";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { SourceStore } from "./source";
@@ -85,6 +86,7 @@ export function outlineExtension(
   perspective?:()=>string,
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
   access?:(entry:Entry,view:EditorView,selection?:AccessSelection)=>void,
+  previewExcerpt?:(view:EditorView,session:Excerpt,done:()=>void)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -169,11 +171,13 @@ export function outlineExtension(
           if (root) effects.push(EditorView.scrollIntoView(root.from,{y:"nearest"}));
         }
         const focused=host.contains(document.activeElement);
-        const sorting=document.activeElement?.classList.contains("co-flow-order");
+        const active=document.activeElement;
+        const nextFocus=active?.classList.contains("co-flow-order")?".co-flow-order":
+          active?.classList.contains("co-flow-select")?".co-flow-select":".co-flow-path button:last-child";
         view.dispatch({effects});
         if (focused) {
           const target=view.dom.querySelector<HTMLElement>('[data-co-id="'+this.row.block+'"]');
-          const button=target?.querySelector<HTMLElement>(sorting ? ".co-flow-order" : ".co-flow-path button:last-child")
+          const button=target?.querySelector<HTMLElement>(nextFocus)
             ?? target?.querySelector<HTMLElement>(".co-tab[title='流程']");
           button?.focus({preventScroll:true});
         }
@@ -226,7 +230,7 @@ export function outlineExtension(
         const select = (action: Parameters<typeof allRows.of>[0]) => () =>
           view.dispatch({effects: blockAction.of({block:this.row.block,action})});
         tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
-        tool("流程", "list-tree", ()=>navigate({}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
+        tool("流程", "list-tree", ()=>navigate({...this.flow?.state,focus:undefined,byLine:false}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         toolbar.createSpan({cls:"co-spacer"});
         if (!raw && !this.flow) {
@@ -244,7 +248,15 @@ export function outlineExtension(
       if (this.flow) {
         body.replaceChildren();
         const renderer=noteRenderer(app,view);
-        renderFlow(body,this.flow,{navigate,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
+        const path=view.state.field(editorInfoField,false)?.file?.path;
+        const block=this.row.block;
+        const excerpt=path && previewExcerpt ? {path,preview:(session:Excerpt)=>previewExcerpt(view,session,()=>{
+          // The editor may have rebuilt this widget while the preview was open.
+          const current=view.state.field(field,false)?.flow.get(block);
+          if(view.dom.isConnected && current?.excerpt===session)
+            view.dispatch({effects:showFlow.of({block,state:{...current}})});
+        })} : undefined;
+        renderFlow(body,this.flow,{navigate,excerpt,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
         cleanup.set(host,renderer.unload);
         return host;
       }

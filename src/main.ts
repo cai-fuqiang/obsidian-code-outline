@@ -1,4 +1,4 @@
-import {previewReferences} from "./excerpt-modal";
+import {ExcerptModal,previewReferences} from "./excerpt-modal";
 import {noteReferences} from "./reference-canvas";
 import {ReferenceCatalog} from "./reference-catalog";
 import {ReferenceView} from "./reference-view";
@@ -114,7 +114,15 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
-        (entry,view,selection)=>this.fieldAccess(view,entry,selection)),
+        (entry,view,selection)=>this.fieldAccess(view,entry,selection),
+        (view,session,done)=>{
+          const path=filePath(view);
+          new ExcerptModal(this.app,session,async()=>{
+            const snapshot=await this.index.refresh(view);
+            if(!view.dom.isConnected||filePath(view)!==path)throw Error("来源笔记已切换，请重新选择。");
+            return new ReferenceCatalog(this.app,snapshot.nodes);
+          },done,path).open();
+        }),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),

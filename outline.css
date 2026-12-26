@@ -276,3 +276,16 @@
 .co-outline-heading .co-shared-tab {font-size:var(--font-ui-smaller); height:24px; padding:0 7px; box-shadow:none;}
 .co-outline-heading .co-shared-tab[aria-pressed=true] {background:var(--interactive-accent); color:var(--text-on-accent);}
 .co-analysis-status[data-status=review] {--co-status-color:var(--color-orange,#c47e26);}
+
+.co-entry button.co-flow-select {color:var(--co-purple);white-space:nowrap}
+.co-entry button.co-flow-select[aria-pressed=true],
+.co-entry .co-flow-step:has(> .co-flow-number input:checked) {background:var(--co-tint)}
+.co-entry .co-flow-view .co-excerpt-check {margin:0;flex:none;cursor:pointer}
+.co-entry .co-flow-number:has(input) {background:none}
+.co-entry .co-flow-selection {
+  flex:1 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:.4em;
+  padding-top:.45em;border-top:1px solid var(--co-line);font-size:.88em;color:var(--co-soft);
+}
+.co-entry .co-flow-selection span {margin-right:auto}
+.co-entry button.co-flow-review {color:var(--co-purple);background:var(--co-tint);font-weight:600}
+.co-entry .co-flow-selection button:disabled {cursor:default;opacity:.5;text-decoration:none}

@@ -1,4 +1,3 @@
-import {Notice,type App} from "obsidian";
 import type {CanvasData,CanvasTextData,CanvasEdgeData} from "obsidian/canvas";
 import {blockLink} from "./archive";
 import {relation} from "./excerpt";
@@ -76,17 +75,4 @@ export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):Canv
     for(const child of children[i]){left[child]=x;x+=spans[child];}
   }
   return {nodes,edges};
-}
-
-export async function saveCanvas(app:App,sourcePath:string,catalog:ReferenceCatalog,nodes:IndexedNode[]){
-  const board=canvasData(catalog,nodes);
-  const name=sourcePath.replace(/\.md$/i,"")+" - 源码流程图";
-  let path=name+".canvas";
-  for(let i=2;app.vault.getAbstractFileByPath(path);i++)path=name+" "+i+".canvas";
-  // Creation only: never rewrite a manually arranged board.
-  const file=await app.vault.create(path,JSON.stringify(board,null,2));
-  return async()=>{
-    try{await app.workspace.getLeaf("tab").openFile(file,{active:true});}
-    catch{new Notice("已保存 "+path+"，请启用 Obsidian 白板核心插件后打开。",9000);}
-  };
 }

@@ -229,7 +229,7 @@ export class ReferenceView {
       return new ReferenceCatalog(this.app,snapshot.nodes);
     }),"co-ref-board");
     const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
-    group.createEl("summary",{text:"调用链摘录 · "+nodes.length+" 步"});
+    group.createEl("summary",{text:"流程摘录 · "+nodes.length+" 步"});
     group.ontoggle=()=>m.view?.requestMeasure();
     for(const [i,link] of block.links.entries()){
       const node=nodes[i],row=group.createDiv("co-ref-step");

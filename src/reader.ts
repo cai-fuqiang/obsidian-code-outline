@@ -225,7 +225,7 @@ export class FunctionReader extends Modal {
       if(this.preview)return;
       this.preview=new ExcerptModal(this.hostApp,this.excerpt,
         async()=>new ReferenceCatalog(this.hostApp,(await index.refresh(this.view)).nodes),
-        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}},filePath(this.origin),()=>this.shutdown());
+        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}},filePath(this.origin),{finishReader:()=>this.shutdown()});
       this.preview.open();
     };
     this.updateExcerpt();
