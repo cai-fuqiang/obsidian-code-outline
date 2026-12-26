@@ -22,7 +22,7 @@ Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永�
 | 从编辑器直接记录 | [Vim 与 Neovim](#vim-与-neovim) · [本机 Git 与双向跳转](#本机-git-与双向跳转) |
 | 排查问题或参与开发 | [数据保存与格式兼容](#数据保存与格式兼容) · [常见问题](#常见问题) · [构建与验证](#构建与验证) · [版本记录](CHANGELOG.md) |
 
-本版实施记录见[编辑器与 Obsidian 协作计划](docs/superpowers/plans/2026-12-26-editor-and-obsidian.md)，涵盖双向跳转、本地 Git 源码、关系分析和笔记整理。
+本版实施记录见[编辑器与 Obsidian 协作计划](docs/superpowers/plans/2026-12-26-editor-and-obsidian.md)，涵盖双向跳转、本地 Git 源码、关系分析和笔记整理。下一阶段的多层调用树、结构关系图、字段生命周期和候选导入见[源码关系分析计划](docs/superpowers/plans/2026-12-27-code-relationships.md)。
 
 ## 安装与更新
 
