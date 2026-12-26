@@ -1,24 +1,17 @@
 import type { App } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
-import { parseScanned, scanNote, type Entry } from "./formats";
+import { blockIdLines,parseScanned, scanNote, type Entry } from "./formats";
 import { targetParts } from "./kinds";
 import {declaration,hasDeclaration} from "./declarations";
 import type { Ref } from "./source";
 
-export type IndexedNode = { path:string; entry:Entry; duplicateId?:boolean; version?:string; shared?:{origin:Ref;root:string} };
+export type IndexedNode = { path:string; entry:Entry; duplicateId?:boolean; duplicateLines?:number[]; version?:string; shared?:{origin:Ref;root:string} };
 function indexedEntries(path:string,text:string):IndexedNode[]{
   const note=scanNote(text);
   const entries=parseScanned(note);
   if(!entries.length)return [];
-  // The editor keeps only the first entry per ID. Native block links can
-  // still collide with a later entry or an ordinary paragraph in this note.
-  const counts=new Map<string,number>();
-  for(const [i,line] of note.lines.entries()){
-    if(note.skip.has(i)||!line.text.includes("^co-"))continue;
-    const id=/(?:^|[ \t])\^(co-[a-zA-Z0-9-]+)[ \t]*$/.exec(line.text)?.[1];
-    if(id)counts.set(id,(counts.get(id)??0)+1);
-  }
+  const ids=blockIdLines(text);
   const titles=new Map(note.markers.map(m=>[m.first,m.heading?.title]));
   let prior:Entry|undefined,version:string|undefined;
   return entries.map(entry=>{
@@ -29,7 +22,8 @@ function indexedEntries(path:string,text:string):IndexedNode[]{
     prior=entry;
     const node:IndexedNode={path,entry};
     if(version)node.version=version;
-    if((counts.get(entry.id)??0)>1)node.duplicateId=true;
+    const rows=ids.get(entry.id);
+    if(rows&&rows.length>1){node.duplicateId=true;node.duplicateLines=rows;}
     return node;
   });
 }
@@ -106,6 +100,7 @@ export class VaultIndex {
   }
   /** Use an unambiguous full native link path, verifying it with the host. */
   target(node:IndexedNode,from:string):string|undefined {
+    if(node.duplicateId)return;
     if(node.path===from)return "#^"+node.entry.id;
     const file=this.app.vault?.getFileByPath(node.path);
     if(!file)return;

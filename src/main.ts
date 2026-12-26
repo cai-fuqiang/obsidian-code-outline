@@ -1,3 +1,4 @@
+import {inProse,verifyLinkInsert} from "./reference-boundary";
 import {ExcerptBasket} from "./excerpt-basket";
 import type {Choice} from "./excerpt";
 import {ExcerptModal,previewReferences} from "./excerpt-modal";
@@ -612,7 +613,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const connect=(node:IndexedNode)=>{
       const tree=this.tree(view),n=tree.byId.get(entry.id);
       const target=filePath(view)===node.path?"#^"+node.entry.id:this.index.target(node,filePath(view));
-      if(!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
+      if(node.duplicateId||!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
         throw Error("无法自动关联，请在调用点选择已有定义。");
       const parentId=n.parent?.entry.id||"";
       if(this.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,target}),entry.id,parentId,undefined,true))
@@ -800,7 +801,8 @@ export default class CodeOutlinePlugin extends Plugin {
     const doc=view?.state.doc, pos=view?.state.selection.main.head??0;
     const line=doc?.lineAt(pos), path=view?filePath(view):"";
     const source=view&&line&&!view.state.readOnly&&!line.text.trim()&&view.state.selection.main.empty&&
-      !literalLines(doc!.toString()).has(line.number-1)&&!this.tree(view).blocked(pos)?view:undefined;
+      view.state.selection.ranges.length===1&&inProse(doc!.toString(),pos)?view:undefined;
+    const selection=source?.state.selection;
     return {service:this.archives,source,only,done:(node,link,again,reopen)=>{
       const open=()=>void this.openIndexed(node,view).catch(e=>new Notice(String(e)));
       let failed=false;
@@ -814,11 +816,13 @@ export default class CodeOutlinePlugin extends Plugin {
       }
       if(link&&source&&node.path!==path) {
         try{
-          if(!source.dom.isConnected||source.state.doc!==doc||source.state.readOnly||filePath(source)!==path)
+          if((this.app.workspace.getActiveViewOfType(MarkdownView)?.editor as {cm?:EditorView})?.cm!==source||
+            !selection||!source.state.selection.eq(selection)||!source.dom.isConnected||source.state.doc!==doc||source.state.readOnly||filePath(source)!==path)
             throw Error("原笔记已变化");
           const resolved=this.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);
           if(!resolved||resolved.path!==node.path)throw Error("尚无法确认引用目标");
           const insert=blockLink(node.path,node.entry)+(again?"\n":"");
+          verifyLinkInsert(doc!.toString(),pos,insert);
           source.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
         }catch{failed=true;}
       }

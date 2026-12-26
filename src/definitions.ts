@@ -1,3 +1,4 @@
+import {checkBlockId,duplicateMessage} from "./formats";
 import { App, editorInfoField, MarkdownView, Modal, Notice, TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { targetParts } from "./kinds";
@@ -37,6 +38,7 @@ export async function resolveIndexedNode(app:App,path:string,id:string,source?:E
     if(!file || file.extension!=="md")throw Error("笔记已移动或删除，请重新搜索。");
     view=await editorForFile(app,file,source);
   }
+  checkBlockId(view.state.doc.toString(),path,id);
   const entry=parseEntries(view.state.doc.toString()).find(e=>e.id===id);
   if(!entry)throw Error("节点已删除或块 ID 已改变，请重新搜索。");
   return {view,entry};
@@ -51,6 +53,7 @@ export async function resolveTarget(app:App,source:EditorView,target:string):Pro
     if(!file || file.extension!=="md")throw Error("没有找到关联笔记，请重新关联。");
     view=await editorForFile(app,file,source);
   }
+  checkBlockId(view.state.doc.toString(),filePath(view),link.id);
   const entry=parseEntries(view.state.doc.toString()).find(e=>e.id===link.id);
   if(!entry)throw Error("定义节点已删除或块 ID 已改变，请重新关联。");
   if(!canDefine(entry))throw Error("请选择函数定义或未标注类型的旧版节点。");
@@ -60,8 +63,8 @@ export async function resolveTarget(app:App,source:EditorView,target:string):Pro
 type LinkAction={type:"existing";target:string}|{type:"new";ref:Ref}|{type:"clear"};
 export class DefinitionModal extends Modal {
   private live=false;
-  constructor(app:App,private store:SourceStore,private call:Entry,private entries:Entry[],
-    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView) {super(app);}
+  constructor(private host:App,private store:SourceStore,private call:Entry,private entries:Entry[],
+    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView) {super(host);}
   onOpen() {
     this.live=true;
     const root=this.contentEl;
@@ -92,7 +95,7 @@ export class DefinitionModal extends Modal {
       const browse=root.createEl("button",{type:"button",cls:"co-global-definition",text:"在所有笔记中查找已有定义"});
       browse.onclick=()=>{
         const draft=parseRef(input.value.trim());
-        new IndexModal(this.app,"查找已有函数定义",async()=>{
+        new IndexModal(this.host,"查找已有函数定义",async()=>{
           const snapshot=await index.refresh(view);
           return {...snapshot,nodes:snapshot.nodes.filter(n=>!(n.path===filePath(view) && n.entry.id===call.id))};
         },async node=>{
@@ -134,17 +137,29 @@ export class DefinitionModal extends Modal {
       });
     }
     button("稍后分析","co-later",()=>this.close());
-    const confirm=button("继续","mod-cta",()=>{
+    const confirm=button("继续","mod-cta",async()=>{
+      if(confirm.disabled)return;
       const raw=input.value.trim();
       const ref=parseRef(raw);
       if(ref) {submit({type:"new",ref});return;}
       const target=/^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts=target && targetParts(target);
       if(!target || !parts) {new Notice("请粘贴完整永久链接或带块 ID 的双链。");return;}
-      if(!parts.file && !this.entries.some(e=>canDefine(e) && e.id===parts.id)) {
-        new Notice("请选择已存在的定义节点。");return;
-      }
-      submit({type:"existing",target});
+      if(!this.view||!this.index)return;
+      const from=filePath(this.view);
+      const path=parts.file?this.host.metadataCache?.getFirstLinkpathDest(parts.file,from)?.path:from;
+      if(!path){new Notice("没有找到关联笔记，请重新选择。");return;}
+      confirm.disabled=true;
+      try{
+        const snapshot=await this.index.refresh(this.view);
+        if(!this.live||raw!==input.value.trim()||from!==filePath(this.view))return;
+        if(snapshot.failed.includes(path))throw Error("读取关联笔记失败，请重试。");
+        const dest=snapshot.nodes.find(n=>n.path===path&&n.entry.id===parts.id);
+        if(dest?.duplicateId)throw Error(duplicateMessage(path,parts.id,dest.duplicateLines));
+        if(!dest||!canDefine(dest.entry))throw Error("请选择已存在的定义节点。");
+        submit({type:"existing",target});
+      }catch(e){if(this.live)new Notice(String(e));}
+      finally{confirm.disabled=false;}
     });
     input.onkeydown=e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();confirm.click();}};
     input.focus();

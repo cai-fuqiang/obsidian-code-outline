@@ -1,3 +1,4 @@
+import {blockIdLines,duplicateMessage} from "./formats";
 import {ReferenceCatalog} from "./reference-catalog";
 import {App,Modal,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
@@ -96,11 +97,15 @@ export class LinkReader extends Modal {
     }
     if(!source||!notes.has(path))throw Error("原笔记已关闭。");
     const original=notes.get(path)!;
+    const ids=new Map<string,ReturnType<typeof blockIdLines>>();
     const trees=new Map<string,OutlineTree>();
     const show=(parent:HTMLElement,file:string,id:string,seen:Set<string>)=>{
       const key=file+"#"+id;
       if(seen.has(key)){parent.createDiv({text:"循环引用 · "+key});return true;}
       if(!notes.has(file))return false;
+      if(!ids.has(file))ids.set(file,blockIdLines(notes.get(file)!));
+      const rows=ids.get(file)!.get(id);
+      if(rows&&rows.length>1){parent.createDiv({text:duplicateMessage(file,id,rows)});return false;}
       if(!trees.has(file))trees.set(file,new OutlineTree(notes.get(file)!));
       const tree=trees.get(file)!,n=tree.byId.get(id);
       if(!n)return false;

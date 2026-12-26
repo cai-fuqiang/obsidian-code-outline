@@ -1,3 +1,4 @@
+import {blockIdLines,duplicateMessage} from "./formats";
 import { OutlineTree } from "./tree";
 
 export type TextChange={from:number;to:number;insert:string};
@@ -14,12 +15,6 @@ export function applyText(text:string,changes:TextChange[]) {
     result+=text.slice(cursor,c.from)+c.insert;cursor=c.to;
   }
   return result+text.slice(cursor);
-}
-const ID=/[ \t]+\^(co-[a-zA-Z0-9-]+)[ \t]*\r?$/gm;
-function ids(text:string) {
-  const found=new Map<string,number>();
-  for(const match of text.matchAll(ID))found.set(match[1],(found.get(match[1])||0)+1);
-  return found;
 }
 export function allocateId(used:ReadonlySet<string>) {
   let id:string;
@@ -99,12 +94,16 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
   if(srcText===undefined||destText===undefined)throw Error("源或目标笔记不存在。");
   const src=new OutlineTree(srcText),dest=new OutlineTree(destText);
   const exported=src.exportSubtree(id);
-  const srcIds=ids(srcText),used=new Set(ids(destText).keys());
+  const srcIds=blockIdLines(srcText),destIds=blockIdLines(destText),used=new Set(destIds.keys());
+  if(choice.anchor){
+    const rows=destIds.get(choice.anchor);
+    if(rows&&rows.length>1)throw Error(duplicateMessage(destination,choice.anchor,rows));
+  }
   const idMap=new Map<string,string>();
   // Copied nodes always receive fresh IDs; a move preserves IDs only if unambiguous.
   for(const n of exported.nodes){
     const old=n.entry.id;
-    if(srcIds.get(old)!==1)throw Error("源笔记存在重复块 ID："+old);
+    if(srcIds.get(old)?.length!==1)throw Error("源笔记存在重复块 ID · "+source+"#^"+old+" · 第 "+srcIds.get(old)?.join("、")+" 行");
     const next=mode==="move"&&!used.has(old)?old:allocate(new Set([...used,...srcIds.keys()]));
     if(used.has(next)||!/^co-[a-zA-Z0-9-]+$/.test(next))throw Error("无法分配唯一块 ID。");
     used.add(next);idMap.set(old,next);
@@ -171,7 +170,7 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
     if(path===destination)for(const n of exported.nodes)expected.set(idMap.get(n.entry.id)!,{parent:n===exported.root?insert.parentId:idMap.get(n.parent!.entry.id)!,ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata});
     if(expected.size!==next.nodes.length||next.nodes.some(n=>{const e=expected.get(n.entry.id);return !e||e.parent!==(n.parent?.entry.id||"")||e.ref!==n.entry.ref.url||e.status!==n.entry.status||JSON.stringify(e.unknown)!==JSON.stringify(n.entry.unknownMetadata);}))throw Error("转移会改变无关节点或布局："+path);
     // Re-check resulting IDs in raw Markdown, including unknown-format blocks.
-    if(path===destination){const counts=ids(after);for(const nextId of idMap.values())if(counts.get(nextId)!==1)throw Error("目标笔记块 ID 冲突："+nextId);}
+    if(path===destination){const counts=blockIdLines(after);for(const nextId of idMap.values())if(counts.get(nextId)?.length!==1)throw Error("目标笔记块 ID 冲突："+nextId);}
     edits.push({path,before,after,changes:delta});
   }
   edits.sort((a,b)=>(a.path===destination?0:a.path===source?2:1)-(b.path===destination?0:b.path===source?2:1));

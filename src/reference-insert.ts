@@ -1,9 +1,10 @@
+import {inProse,verifyLinkInsert,verifyOutlines} from "./reference-boundary";
 import {OutlineTree} from "./tree";
 import {App,MarkdownView,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
 import {filePath} from "./definitions";
-import {literalLines,parseEntries} from "./formats";
+import {literalLines} from "./formats";
 import {IndexModal} from "./index-modal";
 import {label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
@@ -46,11 +47,9 @@ class InsertPreview extends Modal {
 }
 
 export function insertReference(app:App,index:VaultIndex,view:EditorView,active:()=>EditorView|undefined){
-  const {doc,selection}=view.state,pos=selection.main.head,path=filePath(view),line=doc.lineAt(pos);
+  const {doc,selection}=view.state,pos=selection.main.head,path=filePath(view);
   const text=doc.toString();
-  if(!path||selection.ranges.length!==1||!selection.main.empty||literalLines(text).has(line.number-1)||
-    parseEntries(text).some(e=>e.from<=pos&&pos<=e.to)||parseReferences(text).some(r=>
-      r.kind==="inline"?r.from<pos&&pos<r.to:r.from<=pos&&pos<=r.to)){
+  if(!path||selection.ranges.length!==1||!selection.main.empty||!inProse(text,pos)){
     new Notice("请将单个光标放在笔记正文中。");return;
   }
   let catalog:ReferenceCatalog;
@@ -66,7 +65,8 @@ export function insertReference(app:App,index:VaultIndex,view:EditorView,active:
     const target=index.target(current,path);
     if(!target)throw Error("无法确认引用位置。");
     const insert=card?cardText(current,target):referenceLink(current,target);
-    if(card&&!parseReferences(text.slice(0,pos)+insert+text.slice(pos)).some(r=>r.kind==="inline"&&r.from===pos))
+    const next=verifyLinkInsert(text,pos,insert);
+    if(card&&!parseReferences(next).some(r=>r.kind==="inline"&&r.from===pos))
       throw Error("此处无法显示行内引用，请选择普通正文位置。");
     view.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full"),scrollIntoView:true});
   }).open(),"",false,undefined,undefined,n=>catalog.owner(n)?.entry.title).open();
@@ -114,18 +114,7 @@ export function basketTarget(app:App,inReader:boolean):BasketTarget {
       parsed.length!==refs.length+1||parsed.filter(r=>r!==added).some((r,i)=>
         next.slice(r.from,r.to)!==text.slice(refs[i].from,refs[i].to)))
       throw Error("此处会影响摘录结构，请换一个正文空行。");
-    const after=new OutlineTree(next);
-    before.verifyProtected(after);
-    const shifted=(pos?:number)=>pos===undefined||pos<line.from?pos:pos+insert.length-line.length;
-    if(before.markers.length!==after.markers.length||before.markers.some((m,i)=>{
-      const nextMarker=after.markers[i];
-      return shifted(m.from)!==nextMarker.from||shifted(m.heading?.from)!==nextMarker.heading?.from||
-        shifted(m.first)!==nextMarker.first;
-    }))throw Error("此处会影响大纲标题或格式标记，请换一个正文空行。");
-    if(before.nodes.length!==after.nodes.length||before.nodes.some(({entry:e,parent},i)=>{
-      const n=after.nodes[i];
-      return parent?.entry.id!==n.parent?.entry.id||text.slice(e.from,e.to)!==next.slice(n.entry.from,n.entry.to);
-    }))throw Error("此处会影响大纲，请换一个正文空行。");
+    verifyOutlines(text,next,line.from,before);
     view.dispatch({changes:{from:line.from,to:line.to,insert},selection:{anchor:line.from+insert.length},
       annotations:isolateHistory.of("full"),scrollIntoView:true});
   }};

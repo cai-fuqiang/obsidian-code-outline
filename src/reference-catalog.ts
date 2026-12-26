@@ -1,6 +1,6 @@
 import type {App} from "obsidian";
 import {accessIndex} from "./field-access";
-import {width} from "./formats";
+import {duplicateMessage,width} from "./formats";
 import {targetParts} from "./kinds";
 import {definitionNode,type IndexedNode} from "./vault-index";
 
@@ -55,11 +55,11 @@ export class ReferenceCatalog {
     const key=path+"#^"+id;
     if(!this.byId.has(key))throw Error("节点已删除或移动");
     const found=this.byId.get(key);
-    if(!found)throw Error("同一笔记中块 ID 重复");
+    if(!found)throw Error(duplicateMessage(path,id,this.nodes.find(n=>nodeKey(n)===key)?.duplicateLines));
     return found;
   }
   current(node:IndexedNode){
-    const found=this.byId.get(nodeKey(node));
+    const found=this.locate(node.path,node.entry.id);
     if(!found||found.entry.ref.url!==node.entry.ref.url)throw Error("节点已删除、移动或更换源码，请重新选择。");
     return found;
   }

@@ -104,3 +104,26 @@ export function scanNote(text:string):ScannedNote {
 export function blockedAt(markers:Marker[],pos:number) {
   return markers.find(m=>pos>=m.from && (pos<=m.to || (m.first!==undefined && pos<m.first)));
 }
+
+// Count before parsing V1, which intentionally keeps only the first node.
+// Reserve IDs in future formats too. Fenced examples and YAML aren't blocks.
+export function blockIdLines(text:string){
+  const result=new Map<string,number[]>();
+  if(!text.includes("^co-"))return result;
+  const lines=text.split("\n"),skip=literalLines(text);
+  for(const [i,line] of lines.entries()){
+    if(skip.has(i))continue;
+    const id=/(?:^|[ \t])\^(co-[a-zA-Z0-9-]+)[ \t]*\r?$/.exec(line)?.[1];
+    if(!id)continue;
+    const rows=result.get(id)??[];
+    rows.push(i+1);result.set(id,rows);
+  }
+  return result;
+}
+export function duplicateMessage(path:string,id:string,rows?:number[]){
+  return "块 ID 重复 · "+path+"#^"+id+(rows?" · 第 "+rows.join("、")+" 行":"");
+}
+export function checkBlockId(text:string,path:string,id:string){
+  const rows=blockIdLines(text).get(id);
+  if(rows&&rows.length>1)throw Error(duplicateMessage(path,id,rows));
+}

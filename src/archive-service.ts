@@ -1,3 +1,4 @@
+import {verifyLinkInsert} from "./reference-boundary";
 import {withReuse} from "./reuse";
 import {App,MarkdownView,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
@@ -10,7 +11,7 @@ import {noteScope} from "./reading-state";
 import {contains} from "./ranges";
 import type {Ref,SourceStore} from "./source";
 import {identicalRange,type IndexedNode,type VaultIndex} from "./vault-index";
-import {literalLines,parseEntries} from "./formats";
+import {checkBlockId,parseEntries} from "./formats";
 
 export type DestinationPlan=Awaited<ReturnType<ArchiveService["prepare"]>>;
 export type ArchiveContext={
@@ -136,12 +137,20 @@ export async function retryLink(app:App,node:IndexedNode) {
   const view=app.workspace.getActiveViewOfType(MarkdownView);
   const file=app.vault.getFileByPath(node.path);
   if(!view||view.getMode()!=="source"||!file||view.file===file)throw Error("请在目标专题笔记的空白行重试。");
-  const entries=parseEntries(await app.vault.read(file));
-  if(!entries.some(e=>e.id===node.entry.id&&e.ref.url===node.entry.ref.url))throw Error("引用目标已变化，请重新查找。");
-  const line=view.editor.getCursor();
-  if(app.workspace.getActiveViewOfType(MarkdownView)!==view||view.editor.getLine(line.line).trim())throw Error("请先定位到空白行。");
-  if(literalLines(view.editor.getValue()).has(line.line)||
-    app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),view.file?.path||"")?.path!==node.path)
+  const cm=(view.editor as unknown as {cm?:EditorView}).cm;
+  if(!cm||filePath(cm)===node.path)throw Error("请在目标专题笔记的空白行重试。");
+  const {doc,selection}=cm.state,path=filePath(cm),pos=selection.main.head;
+  if(!path||selection.ranges.length!==1||!selection.main.empty||doc.lineAt(pos).text.trim())
+    throw Error("请先定位到正文空白行。");
+  const text=await app.vault.read(file);
+  checkBlockId(text,node.path,node.entry.id);
+  if(!parseEntries(text).some(e=>e.id===node.entry.id&&e.ref.url===node.entry.ref.url))
+    throw Error("引用目标已变化，请重新查找。");
+  if(app.workspace.getActiveViewOfType(MarkdownView)!==view||view.getMode()!=="source"||
+    !cm.dom.isConnected||filePath(cm)!==path||cm.state.readOnly||cm.state.doc!==doc||!cm.state.selection.eq(selection)||
+    app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path)?.path!==node.path)
     throw Error("当前位置不可写或引用目标不明确。");
-  view.editor.replaceRange(blockLink(node.path,node.entry),line);
+  const insert=blockLink(node.path,node.entry);
+  verifyLinkInsert(doc.toString(),pos,insert);
+  cm.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
 }

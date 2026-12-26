@@ -1,4 +1,4 @@
-import {nodeText, type Entry} from "./formats";
+import {blockIdLines,nodeText, type Entry} from "./formats";
 import {kindStyle, type Kind} from "./kinds";
 import type {FormValue} from "./modal";
 import {contains,fileRange,label,sameFile} from "./ranges";
@@ -47,10 +47,8 @@ export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC
 export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string;member?:string;manual?:Declaration;inbox?:boolean};
 export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:ReadonlySet<string>) {
   if(lines && ref.end>lines.length)throw Error("选区超出文件行数。");
-  const seen=new Set<string>();
-  for(const match of text.matchAll(/\^(co-[a-zA-Z0-9-]+)[ \t]*\r?$/gm)){
-    if(seen.has(match[1]))throw Error("归档笔记包含重复块 ID，请先修复。");
-    seen.add(match[1]);
+  for(const lines of blockIdLines(text).values()){
+    if(lines.length>1)throw Error("归档笔记包含重复块 ID，请先修复。");
   }
   const tree=new OutlineTree(text,manual);
   if(tree.markers.some(m=>!m.supported)||tree.nodes.some(n=>n.entry.unsafeMetadata)||tree.nodes.length!==tree.byId.size)
