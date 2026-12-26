@@ -1071,3 +1071,25 @@
 .co-ref-step details[open] .co-ref-step-note {display:none}
 .co-ref-context {display:block;color:var(--co-mut);font-size:.85em}
 .co-ref-step .co-ref-card {margin-top:.35em;padding:.45em .65em;background:var(--co-bg);border-radius:6px}
+
+/* The collapsed reference is part of the current line, including its baseline. */
+.co-ref-compact, .co-ref-compact button.co-ref-trigger {
+  display:inline; font:inherit; line-height:inherit; letter-spacing:inherit; vertical-align:baseline;
+  height:auto; min-height:0; margin:0; padding:0; border:0; border-radius:0; box-shadow:none;
+  background:none; color:inherit; white-space:inherit; overflow-wrap:anywhere;
+}
+.co-ref-compact button.co-ref-trigger {
+  cursor:pointer; text-decoration:underline dotted var(--text-faint); text-underline-offset:.19em;
+}
+.co-ref-compact button.co-ref-trigger:is(:hover,:focus-visible,[aria-expanded=true]) {
+  color:var(--text-accent); background:none; box-shadow:none;
+}
+.co-ref-compact button.co-ref-trigger.is-unresolved {text-decoration-color:var(--text-error)}
+.co-ref-compact .co-ref-expanded {
+  display:flow-root; box-sizing:border-box; padding:.45em .8em; margin-block:.35em;
+  border-inline-start:2px solid var(--co-purple); background:var(--co-sub); overflow-wrap:anywhere;
+}
+.co-reference button.co-ref-board {float:right; color:var(--co-purple);font-size:.85em}
+.co-reader .co-reader-bar {flex-wrap:wrap}
+.co-reader .co-reader-bar .co-crumbs {flex:1;min-width:4em}
+.co-excerpt-footer {flex-wrap:wrap}
