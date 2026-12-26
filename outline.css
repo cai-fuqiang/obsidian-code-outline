@@ -87,7 +87,8 @@
   opacity:0; pointer-events:none; transition:opacity .1s;
 }
 .co-entry .co-open .co-extras {background:var(--co-tint)}
-.co-entry .co-row:hover .co-extras,.co-entry .co-row:focus-within .co-extras {opacity:1;pointer-events:auto}
+/* Keep title and note clicks clear until the pointer reaches the row actions. */
+.co-entry .co-actions:hover .co-extras,.co-entry .co-extras:focus-within {opacity:1;pointer-events:auto}
 .co-entry :is(.co-source-toggle,.co-detail-toggle) {flex:none; padding:.26em; color:var(--co-soft)}
 .co-entry :is(.co-source-toggle,.co-detail-toggle)[aria-expanded="true"] {color:var(--co-purple);background:var(--co-tint)}
 .co-entry .co-action {font-size:.88em; padding:.28em; color:var(--co-soft)}
