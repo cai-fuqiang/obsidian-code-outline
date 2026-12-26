@@ -5,6 +5,7 @@ import {sameRevision} from "./field-access";
 import {literalLines,parseEntries} from "./formats";
 import {targetParts} from "./kinds";
 import {label} from "./ranges";
+import {parseReferences} from "./reference-format";
 import type {ReferenceCatalog} from "./reference-catalog";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
@@ -13,9 +14,17 @@ import type {IndexedNode} from "./vault-index";
 export function noteReferences(text:string,from:number,to:number){
   const skip=literalLines(text),entries=parseEntries(text);
   const result:string[]=[];
-  let line=0,offset=0,entry=0;
+  // Links in the summary author's prose are not additional flow steps.
+  const contexts=parseReferences(text).flatMap(block=>{
+    const spans=block.context?[{from:block.from,to:block.context.to}]:[];
+    for(const link of block.links)if(link.context)spans.push({from:link.to,to:link.context.to});
+    return spans;
+  });
+  let line=0,offset=0,entry=0,context=0;
   for(const l of wikiLinks(text)){
     if(l.from<from||l.to>to||text[l.from-1]==="!"||!targetParts(l.link))continue;
+    while(contexts[context]?.to<=l.from)context++;
+    if(contexts[context]?.from<=l.from)continue;
     while(offset<l.from)if(text[offset++]==="\n")line++;
     while(entry<entries.length&&entries[entry].to<=l.from)entry++;
     if(skip.has(line)||entries[entry]?.from<=l.from)continue;

@@ -2,6 +2,8 @@ import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,ty
 import {StateField,type EditorState} from "@codemirror/state";
 import {Decoration,WidgetType,type DecorationSet,EditorView} from "@codemirror/view";
 import {editorForFile,filePath} from "./definitions";
+import {FlowContextModal} from "./flow-context";
+import {noteRenderer} from "./outline";
 import {previewReferences} from "./excerpt-modal";
 import {relation,stepContext} from "./excerpt";
 import {proseEditor} from "./field-access";
@@ -111,7 +113,7 @@ export class ReferenceView {
     // repeated paragraphs when every candidate has an explicit source block.
     const groups=new Map<string,ReferenceBlock[]>();
     for(const block of blocks){
-      const key=JSON.stringify([block.kind,block.links.map(l=>l.link)]);
+      const key=JSON.stringify([block.kind,!!block.context,block.links.map(l=>[l.link,!!l.context])]);
       if(!groups.has(key))groups.set(key,[]);
       groups.get(key)!.push(block);
     }
@@ -119,10 +121,22 @@ export class ReferenceView {
       const [block]=group;
       const matches=candidates.filter(p=>{
         if(!el.contains(p)||p.closest("pre,blockquote,.co-reference,li")||p.tagName!==(block.kind==="flow"?"UL":"P"))return false;
-        if(block.kind==="flow"&&p.querySelectorAll("li").length!==block.links.length)return false;
-        const links=p.querySelectorAll("a.internal-link[data-href]");
-        if(links.length!==block.links.length||!Array.from(links).every((a,i)=>a.getAttribute("data-href")===block.links[i].link))return false;
         const copy=p.cloneNode(true) as HTMLElement;
+        if(block.kind==="flow"){
+          // Quoted prose can contain its own lists, code and internal links.
+          // Check its position before considering the remaining list a flow.
+          const expected=block.links.map(l=>!!l.context);
+          if(block.context)expected.unshift(true);
+          const quotes=Array.from(copy.querySelectorAll("blockquote,.callout"))
+            .filter(q=>!q.parentElement?.closest("blockquote,.callout"));
+          const owners=new Set(quotes.map(q=>q.closest("li")));
+          for(const q of quotes)q.remove();
+          const items=Array.from(copy.querySelectorAll("li"));
+          if(items.length!==expected.length||quotes.length!==expected.filter(Boolean).length||
+            items.some((li,i)=>expected[i]!==owners.has(li)))return false;
+        }
+        const links=copy.querySelectorAll("a.internal-link[data-href]");
+        if(links.length!==block.links.length||!Array.from(links).every((a,i)=>a.getAttribute("data-href")===block.links[i].link))return false;
         copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach(a=>a.remove());
         return !copy.textContent?.trim()&&!copy.querySelector("img,code,button,.internal-embed");
       });
@@ -212,7 +226,6 @@ export class ReferenceView {
       toggle(!shown);
       return;
     }
-    if(view)this.editButton(el,view,block);
     this.flow(m,catalog,nodes,labels,folded,expanded);
     view?.requestMeasure();
   }
@@ -222,22 +235,43 @@ export class ReferenceView {
     },"co-ref-edit");
   }
   private flow(m:Mount,catalog:ReferenceCatalog,nodes:(IndexedNode|undefined)[],labels:string[],folded:boolean,expanded:boolean[]){
-    const {el,block}=m;
-    button(el,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
+    const {el,block,view}=m;
+    const tools=el.createDiv("co-ref-tools");
+    const edit=(index:number|null,title="")=>{
+      if(!view||!this.mounts.has(el)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==m.path||
+        view.state.sliceDoc(block.from,block.to)!==m.raw){
+        new Notice("摘录已变化或不可编辑，请重新打开。");return;
+      }
+      new FlowContextModal(this.app,view,block,index,title).open();
+    };
+    const renderer=noteRenderer(this.app,m.path);
+    m.disposers.add(renderer.unload);
+    const writable=view&&!view.state.readOnly;
+    if(writable)button(tools,block.context?"编辑引言":"＋ 引言",()=>edit(null),"co-ref-intro-edit");
+    button(tools,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
       const snapshot=await this.index.refresh(m.view);
       if(!this.mounts.has(el))throw Error("摘录已变化，请重新打开。");
       return new ReferenceCatalog(this.app,snapshot.nodes);
     }),"co-ref-board");
+    if(view)this.editButton(tools,view,block);
     const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
     group.createEl("summary",{text:"流程摘录 · "+nodes.length+" 步"});
     group.ontoggle=()=>m.view?.requestMeasure();
+    if(block.context)renderer.markdown(group.createDiv("co-ref-intro"),block.context.markdown);
     for(const [i,link] of block.links.entries()){
       const node=nodes[i],row=group.createDiv("co-ref-step");
       row.style.setProperty("--step-depth",String(Math.min(4,link.depth)));
       row.createSpan({cls:"co-ref-number",text:String(i+1)});
       const content=row.createDiv("co-ref-step-body");
-      content.createDiv({cls:"co-ref-relation",text:labels[i]});
+      const header=content.createDiv("co-ref-step-head");
+      header.createDiv({cls:"co-ref-relation",text:labels[i]});
+      if(writable){
+        const title=node?.entry.title||link.alias.slice(1)||link.link;
+        const annotate=button(header,link.context?"编辑注解":"＋ 注解",()=>edit(i,title),"co-ref-annotate");
+        annotate.setAttribute("aria-label","第 "+(i+1)+" 步后"+(link.context?"编辑":"添加")+"本文注解");
+      }
       const step=content.createEl("details");
+      if(link.context)renderer.markdown(content.createDiv("co-ref-local"),link.context.markdown);
       if(!node){step.open=true;step.createEl("summary",{text:link.alias.slice(1)||link.link});this.card(m,step,link,node,catalog);continue;}
       step.open=!!expanded[i];
       const summary=step.createEl("summary");

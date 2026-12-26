@@ -4,9 +4,11 @@ import {targetParts} from "./kinds";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
-export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number};
+type FlowContext={markdown:string;to:number};
+export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number;context?:FlowContext};
 export type ReferenceBlock={
   kind:"inline"|"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
+  context?:FlowContext;
 };
 const inline="<!-- co-ref inline v=1 -->";
 const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=1 -->",end="<!-- /co-ref -->";
@@ -21,6 +23,27 @@ export function cardText(node:IndexedNode,target?:string){
 export function flowText(steps:{node:IndexedNode;depth:number}[]){
   if(!steps.length)throw Error("请先选择摘录节点。");
   return [flow,...steps.map(({node,depth})=>"  ".repeat(depth)+"- "+referenceLink(node)),end].join("\n");
+}
+
+// An introduction is a quoted first list item. A step owns the quote immediately
+// beneath its link, so repeated occurrences never share an annotation.
+export function flowContextChange(text:string,block:ReferenceBlock,index:number|null,value:string){
+  const link=index===null?undefined:block.links[index];
+  if(block.kind!=="flow"||(index!==null&&!link))throw Error("无法定位流程步骤。");
+  const owner=link??block;
+  const from=link?.to??block.from+flow.length,to=owner.context?.to??from;
+  const eol=text.startsWith("\r\n",from)?"\r\n":"\n";
+  const indent="  ".repeat((link?.depth??0)+1);
+  const markdown=value.trim()?value.replace(/\r\n?/g,"\n"):"";
+  const insert=markdown?markdown.split("\n").map((line,i)=>
+    eol+(!link&&!i?"- ":indent)+">"+(line?" "+line:"")).join(""):"";
+  const next=text.slice(0,from)+insert+text.slice(to);
+  const parsed=parseReferences(next).find(r=>r.from===block.from&&r.kind==="flow");
+  const saved=index===null?parsed?.context:parsed?.links[index]?.context;
+  if(!parsed||parsed.to!==block.to+insert.length-(to-from)||(saved?.markdown??"")!==markdown||
+    parsed.links.length!==block.links.length||parsed.links.some((l,i)=>l.link!==block.links[i].link))
+    throw Error("注解影响了流程结构，请检查代码围栏或 HTML 注释是否闭合。");
+  return {from,to,insert};
 }
 
 // Probe the marker positions through the same literal/comment scanner as native links.
@@ -44,6 +67,15 @@ export function parseReferences(text:string):ReferenceBlock[]{
       if(open&&open.links.length&&(open.kind==="flow"||open.links.length===1))result.push({...open,lineEnd:i,to:from+line.length});
       open=undefined;
     }else if(open){
+      if(open.kind==="flow"){
+        const step=open.links.at(-1),owner=step??open;
+        const prefix=(!step&&!owner.context?"- ":"  ".repeat((step?.depth??0)+1))+">";
+        if(line===prefix||line.startsWith(prefix+" ")){
+          const prior=owner.context?owner.context.markdown+"\n":"";
+          owner.context={markdown:prior+line.slice(prefix.length+1),to:from+line.length};
+          continue;
+        }
+      }
       const prefix=open.kind==="flow"?/^(?:  )*- /.exec(line)?.[0]:"";
       if(prefix===undefined){open=undefined;continue;}
       const depth=prefix?prefix.length/2-1:0;

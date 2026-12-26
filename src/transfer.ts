@@ -42,7 +42,7 @@ export function wikiLinks(text:string):WikiLink[] {
   const links:WikiLink[]=[];
   let offset=0,fence="",inline="",comment=false;
   for(const line of text.split("\n")) {
-    const marker=/^(?:[ \t]*(?:>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+))*[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    const marker=/^(?:[ \t]*(?:>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+))*[ \t]*(`{3,}|~{3,})(.*)\r?$/.exec(line);
     if(fence) {if(marker&&marker[1].startsWith(fence)&&!marker[2].trim())fence="";offset+=line.length+1;continue;}
     if(marker&&!comment){fence=marker[1];inline="";offset+=line.length+1;continue;}
     let i=0;

@@ -692,8 +692,8 @@ export function outlineExtension(
   return [field, persist, EditorView.atomicRanges.of(view => view.state.field(field).decorations)];
 }
 
-export function noteRenderer(app:App|undefined,view:EditorView) {
-  const sourcePath = view.state.field(editorInfoField,false)?.file?.path || "";
+export function noteRenderer(app:App|undefined,view:EditorView|string) {
+  const sourcePath = typeof view==="string"?view:view.state.field(editorInfoField,false)?.file?.path || "";
   let component: Component | undefined;
   const markdown = (el:HTMLElement, text:string) => {
     if (!app || !text) { el.textContent = text; return; }
