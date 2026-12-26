@@ -215,3 +215,12 @@ test("only the heading belonging to the marker changes; surrounding Markdown and
   assert.throws(()=>updated.renameOutline(updated.nodes[0],"  "),/标题/);
   assert.throws(()=>updated.renameOutline(updated.nodes[0],"a\nb"),/标题/);
 });
+
+test("format report locates duplicate IDs and protects their entire outline without locking unrelated lists",()=>{
+  const doc=[item("root"),"  "+item("child"),"","^co-child","",item("other"),"","~~~",item("other"),"~~~"].join("\n");
+  const tree=new OutlineTree(doc);
+  assert.match(tree.formatReport(),/重复块 ID.*co-child.*2、4/);
+  assert.throws(()=>tree.remove(tree.byId.get("co-root"),true),/重复块 ID/);
+  assert.throws(()=>edit(tree,tree.byId.get("co-child"),{note:"changed"}),/重复块 ID/);
+  assert.equal(edit(tree,tree.byId.get("co-other"),{note:"changed"}),doc.replace("note ^co-other","changed ^co-other"));
+});

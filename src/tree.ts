@@ -1,5 +1,5 @@
 import {declaration,hasDeclaration} from "./declarations";
-import { nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
+import { blockIdLines, nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
 import { contains, label, RangeDraft, sameFile, sections } from "./ranges";
 import type { FormValue, ParentOption } from "./modal";
@@ -69,7 +69,24 @@ export class OutlineTree {
     return blockedAt(this.markers,pos);
   }
 
-  private writable(n:Node) {
+  private duplicateBlocks?:Map<string,string>;
+  private duplicates(){
+    if(this.duplicateBlocks)return this.duplicateBlocks;
+    const result=new Map<string,string>();
+    for(const [id,lines] of blockIdLines(this.text)){
+      const node=this.byId.get(id);
+      if(node&&lines.length>1){
+        const issue="#^"+id+" · 第 "+lines.join("、")+" 行";
+        const old=result.get(node.block);
+        result.set(node.block,old?old+"，"+issue:issue);
+      }
+    }
+    return this.duplicateBlocks=result;
+  }
+
+  private writable(n:Node,path="") {
+    const duplicate=this.duplicates().get(n.block);
+    if(duplicate)throw Error("重复块 ID · "+path+duplicate+"，请先在源码模式核对。");
     if (this.byId.get(n.entry.id)!==n || this.unsafe.has(n.block))
       throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
   }
@@ -83,6 +100,7 @@ export class OutlineTree {
       if(!m.supported) lines.push("第 "+m.line+" 行 · "+(m.version?"不支持格式 "+m.version:"格式标记异常")+"，插件已禁止写入。");
       else if(m.first===undefined || !roots.has(m.first)) lines.push("第 "+m.line+" 行 · 格式标记后没有可识别的大纲。");
     }
+    for(const issue of this.duplicates().values())lines.push("重复块 ID · "+issue+"，已停止该大纲的结构化编辑。");
     if (this.unsafe.size) lines.push(this.unsafe.size+" 个大纲存在无法安全写回的元数据。");
     return lines.join("\n");
   }
@@ -355,10 +373,10 @@ export class OutlineTree {
   }
 
   /** The transfer planner works on the exact Markdown, not serialized nodes. */
-  exportSubtree(id:string) {
+  exportSubtree(id:string,path="") {
     const n=this.target(id);
     if(!n)throw Error("请选择源码节点。");
-    this.writable(n);
+    this.writable(n,path);
     this.checkBoundary(n);
     if(this.text.includes("\r"))throw Error("源笔记包含 CRLF，请先转换为 LF 再转移子树。");
     const nodes=this.nodes.slice(n.index,n.index+n.count+1);

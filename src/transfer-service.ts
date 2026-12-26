@@ -3,12 +3,16 @@ import type { EditorView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { filePath } from "./definitions";
-import { executeTransfer, recoverTransfer, planTransfer, type NoteEdit, type TransferIO, type TransferPlan, type TransferOutcome } from "./transfer";
+import {targetParts} from "./kinds";
+import { wikiLinks, executeTransfer, recoverTransfer, planTransfer, type NoteEdit, type TransferIO, type TransferPlan, type TransferOutcome } from "./transfer";
 
+// The transfer journal already contains the changed notes. For the rest of
+// the vault keep only counts of links that predated the destination blocks.
+type LinkGuard={destination:string;ids:Set<string>;baseline:Map<string,number>};
 type OpenNote={view:MarkdownView;editor:EditorView};
 export class TransferService {
   private busy=false;
-  private journal:{edits:NoteEdit[];failed:boolean}|undefined;
+  private journal:{edits:NoteEdit[];failed:boolean;guard:LinkGuard}|undefined;
   constructor(private app:App){}
   get running(){return this.busy;}
   get needsRecovery(){return !!this.journal?.failed;}
@@ -35,6 +39,22 @@ export class TransferService {
     return notes;
   }
   resolve=(link:string,from:string)=>this.app.metadataCache.getFirstLinkpathDest(link,from)?.path;
+  private countLinks(notes:ReadonlyMap<string,string>,guard:LinkGuard,original:boolean,skip=new Set<string>()){
+    const counts=original?guard.baseline:new Map<string,number>();
+    for(const [path,text] of notes){
+      if(path===guard.destination||skip.has(path)||!text.includes("#^co-"))continue;
+      for(const {link} of wikiLinks(text)){
+        const part=targetParts(link);
+        if(!part?.file||!guard.ids.has(part.id)||this.resolve(part.file,path)!==guard.destination)continue;
+        const key=JSON.stringify([path,link]);
+        const count=(counts.get(key)??0)+1;
+        if(!original&&count>(guard.baseline.get(key)??0))
+          throw Error("恢复会使新增引用失效，请先核对："+path+" · [["+link+"]]");
+        counts.set(key,count);
+      }
+    }
+  }
+
   private io(source?:EditorView):TransferIO {
     const get=(path:string)=>{
       const file=this.app.vault.getFileByPath(path);
@@ -86,6 +106,8 @@ export class TransferService {
       // All changed notes must have a saved, unambiguous working copy before any write.
       const io=this.io(source);
       for(const edit of plan.edits)if(await io.read(edit.path)!==edit.before)throw Error("笔记已变化："+edit.path);
+      const guard:LinkGuard={destination:plan.choice.destination,ids:new Set(plan.idMap.values()),baseline:new Map()};
+      this.countLinks(preview,guard,true);
       const expected=new Map(preview);
       const guarded:TransferIO={read:io.read,write:async edit=>{
         if(plan.choice.mode==="move"&&edit.path===plan.choice.source&&edit.before===plan.sourceGuard.before&&edit.after!==edit.before){
@@ -94,10 +116,13 @@ export class TransferService {
           const latest=await this.snapshot(source);
           if(!equal(latest,expected))throw Error("写入过程中笔记库发生变化，已阻止删除源子树。");
         }
+        // During automatic rollback the destination is removed last.
+        if(edit.path===guard.destination&&edit.after===preview.get(guard.destination))
+          this.countLinks(await this.snapshot(source),guard,false);
         await io.write(edit);expected.set(edit.path,edit.after);
       }};
       const result=await executeTransfer(plan,guarded);
-      if(result.pending.length)this.journal={edits:result.pending,failed:!result.ok};
+      if(result.pending.length)this.journal={edits:result.pending,failed:!result.ok,guard};
       // A completely rolled-back failure should not erase earlier successful recovery data.
       return result;
     } finally {this.busy=false;}
@@ -111,8 +136,15 @@ export class TransferService {
       const io=this.io();
       // Explicit undo of a successful transfer never starts with a changed note.
       if(!journal.failed)for(const edit of journal.edits)if(await io.read(edit.path)!==edit.after)throw Error("笔记已被修改，不能自动撤销："+edit.path);
-      const result=await recoverTransfer(journal.edits,io);
-      this.journal=result.pending.length?{edits:result.pending,failed:true}:undefined;
+      const {guard,edits}=journal;
+      // First avoid a partial undo. Check again after restoring source and
+      // backlinks, immediately before removing the last copy in destination.
+      this.countLinks(await this.snapshot(),guard,false,new Set(edits.map(e=>e.path)));
+      const result=await recoverTransfer(edits,{read:io.read,write:async edit=>{
+        if(edit.path===guard.destination)this.countLinks(await this.snapshot(),guard,false);
+        await io.write(edit);
+      }});
+      this.journal=result.pending.length?{edits:result.pending,failed:true,guard}:undefined;
       return result;
     }finally{this.busy=false;}
   }

@@ -166,3 +166,52 @@ test("cross-note move updates card and excerpt links, including a remapped targe
  assert.equal(next,topic.replaceAll("Src#","Dest#").replace("co-definition","co-new-1"));
  assert.deepEqual(api.parseReferences(next).map(b=>b.links.length),[1,2]);
 });
+
+for(const mode of ["move","copy"])test(mode+" undo guards later references to newly assigned destination IDs, even from an unsaved editor",async t=>{
+ const plugin=new api.Plugin(),map=notes(),mock=mockVault(plugin,map);plugin.onload();
+ const view=mount(source,plugin.extension,"Src.md");mock.add("Src.md",view);
+ const other=mount(map.get("Other.md"),plugin.extension,"Other.md");mock.add("Other.md",other);
+ t.after(()=>{plugin.onunload();view.destroy();other.destroy()});
+ const service=new api.TransferService(plugin.app),snapshot=await service.snapshot(view);
+ const p=api.planTransfer(snapshot,{source:"Src.md",id:"co-root",destination:"Dest.md",mode},service.resolve,alloc());
+ assert.ok((await service.run(p,snapshot,view)).ok);
+ const link="[[Dest#^"+p.idMap.get("co-definition")+"|新引用]]";
+ const before=new Map(map);
+ other.dispatch({changes:{from:other.state.doc.length,insert:"\n"+link}});
+ await assert.rejects(service.recover(),/新增引用.*Other.md/);
+ assert.deepEqual(map,before);
+ other.dispatch({changes:{from:0,to:other.state.doc.length,insert:"变更\n`"+link+"`"}});
+ assert.ok((await service.recover()).ok);assert.deepEqual(map,notes());
+});
+
+test("a reference introduced during recovery retains the destination until a safe retry",async t=>{
+ const plugin=new api.Plugin(),map=notes(),mock=mockVault(plugin,map);plugin.onload();
+ const view=mount(source,plugin.extension,"Src.md");mock.add("Src.md",view);
+ t.after(()=>{plugin.onunload();view.destroy()});
+ const service=new api.TransferService(plugin.app),snapshot=await service.snapshot(view);
+ const p=api.planTransfer(snapshot,{source:"Src.md",id:"co-root",destination:"Dest.md",mode:"move"},service.resolve,alloc());
+ assert.ok((await service.run(p,snapshot,view)).ok);
+ const process=plugin.app.vault.process;
+ plugin.app.vault.process=async(f,fn)=>{const result=await process(f,fn);if(f.path==="Third.md")map.set("Other.md","[[Dest#^co-root]]");return result};
+ const answer=await service.recover();
+ assert.equal(answer.ok,false);assert.equal(service.needsRecovery,true);
+ assert.equal(map.get("Src.md"),source);assert.notEqual(map.get("Dest.md"),target);
+ map.set("Other.md","# Section");
+ assert.ok((await service.recover()).ok);assert.deepEqual(map,notes());
+});
+
+test("automatic rollback keeps the destination when a new backlink arrives before source deletion",async t=>{
+ const plugin=new api.Plugin(),map=notes(),mock=mockVault(plugin,map);plugin.onload();
+ const view=mount(source,plugin.extension,"Src.md");mock.add("Src.md",view);
+ t.after(()=>{plugin.onunload();view.destroy()});
+ const service=new api.TransferService(plugin.app),snapshot=await service.snapshot(view);
+ const p=api.planTransfer(snapshot,{source:"Src.md",id:"co-root",destination:"Dest.md",mode:"move"},service.resolve,alloc());
+ const process=plugin.app.vault.process;
+ plugin.app.vault.process=async(f,fn)=>{const result=await process(f,fn);if(f.path==="Third.md")map.set("Other.md","![[Dest#^co-root]]");return result};
+ const answer=await service.run(p,snapshot,view);
+ assert.equal(answer.ok,false);assert.match(answer.message,/新增引用/);
+ assert.equal(service.needsRecovery,true);assert.equal(map.get("Src.md"),source);
+ assert.notEqual(map.get("Dest.md"),target);
+ map.set("Other.md","# Section");
+ assert.ok((await service.recover()).ok);assert.deepEqual(map,notes());
+});

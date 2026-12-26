@@ -93,7 +93,7 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
   const srcText=notes.get(source),destText=notes.get(destination);
   if(srcText===undefined||destText===undefined)throw Error("源或目标笔记不存在。");
   const src=new OutlineTree(srcText),dest=new OutlineTree(destText);
-  const exported=src.exportSubtree(id);
+  const exported=src.exportSubtree(id,source);
   const srcIds=blockIdLines(srcText),destIds=blockIdLines(destText),used=new Set(destIds.keys());
   if(choice.anchor){
     const rows=destIds.get(choice.anchor);

@@ -73,7 +73,7 @@ export class TransferModal extends Modal {
           const details=summary.createEl("details");details.createEl("summary",{text:`${changed.length} 个块 ID 将重新分配`});
           for(const [old,next] of changed)details.createDiv({cls:"co-transfer-file",text:old+" → "+next});
         }
-        summary.createDiv({cls:"co-parent-help",text:"目标优先写入，源最后移除。跨文件操作请使用专用恢复命令，不要逐篇 Ctrl+Z。只重写原生 Wiki 双链；Markdown 格式块链接须先手动转换。恢复记录仅保留在当前插件会话。"});
+        summary.createDiv({cls:"co-parent-help",text:"目标优先写入，源最后移除。跨文件操作请使用专用恢复命令，不要逐篇 Ctrl+Z。只重写原生 Wiki 双链；Markdown 格式块链接须先手动转换。恢复前会检查新增的目标块双链。恢复记录仅保留在当前插件会话。"});
         status.textContent="请核对写入范围。任何笔记发生变化都会要求重新预览。";
         apply.disabled=false;
       }catch(e){if(this.live)status.textContent=e instanceof Error?e.message:String(e);plan=undefined;}
