@@ -6,15 +6,16 @@ import type {IndexedNode} from "./vault-index";
 
 export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number};
 export type ReferenceBlock={
-  kind:"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
+  kind:"inline"|"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
 };
+const inline="<!-- co-ref inline v=1 -->";
 const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=1 -->",end="<!-- /co-ref -->";
 export function referenceLink(node:IndexedNode,target?:string){
   const native=blockLink(node.path,node.entry);
   return target?"[["+target+native.slice(native.indexOf("|")):native;
 }
 export function cardText(node:IndexedNode,target?:string){
-  return [start,referenceLink(node,target),end].join("\n");
+  return referenceLink(node,target)+inline;
 }
 
 export function flowText(steps:{node:IndexedNode;depth:number}[]){
@@ -25,7 +26,7 @@ export function flowText(steps:{node:IndexedNode;depth:number}[]){
 // Probe the marker positions through the same literal/comment scanner as native links.
 // Keep every offset intact, including CRLF and non-BMP titles.
 export function parseReferences(text:string):ReferenceBlock[]{
-  if(!text.includes(start)&&!text.includes(flow))return [];
+  if(!text.includes(start)&&!text.includes(flow)&&!text.includes(inline))return [];
   const skip=literalLines(text.replace(/\r\n/g,"\n"));
   const probe=text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm,s=>"[[x]]".padEnd(s.length));
   const visible=new Map(wikiLinks(probe).map(l=>[l.from,l]));
@@ -50,6 +51,12 @@ export function parseReferences(text:string):ReferenceBlock[]{
       const link=visible.get(from+prefix.length);
       if(!link||link.to!==from+line.length||!targetParts(link.link))open=undefined;
       else open.links.push({...link,depth});
+    }else if(!nested&&line.includes(inline)){
+      for(const match of line.matchAll(/\[\[/g)){
+        const at=from+match.index!,link=visible.get(at);
+        if(!link||text[at-1]==="!"||!targetParts(link.link)||!text.startsWith(inline,link.to))continue;
+        result.push({kind:"inline",from:at,to:link.to+inline.length,lineStart:i,lineEnd:i,links:[{...link,depth:0}]});
+      }
     }
   }
   return result;

@@ -34,3 +34,16 @@ test("flow accepts exact native lists, including repeated nodes, rejects malform
   for(const lines of [[],[link],["  "+item],[item,"    "+item],[" "+item],[item,card],[item,"正文"],[item,"- !"+link]])
     assert.equal(api.parseReferences(flow(lines)).length,0);
 });
+test("inline cards have one native link, no line breaks and exact ranges among ordinary links",()=>{
+  const {source}=require("./reference-fixture.cjs");
+  const raw=api.cardText({entry:api.parseEntries(source)[0],path:"Code/A.md"});
+  assert.ok(!raw.includes("\n"));
+  const text="正文 "+link+" 先"+raw+"，再"+raw+"。";
+  const refs=api.parseReferences(text);
+  assert.deepEqual(refs.map(r=>r.kind),["inline","inline"]);
+  for(const r of refs)assert.equal(text.slice(r.from,r.to),raw);
+  assert.equal(api.wikiLinks(text).length,3);
+  for(const s of ["!"+raw,"~~~\n"+raw+"\n~~~","\u0060"+raw+"\u0060","---\n"+raw+"\n---",
+    "<!-- "+raw+" -->",raw.replace("v=1","v=3"),"<!-- co-ref card v=1 -->\n"+raw+"\n<!-- /co-ref -->"])
+    assert.equal(api.parseReferences(s).length,0,s);
+});

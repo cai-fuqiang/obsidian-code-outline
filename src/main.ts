@@ -1,3 +1,6 @@
+import {previewReferences} from "./excerpt-modal";
+import {noteReferences} from "./reference-canvas";
+import {ReferenceCatalog} from "./reference-catalog";
 import {ReferenceView} from "./reference-view";
 import {copyCard,insertReference} from "./reference-insert";
 import {proseEditor} from "./field-access";
@@ -142,6 +145,24 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"insert-reference",name:"插入源码引用",callback:()=>{
       const view=active();if(view)insertReference(this.app,this.index,view,active);
     }});
+    const fromReferences=(selectionOnly=false)=>{
+      const view=active();if(!view)return;
+      const {doc,selection}=view.state,path=filePath(view);
+      if(!path||selection.ranges.length!==1){new Notice("请在一篇笔记中选择一段正文。");return;}
+      const range=selection.main;
+      if(selectionOnly&&range.empty){new Notice("选区已变化，请重新选择。");return;}
+      const links=noteReferences(doc.toString(),range.empty?0:range.from,range.empty?doc.length:range.to);
+      void previewReferences(this.app,path,links,async()=>{
+        const snapshot=await this.index.refresh(view);
+        if(!view.dom.isConnected||filePath(view)!==path||!view.state.doc.eq(doc))throw Error("笔记已变化，请重新选择引用。");
+        return new ReferenceCatalog(this.app,snapshot.nodes);
+      });
+    };
+    this.addCommand({id:"references-to-canvas",name:"从笔记引用生成白板流程图",callback:()=>fromReferences()});
+    this.registerEvent(this.app.workspace.on("editor-menu",(menu,editor)=>{
+      if(editor.somethingSelected()&&editor.getSelection().includes("#^co-"))
+        menu.addItem(item=>item.setTitle("从选中引用生成白板流程图").setIcon("workflow").onClick(()=>fromReferences(true)));
+    }));
     const open = () => { const view = active(); if (view) this.add(view); };
     for (const [id, name, action] of [
       ["collapse-source", "收起全部源码", "hideSource"],

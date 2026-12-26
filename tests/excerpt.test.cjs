@@ -55,14 +55,14 @@ test("reader checks survive cross-file jumps, back and preview edits; pasted and
   const reader=p.read(v,api.parseEntries(source)[0]),root=reader.contentEl;
   const check=id=>root.querySelector('[data-node="co-'+id+'"] input.co-excerpt-check');
   assert.equal(check("move"),null);
-  byText(root,"摘录").click();check("move").click();assert.equal(check("call").checked,false);
+  byText(root,"摘录 / 白板流程图").click();check("move").click();assert.equal(check("call").checked,false);
   check("call").click();root.querySelector('[data-node="co-call"] .co-call-target').click();await wait();
   assert.equal(reader.view,dest);
   check("lock").click();check("check").click();
   root.querySelector('[title="后退"]').click();await wait();
   assert.equal(reader.view,v);assert.equal(check("call").checked,true);
   assert.match(root.querySelector(".co-excerpt-footer").textContent,/已选 4 步/);
-  byText(root,"预览摘录").click();await wait();
+  byText(root,"预览摘录 / 生成白板").click();await wait();
   const preview=document.querySelector(".co-excerpt-modal");
   byText(preview,"下移").click();await wait();assert.match(labels(preview)[1],/本文顺序/);
   byText(preview,"下移").click();await wait();
@@ -96,9 +96,9 @@ test("clipboard failure, retarget after preview, removal, explicit discard and c
   host.requestUrl=async()=>({status:200,text:"1\n".repeat(40)});
   let writes=0;clipboard(async()=>{writes++;throw Error("clipboard denied");});
   const v=open("Code/Caller.md"),reader=p.read(v,api.parseEntries(source)[0]),root=reader.contentEl;
-  byText(root,"摘录").click();
+  byText(root,"摘录 / 白板流程图").click();
   for(const b of root.querySelectorAll("input.co-excerpt-check"))b.click();
-  byText(root,"预览摘录").click();await wait();
+  byText(root,"预览摘录 / 生成白板").click();await wait();
   const modal=document.querySelector(".co-excerpt-modal");
   byText(modal,"复制摘录").click();await wait();assert.equal(writes,1);assert.equal(reader.excerpt.dirty,true);
   assert.match(warnings.at(-1),/已保留选择/);

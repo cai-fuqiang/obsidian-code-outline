@@ -2,10 +2,12 @@ import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,ty
 import {StateField,type EditorState} from "@codemirror/state";
 import {Decoration,WidgetType,type DecorationSet,EditorView} from "@codemirror/view";
 import {editorForFile,filePath} from "./definitions";
+import {previewReferences} from "./excerpt-modal";
 import {relation,stepContext} from "./excerpt";
 import {proseEditor} from "./field-access";
 import {repairLink} from "./note-links";
 import {renderPreview} from "./preview";
+import {wikiLinks} from "./transfer";
 import {label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
 import {parseReferences,type ReferenceBlock,type ReferenceLink} from "./reference-format";
@@ -27,7 +29,7 @@ class ReferenceWidget extends WidgetType {
   constructor(private service:ReferenceView,private path:string,private block:ReferenceBlock,private raw:string){super();}
   eq(other:ReferenceWidget){return this.path===other.path&&this.raw===other.raw&&this.block.from===other.block.from;}
   toDOM(view:EditorView){
-    const el=view.dom.ownerDocument.createElement("div");
+    const el=view.dom.ownerDocument.createElement(this.block.kind==="inline"?"span":"div");
     this.service.mount({el,view,path:this.path,block:this.block,raw:this.raw,disposers:new Set()});
     return el;
   }
@@ -38,7 +40,7 @@ export class ReferenceView {
   private mounts=new Map<HTMLElement,Mount>();
   private timer?:ReturnType<typeof setTimeout>;
   private generation=0;
-  private sections=new WeakMap<MarkdownPostProcessorContext,{source:string;text:string;blocks:ReferenceBlock[]}>();
+  private sections=new WeakMap<MarkdownPostProcessorContext,{source:string;text:string;blocks:ReferenceBlock[];lines:number[]}>();
   private pendingMount=false;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
     private open:(node:IndexedNode,source?:EditorView)=>Promise<void>){}
@@ -53,7 +55,7 @@ export class ReferenceView {
         const {from,to}=block;
         if(state.selection.ranges.some(r=>r.to>from&&r.from<to))return [];
         const widget=new ReferenceWidget(this,path,block,state.sliceDoc(from,to));
-        return [Decoration.replace({block:true,widget}).range(from,to)];
+        return [Decoration.replace({block:block.kind!=="inline",widget}).range(from,to)];
       }));
     };
     return StateField.define<DecorationSet>({
@@ -73,11 +75,36 @@ export class ReferenceView {
     let cached=this.sections.get(ctx);
     if(!cached||cached.source!==section.text){
       const text=section.text.replace(/\r\n/g,"\n");
-      cached={source:section.text,text,blocks:parseReferences(text)};
+      const lines=[0];
+      for(const m of text.matchAll(/\n/g))lines.push(m.index!+1);
+      cached={source:section.text,text,blocks:parseReferences(text),lines};
       this.sections.set(ctx,cached);
     }
-    const {text}=cached;
-    const blocks=cached.blocks.filter(r=>r.lineStart+1>=section.lineStart&&r.lineEnd-1<=section.lineEnd);
+    const {text,lines}=cached;
+    const start=lines[section.lineStart]??0,end=lines[section.lineEnd+1]??text.length;
+    const inline=cached.blocks.filter(r=>r.kind==="inline"&&r.from>=start&&r.to<=end);
+    if(inline.length){
+      // Pair occurrences in source order so an ordinary link to the same ID stays native.
+      const anchors=Array.from(el.querySelectorAll<HTMLElement>("a.internal-link[data-href]"))
+        .filter(a=>!a.closest("code,pre,.internal-embed,.co-reference"));
+      const links=wikiLinks(text.slice(start,end)).filter(l=>text[start+l.from-1]!=="!");
+      const byOffset=new Map(inline.map(r=>[r.from,r]));
+      const counts=new Map<string,number>();
+      for(const link of links)counts.set(link.link,(counts.get(link.link)||0)+1);
+      const seen=new Map<string,number>();
+      for(const link of links){
+        const i=seen.get(link.link)||0;
+        seen.set(link.link,i+1);
+        const ref=byOffset.get(start+link.from);
+        if(!ref)continue;
+        const matches=anchors.filter(a=>a.getAttribute("data-href")===link.link);
+        if(matches.length!==counts.get(link.link))continue;
+        const root=el.ownerDocument.createElement("span");
+        matches[i].replaceWith(root);
+        this.attach(root,ctx,ref,text);
+      }
+    }
+    const blocks=cached.blocks.filter(r=>r.kind!=="inline"&&r.lineStart+1>=section.lineStart&&r.lineEnd-1<=section.lineEnd);
     if(!blocks.length)return;
     const candidates=el.matches("p,ul")?[el]:Array.from(el.querySelectorAll<HTMLElement>("p,ul"));
     // Two equal links can appear as ordinary prose and as a card. Only pair
@@ -103,14 +130,17 @@ export class ReferenceView {
       for(const [i,paragraph] of matches.entries()){
         const ref=group[i],root=el.ownerDocument.createElement("div");
         if(paragraph===el)el.replaceChildren(root);else paragraph.replaceWith(root);
-        const service=this;
-        ctx.addChild(new class extends MarkdownRenderChild {onunload(){service.remove(root);}}(root));
-        this.mount({el:root,path:ctx.sourcePath,raw:text.slice(ref.from,ref.to),block:ref,disposers:new Set()});
+        this.attach(root,ctx,ref,text);
       }
     }
   }
+  private attach(el:HTMLElement,ctx:MarkdownPostProcessorContext,block:ReferenceBlock,text:string){
+    const service=this;
+    ctx.addChild(new class extends MarkdownRenderChild {onunload(){service.remove(el);}}(el));
+    this.mount({el,path:ctx.sourcePath,raw:text.slice(block.from,block.to),block,disposers:new Set()});
+  }
   mount(m:Mount){
-    this.mounts.set(m.el,m);m.el.addClass("co-reference","co-entry");
+    this.mounts.set(m.el,m);m.el.addClass("co-reference",m.block.kind==="flow"?"co-entry":"co-ref-compact");
     m.el.textContent=m.block.links.map(l=>l.alias.slice(1)||l.link).join(" · ");
     this.pendingMount=true;
     this.changed(0);
@@ -157,16 +187,47 @@ export class ReferenceView {
     if(signature===m.signature)return;
     const folded=el.querySelector<HTMLDetailsElement>(".co-ref-flow")?.open===false;
     const expanded=Array.from(el.querySelectorAll<HTMLDetailsElement>(".co-ref-step-body > details"),d=>d.open);
+    const shown=el.querySelector(".co-ref-trigger")?.getAttribute("aria-expanded")==="true";
     m.signature=signature;cleanup(m);el.empty();
-    if(view)button(el,"编辑引用",()=>{
+    if(block.kind!=="flow"){
+      const node=nodes[0],link=block.links[0];
+      const trigger=button(el,node?.entry.title||link.alias.slice(1)||link.link,()=>toggle(!panel.hidden),"co-ref-trigger");
+      trigger.title=node?"展开节点 · "+node.entry.ref.path+" "+label(node.entry.ref):"引用失效，点击修复";
+      trigger.classList.toggle("is-unresolved",!node);
+      const panel=el.createSpan("co-ref-expanded co-entry");
+      const toggle=(hide:boolean)=>{
+        panel.hidden=hide;
+        trigger.setAttribute("aria-expanded",String(!hide));
+        if(hide){
+          cleanup(m);panel.empty();
+        }else{
+          if(view)this.editButton(panel,view,block);
+          this.card(m,panel,link,node,catalog);
+        }
+        view?.requestMeasure();
+      };
+      el.onkeydown=e=>{
+        if(e.key==="Escape"&&!panel.hidden){e.stopPropagation();e.preventDefault();toggle(true);trigger.focus();}
+      };
+      toggle(!shown);
+      return;
+    }
+    if(view)this.editButton(el,view,block);
+    this.flow(m,catalog,nodes,labels,folded,expanded);
+    view?.requestMeasure();
+  }
+  private editButton(el:HTMLElement,view:EditorView,block:ReferenceBlock){
+    button(el,"编辑引用",()=>{
       view.dispatch({selection:{anchor:block.from+1}});view.focus();
     },"co-ref-edit");
-    if(block.kind==="card")this.card(m,el,block.links[0],nodes[0],catalog);
-    else this.flow(m,catalog,nodes,labels,folded,expanded);
-    view?.requestMeasure();
   }
   private flow(m:Mount,catalog:ReferenceCatalog,nodes:(IndexedNode|undefined)[],labels:string[],folded:boolean,expanded:boolean[]){
     const {el,block}=m;
+    button(el,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
+      const snapshot=await this.index.refresh(m.view);
+      if(!this.mounts.has(el))throw Error("摘录已变化，请重新打开。");
+      return new ReferenceCatalog(this.app,snapshot.nodes);
+    }),"co-ref-board");
     const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
     group.createEl("summary",{text:"调用链摘录 · "+nodes.length+" 步"});
     group.ontoggle=()=>m.view?.requestMeasure();

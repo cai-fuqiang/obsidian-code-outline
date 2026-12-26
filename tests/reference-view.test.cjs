@@ -7,6 +7,8 @@ test("live cards refresh across notes without changing their prose, edit mode an
   await wait();
   for(const v of topics){
     assert.equal(v.dom.querySelectorAll(".co-reference").length,1);
+    assert.equal(v.dom.querySelector(".co-ref-note"),null);
+    v.dom.querySelector(".co-ref-trigger").click();
     assert.equal(v.dom.querySelector(".co-ref-note").textContent,"原简注");
   }
   const pos=source.indexOf("原简注");
@@ -35,6 +37,7 @@ test("30 collapsed cards, one shared lazy download, direct call navigation",asyn
   assert.ok(cards.length>=2);
   assert.equal(api.parseReferences(v.state.doc.toString()).length,30);
   assert.equal(requests,0);
+  for(const el of [cards[0],cards[1]])el.querySelector(".co-ref-trigger").click();
   byText(cards[0],"进入定义").click();assert.equal(opened,"co-def");
   cards[0].querySelector(".co-ref-title").click();assert.equal(opened,"co-call");
   byText(cards[0],"详细分析").click();assert.equal(cards[0].querySelector(".co-ref-prose").textContent,"手写内容");
@@ -50,7 +53,7 @@ test("reading view handles split markers, preserves prose and unregisters on unl
   para.createEl("a",{cls:"internal-link",text:"调用位置",attr:{"data-href":"Code/Caller#^co-call"}});
   para.append("不可覆盖");p.post(el,ctx);assert.equal(children.length,0);
   para.lastChild.remove();el.createDiv({text:"后文"});p.post(el,ctx);await wait();
-  assert.equal(el.querySelector(".co-ref-title").textContent,"调用 __d_move()");
+  assert.equal(el.querySelector(".co-ref-trigger").textContent,"调用 __d_move()");
   assert.ok(el.textContent.endsWith("后文"));children[0].onunload();assert.equal(p.refs.mounts.size,0);
 });
 test("insert with preview, plain links, revalidate selection, clipboard, one-step undo",async t=>{
@@ -63,7 +66,7 @@ test("insert with preview, plain links, revalidate selection, clipboard, one-ste
   };
   await choose();byText(document,"插入节点卡片").click();await wait();
   assert.equal(api.parseReferences(v.state.doc.toString()).length,1);
-  assert.match(v.state.doc.toString(),/^前\n<!-- co-ref/);undo(v);assert.equal(v.state.doc.toString(),"前后");
+  assert.match(v.state.doc.toString(),/^前\[\[.*\]\]<!-- co-ref inline v=1 -->后$/);undo(v);assert.equal(v.state.doc.toString(),"前后");
   await choose();byText(document,"普通链接").click();await wait();
   assert.match(v.state.doc.toString(),/^前\[\[Code\/Caller#\^co-call\|.*\]\]后$/);undo(v);
   await choose();v.dispatch({selection:{anchor:0}});
@@ -78,6 +81,7 @@ test("insert with preview, plain links, revalidate selection, clipboard, one-ste
 test("deleted target, repair only this link and preserve its offline alias",async t=>{
   const {open,docs,events}=setup(t),v=open("T.md",card+"\n"+link);
   await wait();docs.delete("Code/Caller.md");events.delete({path:"Code/Caller.md"});await wait(120);
+  v.dom.querySelector(".co-ref-trigger").click();
   byText(v.dom,"修复失效引用").click();await wait();
   document.querySelector(".co-index-result").click();await wait();
   assert.equal(v.state.doc.toString(),card.replace("Code/Caller#^co-call","Def#^co-def")+"\n"+link);
@@ -94,6 +98,7 @@ test("field records stay out of details and read-only line tags open the exact f
   let opened;p.openIndexed=async n=>opened=n.entry.id;
   host.requestUrl=async()=>({status:200,text:"1\n2\nparent->d_lock;\n4"});
   const v=open("Topic.md",card);await wait();
+  v.dom.querySelector(".co-ref-trigger").click();
   for(const name of ["详细分析","关联字段 1","查看源码"])byText(v.dom,name).click();
   await wait();assert.equal(v.dom.querySelector(".co-ref-prose").textContent,"手写内容");
   assert.match(v.dom.querySelector(".co-ref-field").textContent,/L3.*parent.*dentry.d_lock/);
@@ -109,7 +114,8 @@ test("reading mode renders 30 identical card paragraphs together with zero reque
   for(let i=0;i<30;i++)el.createEl("p").createEl("a",{cls:"internal-link",text:"调用位置",attr:{"data-href":"Code/Caller#^co-call"}});
   p.post(el,{sourcePath:"Topic.md",getSectionInfo:()=>({text,lineStart:0,lineEnd:89}),addChild:c=>children.push(c)});
   await wait();
-  assert.equal(el.querySelectorAll(".co-ref-title").length,30);
+  assert.equal(el.querySelectorAll(".co-ref-trigger").length,30);
+  assert.equal(el.querySelectorAll(".co-ref-card").length,0);
   assert.equal(reads,1);assert.equal(downloads,0);
   for(const child of children)child.onunload();
   assert.equal(p.refs.mounts.size,0);
@@ -123,4 +129,32 @@ test("abbreviated paths and duplicate IDs cannot redirect cards to same-name ent
   assert.equal(index.lookup("A/Caller#^co-move","Topic.md"),entries[0]);
   const collision=new api.ReferenceCatalog(app,[entries[0],{...entries[0]}]);
   assert.equal(collision.lookup("A/Caller#^co-move","Topic.md"),undefined);
+});
+test("inline references share the text line, expand independently and leave identical ordinary links alone",async t=>{
+  const {p,open}=setup(t);
+  const inline=link+"<!-- co-ref inline v=1 -->";
+  const text="先"+inline+"，普通"+link+"，再"+inline+"。";
+  const v=open("Topic.md",text);await wait();
+  const line=v.dom.querySelector(".cm-line");
+  assert.equal(v.dom.querySelectorAll(".cm-line").length,1);
+  assert.equal(line.querySelectorAll("span.co-ref-compact").length,2);
+  assert.equal(line.querySelector(".co-ref-card"),null);
+  const [a,b]=line.querySelectorAll(".co-ref-trigger");
+  a.click();assert.equal(a.getAttribute("aria-expanded"),"true");
+  assert.equal(b.getAttribute("aria-expanded"),"false");
+  assert.equal(line.querySelector(".co-ref-note").textContent,"原简注");
+  a.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  assert.equal(a.getAttribute("aria-expanded"),"false");
+  assert.equal(v.state.doc.toString(),text);
+  const el=document.body.createDiv(),para=el.createEl("p"),children=[];
+  for(const s of ["先","，普通","，再"]){
+    para.append(s);
+    para.createEl("a",{cls:"internal-link",text:"调用位置",attr:{"data-href":"Code/Caller#^co-call"}});
+  }
+  para.append("。");
+  p.post(el,{sourcePath:"Topic.md",getSectionInfo:()=>({text,lineStart:0,lineEnd:0}),addChild:c=>children.push(c)});
+  await wait();assert.equal(children.length,2);assert.equal(para.children[1].tagName,"A");
+  assert.equal(para.lastChild.textContent,"。");
+  para.querySelector(".co-ref-trigger").click();assert.ok(para.querySelector(".co-ref-note"));
+  for(const c of children)c.onunload();
 });

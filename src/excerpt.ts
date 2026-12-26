@@ -42,7 +42,8 @@ export function stepContext(catalog:ReferenceCatalog,node:IndexedNode){
 
 // Each occurrence is scoped to the call site used to enter the definition.
 export class Excerpt {
-  private items:Choice[]=[];
+  private items:Choice[];
+  constructor(nodes:IndexedNode[]=[]){this.items=nodes.map(node=>({node}));}
   private copied=false;
   get size(){return this.items.length;}
   get dirty(){return !!this.size&&!this.copied;}

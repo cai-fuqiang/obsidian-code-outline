@@ -205,10 +205,10 @@ export class FunctionReader extends Modal {
   }
 
   private excerptControls(bar:HTMLElement,host:HTMLElement,index:VaultIndex){
-    const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"摘录"});
+    const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"摘录 / 白板流程图"});
     const footer=host.createDiv("co-excerpt-footer");
     const count=footer.createSpan();
-    const review=footer.createEl("button",{type:"button",text:"预览摘录"});
+    const review=footer.createEl("button",{type:"button",text:"预览摘录 / 生成白板"});
     const clear=footer.createEl("button",{type:"button",text:"清空"});
     this.updateExcerpt=()=>{
       footer.hidden=!this.selecting;
@@ -225,7 +225,7 @@ export class FunctionReader extends Modal {
       if(this.preview)return;
       this.preview=new ExcerptModal(this.hostApp,this.excerpt,
         async()=>new ReferenceCatalog(this.hostApp,(await index.refresh(this.view)).nodes),
-        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}});
+        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}},filePath(this.origin),()=>this.shutdown());
       this.preview.open();
     };
     this.updateExcerpt();
