@@ -46,7 +46,26 @@ export function suggestTitle(lines: string[], ref: Ref): string {
 type Entry = { key: string; content: string; used: number };
 const MAX_ENTRIES = 32;
 const MAX_CHARS = 24 * 1024 * 1024;
-const rawUrl = (ref: Ref) => 'https://raw.githubusercontent.com/' + ref.repo + '/' + ref.sha + '/' + ref.path.split('/').map(encodeURIComponent).join('/');
+const encodedPath = (ref: Ref) => ref.path.split("/").map(encodeURIComponent).join("/");
+const rawUrl = (ref: Ref) => "https://raw.githubusercontent.com/" + ref.repo + "/" + ref.sha + "/" + encodedPath(ref);
+
+async function downloadSource(ref: Ref): Promise<string> {
+  const raw = await requestUrl({ url: rawUrl(ref), throw: false }).catch(() => null);
+  if (raw?.status === 200) return raw.text;
+
+  const reason = (status?: number) => status ? "HTTP " + status : "网络连接失败";
+  const failure = "源码下载失败（GitHub Raw " + reason(raw?.status);
+  // Do not spend API quota retrying invalid links, access errors or rate limits.
+  if (raw && raw.status !== 408 && raw.status < 500) throw new Error(failure + "）");
+
+  const api = await requestUrl({
+    url: "https://api.github.com/repos/" + ref.repo + "/contents/" + encodedPath(ref) + "?ref=" + ref.sha,
+    headers: { Accept: "application/vnd.github.raw+json" },
+    throw: false
+  }).catch(() => null);
+  if (api?.status === 200) return api.text;
+  throw new Error(failure + "，GitHub API " + reason(api?.status) + "）");
+}
 
 // A final newline terminates the last source line; it does not add another addressable line.
 function splitSource(text: string): string[] {
@@ -61,11 +80,7 @@ export class SourceStore {
   private pending = new Map<string, Promise<string[]>>();
   private db: Promise<IDBDatabase | null> | null = null;
   private generation = 0;
-  constructor(private loader: (url: string) => Promise<string> = async url => {
-    const response = await requestUrl({ url, throw: false });
-    if (response.status < 200 || response.status >= 300) throw new Error("源码下载失败（HTTP " + response.status + "）");
-    return response.text;
-  }) {}
+  constructor(private loader?: (url: string) => Promise<string>) {}
 
   private open(): Promise<IDBDatabase | null> {
     if (!this.db) this.db = new Promise(resolve => {
@@ -124,7 +139,7 @@ export class SourceStore {
       job = (async () => {
         let content = await this.read(key);
         if (content === undefined) {
-          content = await this.loader(rawUrl(ref));
+          content = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
           if (generation === this.generation) await this.save(key, content);
         }
         if (generation === this.generation && content.length <= MAX_CHARS) {

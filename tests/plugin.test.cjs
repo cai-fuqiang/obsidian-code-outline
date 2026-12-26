@@ -41,6 +41,56 @@ test('one download for same file, separation by path and SHA, clear, retry on fa
  let tries=0;const broken=new SourceStore(async()=>{if(++tries===1)throw Error('offline');return 'ok'});
  await assert.rejects(broken.get(entries[0].ref),/offline/);assert.deepEqual(await broken.get(entries[0].ref),['ok'])
 });
+test('Raw 503 recovers the pinned dcache.c preview and shares the file across ranges',async t=>{
+ const ref=parseRef(link.replace('fs/namei.c','fs/dcache.c')+'#L3254-L3337');
+ const other=parseRef(ref.url.replace('#L3254-L3337','#L3255'));
+ const calls=[],store=new SourceStore();
+ t.mock.method(host,'requestUrl',async opts=>{
+  calls.push(opts);
+  return calls.length===1 ? {status:503,text:'unavailable'} :
+    {status:200,text:'\n'.repeat(3253)+'static void __d_move()\n{\n'+'code\n'.repeat(82)};
+ });
+ const el=document.body.createDiv(),dispose=api.renderPreview(el,ref,store);
+ t.after(()=>{dispose();el.remove();store.close()});
+ assert.equal((await store.get(other))[3254],'{');
+ await tick();
+ assert.equal(el.querySelectorAll('.co-preview-row').length,84);
+ assert.match(el.querySelector('.co-preview-text').textContent,/__d_move/);
+ await store.get(ref);
+ assert.deepEqual(calls.map(c=>c.url),[
+  'https://raw.githubusercontent.com/torvalds/linux/'+ref.sha+'/fs/dcache.c',
+  'https://api.github.com/repos/torvalds/linux/contents/fs/dcache.c?ref='+ref.sha
+ ]);
+ assert.equal(calls[1].headers.Accept,'application/vnd.github.raw+json');
+});
+test('network fallback encodes the file path and skips permanent errors and rate limits',async t=>{
+ const ref=parseRef(link.replace('fs/namei.c','dir%20one/a%23b.c')+'#L1');
+ const calls=[];
+ t.mock.method(host,'requestUrl',async ({url})=>{
+  calls.push(url);
+  if(calls.length===1)throw Error('connection reset');
+  return {status:200,text:'ok\n'};
+ });
+ assert.deepEqual(await new SourceStore().get(ref),['ok']);
+ assert.equal(calls[1],'https://api.github.com/repos/torvalds/linux/contents/dir%20one/a%23b.c?ref='+ref.sha);
+ for(const status of [403,404,429]){
+  const request=t.mock.method(host,'requestUrl',async()=>({status,text:'error'}));
+  await assert.rejects(new SourceStore().get(ref),new RegExp('HTTP '+status));
+  assert.equal(request.mock.callCount(),1);
+ }
+});
+test('both endpoints failing leaves the preview retryable without caching the errors',async t=>{
+ const responses=[{status:503},{status:502},{status:200,text:source}];
+ const request=t.mock.method(host,'requestUrl',async()=>responses.shift());
+ const el=document.body.createDiv(),store=new SourceStore(),dispose=api.renderPreview(el,entries[11].ref,store);
+ t.after(()=>{dispose();el.remove();store.close()});
+ await tick();
+ assert.match(el.textContent,/Raw.*503.*API.*502/);
+ assert.equal(el.querySelector('a').href,entries[11].ref.url);
+ click(el,'button');await tick();
+ assert.equal(el.querySelectorAll('.co-preview-row').length,7);
+ assert.equal(request.mock.callCount(),3);
+});
 test('CM6 live preview, independent folds, safe source text, no requests on unopened note',async t=>{
  let calls=0;const store=new SourceStore(async()=>{calls++;return source});
  const v=mount(sample,outlineExtension(store,()=>{},()=>{}));t.after(()=>v.destroy());
