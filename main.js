@@ -598,18 +598,29 @@ function suggestTitle(lines, ref) {
 }
 var MAX_ENTRIES = 32;
 var MAX_CHARS = 24 * 1024 * 1024;
-var rawUrl = (ref) => "https://raw.githubusercontent.com/" + ref.repo + "/" + ref.sha + "/" + ref.path.split("/").map(encodeURIComponent).join("/");
+var encodedPath = (ref) => ref.path.split("/").map(encodeURIComponent).join("/");
+var rawUrl = (ref) => "https://raw.githubusercontent.com/" + ref.repo + "/" + ref.sha + "/" + encodedPath(ref);
+async function downloadSource(ref) {
+  const raw = await (0, import_obsidian.requestUrl)({ url: rawUrl(ref), throw: false }).catch(() => null);
+  if (raw?.status === 200) return raw.text;
+  const reason = (status) => status ? "HTTP " + status : "网络连接失败";
+  const failure = "源码下载失败（GitHub Raw " + reason(raw?.status);
+  if (raw && raw.status !== 408 && raw.status < 500) throw new Error(failure + "）");
+  const api = await (0, import_obsidian.requestUrl)({
+    url: "https://api.github.com/repos/" + ref.repo + "/contents/" + encodedPath(ref) + "?ref=" + ref.sha,
+    headers: { Accept: "application/vnd.github.raw+json" },
+    throw: false
+  }).catch(() => null);
+  if (api?.status === 200) return api.text;
+  throw new Error(failure + "，GitHub API " + reason(api?.status) + "）");
+}
 function splitSource(text) {
   if (!text) return [];
   return text.replace(/\r?\n$/, "").split(/\r?\n/);
 }
 var SOURCE_DB_VERSION = 1;
 var SourceStore = class {
-  constructor(loader = async (url) => {
-    const response = await (0, import_obsidian.requestUrl)({ url, throw: false });
-    if (response.status < 200 || response.status >= 300) throw new Error("源码下载失败（HTTP " + response.status + "）");
-    return response.text;
-  }) {
+  constructor(loader) {
     this.loader = loader;
     this.memory = /* @__PURE__ */ new Map();
     this.pending = /* @__PURE__ */ new Map();
@@ -687,7 +698,7 @@ var SourceStore = class {
       job = (async () => {
         let content = await this.read(key2);
         if (content === void 0) {
-          content = await this.loader(rawUrl(ref));
+          content = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
           if (generation === this.generation) await this.save(key2, content);
         }
         if (generation === this.generation && content.length <= MAX_CHARS) {
