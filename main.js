@@ -1164,7 +1164,22 @@ var OutlineTree = class {
   blocked(pos) {
     return blockedAt(this.markers, pos);
   }
-  writable(n) {
+  duplicates() {
+    if (this.duplicateBlocks) return this.duplicateBlocks;
+    const result = /* @__PURE__ */ new Map();
+    for (const [id, lines] of blockIdLines(this.text)) {
+      const node = this.byId.get(id);
+      if (node && lines.length > 1) {
+        const issue = "#^" + id + " · 第 " + lines.join("、") + " 行";
+        const old = result.get(node.block);
+        result.set(node.block, old ? old + "，" + issue : issue);
+      }
+    }
+    return this.duplicateBlocks = result;
+  }
+  writable(n, path = "") {
+    const duplicate = this.duplicates().get(n.block);
+    if (duplicate) throw Error("重复块 ID · " + path + duplicate + "，请先在源码模式核对。");
     if (this.byId.get(n.entry.id) !== n || this.unsafe.has(n.block))
       throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
   }
@@ -1177,6 +1192,7 @@ var OutlineTree = class {
       if (!m.supported) lines.push("第 " + m.line + " 行 · " + (m.version ? "不支持格式 " + m.version : "格式标记异常") + "，插件已禁止写入。");
       else if (m.first === void 0 || !roots.has(m.first)) lines.push("第 " + m.line + " 行 · 格式标记后没有可识别的大纲。");
     }
+    for (const issue of this.duplicates().values()) lines.push("重复块 ID · " + issue + "，已停止该大纲的结构化编辑。");
     if (this.unsafe.size) lines.push(this.unsafe.size + " 个大纲存在无法安全写回的元数据。");
     return lines.join("\n");
   }
@@ -1433,10 +1449,10 @@ var OutlineTree = class {
     return this.relocate(n, parent, gap, updated + this.text.slice(e.to, n.end));
   }
   /** The transfer planner works on the exact Markdown, not serialized nodes. */
-  exportSubtree(id) {
+  exportSubtree(id, path = "") {
     const n = this.target(id);
     if (!n) throw Error("请选择源码节点。");
-    this.writable(n);
+    this.writable(n, path);
     this.checkBoundary(n);
     if (this.text.includes("\r")) throw Error("源笔记包含 CRLF，请先转换为 LF 再转移子树。");
     const nodes = this.nodes.slice(n.index, n.index + n.count + 1);
@@ -1594,7 +1610,7 @@ function planTransfer(notes, choice2, resolve2, allocate = allocateId) {
   const srcText = notes.get(source), destText = notes.get(destination);
   if (srcText === void 0 || destText === void 0) throw Error("源或目标笔记不存在。");
   const src = new OutlineTree(srcText), dest = new OutlineTree(destText);
-  const exported = src.exportSubtree(id);
+  const exported = src.exportSubtree(id, source);
   const srcIds = blockIdLines(srcText), destIds = blockIdLines(destText), used = new Set(destIds.keys());
   if (choice2.anchor) {
     const rows = destIds.get(choice2.anchor);
@@ -9801,6 +9817,21 @@ var TransferService = class {
     }
     return notes;
   }
+  countLinks(notes, guard, original, skip = /* @__PURE__ */ new Set()) {
+    const counts = original ? guard.baseline : /* @__PURE__ */ new Map();
+    for (const [path, text] of notes) {
+      if (path === guard.destination || skip.has(path) || !text.includes("#^co-")) continue;
+      for (const { link } of wikiLinks(text)) {
+        const part = targetParts(link);
+        if (!part?.file || !guard.ids.has(part.id) || this.resolve(part.file, path) !== guard.destination) continue;
+        const key3 = JSON.stringify([path, link]);
+        const count = (counts.get(key3) ?? 0) + 1;
+        if (!original && count > (guard.baseline.get(key3) ?? 0))
+          throw Error("恢复会使新增引用失效，请先核对：" + path + " · [[" + link + "]]");
+        counts.set(key3, count);
+      }
+    }
+  }
   io(source) {
     const get = (path) => {
       const file = this.app.vault.getFileByPath(path);
@@ -9850,17 +9881,21 @@ var TransferService = class {
       if (assigned.length || verified.edits.length !== plan.edits.length || verified.edits.some((e, i) => e.path !== plan.edits[i].path || e.after !== plan.edits[i].after)) throw Error("链接解析已变化，请重新生成预览。");
       const io = this.io(source);
       for (const edit of plan.edits) if (await io.read(edit.path) !== edit.before) throw Error("笔记已变化：" + edit.path);
+      const guard = { destination: plan.choice.destination, ids: new Set(plan.idMap.values()), baseline: /* @__PURE__ */ new Map() };
+      this.countLinks(preview, guard, true);
       const expected = new Map(preview);
       const guarded = { read: io.read, write: async (edit) => {
         if (plan.choice.mode === "move" && edit.path === plan.choice.source && edit.before === plan.sourceGuard.before && edit.after !== edit.before) {
           const latest = await this.snapshot(source);
           if (!equal2(latest, expected)) throw Error("写入过程中笔记库发生变化，已阻止删除源子树。");
         }
+        if (edit.path === guard.destination && edit.after === preview.get(guard.destination))
+          this.countLinks(await this.snapshot(source), guard, false);
         await io.write(edit);
         expected.set(edit.path, edit.after);
       } };
       const result = await executeTransfer(plan, guarded);
-      if (result.pending.length) this.journal = { edits: result.pending, failed: !result.ok };
+      if (result.pending.length) this.journal = { edits: result.pending, failed: !result.ok, guard };
       return result;
     } finally {
       this.busy = false;
@@ -9876,8 +9911,13 @@ var TransferService = class {
       if (!journal.failed) {
         for (const edit of journal.edits) if (await io.read(edit.path) !== edit.after) throw Error("笔记已被修改，不能自动撤销：" + edit.path);
       }
-      const result = await recoverTransfer(journal.edits, io);
-      this.journal = result.pending.length ? { edits: result.pending, failed: true } : void 0;
+      const { guard, edits } = journal;
+      this.countLinks(await this.snapshot(), guard, false, new Set(edits.map((e) => e.path)));
+      const result = await recoverTransfer(edits, { read: io.read, write: async (edit) => {
+        if (edit.path === guard.destination) this.countLinks(await this.snapshot(), guard, false);
+        await io.write(edit);
+      } });
+      this.journal = result.pending.length ? { edits: result.pending, failed: true, guard } : void 0;
       return result;
     } finally {
       this.busy = false;
@@ -9991,7 +10031,7 @@ var TransferModal = class extends import_obsidian28.Modal {
           details.createEl("summary", { text: `${changed.length} 个块 ID 将重新分配` });
           for (const [old, next] of changed) details.createDiv({ cls: "co-transfer-file", text: old + " → " + next });
         }
-        summary.createDiv({ cls: "co-parent-help", text: "目标优先写入，源最后移除。跨文件操作请使用专用恢复命令，不要逐篇 Ctrl+Z。只重写原生 Wiki 双链；Markdown 格式块链接须先手动转换。恢复记录仅保留在当前插件会话。" });
+        summary.createDiv({ cls: "co-parent-help", text: "目标优先写入，源最后移除。跨文件操作请使用专用恢复命令，不要逐篇 Ctrl+Z。只重写原生 Wiki 双链；Markdown 格式块链接须先手动转换。恢复前会检查新增的目标块双链。恢复记录仅保留在当前插件会话。" });
         status.textContent = "请核对写入范围。任何笔记发生变化都会要求重新预览。";
         apply.disabled = false;
       } catch (e) {
