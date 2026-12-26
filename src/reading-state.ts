@@ -19,6 +19,15 @@ export function noteScope(app:App|undefined,path?:string) {
   return JSON.stringify([vault,path]);
 }
 
+const lastKey=(app:App)=>"reader-vault:"+noteScope(app,"last");
+export function lastReading(app:App):{path:string;id:string;url:string}|undefined {
+  try{
+    const saved=JSON.parse(readState(window.localStorage,lastKey(app))||"null");
+    if(typeof saved?.path==="string"&&saved.path.endsWith(".md")&&
+       typeof saved.id==="string"&&/^co-[a-zA-Z0-9-]+$/.test(saved.id)&&typeof saved.url==="string")return saved;
+  }catch{/* No usable local history. */}
+}
+
 export function readingState(app:App,view:EditorView) {
   const path=view.state.field(editorInfoField,false)?.file?.path;
   const key="reader:"+noteScope(app,path)+":";
@@ -47,6 +56,7 @@ export function readingState(app:App,view:EditorView) {
         const refs=Object.fromEntries(entries.filter(e=>hidden.has(e.id)).map(e=>[e.id,e.ref.url]));
         writeState(storage(),key+s.id,JSON.stringify({...s,refs}));
         writeState(storage(),key+"last",s.id);
+        if(path)writeState(storage(),lastKey(app),JSON.stringify({path,id:s.id,url:s.url}));
       } catch { /* Storage disabled or full. Reading still works. */ }
     },
   };

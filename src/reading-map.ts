@@ -1,0 +1,144 @@
+import {App,Modal,Notice} from "obsidian";
+import type {EditorView} from "@codemirror/view";
+import {filePath} from "./definitions";
+import {rowsFor} from "./outline";
+import {blockIdLines,parseScanned,scanNote,type Entry} from "./formats";
+import {label} from "./ranges";
+import {ReferenceCatalog} from "./reference-catalog";
+import {searchNodes,type IndexedNode,type IndexSnapshot,type VaultIndex} from "./vault-index";
+import {sameRevision} from "./field-access";
+
+type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode};
+function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
+  const incoming=new Map<IndexedNode,Edge[]>(),outgoing=new Map<IndexedNode,Edge[]>();
+  const add=(map:Map<IndexedNode,Edge[]>,node:IndexedNode,edge:Edge)=>{
+    const list=map.get(node)??[];list.push(edge);map.set(node,list);
+  };
+  for(const site of snapshot.nodes){
+    if(site.entry.kind!=="call"||site.linkError||site.duplicateId)continue;
+    const to=catalog.definition(site);
+    if(!to)continue;
+    // A free-standing call has no known caller. Show the actual site.
+    const from=catalog.owner(site)??site;
+    if(from.duplicateId)continue;
+    const edge={from,site,to};
+    add(incoming,to,edge);add(outgoing,from,edge);
+  }
+  return {incoming,outgoing};
+}
+
+export class ReadingMap extends Modal {
+  private live=false;
+  private busy=false;
+  constructor(private host:App,private view:EditorView,private index:VaultIndex,
+    private current:Entry|undefined,private pick:(node:IndexedNode)=>Promise<void>){super(host);}
+  onClose(){this.live=false;this.contentEl.empty();}
+  onOpen(){
+    this.live=true;
+    const root=this.contentEl,path=filePath(this.view),text=this.view.state.doc.toString();
+    const scan=scanNote(text),entries=parseScanned(scan),rows=rowsFor(entries);
+    const headings=new Map(scan.markers.map(m=>[m.first,m.heading?.title]));
+    const counts=blockIdLines(text);
+    const nodes=entries.map(entry=>({entry,path,duplicateId:(counts.get(entry.id)?.length??0)>1}));
+    root.addClass("co-modal","co-reading-map");
+    root.createEl("h2",{text:"分析目录 · "+path});
+    const tabs=root.createDiv("co-map-tabs");
+    const directory=tabs.createEl("button",{text:"本篇目录",type:"button"});
+    const calls=tabs.createEl("button",{text:"调用关系",type:"button"});
+    const search=root.createEl("input",{type:"search",attr:{placeholder:"搜索节点、路径和注释","aria-label":"筛选分析目录"}});
+    const status=root.createDiv({cls:"co-parent-help",attr:{"aria-live":"polite"}});
+    const result=root.createDiv("co-map-body");
+    const choose=async(n:IndexedNode)=>{
+      if(this.busy||!this.live)return;
+      this.busy=true;
+      try{await this.pick(n);if(this.live)this.close();}
+      catch(e){if(this.live)new Notice(String(e));}
+      finally{this.busy=false;}
+    };
+    let generation=0;
+    const toggle=(graph:boolean)=>{
+      generation++;
+      directory.setAttribute("aria-pressed",String(!graph));
+      calls.setAttribute("aria-pressed",String(graph));
+      search.hidden=graph;result.empty();
+    };
+    const render=()=>{
+      toggle(false);
+      const matches=new Set(searchNodes(nodes,search.value));
+      status.textContent=matches.size+" / "+nodes.length+" 个节点";
+      let heading="",lastBlock="";
+      for(const [i,row] of rows.entries()){
+        if(row.first)heading=headings.get(row.entry.from)||row.entry.title;
+        const n=nodes[i];
+        if(!matches.has(n))continue;
+        if(lastBlock!==row.block){
+          result.createEl("h3",{text:heading});lastBlock=row.block;
+        }
+        const b=result.createEl("button",{type:"button",cls:"co-map-item"});
+        b.style.setProperty("--depth",String(Math.min(8,row.depth)));
+        b.createSpan({text:row.ordinal+"  "+row.entry.title});
+        b.createSpan({text:n.duplicateId?"块 ID 重复":row.entry.ref.path+" "+label(row.entry.ref)});
+        b.disabled=n.duplicateId;b.onclick=()=>void choose(n);
+        if(row.entry.id===this.current?.id)b.setAttribute("aria-current","location");
+      }
+    };
+    search.oninput=render;
+    search.onkeydown=e=>{
+      if(e.key==="Enter"&&!e.isComposing){
+        e.preventDefault();result.querySelector<HTMLButtonElement>(".co-map-item:enabled")?.click();
+      }
+    };
+    directory.onclick=()=>{render();search.focus();};
+    calls.onclick=async()=>{
+      toggle(true);const token=generation;
+      status.textContent="正在核对调用关系…";
+      try{
+        const snap=await this.index.refresh(this.view);
+        if(!this.live||generation!==token)return;
+        if(!this.current)throw Error("请先打开包含源码节点的笔记。");
+        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
+        const selected=catalog.current({path,entry:this.current});
+        const {incoming,outgoing}=callEdges(catalog,snap);
+        const history:IndexedNode[]=[];
+        const draw=(center:IndexedNode)=>{
+          result.empty();
+          status.textContent=(snap.failed.length?snap.failed.length+" 篇读取失败 · ":"")+"仅显示已关联的直接调用。点击两侧节点可继续展开，点击行号查看调用点。";
+          if(history.length)result.createEl("button",{type:"button",text:"← 返回上一级"}).onclick=()=>draw(history.pop()!);
+          const graph=result.createDiv("co-map-graph");
+          const card=(box:HTMLElement,n:IndexedNode,action:()=>void)=>{
+            const b=box.createEl("button",{cls:"co-map-node",type:"button"});
+            b.createEl("strong",{text:n.entry.title});
+            b.createSpan({text:n.path+" · "+label(n.entry.ref)});
+            b.title=n.entry.ref.url;b.onclick=action;
+            return b;
+          };
+          const side=(left:boolean)=>{
+            const edges=(left?incoming:outgoing).get(center)??[];
+            const col=graph.createDiv(left?"co-map-in":"co-map-out");
+            col.createEl("h3",{text:(left?"调用者":"调用目标")+" · "+edges.length});
+            if(!edges.length)col.createDiv({cls:"co-parent-help",text:"暂无已关联调用"});
+            for(const {from,site,to} of edges){
+              const n=left?from:to;
+              const item=col.createDiv("co-map-edge");
+              const b=card(item,n,()=>{if(n!==center){history.push(center);draw(n);}});
+              if(n===center){b.disabled=true;b.createSpan({text:"递归调用"});}
+              const version=sameRevision(site.entry.ref,to.entry.ref)?"":" · 跨版本";
+              const link=item.createEl("button",{type:"button",text:"调用 "+label(site.entry.ref)+version,cls:"co-map-site"});
+              link.title=site.path+" · "+site.entry.ref.path;
+              link.onclick=()=>void choose(site);
+            }
+          };
+          side(true);
+          const focus=graph.createDiv("co-map-center");
+          focus.createEl("h3",{text:"当前节点"});
+          card(focus,center,()=>void choose(center)).createSpan({text:"打开阅读"});
+          side(false);
+          result.scrollTop=0;
+        };
+        draw(selected.entry.kind==="function"?selected:catalog.owner(selected)??selected);
+      }catch(e){if(this.live&&generation===token)status.textContent=String(e);}
+    };
+    render();search.focus();
+    result.querySelector('[aria-current]')?.scrollIntoView?.({block:"nearest"});
+  }
+}

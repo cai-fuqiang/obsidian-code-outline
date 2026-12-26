@@ -1,0 +1,103 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {api,host,window,warnings}=require("./host.cjs");
+const {setup,def,source,ref,wait}=require("./reference-fixture.cjs");
+const extra="  - [finish()]("+ref(30)+") <!-- co-type call --> [[End#^co-end|函数定义]] ^co-next";
+const end="- [finish()]("+ref("35-L50")+") <!-- co-type function --> ^co-end";
+const click=s=>{const el=document.querySelector(s);assert(el,s);el.click()};
+const next=()=>click('.co-reader [title="前进"]');
+const command=(p,id)=>p.commands.find(c=>c.id===id).callback();
+function notes(t){
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(80)});
+  const {p,open}=setup(t);
+  const a=open("Code/Caller.md"),b=open("Def.md",def+"\n"+extra),c=open("End.md",end);
+  return {p,a,b,c,open};
+}
+async function walk(p,a){
+  const [root,call]=api.parseEntries(source);
+  const r=p.read(a,root);await wait();
+  await r.follow(call);await wait();
+  document.querySelector(".co-reader .co-preview-code").scrollTop=57;
+  await r.follow(api.parseEntries(extra)[0]);await wait();
+  assert.equal(r.root.id,"co-end");
+  return r;
+}
+test("breadcrumbs retain every forward hop, local history and a new branch discard old futures",async t=>{
+  const {p,a,b,c}=notes(t);
+  const r=await walk(p,a);
+  click(".co-crumb");await wait();assert.ok(r.view===a);
+  next();await wait();assert.ok(r.view===b);
+  assert.equal(document.querySelector(".co-reader .co-preview-code").scrollTop,57);
+  next();await wait();assert.ok(r.view===c);
+  click('.co-reader [title="后退"]');await wait();
+  click('[data-node="co-lock"] .co-reader-name');
+  assert.ok(document.querySelector('.co-reader [title="前进"]').disabled);
+  click('.co-reader [title="后退"]');next();
+  assert.equal(r.active,"co-lock");
+  assert.equal(a.state.doc.toString(),source);
+});
+test("a reused block ID with changed permalink cannot be reached through forward history",async t=>{
+  const {p,a,b,c}=notes(t);
+  const r=await walk(p,a);click('.co-reader [title="后退"]');await wait();
+  c.dispatch({changes:{from:0,to:c.state.doc.length,insert:end.replace("35-L50","36-L50")}});
+  next();await wait();assert.ok(r.view===b);assert.match(warnings.at(-1),/变化/);
+});
+test("vault resume restores a different note and position, rejects stale targets and keeps local resume separate",async t=>{
+  const storage=new Map(),old=Object.getOwnPropertyDescriptor(window,"localStorage");
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}});
+  t.after(()=>Object.defineProperty(window,"localStorage",old));
+  const {p,a,c,open}=notes(t);
+  const r=await walk(p,a);
+  document.querySelector(".co-reader .co-preview-code").scrollTop=96;
+  r.close();open("Unrelated.md","hello");
+  command(p,"resume-vault-reader");await wait();
+  assert.ok(p.reader?.view===c);assert.equal(document.querySelector(".co-reader .co-preview-code").scrollTop,96);
+  p.reader.close();
+  c.dispatch({changes:{from:0,to:c.state.doc.length,insert:end.replace("35-L50","36-L50")}});
+  command(p,"resume-vault-reader");await wait();
+  assert.ok(!p.reader);assert.match(warnings.at(-1),/变化/);
+  p.active={editor:{cm:a},getMode:()=>"source"};command(p,"resume-reader");await wait();assert.ok(p.reader.view===a);
+});
+
+test("Alt+G opens the current note directory without reading the vault, graph navigates verified direct calls",async t=>{
+  const {p,a,b,c}=notes(t);
+  const r=await walk(p,a);click('.co-reader [title="后退"]');await wait();
+  const root=document.querySelector(".co-reader");
+  const hotkey=()=>root.dispatchEvent(new window.KeyboardEvent("keydown",{key:"g",altKey:true,bubbles:true,cancelable:true}));
+  let scans=0;const refresh=p.index.refresh.bind(p.index);p.index.refresh=async(...args)=>{scans++;return refresh(...args)};
+  hotkey();assert.equal(scans,0);
+  const input=document.querySelector(".co-reading-map input");
+  assert.equal(document.querySelectorAll(".co-map-item").length,4);
+  input.value="加锁";input.dispatchEvent(new window.Event("input"));
+  assert.equal(document.querySelectorAll(".co-map-item").length,1);
+  input.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter"}));await wait();
+  assert.equal(r.active,"co-lock");assert.ok(r.view===b);
+  hotkey();click(".co-map-tabs button:last-child");await wait();
+  assert.equal(scans,1);
+  assert.match(document.querySelector(".co-map-in .co-map-node").textContent,/Caller.md/);
+  assert.match(document.querySelector(".co-map-out .co-map-node").textContent,/End.md/);
+  click(".co-map-out .co-map-node");assert.match(document.querySelector(".co-map-center").textContent,/finish/);
+  click(".co-map-center .co-map-node");await wait();assert.ok(r.view===c);
+  assert.equal(c.state.doc.toString(),end);
+});
+test("map shows duplicate call sites separately, ignores unresolved targets and guards against changed sources",async t=>{
+  const {p,b,c}=notes(t);
+  const extra2=extra.replace("co-next","co-another").replace("L30","L31");
+  b.dispatch({changes:{from:b.state.doc.length,insert:"\n"+extra2+"\n"+extra.replace("co-next","co-missing").replace("End#","Lost#")}});
+  command(p,"analysis-map");click(".co-map-tabs button:last-child");await wait();
+  const sites=[...document.querySelectorAll(".co-map-in .co-map-site")];
+  assert.equal(sites.length,2);assert.match(sites[0].textContent,/30/);assert.match(sites[1].textContent,/31/);
+  c.dispatch({changes:{from:0,to:c.state.doc.length,insert:end.replace("35-L50","36-L50")}});
+  click(".co-map-center .co-map-node");await wait();assert.ok(!p.reader);
+  assert.match(warnings.at(-1),/变化/);
+  sites[1].click();await wait();assert.equal(p.reader.root.id,"co-another");
+});
+
+test("forward stops when the caller was rebound during reading",async t=>{
+  const {p,a,b}=notes(t);
+  const r=await walk(p,a);
+  click('.co-reader [title="后退"]');await wait();
+  const changed=b.state.doc.toString().replace("End#^co-end","Def#^co-def");
+  b.dispatch({changes:{from:0,to:b.state.doc.length,insert:changed}});
+  await wait();next();await wait();
+  assert.ok(r.view===b);assert.match(warnings.at(-1),/调用点已变化/);
+});

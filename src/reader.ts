@@ -39,6 +39,7 @@ type Actions = {
   status?:(entry:Entry)=>void;
   version?:(entry:Entry)=>void;
   chooseComparison?:()=>void;
+  overview?:(entry:Entry)=>void;
   compareEdit?:(view:EditorView,entry:Entry)=>void;
   compareStatus?:(view:EditorView,entry:Entry)=>void;
   compareAnnotate?:(view:EditorView,entry:Entry,line:number,text:string)=>boolean;
@@ -69,6 +70,7 @@ export class FunctionReader extends Modal {
   private compareButton?:HTMLButtonElement;
   private numbers!:HTMLButtonElement;
   private trail:Frame[]=[];
+  private ahead:Frame[]=[];
   private crumbs!:HTMLElement;
   private origin:EditorView;
   private file:string;
@@ -145,13 +147,15 @@ export class FunctionReader extends Modal {
     bar.prepend(toggle);
     bar.createSpan({cls:"co-spacer"});
     const back=control(bar,"arrow-left","后退",()=>this.past.length ? this.travel(this.past,this.future) : this.returnTo(this.trail.length-1));
-    const forward=control(bar,"arrow-right","前进",()=>this.travel(this.future,this.past));
-    this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length;};
+    const forward=control(bar,"arrow-right","前进",()=>this.future.length ? this.travel(this.future,this.past) : this.forwardRoot());
+    this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length && !this.ahead.length;};
     this.updateButtons();
     this.numbers=control(bar,"list-ordered","显示编号",()=>{
       this.actions.orders.toggleNumbers(this.view);
       this.renderTree();
     });
+    const overview=()=>this.actions.overview?.(this.currentEntry());
+    if(this.actions.overview)control(bar,"network","分析目录与调用关系 · Alt+G",overview);
     if(this.actions.chooseComparison){
       this.compareButton=control(bar,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
       this.compareButton.setAttribute("aria-pressed","false");
@@ -187,6 +191,9 @@ export class FunctionReader extends Modal {
     this.source=shell.createDiv({cls:"co-reader-source"});
     host.onkeydown=e=>{
       if (e.isComposing || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]"))return;
+      if(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==="g"&&this.actions.overview){
+        e.preventDefault();e.stopPropagation();overview();return;
+      }
       if (e.altKey && (e.key==="ArrowLeft" || e.key==="ArrowRight")) {
         e.preventDefault();e.stopPropagation();
         (e.key==="ArrowLeft"?back:forward).click();return;
@@ -298,27 +305,60 @@ export class FunctionReader extends Modal {
 
   }
 
+  private checked(frame:Frame) {
+    const {view,file}=frame;
+    if(!view.dom.isConnected||filePath(view)!==file)throw Error("原笔记已关闭或移动，请重新打开。");
+    const text=view.state.doc.toString();
+    checkBlockId(text,file,frame.entry.id);
+    const entry=parseEntries(text).find(n=>n.id===frame.entry.id);
+    if(!entry||entry.ref.url!==frame.entry.ref.url)throw Error("阅读节点已移除或源码已变化，请重新打开。");
+    return {view,entry};
+  }
+
   private returnTo(index:number,arrival?:Pick<Frame,"via">) {
     ++this.navigationId;
     const prior=this.trail[index];
     if(!prior)return;
-    const {view,file}=prior;
-    if(view.dom.isConnected&&filePath(view)===file){
-      try{checkBlockId(view.state.doc.toString(),file,prior.entry.id);}
-      catch(e){new Notice(String(e));return;}
+    let dest:Destination;
+    try{dest=this.checked(prior);}
+    catch(e){new Notice(String(e));return;}
+    // A breadcrumb can skip several functions. Keep all intervening frames
+    // so a forward click advances exactly one function at a time.
+    if(arrival)this.ahead=[];
+    else {
+      this.ahead.push(this.frame());
+      for(let i=this.trail.length-1;i>index;i--)this.ahead.push(this.trail[i]);
     }
-    const entry=view.dom.isConnected && filePath(view)===file &&
-      parseEntries(view.state.doc.toString()).find(n=>n.id===prior.entry.id);
-    if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}
     this.trail.length=index;
-    // Back restores the old call site. A fresh direct jump explicitly clears it.
-    this.switchRoot({view,entry},prior,(arrival??prior).via);
+    this.switchRoot(dest,prior,(arrival??prior).via);
     prior.restoreList?.();
+  }
+
+  private forwardRoot(){
+    ++this.navigationId;
+    const next=this.ahead.at(-1);
+    if(!next)return;
+    try{
+      const dest=this.checked(next);
+      const site=next.via?.call;
+      if(site){
+        const call=this.byId.get(site.entry.id);
+        checkBlockId(this.view.state.doc.toString(),this.file,site.entry.id);
+        if(this.file!==site.path||call?.ref.url!==site.entry.ref.url||call.target!==site.entry.target)
+          throw Error("原调用点已变化，请重新进入定义。");
+      }
+      this.ahead.pop();
+      this.trail.push(this.frame());
+      this.switchRoot(dest,next,next.via);
+    }catch(e){
+      this.ahead=[];this.updateButtons();new Notice(String(e));
+    }
   }
 
   openAccess(dest:Destination,focus:Entry,line:number|undefined,restoreList:()=>void) {
     if(!this.live)throw Error("原阅读窗口已关闭。");
     ++this.navigationId;
+    this.ahead=[];
     this.trail.push({...this.frame(),restoreList});
     this.switchRoot(dest);
     this.accessLine=line;
@@ -330,6 +370,7 @@ export class FunctionReader extends Modal {
   openDestination(dest:Destination,via?:Arrival) {
     if(!this.live)return;
     ++this.navigationId;
+    this.ahead=[];
     if(dest.view===this.view && dest.entry.id===this.root.id){
       this.via=via;this.renderTree();this.locate(this.root);return;
     }
@@ -356,6 +397,12 @@ export class FunctionReader extends Modal {
   }
 
   isSelecting(){return this.selecting;}
+  currentEntry(){return this.byId.get(this.active)??this.root;}
+
+  openSection(dest:Destination){
+    if(this.view===dest.view&&this.includesNode(dest.entry.id))this.locate(dest.entry);
+    else this.openDestination(dest);
+  }
 
   includesNode(id:string) {
     return this.byId.has(id);
@@ -386,7 +433,7 @@ export class FunctionReader extends Modal {
   private record() {
     this.past.push(this.stop());
     if(this.past.length>100)this.past.shift();
-    this.future=[];
+    this.future=[];this.ahead=[];
     this.updateButtons();
   }
 
@@ -490,7 +537,7 @@ export class FunctionReader extends Modal {
     } else if (!same || invalid) {
       const grows=!this.panel && contains(outline.ref,this.root.ref);
       this.state=grows && previous ? expandedPosition(previous,this.root.ref,outline.ref) : undefined;
-      this.past=[];this.future=[];this.updateButtons();
+      this.past=[];this.future=[];this.ahead=[];this.updateButtons();
       if(!same){this.collapsed.clear();this.details.clear();}
       this.panel=undefined;this.pendingJump=false;
       this.resume=undefined;this.active=outline.id;this.sourceHidden=false;
@@ -524,6 +571,9 @@ export class FunctionReader extends Modal {
     }
     this.title=this.crumbs.createEl("strong");
     this.title.textContent=root.title+" · "+root.ref.path+" "+label(root.ref);
+    this.title.title=this.file+" · "+this.title.textContent;
+    this.crumbs.setAttribute("aria-label","阅读路径");
+    this.crumbs.scrollLeft=this.crumbs.scrollWidth;
     const branches=new Set(scope.filter(r=>r.hasChildren).map(r=>r.entry.id));
     for (const id of this.collapsed) if (!branches.has(id)) this.collapsed.delete(id);
     const ancestry:string[]=[];

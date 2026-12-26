@@ -1,3 +1,4 @@
+import {ReadingMap} from "./reading-map";
 import {BrokenLinksModal,linkLocation} from "./link-report";
 import {inProse,verifyLinkInsert} from "./reference-boundary";
 import {ExcerptBasket} from "./excerpt-basket";
@@ -21,7 +22,7 @@ import {ArchiveService,archiveNotice,retryLink,type ArchiveContext} from "./arch
 import {archiveEdit,blockLink,enclosing,inspectArchive,type ArchiveChoice} from "./archive";
 import {declaration} from "./declarations";
 import {PromoteFieldModal} from "./declaration-picker";
-import {noteScope} from "./reading-state";
+import {lastReading,noteScope,readingState} from "./reading-state";
 import { VersionModal } from "./version-modal";
 import { versionCopy } from "./version-copy";
 import { OrderControls, OrderRequest } from "./order";
@@ -30,7 +31,6 @@ import { sourceMatches,VaultIndex, definitionNode, identicalRange, type IndexedN
 import { IndexModal } from "./index-modal";
 import { TransferService } from "./transfer-service";
 import { TransferModal } from "./transfer-modal";
-import { readingState } from "./reading-state";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
 import { EditorView } from "@codemirror/view";
@@ -264,8 +264,26 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"recover-transfer",name:"恢复上次跨笔记转移",callback:()=>{
       void this.transfers.recover().then(result=>{this.index.clear();new Notice(result.message+(result.pending.length?"；待恢复笔记："+result.pending.map(e=>e.path).join("、"):""),10000);},e=>new Notice(e instanceof Error?e.message:String(e),10000));
     }});
+    this.addCommand({id:"analysis-map",name:"打开分析目录与调用关系",callback:()=>{
+      if(this.reader)return this.overview(this.reader.view,this.reader.currentEntry());
+      const view=active();if(!view)return;
+      const pos=view.state.selection.main.head,nodes=this.tree(view).nodes;
+      const selected=nodes.find(n=>n.entry.to>=pos)??nodes.at(-1);
+      this.overview(view,selected?.entry);
+    }});
     this.addCommand({id:"function-reader",name:"进入函数阅读",callback:()=>openReader(false)});
     this.addCommand({id:"resume-reader",name:"继续上次函数阅读",callback:()=>openReader(true)});
+    this.addCommand({id:"resume-vault-reader",name:"继续全库上次阅读",callback:async()=>{
+      const last=lastReading(this.app);
+      if(!last){new Notice("本库暂无阅读记录。");return;}
+      const previous=this.reader;
+      try{
+        const dest=await resolveIndexedNode(this.app,last.path,last.id);
+        if(this.reader!==previous)return;
+        if(dest.entry.ref.url!==last.url)throw Error("上次阅读的源码已变化，请重新选择。");
+        this.read(dest.view,dest.entry);
+      }catch(e){new Notice(String(e));}
+    }});
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
@@ -368,6 +386,17 @@ export default class CodeOutlinePlugin extends Plugin {
     }).open();
   }
 
+  private overview(view:EditorView,current?:Entry){
+    const reader=this.reader;
+    new ReadingMap(this.app,view,this.index,current,async node=>{
+      const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
+      if(this.reader!==reader||dest.entry.ref.url!==node.entry.ref.url)
+        throw Error("阅读窗口或源码已变化，请重新打开目录。");
+      if(reader)reader.openSection(dest);
+      else this.read(dest.view,dest.entry);
+    }).open();
+  }
+
   private chooseComparison(reader:FunctionReader) {
     new IndexModal(this.app,"选择对照源码节点",()=>this.index.refresh(reader.view),async node=>{
       const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,reader.view);
@@ -407,6 +436,7 @@ export default class CodeOutlinePlugin extends Plugin {
       status:target=>this.changeStatus(reader.view,target),
       version:target=>this.version(reader.view,target),
       chooseComparison:()=>this.chooseComparison(reader),
+      overview:entry=>this.overview(reader.view,entry),
       compareEdit:(view,target)=>this.edit(view,target),
       compareStatus:(view,target)=>this.changeStatus(view,target),
       compareAnnotate:(view,target,line,text)=>this.annotate(view,target,line,text),

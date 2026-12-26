@@ -154,3 +154,35 @@
 .co-broken-links .co-index-result-row {align-items:center;gap:.6em}
 .co-definition-match {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
 .co-index-modal > [hidden] {display:none!important}
+
+/* Reading map: compact local index and direct call neighbourhood. */
+.co-reading-map {container-type:inline-size}
+.co-reading-map h2 {overflow-wrap:anywhere}
+.co-reading-map .co-map-tabs {display:flex;gap:.4em;margin-bottom:.7em}
+.co-map-tabs button[aria-pressed=true] {background:var(--interactive-accent);color:var(--text-on-accent)}
+.co-reading-map .co-map-body {max-height:59vh;overflow:auto;padding:.3em}
+.co-reading-map h3 {font-size:.94em;margin:.9em 0 .45em;overflow-wrap:anywhere}
+.co-reading-map :is(.co-map-item,.co-map-node,.co-map-site) {
+  height:auto;width:100%;box-shadow:none;white-space:normal;overflow-wrap:anywhere;
+  display:flex;gap:.35em;padding:.55em;text-align:left;background:transparent;border-radius:6px
+}
+.co-reading-map .co-map-item {justify-content:space-between;padding-left:calc(.45em + var(--depth)*.95em)}
+.co-reading-map .co-map-item span+span,.co-map-node span {font-size:.82em;color:var(--text-muted)}
+.co-reading-map .co-map-item[aria-current],.co-reading-map .co-map-center .co-map-node {background:var(--background-modifier-active-hover);color:var(--text-accent)}
+.co-map-graph {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.7em}
+.co-map-graph>div {min-width:0}
+.co-reading-map .co-map-node {flex-direction:column;align-items:flex-start;background:var(--background-secondary)}
+.co-reading-map .co-map-site {font-size:.85em;color:var(--text-accent);justify-content:flex-start}
+.co-reading-map :is(.co-map-node,.co-map-item,.co-map-site):hover {background:var(--background-modifier-hover)}
+.co-map-center {position:relative;text-align:center}
+.co-map-center::before,.co-map-center::after {content:"→";position:absolute;top:2.5em;font-size:1.25em;color:var(--text-accent)}
+.co-map-center::before {left:-1.12em}
+.co-map-center::after {right:-1.12em}
+@container (max-width:560px) {
+  .co-map-graph {grid-template-columns:minmax(0,1fr);gap:.6em}
+  .co-map-center::before,.co-map-center::after {content:"↓";left:50%;right:auto;top:-.7em}
+  .co-map-center::after {top:100%}
+  .co-reading-map .co-map-item {flex-wrap:wrap;justify-content:flex-start}
+}
+.co-map-graph:not(:has(.co-map-in .co-map-edge)) .co-map-center::before,
+.co-map-graph:not(:has(.co-map-out .co-map-edge)) .co-map-center::after {display:none}
