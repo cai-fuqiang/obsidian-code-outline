@@ -79,9 +79,14 @@ export class VaultIndex {
         this.app.metadataCache?.getFirstLinkpathDest(l.file,l.source)?.path:l.source});
     };
     const live=new Map<string,string>();
+    const conflicts=new Set<string>();
     const capture=(cm?:EditorView)=>{
       const path=cm?.state.field(editorInfoField,false)?.file?.path;
-      if(path && cm?.dom.isConnected)live.set(path,cm.state.doc.toString());
+      if(!path||!cm?.dom.isConnected||conflicts.has(path))return;
+      const text=cm.state.doc.toString();
+      if(live.has(path)&&live.get(path)!==text){
+        conflicts.add(path);live.delete(path);result.failed.push(path);
+      }else live.set(path,text);
     };
     for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]) {
       capture((leaf.view as unknown as {editor?:{cm?:EditorView}}).editor?.cm);
@@ -92,6 +97,7 @@ export class VaultIndex {
     for(const path of this.cache.keys())if(!present.has(path))this.cache.delete(path);
     for(const file of files) {
       const path=file.path;
+      if(conflicts.has(path))continue;
       if(live.has(path)){append(scan(path,live.get(path)!));live.delete(path);continue;}
       const stamp=`${file.stat.mtime}:${file.stat.size}`;
       const cached=this.cache.get(path);

@@ -1,4 +1,5 @@
 import type {Arrival} from "./excerpt";
+import {checkBlockId} from "./formats";
 import {bindBasket,basketCheck,type BasketControls} from "./excerpt-basket";
 import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
@@ -302,6 +303,10 @@ export class FunctionReader extends Modal {
     const prior=this.trail[index];
     if(!prior)return;
     const {view,file}=prior;
+    if(view.dom.isConnected&&filePath(view)===file){
+      try{checkBlockId(view.state.doc.toString(),file,prior.entry.id);}
+      catch(e){new Notice(String(e));return;}
+    }
     const entry=view.dom.isConnected && filePath(view)===file &&
       parseEntries(view.state.doc.toString()).find(n=>n.id===prior.entry.id);
     if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}

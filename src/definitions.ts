@@ -17,11 +17,13 @@ export type Destination={view:EditorView; entry:Entry};
 
 // Resolve by stable block ID, never by matching titles or by line number.
 export async function editorForFile(app:App,file:TFile,source?:EditorView):Promise<EditorView> {
-  if(source && filePath(source)===file.path && source.dom.isConnected)return source;
   const find=(editor:unknown)=>(editor as {cm?:EditorView})?.cm;
   const existing=app.workspace.getLeavesOfType("markdown").map(l=>l.view as MarkdownView)
-    .find(v=>v.file?.path===file.path && v.getMode()==="source" && find(v.editor)?.dom.isConnected);
-  let cm=find(existing?.editor);
+    .filter(v=>v.file?.path===file.path && v.getMode()==="source" && find(v.editor)?.dom.isConnected)
+    .map(v=>find(v.editor)!);
+  let cm:EditorView|undefined=source?.dom.isConnected&&filePath(source)===file.path?source:existing[0];
+  if(existing.some(v=>filePath(v)!==file.path||!v.state.doc.eq(cm!.state.doc)))
+    throw Error("多个编辑窗口内容不一致，请先核对："+file.path);
   if(!cm) {
     const leaf=app.workspace.getLeaf("tab");
     await leaf.openFile(file,{active:false,state:{mode:"source"}});

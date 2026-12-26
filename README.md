@@ -1,4 +1,4 @@
-# Code Outline 0.8.0
+# Code Outline 0.8.1
 
 用于 Obsidian 桌面版的源码阅读笔记插件。一个条目可以指向函数、结构体、字段、调用点、循环、分支或单行返回值。使用者自己决定注释的层级。
 
@@ -554,6 +554,7 @@ python3 -B tests/permalink_test.py
 python3 -B tests/vim_archive_test.py
 nvim --headless -u NONE -i NONE -l tests/nvim_permalinks.lua
 node tests/performance.cjs
+node tests/vault-performance.cjs
 ```
 
 `npm test` 先执行 TypeScript 检查和 esbuild 构建，然后运行 Node 测试。单独构建可用 `npm run build`。Obsidian 与 CodeMirror 模块由宿主提供，不随插件打包。

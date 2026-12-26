@@ -38,6 +38,7 @@ const host={
   }},
   Notice:class{constructor(text){warnings.push(text)}},
   Modal:class{
+    get doc(){return this.contentEl.ownerDocument}
     contentEl=document.createElement('div');
     open(){
       // Obsidian reserves Modal.selection for restoring the host selection on close.

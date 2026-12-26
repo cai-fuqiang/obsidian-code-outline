@@ -68,3 +68,30 @@ test("navigation, link reader and manual binding reject ambiguous targets in eit
     modal.querySelector(".co-later").click();
   }
 });
+
+test("divergent editors never silently replace one another in the vault index or definition lookup",async t=>{
+  const {p,open}=setup(t);
+  const first=open("Def.md"),second=open("Def.md",def.replace("加锁","未保存")),caller=open("Code/Caller.md");
+  const snap=await p.index.refresh(first);
+  assert.deepEqual(snap.failed,["Def.md"]);
+  assert.equal(snap.nodes.find(n=>n.entry.id==="co-call").linkError,"读取失败");
+  const [root,call]=api.parseEntries(source);
+  const reader=p.read(caller,root);await reader.follow(call);
+  assert.ok(reader.view===caller);assert.match(warnings.at(-1),/多个.*Def.md/);
+  second.dispatch({changes:{from:0,to:second.state.doc.length,insert:def}});
+  assert.deepEqual((await p.index.refresh()).failed,[]);
+  await reader.follow(call);assert.ok(reader.view===first);
+  reader.close();
+});
+
+test("returning to a renamed title is safe, returning to a duplicated block is blocked",async t=>{
+  const {p,open}=setup(t);
+  open("Def.md");const v=open("Code/Caller.md"),[root,call]=api.parseEntries(source);
+  const r=p.read(v,root);await r.follow(call);
+  const back=()=>document.querySelector('.co-reader [title="后退"]').click();
+  v.dispatch({changes:{from:v.state.doc.length,insert:"\n\n^co-move"}});
+  back();assert.ok(r.view!==v);assert.match(warnings.at(-1),/重复/);
+  v.dispatch({changes:{from:0,to:v.state.doc.length,insert:source.replace("[d_move()]","[改名]")}});
+  back();assert.ok(r.view===v);assert.equal(r.root.title,"改名");
+  r.close();
+});

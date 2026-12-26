@@ -77,14 +77,14 @@ export class FlowEditModal extends Modal {
   private busy=false;
   private dirty=false;
   private draft:FlowDraft;
-  private doc;
+  private originalDoc;
   private path;
   constructor(private host:App,private view:EditorView,block:ReferenceBlock,catalog:ReferenceCatalog,
     private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void){
     super(host);
     this.shouldRestoreSelection=false;
-    this.doc=view.state.doc;this.path=filePath(view);
-    this.draft=new FlowDraft(this.doc.toString(),block,catalog,this.path);
+    this.originalDoc=view.state.doc;this.path=filePath(view);
+    this.draft=new FlowDraft(this.originalDoc.toString(),block,catalog,this.path);
   }
   onOpen(){
     this.live=true;
@@ -95,7 +95,7 @@ export class FlowEditModal extends Modal {
   private async apply(anchor?:number){
     if(this.busy||!this.live)return;
     this.busy=true;
-    const {view,path,doc,index,basket,draft}=this;
+    const {view,path,originalDoc:doc,index,basket,draft}=this;
     const version=basket.revision,notes=this.revision();
     try{
       const isInsert=anchor!==undefined;
