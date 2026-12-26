@@ -11,7 +11,7 @@ import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { FlowState, FlowView, renderFlow } from "./flow";
-import type { Excerpt } from "./excerpt";
+import {bindBasket,type BasketControls} from "./excerpt-basket";
 import { kinds } from "./kinds";
 import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
 import { SourceStore } from "./source";
@@ -86,7 +86,7 @@ export function outlineExtension(
   perspective?:()=>string,
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
   access?:(entry:Entry,view:EditorView,selection?:AccessSelection)=>void,
-  previewExcerpt?:(view:EditorView,session:Excerpt,done:()=>void)=>void,
+  excerpts?:BasketControls,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -183,6 +183,7 @@ export function outlineExtension(
         }
       };
       let detailTool:HTMLButtonElement|undefined,numberTool:HTMLButtonElement|undefined;
+      let unbindBasket:(()=>void)|undefined;
       if (this.row.first) {
         const toolbar = host.createDiv({cls:"co-toolbar"});
         host.prepend(toolbar);
@@ -232,6 +233,11 @@ export function outlineExtension(
         tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
         tool("流程", "list-tree", ()=>navigate({...this.flow?.state,focus:undefined,byLine:false}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
+        if(excerpts){
+          const basket=tool("摘录篮","shopping-basket",excerpts.open,"co-basket");
+          unbindBasket=bindBasket(basket,excerpts.basket);
+          cleanup.set(host,unbindBasket);
+        }
         toolbar.createSpan({cls:"co-spacer"});
         if (!raw && !this.flow) {
           if(orders) numberTool=tool("显示编号","list-ordered",()=>orders.toggleNumbers(view),"co-icon");
@@ -249,15 +255,9 @@ export function outlineExtension(
         body.replaceChildren();
         const renderer=noteRenderer(app,view);
         const path=view.state.field(editorInfoField,false)?.file?.path;
-        const block=this.row.block;
-        const excerpt=path && previewExcerpt ? {path,preview:(session:Excerpt)=>previewExcerpt(view,session,()=>{
-          // The editor may have rebuilt this widget while the preview was open.
-          const current=view.state.field(field,false)?.flow.get(block);
-          if(view.dom.isConnected && current?.excerpt===session)
-            view.dispatch({effects:showFlow.of({block,state:{...current}})});
-        })} : undefined;
-        renderFlow(body,this.flow,{navigate,excerpt,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
-        cleanup.set(host,renderer.unload);
+        const excerpt=path&&excerpts?{path,...excerpts}:undefined;
+        const unsubscribe=renderFlow(body,this.flow,{navigate,excerpt,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
+        cleanup.set(host,()=>{unbindBasket?.();unsubscribe?.();renderer.unload();});
         return host;
       }
       if (this.markdown !== null) {
@@ -416,7 +416,7 @@ export function outlineExtension(
       };
       refresh(this.detailOpen,this.anyDetail,this.numbered);
       refreshRow.set(host,refresh);
-      cleanup.set(host, () => { dispose?.(); unloadDetail?.(); unload(); });
+      cleanup.set(host, () => { unbindBasket?.(); dispose?.(); unloadDetail?.(); unload(); });
       return host;
     }
     destroy(dom: HTMLElement): void {

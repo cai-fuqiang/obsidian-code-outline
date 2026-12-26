@@ -1,12 +1,12 @@
 import { setIcon } from "obsidian";
-import { Excerpt } from "./excerpt";
+import { basketCheck,type BasketControls } from "./excerpt-basket";
 import type { Entry } from "./formats";
 import { kinds } from "./kinds";
 import { label, sameFile } from "./ranges";
 
 type FlowRow = {entry:Entry; parent?:string};
 // An omitted focus follows the initial chain. "" explicitly selects the root list.
-export type FlowState = {focus?:string; byLine?:boolean; excerpt?:Excerpt; selecting?:boolean};
+export type FlowState = {focus?:string; byLine?:boolean; selecting?:boolean};
 export type FlowView = {rows:FlowRow[]; state:FlowState};
 
 function level({rows,state}:FlowView) {
@@ -40,7 +40,7 @@ type Actions = {
   navigate:(state:FlowState)=>void;
   markdown:(el:HTMLElement,text:string)=>void;
   read?:(entry:Entry)=>void;
-  excerpt?:{path:string; preview:(session:Excerpt)=>void};
+  excerpt?:BasketControls & {path:string};
 };
 
 export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
@@ -61,16 +61,10 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
   };
   const frame=body.createDiv({cls:"co-flow-view"});
   const head=frame.createDiv({cls:"co-flow-head"});
-  const session=view.state.excerpt;
-  const selecting=view.state.selecting && session && actions.excerpt;
-  let update=()=>{};
+  const selecting=view.state.selecting && actions.excerpt;
+  const checks:(()=>void)[]=[];
   const checkbox=(parent:HTMLElement,entry:Entry)=>{
-    if(!selecting)return;
-    const node={path:selecting.path,entry};
-    const box=parent.createEl("input",{type:"checkbox",cls:"co-excerpt-check",
-      attr:{"aria-label":"摘录 "+entry.title+" · "+label(entry.ref)}});
-    box.checked=session.has(node);
-    box.onchange=()=>{session.toggle(node);update();};
+    if(selecting)checks.push(basketCheck(parent,selecting,{path:selecting.path,entry}));
   };
   const trail=head.createEl("nav",{cls:"co-flow-path",attr:{"aria-label":"流程路径"}});
   const crumb=(id:string,text:string,title:string)=>{
@@ -96,27 +90,11 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     setIcon(order.createSpan(),"arrow-up-down");
   } else meta.createSpan({text:"笔记顺序"});
   if(actions.excerpt){
-    const toggle=control(meta,"co-flow-select",selecting?"收起选择":"摘录流程"+(session?.size?" · "+session.size:""),
-      selecting?"收起并保留选择":"选择节点，复制到总结笔记",()=>actions.navigate({...view.state,
-        selecting:!selecting,excerpt:session??new Excerpt()}));
+    const toggle=control(meta,"co-flow-select",selecting?"收起选择":"选择步骤",
+      selecting?"收起并保留选择":"将节点加入摘录篮",()=>actions.navigate({...view.state,selecting:!selecting}));
     toggle.setAttribute("aria-pressed",String(!!selecting));
   }
   if (focus?.note) actions.markdown(head.createDiv({cls:"co-flow-intro"}),focus.note);
-  if(selecting){
-    const bar=head.createDiv("co-flow-selection");
-    const count=bar.createSpan({attr:{"aria-live":"polite"}});
-    const clear=control(bar,"co-flow-clear","清空","清空已选步骤",()=>{
-      session.clear();
-      for(const box of frame.querySelectorAll<HTMLInputElement>(".co-excerpt-check"))box.checked=false;
-      update();
-    });
-    const preview=control(bar,"co-flow-review","预览摘录","调整顺序、复制或新建总结笔记",()=>selecting.preview(session));
-    update=()=>{
-      count.textContent="已选 "+session.size+" 步 · 按勾选顺序";
-      clear.disabled=preview.disabled=!session.size;
-    };
-  }
-
   const list=frame.createEl("ol",{cls:"co-flow-list",attr:{"aria-label":"本层节点"}});
   for (const [i,entry] of steps.entries()) {
     const row=list.createEl("li",{cls:"co-flow-step"});
@@ -144,5 +122,5 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     }});
     ref.onclick=e=>e.stopPropagation();
   }
-  update();
+  if(selecting)return selecting.basket.subscribe(()=>checks.forEach(update=>update()));
 }

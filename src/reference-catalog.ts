@@ -12,7 +12,7 @@ export class ReferenceCatalog {
   private parent=new Map<IndexedNode,IndexedNode>();
   private paths=new Map<string,string|undefined>();
   private fields?:ReturnType<typeof accessIndex>;
-  constructor(private app:App,private nodes:IndexedNode[]){
+  constructor(private app:App,private nodes:IndexedNode[],private failed:readonly string[]=[]){
     const paths=new Set(nodes.filter(n=>!n.shared).map(n=>n.path));
     for(const path of paths){
       this.paths.set(path,path);
@@ -49,6 +49,14 @@ export class ReferenceCatalog {
     if(!part)return;
     const path=part.file?this.resolve(part.file,from):from;
     return path?this.byId.get(path+"#^"+part.id):undefined;
+  }
+  locate(path:string,id:string){
+    if(this.failed.includes(path))throw Error("来源读取失败，请重试");
+    const key=path+"#^"+id;
+    if(!this.byId.has(key))throw Error("节点已删除或移动");
+    const found=this.byId.get(key);
+    if(!found)throw Error("同一笔记中块 ID 重复");
+    return found;
   }
   current(node:IndexedNode){
     const found=this.byId.get(nodeKey(node));

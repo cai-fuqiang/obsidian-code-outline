@@ -20,9 +20,9 @@ export function cardText(node:IndexedNode,target?:string){
   return referenceLink(node,target)+inline;
 }
 
-export function flowText(steps:{node:IndexedNode;depth:number}[]){
+export function flowText(steps:{node:IndexedNode;depth:number;target?:string}[]){
   if(!steps.length)throw Error("请先选择摘录节点。");
-  return [flow,...steps.map(({node,depth})=>"  ".repeat(depth)+"- "+referenceLink(node)),end].join("\n");
+  return [flow,...steps.map(({node,depth,target})=>"  ".repeat(depth)+"- "+referenceLink(node,target)),end].join("\n");
 }
 
 // An introduction is a quoted first list item. A step owns the quote immediately

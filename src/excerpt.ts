@@ -1,10 +1,35 @@
 import {sameRevision} from "./field-access";
-import {nodeKey,ReferenceCatalog} from "./reference-catalog";
+import {declaration} from "./declarations";
+import type {Kind} from "./kinds";
+import {ReferenceCatalog} from "./reference-catalog";
 import type {IndexedNode} from "./vault-index";
 
 export type Arrival={call:IndexedNode;definition:IndexedNode};
-type Choice={node:IndexedNode;via?:Arrival};
-const choiceKey=({node,via}:Choice)=>JSON.stringify([nodeKey(node),via&&nodeKey(via.call)]);
+export type Pin={path:string;id:string;url:string;kind?:Kind;target?:string;qualified?:string};
+export type Choice={node:Pin;via?:{call:Pin;definition:Pin};lastTitle:string};
+const pin=({path,entry:e}:IndexedNode):Pin=>({
+  path,id:e.id,url:e.ref.url,kind:e.kind,target:e.target,qualified:declaration(e)?.qualified
+});
+const choice=(node:IndexedNode,via?:Arrival):Choice=>({
+  node:pin(node),via:via&&{call:pin(via.call),definition:pin(via.definition)},lastTitle:node.entry.title
+});
+const key=(p:Pin)=>p.path+"#^"+p.id;
+const choiceKey=({node,via}:Choice)=>JSON.stringify([key(node),via&&key(via.call)]);
+function verify(p:Pin,current:Pin){
+  if(key(current)!==key(p)||current.url!==p.url)throw Error("节点已更换源码");
+  if(current.kind!==p.kind||current.target!==p.target)throw Error("节点类型或调用关系已变化");
+  if(current.qualified!==p.qualified)throw Error("字段或结构体已变化");
+}
+function resolve(catalog:ReferenceCatalog,p:Pin){
+  const node=catalog.locate(p.path,p.id);
+  verify(p,pin(node));
+  return node;
+}
+function verifyArrival(catalog:ReferenceCatalog,node:IndexedNode,via:NonNullable<Choice["via"]>){
+  const call=resolve(catalog,via.call),definition=resolve(catalog,via.definition);
+  if(catalog.definition(call)!==definition||
+     (node!==definition&&!catalog.ancestors(node).includes(definition)))throw Error("调用关系已变化");
+}
 const uncertain="按本文顺序 · 当前无可验证的调用关系";
 
 export function relation(catalog:ReferenceCatalog,previous:IndexedNode|undefined,node:IndexedNode|undefined,index:number){
@@ -42,49 +67,87 @@ export function stepContext(catalog:ReferenceCatalog,node:IndexedNode){
 
 // Each occurrence is scoped to the call site used to enter the definition.
 export class Excerpt {
-  private items:Choice[];
-  constructor(nodes:IndexedNode[]=[]){this.items=nodes.map(node=>({node}));}
-  private copied=false;
+  protected items:Choice[];
+  private positions=new Map<string,number>();
+  private counts=new Map<string,number>();
+  revision=0;
+  constructor(nodes:IndexedNode[]=[]){
+    this.items=nodes.map(n=>choice(n));
+    this.reindex();
+  }
+  protected reindex(){
+    this.positions.clear();this.counts.clear();
+    this.items.forEach((item,i)=>{
+      this.positions.set(choiceKey(item),i);
+      const id=key(item.node);
+      this.counts.set(id,(this.counts.get(id)??0)+1);
+    });
+  }
+  protected changed(){this.reindex();this.revision++;}
   get size(){return this.items.length;}
-  get dirty(){return !!this.size&&!this.copied;}
-  markCopied(){this.copied=true;}
-  has(node:IndexedNode,via?:Arrival){return this.items.some(item=>choiceKey(item)===choiceKey({node,via}));}
+  status(node:IndexedNode,via?:Arrival){
+    const next=choice(node,via);
+    const count=this.counts.get(key(next.node))??0;
+    const i=this.positions.get(choiceKey(next));
+    if(i===undefined)return {checked:false,count,stale:false};
+    const old=this.items[i];
+    try{
+      verify(old.node,next.node);
+      if(old.via&&next.via){
+        verify(old.via.call,next.via.call);
+        verify(old.via.definition,next.via.definition);
+      }
+      return {checked:true,count,stale:false};
+    }catch{return {checked:false,count,stale:true};}
+  }
   toggle(node:IndexedNode,via?:Arrival){
-    const key=choiceKey({node,via});
-    const i=this.items.findIndex(item=>choiceKey(item)===key);
-    if(i<0)this.items.push({node,via});else this.items.splice(i,1);
-    this.copied=false;
+    const item=choice(node,via),i=this.positions.get(choiceKey(item));
+    if(i===undefined)this.items.push(item);
+    else if(this.status(node,via).stale)return false;
+    else this.items.splice(i,1);
+    this.changed();
+    return true;
   }
   move(i:number,by:number){
     if(i<0||i>=this.size||i+by<0||i+by>=this.size)return;
     const [item]=this.items.splice(i,1);this.items.splice(i+by,0,item);
-    this.copied=false;
+    this.changed();
   }
-  remove(i:number){this.items.splice(i,1);this.copied=false;}
-  clear(){this.items=[];this.copied=false;}
+  remove(i:number){if(this.items[i]){this.items.splice(i,1);this.changed();}}
+  clear(){this.items=[];this.changed();}
+  replacement(i:number,node:IndexedNode,catalog:ReferenceCatalog){
+    const current=catalog.current(node);
+    verify(pin(node),pin(current));
+    const next=choice(current),old=this.items[i];
+    if(old.via){
+      try{verifyArrival(catalog,current,old.via);next.via=old.via;}
+      catch{/* Confirm dropping the old call context before writing. */}
+    }
+    const conflict=this.positions.get(choiceKey(next));
+    if(conflict!==undefined&&conflict!==i)throw Error("已选为第 "+(conflict+1)+" 步，请选择其他节点。");
+    return next;
+  }
+  replace(i:number,next:Choice){this.items[i]=next;this.changed();}
   review(catalog:ReferenceCatalog){
     const stack:IndexedNode[]=[];
     let previous:IndexedNode|undefined;
-    return this.items.map(({node:chosen,via},i)=>{
-      let node=chosen,error="";
+    return this.items.map((item,i)=>{
+      let node:IndexedNode;
       try{
-        node=catalog.current(chosen);
-        if(node.entry.kind!==chosen.entry.kind||node.entry.target!==chosen.entry.target)
-          throw Error("调用关系已变化");
-        if(via){
-          const call=catalog.current(via.call),definition=catalog.current(via.definition);
-          if(call.entry.target!==via.call.entry.target||catalog.definition(call)!==definition||
-            (node!==definition&&!catalog.ancestors(node).includes(definition)))throw Error("调用关系已变化");
-        }
-      }catch(e){error=e instanceof Error?e.message:String(e);}
-      if(error)stack.length=0;
+        node=resolve(catalog,item.node);
+        if(item.via)verifyArrival(catalog,node,item.via);
+      }catch(e){
+        const error=e instanceof Error?e.message:String(e);
+        stack.length=0;previous=undefined;
+        return {item,node:undefined,depth:0,error,label:error,context:""};
+      }
       const chain=catalog.ancestors(node);
       while(stack.length&&(!chain.includes(stack.at(-1)!)||!sameRevision(stack.at(-1)!.entry.ref,node.entry.ref)))stack.pop();
       const depth=stack.length;
-      const label=error||relation(catalog,previous,node,i);
-      previous=error?undefined:node;
-      if(previous)stack.push(previous);
-      return {node,depth,error,label,context:error?"":stepContext(catalog,node)};
+      const label=relation(catalog,previous,node,i);
+      previous=node;
+      stack.push(node);
+      return {item,node,depth,error:"",label,context:stepContext(catalog,node)};
     });
   }
 }

@@ -4,26 +4,25 @@ import {label} from "./ranges";
 import type {ReferenceCatalog} from "./reference-catalog";
 import {canvasData} from "./reference-canvas";
 import {flowText} from "./reference-format";
+import {ExcerptBasket} from "./excerpt-basket";
+import type {BasketTarget} from "./reference-insert";
+import type {VaultIndex} from "./vault-index";
+import {IndexModal} from "./index-modal";
+import {parseRef} from "./source";
 
-export class DiscardExcerpt extends Modal {
-  constructor(app:App,private discard:()=>void,private done:()=>void){super(app);}
-  onOpen(){
-    const root=this.contentEl;root.addClass("co-modal");
-    root.createEl("h2",{text:"摘录尚未复制"});
-    root.createDiv({text:"退出阅读会清空本次选择。"});
-    const actions=root.createDiv("co-ref-actions");
-    actions.createEl("button",{text:"继续选择",cls:"mod-cta"}).onclick=()=>this.close();
-    actions.createEl("button",{text:"放弃并退出"}).onclick=()=>{this.close();this.discard();};
-  }
-  onClose(){this.contentEl.empty();this.done();}
-}
+type Options={index:VaultIndex;target:BasketTarget;finishReader:()=>void}|{path:string};
+type Format="copy"|"insert"|"canvas"|"summary";
 
-async function saveExcerptFile(app:App,source:string,format:"canvas"|"summary",content:string){
+function outputPath(app:App,source:string,format:"canvas"|"summary"){
   const canvas=format==="canvas";
   const name=source.replace(/\.md$/i,"")+(canvas?" - 源码流程图":" - 流程总结");
   const ext=canvas?".canvas":".md";
   let path=name+ext;
-  for(let i=2;app.vault.getAbstractFileByPath(path);i++)path=name+" "+i+ext;
+  for(let i=2;app.vault.getAbstractFileByPath?.(path);i++)path=name+" "+i+ext;
+  return path;
+}
+async function saveExcerptFile(app:App,path:string,content:string){
+  const canvas=path.endsWith(".canvas");
   // Creation only. A failed open must never cause a second write.
   const file=await app.vault.create(path,content);
   return async()=>{
@@ -37,99 +36,201 @@ export class ExcerptModal extends Modal {
   private busy=false;
   private generation=0;
   constructor(private host:App,private session:Excerpt,private load:()=>Promise<ReferenceCatalog>,private done:()=>void,
-    private path:string,private options:{finishReader?:()=>void;fromReferences?:boolean}={}){super(host);}
+    private options:Options){super(host);this.shouldRestoreSelection=false;}
+  private unsubscribe?:()=>void;
+  private picker?:IndexModal;
+  private focusStep?:{index:number;action:string};
   onOpen(){
     this.live=true;
     this.contentEl.addClass("co-modal","co-excerpt-modal");
-    void this.render();
+    if(this.session instanceof ExcerptBasket)this.unsubscribe=this.session.subscribe(()=>void this.render());
+    else void this.render();
   }
-  onClose(){this.live=false;this.contentEl.empty();this.done();}
+  onClose(){
+    this.live=false;
+    this.unsubscribe?.();this.picker?.close();
+    this.contentEl.empty();this.done();
+  }
+  private confirm(message:string,action:string,run:()=>void){
+    const root=this.contentEl;
+    root.querySelector(".co-basket-confirm")?.remove();
+    const panel=root.createDiv("co-basket-confirm");
+    panel.createDiv({text:message});
+    const buttons=panel.createDiv("co-ref-actions");
+    const cancel=buttons.createEl("button",{text:"取消"});
+    cancel.onclick=()=>panel.remove();
+    buttons.createEl("button",{text:action}).onclick=run;
+    cancel.focus();
+    return panel;
+  }
+  private repair(i:number,session:ExcerptBasket,index:VaultIndex,valid:()=>boolean){
+    const revision=session.revision;
+    const refresh=()=>index.refresh();
+    this.picker=new IndexModal(this.host,"选择替代节点",refresh,async node=>{
+      const catalog=await this.load();
+      if(!valid())return;
+      const candidate=session.replacement(i,node,catalog);
+      const original=session.review(catalog)[i].item;
+      const describe=(item:typeof candidate)=>item.lastTitle+" · "+item.node.path+" · "+item.node.url;
+      const drop=original.via&&!candidate.via;
+      const panel=this.confirm("第 "+(i+1)+" 步，从 "+describe(original)+" 改为 "+describe(candidate)+
+        (drop?"。原调用上下文不再适用，将改为直接选择。":"。"),"确认替换",()=>{
+        if(!valid())return;
+        this.busy=true;
+        void this.load().then(latest=>{
+          if(!this.live||session.revision!==revision||!this.contentEl.contains(panel))return;
+          const checked=session.replacement(i,node,latest);
+          if(JSON.stringify(checked)!==JSON.stringify(candidate))throw Error("来源已变化，请重新选择。");
+          session.replace(i,checked);
+        }).catch(e=>new Notice(String(e))).finally(()=>{this.busy=false;});
+      });
+    });
+    this.picker.open();
+  }
   private async render(){
     const root=this.contentEl,session=this.session,token=++this.generation;
-    const catalog=await this.load().catch(e=>{if(this.live)new Notice(String(e));});
-    if(!this.live||token!==this.generation)return;
-    if(!catalog){this.close();return;}
+    const basket=session instanceof ExcerptBasket?session:undefined;
+    const options="index" in this.options?this.options:undefined;
+    const revision=session.revision;
+    const live=()=>this.live&&token===this.generation&&revision===session.revision;
+    const valid=()=>live()&&!this.busy;
+    const catalog=await this.load().catch(e=>{if(live())new Notice(String(e));});
+    if(!live())return;
+    if(!catalog){
+      root.empty();
+      root.createEl("button",{text:"读取失败，重新加载"}).onclick=()=>void this.render();
+      return;
+    }
+    const scroll=root.querySelector(".co-excerpt-list")?.scrollTop??0;
     root.empty();
     const rows=session.review(catalog);
-    const picking=!this.options.fromReferences;
-    root.createEl("h2",{text:(picking?"预览摘录":"白板流程图")+" · "+rows.length+" 步"});
-    root.createDiv({cls:"co-parent-help",text:picking?
-      "复制后可粘贴到任意笔记的空行。新建总结笔记会在来源笔记旁保存一份实时引用。":
-      "将新建独立白板，可拖动节点和编辑连线。箭头表示已确认的直接调用。"});
+    root.createEl("h2",{text:(basket?"摘录篮":"白板流程图")+" · "+rows.length+" 步"});
+    if(basket?.warning){
+      const warning=root.createDiv({cls:"co-basket-warning",text:basket.warning});
+      if(basket.locked)warning.createEl("button",{text:"重置草稿"}).onclick=()=>
+        this.confirm("重置后将丢弃无法读取的草稿。","确认重置",()=>{if(valid())basket.clear();});
+      else warning.createEl("button",{text:"重试保存"}).onclick=()=>{if(valid())basket.save();};
+    }
+    root.createDiv({cls:"co-parent-help",text:!basket?
+      "将新建独立白板，可拖动节点和编辑连线。箭头表示已确认的直接调用。":
+      !rows.length?"在流程或阅读窗口点「选择步骤」，勾选要保留的节点。":
+      "按勾选顺序整理，输出后仍保留。"+(rows.some(r=>r.item.via)?"如需在总结里保留调用位置，请一并勾选调用点。":"")});
     const list=root.createDiv("co-excerpt-list");
-    const change=(fn:()=>void)=>{if(!this.busy&&token===this.generation){fn();void this.render();}};
-    for(const [i,{node:{entry:e,path},depth,label:relation,context,error}] of rows.entries()){
+    const change=(fn:()=>void)=>{if(valid()){fn();if(!basket)void this.render();}};
+    for(const [i,{node,item,depth,label:relation,context,error}] of rows.entries()){
       const row=list.createDiv("co-excerpt-row");
       row.style.setProperty("--step-depth",String(Math.min(4,depth)));
       const heading=row.createDiv("co-ref-actions");
-      heading.createEl("strong",{text:(i+1)+". "+e.title});
+      heading.createEl("strong",{text:(i+1)+". "+(node?.entry.title??item.lastTitle)});
       for(const [text,by] of [["上移",-1],["下移",1],["移除",0]] as const){
         const b=heading.createEl("button",{type:"button",text,attr:{"aria-label":text+"第 "+(i+1)+" 步"}});
         b.disabled=i+by<0||i+by>=rows.length;
-        b.onclick=()=>change(()=>by?session.move(i,by):session.remove(i));
+        b.onclick=()=>change(()=>{
+          this.focusStep={index:by?i+by:Math.min(i,rows.length-2),action:text};
+          if(by)session.move(i,by);else session.remove(i);
+        });
       }
-      if(e.note)row.createDiv({cls:"co-excerpt-note",text:e.note});
+      if(error&&basket&&options)heading.createEl("button",{text:"重新选择"}).onclick=()=>{
+        if(valid())this.repair(i,basket,options.index,valid);
+      };
+      if(node?.entry.note)row.createDiv({cls:"co-excerpt-note",text:node.entry.note});
       row.createDiv({cls:"co-ref-relation"+(error?" is-error":""),text:relation});
       if(context)row.createDiv({text:context});
-      row.createDiv({cls:"co-parent-help",text:[path,e.ref.path,label(e.ref),e.ref.sha.slice(0,8)].join(" · ")});
+      if(item.via){
+        const call=item.via.call;
+        row.createDiv({cls:"co-basket-via",text:"经 "+call.path+" · L"+parseRef(call.url)!.start+" 进入"});
+      }
+      const ref=parseRef(item.node.url)!;
+      row.createDiv({cls:"co-parent-help",text:[item.node.path,ref.path,label(ref),ref.sha.slice(0,8)].join(" · ")});
+    }
+    list.scrollTop=scroll;
+    if(this.focusStep){
+      const {index,action}=this.focusStep;
+      this.focusStep=undefined;
+      const selected=list.children[index];
+      const button=selected?.querySelector<HTMLButtonElement>('button[aria-label^="'+action+'"]:enabled')
+        ??selected?.querySelector<HTMLButtonElement>("button:enabled");
+      button?.focus({preventScroll:true});
+      button?.scrollIntoView?.({block:"nearest"});
+    }
+    const source="path" in this.options?this.options.path:rows[0]?.item.node.path;
+    const paths=source?{summary:outputPath(this.host,source,"summary"),canvas:outputPath(this.host,source,"canvas")}:undefined;
+    const blocked=!rows.length||rows.some(r=>r.error);
+    if(options&&paths){
+      const hints=root.createDiv("co-basket-target");
+      hints.createDiv({text:options.target.hint});
+      hints.createDiv({text:"新建总结 · "+paths.summary});
+      hints.createDiv({text:"生成白板 · "+paths.canvas});
     }
     const actions=root.createDiv("co-ref-actions");
     const buttons:HTMLButtonElement[]=[];
-    const submit=async(format:"copy"|"canvas"|"summary")=>{
-      if(!this.live||this.busy||token!==this.generation)return;
+    const submit=async(format:Format)=>{
+      if(!valid()||blocked||!source||!paths)return;
       this.busy=true;
       for(const button of buttons)button.disabled=true;
       try{
         const snapshot=await this.load(),current=session.review(snapshot);
-        if(!this.live||token!==this.generation)return;
-        if(current.length!==rows.length||current.some(r=>r.error)||flowText(current)!==flowText(rows)||
-          current.some((r,i)=>r.label!==rows[i].label||r.context!==rows[i].context||r.node.entry.note!==rows[i].node.entry.note)){
+        if(!live())return;
+        if(current.length!==rows.length||current.some((r,i)=>r.error||r.depth!==rows[i].depth||
+          r.label!==rows[i].label||r.context!==rows[i].context||r.node?.entry.title!==rows[i].node?.entry.title||
+          r.node?.entry.note!==rows[i].node?.entry.note)){
           new Notice("节点或调用关系已变化，请核对摘录。");await this.render();return;
         }
-        if(format!=="copy"){
-          const content=format==="canvas"?JSON.stringify(canvasData(snapshot,current.map(r=>r.node)),null,2):flowText(current)+"\n\n";
-          const open=await saveExcerptFile(this.host,this.path,format,content);
-          session.markCopied();
-          if(this.live){this.close();this.options.finishReader?.();}
-          await open();
+        const steps=current.map(r=>({node:r.node!,depth:r.depth}));
+        if(format==="insert"){
+          if(!options?.target.insert)return;
+          options.target.insert(options.index,steps);
+          this.close();options.target.view?.focus();
+        }else if(format==="copy"){
+          await navigator.clipboard.writeText(flowText(steps));
+          if(this.live){new Notice("已复制摘录，请粘贴到专题笔记空行。");this.close();}
         }else{
-          await navigator.clipboard.writeText(flowText(current));
-          if(this.live){session.markCopied();new Notice("已复制摘录，请粘贴到专题笔记空行。");this.close();}
+          if(paths[format]!==outputPath(this.host,source,format)){
+            new Notice("目标文件已存在，请核对新路径。");await this.render();return;
+          }
+          const content=format==="canvas"?JSON.stringify(canvasData(snapshot,steps.map(r=>r.node)),null,2):flowText(steps)+"\n\n";
+          const open=await saveExcerptFile(this.host,paths[format],content);
+          if(this.live){this.close();options?.finishReader();}
+          await open();
         }
       }catch(e){
-        const error={canvas:"未能创建白板",summary:"未能新建总结笔记",copy:"未能复制"};
+        const error={canvas:"未能创建白板",summary:"未能新建总结笔记",copy:"未能复制",insert:"未能插入"};
         if(this.live)new Notice(error[format]+"，已保留选择。"+String(e));
       }finally{
         this.busy=false;
         for(const button of buttons)button.disabled=false;
       }
     };
-    const add=(text:string,format:Parameters<typeof submit>[0],primary=false)=>{
+    const add=(text:string,format:Format,primary=false)=>{
       const b=actions.createEl("button",{text,cls:primary?"mod-cta":""});
-      b.disabled=!rows.length||rows.some(row=>row.error);
+      b.disabled=blocked||format==="insert"&&!options?.target.insert;
       b.onclick=()=>submit(format);
-      buttons.push(b);
+      if(!b.disabled)buttons.push(b);
     };
-    if(!picking)add("生成白板流程图","canvas",true);
-    add("复制摘录","copy",picking);
-    if(picking){
+    if(options)add("插入当前笔记","insert",!!options.target.insert);
+    else add("生成白板流程图","canvas",true);
+    add("复制摘录","copy",!!options&&!options.target.insert);
+    if(basket){
       add("新建总结笔记","summary");
       add("生成白板流程图","canvas");
+      if(rows.some(r=>r.error))actions.createEl("button",{text:"重新校验"}).onclick=()=>{if(valid())void this.render();};
     }
-    actions.createEl("button",{text:picking?"继续选择":"取消"}).onclick=()=>this.close();
-    if(picking)actions.createEl("button",{text:"清空"}).onclick=()=>change(()=>session.clear());
+    actions.createEl("button",{text:basket?"继续选择":"取消"}).onclick=()=>this.close();
+    if(basket&&rows.length)actions.createEl("button",{text:"清空",cls:"co-basket-clear"}).onclick=()=>{
+      if(valid())this.confirm("确定清空摘录篮中的 "+rows.length+" 步？已保存的笔记不会改变。","确认清空",()=>change(()=>basket.clear()));
+    };
   }
 }
 
 export async function previewReferences(app:App,path:string,links:string[],load:()=>Promise<ReferenceCatalog>){
   try{
-    if(!links.length)throw Error("请选中源码节点引用，或在函数阅读窗口点「摘录 / 白板流程图」。");
+    if(!links.length)throw Error("请选中源码节点引用，或在函数阅读窗口点「选择步骤」。");
     const catalog=await load();
     const nodes=links.map(link=>{
       const node=catalog.lookup(link,path);
       if(!node)throw Error("请先修复失效或有歧义的引用 · "+link);
       return node;
     });
-    new ExcerptModal(app,new Excerpt(nodes),load,()=>{},path,{fromReferences:true}).open();
+    new ExcerptModal(app,new Excerpt(nodes),load,()=>{},{path}).open();
   }catch(e){new Notice(e instanceof Error?e.message:String(e));}
 }

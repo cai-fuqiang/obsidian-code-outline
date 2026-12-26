@@ -58,9 +58,9 @@ test("source picker exports directly without a clipboard round trip, closes read
   const {p,open,files,opened}=boardHost(t);
   host.requestUrl=async()=>({status:200,text:"1\n".repeat(40)});
   const v=open("Code/Caller.md"),r=p.read(v,api.parseEntries(source)[0]);
-  byText(r.contentEl,"摘录 / 白板流程图").click();
+  byText(r.contentEl,"选择步骤").click();
   for(const b of r.contentEl.querySelectorAll(".co-excerpt-check"))b.click();
-  byText(r.contentEl,"预览摘录 / 生成白板").click();await wait();
+  r.contentEl.querySelector(".co-basket").click();await wait();
   byText(document,"生成白板流程图").click();await wait();
   assert.equal(p.reader,undefined);
   assert.equal(opened[0],"Code/Caller - 源码流程图.canvas");

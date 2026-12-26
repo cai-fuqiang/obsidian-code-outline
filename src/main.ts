@@ -1,8 +1,9 @@
+import {ExcerptBasket} from "./excerpt-basket";
 import {ExcerptModal,previewReferences} from "./excerpt-modal";
 import {noteReferences} from "./reference-canvas";
 import {ReferenceCatalog} from "./reference-catalog";
 import {ReferenceView} from "./reference-view";
-import {copyCard,insertReference} from "./reference-insert";
+import {basketTarget,copyCard,insertReference} from "./reference-insert";
 import {proseEditor} from "./field-access";
 import {FieldAccessModal,type AccessSelection} from "./field-access-modal";
 import {FileVersionModal} from "./file-version-modal";
@@ -52,6 +53,24 @@ function freshId(used: ReadonlyMap<string, unknown>): string {
 export default class CodeOutlinePlugin extends Plugin {
   private refs!:ReferenceView;
   private reader?:FunctionReader;
+  private basket!:ExcerptBasket;
+  private basketModal?:ExcerptModal;
+  private noteRevision=0;
+  private openBasket=()=>{
+    if(this.basketModal)return;
+    const reader=this.reader;
+    const target=basketTarget(this.app,!!reader);
+    const load=async()=>{
+      // The index may await closed files after capturing live editors.
+      const revision=this.noteRevision;
+      const snapshot=await this.index.refresh(reader?.view??target.view);
+      if(revision!==this.noteRevision)throw Error("读取期间笔记已变化，请重新校验。");
+      return new ReferenceCatalog(this.app,snapshot.nodes,snapshot.failed);
+    };
+    this.basketModal=new ExcerptModal(this.app,this.basket,load,()=>{this.basketModal=undefined;},
+      {index:this.index,target,finishReader:()=>reader?.shutdown()});
+    this.basketModal.open();
+  };
   private orders!:OrderControls;
   private store = new SourceStore();
   private index!:VaultIndex;
@@ -62,6 +81,8 @@ export default class CodeOutlinePlugin extends Plugin {
 
   onload(): void {
     this.index=new VaultIndex(this.app);
+    this.basket=new ExcerptBasket(this.app);
+    this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:this.openBasket});
     this.refs=new ReferenceView(this.app,this.index,this.store,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
@@ -69,7 +90,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
     this.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
     this.addRibbonIcon("library","打开源码知识库",showLibrary);
-    const invalidate=(path:string)=>{this.index.invalidate(path);this.refs.changed();this.bridge?.changed();this.library.changed();};
+    const invalidate=(path:string)=>{if(/\.md$/i.test(path))this.noteRevision++;this.index.invalidate(path);this.refs.changed();this.bridge?.changed();this.library.changed();};
     if(this.app.vault) {
       this.registerEvent(this.app.vault.on("modify",file=>invalidate(file.path)));
       this.registerEvent(this.app.vault.on("create",file=>invalidate(file.path)));
@@ -115,16 +136,9 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection),
-        (view,session,done)=>{
-          const path=filePath(view);
-          new ExcerptModal(this.app,session,async()=>{
-            const snapshot=await this.index.refresh(view);
-            if(!view.dom.isConnected||filePath(view)!==path)throw Error("来源笔记已切换，请重新选择。");
-            return new ReferenceCatalog(this.app,snapshot.nodes);
-          },done,path).open();
-        }),
+        {basket:this.basket,open:this.openBasket}),
       EditorView.updateListener.of(update=>{
-        if (update.docChanged) {this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
+        if (update.docChanged) {this.noteRevision++;this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),
       EditorView.domEventHandlers({
         paste: (event, view) => {
@@ -324,14 +338,14 @@ export default class CodeOutlinePlugin extends Plugin {
     const field=declaration(entry);
     const parent=field?.field?this.tree(view).byId.get(entry.id)?.parent?.entry:undefined;
     const owner=parent&&declaration(parent)?.qualified===field?.name&&contains(parent.ref,entry.ref)?parent:entry;
-    if(this.reader?.hasExcerpt()){
+    if(this.reader?.isSelecting()){
       this.reader.openDestination({view,entry:owner});
       if(owner!==entry)this.reader.focusField(entry);
       return this.reader;
     }
     this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
-      orders:this.orders,index:this.index,
+      orders:this.orders,excerpts:{basket:this.basket,open:this.openBasket},
       group:(fields,name)=>{
         const view=reader.view,tree=this.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;
@@ -365,7 +379,7 @@ export default class CodeOutlinePlugin extends Plugin {
     return reader;
   }
 
-  onunload(): void { this.refs?.close(); this.bridge?.stop(); this.reader?.shutdown(); this.index?.clear(); this.store.close(); }
+  onunload(): void { this.basketModal?.close(); this.basket?.dispose(); this.refs?.close(); this.bridge?.stop(); this.reader?.shutdown(); this.index?.clear(); this.store.close(); }
 
   private unchanged(view: EditorView, snapshot: string): boolean {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;

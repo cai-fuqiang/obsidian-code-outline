@@ -1,7 +1,5 @@
-import {Excerpt,type Arrival} from "./excerpt";
-import {DiscardExcerpt,ExcerptModal} from "./excerpt-modal";
-import {ReferenceCatalog} from "./reference-catalog";
-import type {VaultIndex} from "./vault-index";
+import type {Arrival} from "./excerpt";
+import {bindBasket,basketCheck,type BasketControls} from "./excerpt-basket";
 import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
@@ -30,7 +28,7 @@ type Frame=Destination & {
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
-  index?:VaultIndex;
+  excerpts?:BasketControls;
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
   visited?:(view:EditorView,entry:Entry)=>void;
@@ -59,12 +57,10 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
 
 export class FunctionReader extends Modal {
   private live=false;
-  private excerpt=new Excerpt();
   private selecting=false;
   private via?:Arrival;
-  private discard?:DiscardExcerpt;
-  private preview?:ExcerptModal;
-  private updateExcerpt=()=>{};
+  private unsubscribe?:()=>void;
+  private checkUpdates:(()=>void)[]=[];
   private comparison?:ComparisonPane;
   private compareHost?:HTMLElement;
   private compareDivider?:HTMLElement;
@@ -162,7 +158,7 @@ export class FunctionReader extends Modal {
     control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
-    if(this.actions.index)this.excerptControls(bar,host,this.actions.index);
+    if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
     control(bar,"x","退出阅读",()=>this.close());
     this.list=shell.createDiv({cls:"co-reader-list"});
     const divider=shell.createDiv({cls:"co-divider"});
@@ -204,31 +200,19 @@ export class FunctionReader extends Modal {
     this.refresh();
   }
 
-  private excerptControls(bar:HTMLElement,host:HTMLElement,index:VaultIndex){
-    const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"摘录 / 白板流程图"});
-    const footer=host.createDiv("co-excerpt-footer");
-    const count=footer.createSpan();
-    const review=footer.createEl("button",{type:"button",text:"预览摘录 / 生成白板"});
-    const clear=footer.createEl("button",{type:"button",text:"清空"});
-    this.updateExcerpt=()=>{
-      footer.hidden=!this.selecting;
-      toggle.setAttribute("aria-pressed",String(this.selecting));
-      count.textContent="已选 "+this.excerpt.size+" 步";
-      clear.disabled=review.disabled=!this.excerpt.size;
-    };
+  private excerptControls(bar:HTMLElement,controls:BasketControls){
+    const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"选择步骤",attr:{"aria-pressed":"false"}});
+    const review=bar.createEl("button",{type:"button",cls:"co-basket",text:"摘录篮"});
+    review.onclick=controls.open;
+    const stopCount=bindBasket(review,controls.basket);
+    const stopChecks=controls.basket.subscribe(()=>this.checkUpdates.forEach(update=>update()));
+    this.unsubscribe=()=>{stopCount();stopChecks();};
     toggle.onclick=()=>{
       this.selecting=!this.selecting;
-      this.renderTree();this.updateExcerpt();
+      toggle.textContent=this.selecting?"收起选择":"选择步骤";
+      toggle.setAttribute("aria-pressed",String(this.selecting));
+      this.renderTree();
     };
-    clear.onclick=()=>{this.excerpt.clear();this.renderTree();this.updateExcerpt();};
-    review.onclick=()=>{
-      if(this.preview)return;
-      this.preview=new ExcerptModal(this.hostApp,this.excerpt,
-        async()=>new ReferenceCatalog(this.hostApp,(await index.refresh(this.view)).nodes),
-        ()=>{this.preview=undefined;if(this.live){this.renderTree();this.updateExcerpt();}},filePath(this.origin),{finishReader:()=>this.shutdown()});
-      this.preview.open();
-    };
-    this.updateExcerpt();
   }
 
   /** A pinned second pane never navigates or replaces the primary reader. */
@@ -305,7 +289,7 @@ export class FunctionReader extends Modal {
 
   }
 
-  private returnTo(index:number) {
+  private returnTo(index:number,via?:Arrival) {
     ++this.navigationId;
     const prior=this.trail[index];
     if(!prior)return;
@@ -314,7 +298,7 @@ export class FunctionReader extends Modal {
       parseEntries(view.state.doc.toString()).find(n=>n.id===prior.entry.id);
     if(!entry) {new Notice("原笔记已关闭或阅读节点已删除。");return;}
     this.trail.length=index;
-    this.switchRoot({view,entry},prior);
+    this.switchRoot({view,entry},via?{...prior,via}:prior);
     prior.restoreList?.();
   }
 
@@ -332,9 +316,11 @@ export class FunctionReader extends Modal {
   openDestination(dest:Destination,via?:Arrival) {
     if(!this.live)return;
     ++this.navigationId;
-    if(dest.view===this.view && dest.entry.id===this.root.id){this.locate(this.root);return;}
+    if(dest.view===this.view && dest.entry.id===this.root.id){
+      this.via=via;this.renderTree();this.locate(this.root);return;
+    }
     const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
-    if(index>=0){this.returnTo(index);return;}
+    if(index>=0){this.returnTo(index,via);return;}
     this.trail.push(this.frame());
     this.switchRoot(dest,undefined,via);
   }
@@ -355,7 +341,7 @@ export class FunctionReader extends Modal {
     }
   }
 
-  hasExcerpt(){return this.selecting||this.excerpt.size>0;}
+  isSelecting(){return this.selecting;}
 
   includesNode(id:string) {
     return this.byId.has(id);
@@ -572,6 +558,7 @@ export class FunctionReader extends Modal {
       this.unloadNotes=unload;
       const top=this.restoreListTop??this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach(r=>r.classList.remove("co-field-hover"));
+      this.checkUpdates=[];
       this.list.replaceChildren();
       this.list.classList.toggle("co-structure-list",!!layout);
       const display:Array<typeof scope[number]|(()=>void)>=layout?[...layout.flat]:scope;
@@ -639,11 +626,8 @@ export class FunctionReader extends Modal {
         if(level>0)line.addClass("co-nested");
         line.classList.toggle("is-active",this.active===entry.id);
         orders.bind(this.view,row,line,line,numbered,outline.id,!!layout);
-        if(this.selecting){
-          const node={path:this.file,entry},via=this.via;
-          const box=line.createEl("input",{type:"checkbox",cls:"co-excerpt-check",attr:{"aria-label":"摘录 "+entry.title}});
-          box.checked=this.excerpt.has(node,via);
-          box.onchange=()=>{this.excerpt.toggle(node,via);this.updateExcerpt();};
+        if(this.selecting&&this.actions.excerpts){
+          this.checkUpdates.push(basketCheck(line,this.actions.excerpts,{path:this.file,entry},this.via));
         }
         if (row.hasChildren) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
@@ -844,19 +828,11 @@ export class FunctionReader extends Modal {
     });
   }
 
-  close(){
-    if(!this.live)return;
-    if(!this.excerpt.dirty)return super.close();
-    if(this.discard)return;
-    this.discard=new DiscardExcerpt(this.hostApp,()=>this.shutdown(),()=>{this.discard=undefined;});
-    this.discard.open();
-  }
-
   shutdown(){if(this.live)super.close();}
 
   onClose() {
     this.live=false;
-    this.preview?.close();this.discard?.close();this.excerpt.clear();
+    this.unsubscribe?.();this.checkUpdates=[];
     this.closeComparison();
     this.persist();
     this.dispose?.();

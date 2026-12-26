@@ -1,6 +1,6 @@
 {
   "name": "code-outline",
-  "version": "0.6.23",
+  "version": "0.7.0",
   "private": true,
   "scripts": {
     "check": "node node_modules/typescript/bin/tsc -p tsconfig.json",

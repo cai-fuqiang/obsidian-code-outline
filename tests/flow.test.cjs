@@ -122,8 +122,8 @@ test("select across flow levels, adjust the selection and paste a live summary w
   const action=text=>byText(v.dom,text).click();
   action("流程");
   assert.equal(checkStep(v,"lock"),null);
-  action("摘录流程");
-  assert.equal(byText(v.dom,"预览摘录").disabled,true);
+  action("选择步骤");
+  assert.equal(v.dom.querySelector(".co-basket-count").textContent,"0");
   checkStep(v,"lookup").click();
   checkStep(v,"lock").click();
   assert.equal(checkStep(v,"check").checked,false);
@@ -134,14 +134,14 @@ test("select across flow levels, adjust the selection and paste a live summary w
   assert.equal(checkStep(v,"if").checked,true);
   v.dom.querySelector('[data-crumb="co-body"]').click();
   assert.equal(checkStep(v,"lock").checked,true);
-  action("预览摘录");await wait();
+  v.dom.querySelector(".co-basket").click();await wait();
   const modal=document.querySelector(".co-excerpt-modal");
   assert.match(modal.textContent,/锁定父目录/);
   byText(modal,"移除").click();await wait();
   byText(modal,"继续选择").click();
   assert.equal(checkStep(v,"lookup").checked,false);
-  assert.match(v.dom.textContent,/已选 2 步/);
-  action("预览摘录");await wait();
+  assert.equal(v.dom.querySelector(".co-basket-count").textContent,"2");
+  v.dom.querySelector(".co-basket").click();await wait();
   byText(document.querySelector(".co-excerpt-modal"),"复制摘录").click();await wait();
   assert.deepEqual(api.parseReferences(raw)[0].links.map(l=>[l.link,l.depth]),[
     ["Code/VFS#^co-lock",0],["Code/VFS#^co-if",1]]);
@@ -153,9 +153,12 @@ test("select across flow levels, adjust the selection and paste a live summary w
   v.dispatch({changes:{from:at,to:at+5,insert:"更新锁说明"}});await wait(150);
   assert.match(topic.dom.textContent,/更新锁说明/);
   assert.equal(topic.state.doc.toString(),raw);
-  action("清空");
+  v.dom.querySelector(".co-basket").click();await wait();
+  byText(document,"清空").click();
+  assert.equal(checkStep(v,"lock").checked,true);
+  byText(document,"确认清空").click();await wait();
   assert.equal(checkStep(v,"lock").checked,false);
-  assert.equal(byText(v.dom,"预览摘录").disabled,true);
+  assert.equal(v.dom.querySelector(".co-basket-count").textContent,"0");
   assert.equal(requests,0);
 });
 
@@ -166,10 +169,10 @@ test("create a distinct summary note from the focused function and selected step
   p.app.vault.getAbstractFileByPath=path=>docs.has(path)?{path}:null;
   p.app.vault.create=async(path,text)=>{assert.ok(!docs.has(path));docs.set(path,text);return {path};};
   p.app.workspace.getLeaf=kind=>({openFile:async file=>{assert.equal(kind,"tab");opened.push(file.path);}});
-  byText(v.dom,"流程").click();byText(v.dom,"摘录流程").click();
+  byText(v.dom,"流程").click();byText(v.dom,"选择步骤").click();
   v.dom.querySelector(".co-flow-path input").click();
   checkStep(v,"check").click();
-  byText(v.dom,"预览摘录").click();await wait();
+  v.dom.querySelector(".co-basket").click();await wait();
   const create=byText(document.querySelector(".co-excerpt-modal"),"新建总结笔记");
   create.click();create.click();await wait();
   assert.deepEqual(opened,["Code/VFS - 流程总结 2.md"]);
@@ -178,7 +181,7 @@ test("create a distinct summary note from the focused function and selected step
   assert.equal(v.state.doc.toString(),sample);
 });
 
-test("selections stay local to each flow and a changed source requires review before saving",async t=>{
+test("selections span multiple flows and a changed source requires review before saving",async t=>{
   const {open,p,docs}=withVault(t);
   const text=sample+"\n\n"+line(0,"second","10","second()");
   const v=open("A.md",text);
@@ -186,17 +189,17 @@ test("selections stay local to each flow and a changed source requires review be
   const second=()=>v.dom.querySelector('[data-co-id="co-second"]');
   for(const get of [first,second]){
     byText(get(),"流程").click();
-    byText(get(),"摘录流程").click();
-    assert.equal(byText(get(),"预览摘录").disabled,true);
+    byText(get(),"选择步骤").click();
+    assert.equal(get().querySelector(".co-basket-count").textContent,get===first?"0":"1");
     get().querySelector(".co-flow-step input").click();
   }
   byText(first(),"收起选择").click();
   assert.ok(checkStep(v,"second").checked);
   first().querySelector(".co-flow-select").click();
   assert.ok(checkStep(v,"check").checked);
-  byText(first(),"预览摘录").click();await wait();
+  first().querySelector(".co-basket").click();await wait();
   const modal=document.querySelector(".co-excerpt-modal");
-  assert.equal(modal.querySelectorAll(".co-excerpt-row").length,1);
+  assert.equal(modal.querySelectorAll(".co-excerpt-row").length,2);
   const at=text.indexOf("检查源目录项");
   v.dispatch({changes:{from:at,to:at+6,insert:"新的解释"}});
   let writes=0;

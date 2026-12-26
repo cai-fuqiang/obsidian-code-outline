@@ -282,10 +282,3 @@
 .co-entry .co-flow-step:has(> .co-flow-number input:checked) {background:var(--co-tint)}
 .co-entry .co-flow-view .co-excerpt-check {margin:0;flex:none;cursor:pointer}
 .co-entry .co-flow-number:has(input) {background:none}
-.co-entry .co-flow-selection {
-  flex:1 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:.4em;
-  padding-top:.45em;border-top:1px solid var(--co-line);font-size:.88em;color:var(--co-soft);
-}
-.co-entry .co-flow-selection span {margin-right:auto}
-.co-entry button.co-flow-review {color:var(--co-purple);background:var(--co-tint);font-weight:600}
-.co-entry .co-flow-selection button:disabled {cursor:default;opacity:.5;text-decoration:none}
