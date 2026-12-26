@@ -210,7 +210,7 @@ export class FunctionReader extends Modal {
   private excerptControls(bar:HTMLElement,controls:BasketControls){
     const toggle=bar.createEl("button",{type:"button",cls:"co-excerpt-toggle",text:"选择步骤",attr:{"aria-pressed":"false"}});
     const review=bar.createEl("button",{type:"button",cls:"co-basket",text:"摘录篮"});
-    review.onclick=controls.open;
+    review.onclick=()=>controls.open();
     const stopCount=bindBasket(review,controls.basket);
     const stopChecks=controls.basket.subscribe(()=>this.checkUpdates.forEach(update=>update()));
     this.unsubscribe=()=>{stopCount();stopChecks();};

@@ -45,6 +45,7 @@ test("note selection produces a new editable canvas next to the note, preserving
   command.callback();await wait();
   const preview=document.querySelector(".co-excerpt-modal");
   assert.equal(preview.querySelectorAll(".co-excerpt-row").length,2);
+  assert.equal(preview.querySelector(".co-basket-target").textContent,"生成白板 · VFS/专题 - 源码流程图 2.canvas");
   byText(preview,"生成白板流程图").click();await wait();
   assert.equal(files.get(prior),"手工布局");
   assert.deepEqual(opened,["VFS/专题 - 源码流程图 2.canvas"]);

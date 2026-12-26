@@ -6,7 +6,7 @@ import type {IndexedNode} from "./vault-index";
 
 export type Arrival={call:IndexedNode;definition:IndexedNode};
 export type Pin={path:string;id:string;url:string;kind?:Kind;target?:string;qualified?:string};
-export type Choice={node:Pin;via?:{call:Pin;definition:Pin};lastTitle:string};
+export type Choice={node:Pin;via?:{call:Pin;definition:Pin};lastTitle?:string};
 const pin=({path,entry:e}:IndexedNode):Pin=>({
   path,id:e.id,url:e.ref.url,kind:e.kind,target:e.target,qualified:declaration(e)?.qualified
 });
@@ -98,7 +98,7 @@ export class Excerpt {
         verify(old.via.definition,next.via.definition);
       }
       return {checked:true,count,stale:false};
-    }catch{return {checked:false,count,stale:true};}
+    }catch{return {checked:false,count,stale:true,item:old};}
   }
   toggle(node:IndexedNode,via?:Arrival){
     const item=choice(node,via),i=this.positions.get(choiceKey(item));

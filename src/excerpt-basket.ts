@@ -14,29 +14,48 @@ function validPin(p:Pin){
     (p.qualified===undefined||typeof p.qualified==="string");
 }
 function validChoice(item:Choice){
-  return item&&validPin(item.node)&&typeof item.lastTitle==="string"&&
+  return item&&validPin(item.node)&&(item.lastTitle===undefined||typeof item.lastTitle==="string")&&
     (item.via===undefined||item.via&&validPin(item.via.call)&&validPin(item.via.definition));
+}
+function parseDraft(raw:string):Choice[]|undefined{
+  try{
+    const data=JSON.parse(raw);
+    if(data.version===1&&Array.isArray(data.items)&&data.items.every(validChoice))return data.items;
+  }catch{/* Preserve the original bytes until an explicit reset. */}
 }
 
 // One instance per plugin. Only stable coordinates survive a restart.
 export class ExcerptBasket extends Excerpt {
   private listeners=new Set<()=>void>();
   private key:string;
+  private unread=false;
+  conflict?:{raw:string;items?:Choice[]};
   locked=false;
   warning="";
   constructor(app:App,private storage=()=>window.localStorage){
     super();
     this.key="excerpt-basket:"+noteScope(app,"basket");
     let raw;
-    try{raw=readState(storage(),this.key);}
-    catch{this.warning="本机存储不可用，本次选择可能无法恢复。";return;}
-    if(raw==null)return;
     try{
-      const data=JSON.parse(raw);
-      if(data.version!==1||!Array.isArray(data.items)||!data.items.every(validChoice))throw Error();
-      this.items=data.items;
-      this.reindex();
+      const store=storage();
+      if(!store)throw Error();
+      raw=readState(store,this.key);
     }catch{
+      this.unread=true;
+      this.warning="未能读取本机草稿，本次选择暂未保存，重启可能丢失。";
+      return;
+    }
+    if(raw==null)return;
+    this.loadDraft(parseDraft(raw));
+  }
+  private loadDraft(items?:Choice[]){
+    this.unread=false;
+    this.conflict=undefined;
+    if(items){
+      this.items=items;
+      this.reindex();
+      this.warning="";
+    }else{
       this.locked=true;
       this.warning="摘录草稿损坏或版本不支持，已保留原数据。重置后可重新选择。";
     }
@@ -46,15 +65,45 @@ export class ExcerptBasket extends Excerpt {
     return ()=>{this.listeners.delete(update);};
   }
   private notify(){for(const update of this.listeners)update();}
-  save(){
+  // After a failed read, a working setItem alone is not enough to save safely.
+  // A confirmation applies only to the exact draft shown to the user.
+  private canWrite(store:Storage,decision?:"restore"|"overwrite"){
+    if(!this.unread)return true;
+    const raw=readState(store,this.key);
+    if(decision&&this.conflict?.raw!==raw){
+      this.conflict=undefined;
+      this.warning="本机草稿已变化，本次修改未保存，请重试保存后再核对。";
+      return false;
+    }
+    if(raw==null)return true;
+    const items=parseDraft(raw);
+    if(!this.revision||decision==="restore"){
+      this.loadDraft(items);
+      this.revision++;
+      return false;
+    }
+    if(items?.length===0||decision==="overwrite")return true;
+    this.conflict={raw,items};
+    const warning=(items?"本机已有 "+items.length+" 步草稿。":"本机草稿损坏或版本不支持。")+
+      "已保留原数据，本次修改未保存，重启可能丢失。";
+    if(this.warning!==warning)new Notice(warning);
+    this.warning=warning;
+    return false;
+  }
+  save(decision?:"restore"|"overwrite"){
     if(this.locked)return;
     try{
       const store=this.storage();
       if(!store)throw Error();
-      writeState(store,this.key,JSON.stringify({version:1,items:this.items}));
-      this.warning="";
+      if(this.canWrite(store,decision)){
+        writeState(store,this.key,JSON.stringify({version:1,items:this.items}));
+        this.unread=false;
+        this.conflict=undefined;
+        this.warning="";
+      }
     }catch{
-      const warning=this.size?"摘录未保存到本机，重启可能丢失。":"清空未保存，重启可能恢复旧草稿。";
+      this.conflict=undefined;
+      const warning=this.size||!this.revision?"摘录未保存到本机，重启可能丢失。":"清空未保存，重启可能恢复旧草稿。";
       if(this.warning!==warning)new Notice(warning);
       this.warning=warning;
     }
@@ -68,7 +117,7 @@ export class ExcerptBasket extends Excerpt {
   dispose(){this.listeners.clear();}
 }
 
-export type BasketControls={basket:ExcerptBasket;open:()=>void};
+export type BasketControls={basket:ExcerptBasket;open:(focus?:Choice)=>void};
 export function bindBasket(button:HTMLButtonElement,basket:ExcerptBasket){
   const badge=button.createSpan({cls:"co-basket-count",attr:{"aria-live":"polite"}});
   return basket.subscribe(()=>{
@@ -89,7 +138,7 @@ export function basketCheck(parent:HTMLElement,{basket,open}:BasketControls,node
       (stale?" · 来源已变化，打开摘录篮核对":others?" · 其他入口已选 "+others+" 次":"");
     box.setAttribute("aria-label",box.title);
   };
-  box.onchange=()=>{if(!basket.toggle(node,via)){update();open();}};
+  box.onchange=()=>{if(!basket.toggle(node,via)){update();open(basket.status(node,via).item);}};
   update();
   return update;
 }

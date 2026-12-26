@@ -288,3 +288,149 @@ test("a changed call context must be explicitly replaced before exporting a dire
   assert.equal(p.basket.status(child).checked,true);
   assert.equal(byText(m,"复制摘录").disabled,false);
 });
+
+test("retry after startup read failure never overwrites an unseen draft, including after clear",()=>{
+  const db=storage(),read=db.getItem,get=()=>new api.ExcerptBasket(app("recover"),()=>db);
+  const [a,b]=all();
+  get().toggle(a);
+  const [[key,original]] = db.values;
+  const fail=()=>{throw Error("unavailable")};
+  db.getItem=fail;
+  const retry=get(),append=get(),clear=get();
+  append.toggle(b);clear.toggle(b);clear.clear();
+  assert.equal(db.values.get(key),original);
+  db.getItem=read;
+  retry.save();
+  assert.equal(retry.status(a).checked,true);
+  assert.equal(retry.warning,"");
+  append.save();clear.save();
+  assert.equal(append.status(b).checked,true);
+  assert.equal(clear.size,0);
+  assert.equal(clear.conflict.items.length,1);
+  assert.equal(db.values.get(key),original);
+  clear.save("restore");
+  assert.equal(clear.status(a).checked,true);
+  const unknown='{"version":2,"items":[]}';
+  db.values.set(key,unknown);
+  append.save("overwrite");
+  assert.equal(db.values.get(key),unknown);
+  assert.match(append.warning,/已变化/);
+  append.save();
+  assert.equal(append.conflict.items,undefined);
+  assert.equal(db.values.get(key),unknown);
+  append.save("overwrite");
+  assert.equal(get().status(b).checked,true);
+  assert.equal(append.warning,"");
+  db.values.clear();db.getItem=fail;
+  const fresh=get();
+  db.getItem=read;fresh.toggle(b);
+  assert.equal(get().status(b).checked,true);
+});
+
+test("a recovered draft and new selections remain separate until the user confirms a choice",async t=>{
+  const {p}=setup(t),db=storage(),read=db.getItem;
+  const get=()=>new api.ExcerptBasket(p.app,()=>db),[a,b]=all();
+  get().toggle(a);
+  for(const restore of [true,false]){
+    db.getItem=()=>{throw Error("offline")};
+    p.basket=get();
+    db.getItem=read;
+    p.basket.toggle(b);
+    const m=await show(p);
+    byText(m,"覆盖本机草稿").click();byText(m,"取消").click();
+    assert.equal(get().status(a).checked,true);
+    assert.equal(p.basket.status(b).checked,true);
+    byText(m,restore?"恢复本机草稿":"覆盖本机草稿").click();
+    byText(m,restore?"确认恢复":"确认覆盖").click();await wait();
+    assert.equal(p.basket.status(restore?a:b).checked,true);
+    assert.equal(get().status(restore?a:b).checked,true);
+    assert.equal(m.querySelector(".co-basket-warning"),null);
+    byText(m,"继续选择").click();
+  }
+});
+
+test("v1 drafts without lastTitle use the live title or fallback ID in preview and repair",async t=>{
+  const {p,docs}=setup(t),db=storage(),get=()=>new api.ExcerptBasket(p.app,()=>db);
+  const b=get(),[root,,target]=all();
+  b.toggle(root);b.toggle(target);
+  const [[key,original]]=db.values,data=JSON.parse(original);
+  data.items.forEach(item=>delete item.lastTitle);
+  db.values.set(key,JSON.stringify(data));
+  p.basket=get();assert.equal(p.basket.locked,false);
+  docs.delete(root.path);
+  const m=await show(p);
+  assert.deepEqual([...m.querySelectorAll("strong")].map(h=>h.textContent),["1. co-move","2. __d_move()"]);
+  byText(m,"重新选择").click();await wait();
+  document.querySelectorAll(".co-index-result")[1].click();await wait();
+  assert.match(m.querySelector(".co-basket-confirm").textContent,/从 co-move · Code\/Caller.md/);
+  data.items[0].lastTitle=4;db.values.set(key,JSON.stringify(data));
+  assert.ok(get().locked);
+});
+
+test("real Markdown block collisions block all exports, including a duplicate added after preview",async t=>{
+  const {p,docs,open}=setup(t),[root,call]=all();
+  const duplicate="\n\n- [另一个节点]("+ref(28)+") ^co-move";
+  docs.set(root.path,source+duplicate);
+  const topic=open("Topic.md","");
+  p.basket.toggle(root);p.basket.toggle(call);
+  const m=await show(p);
+  const blocked=()=>{
+    assert.match(m.querySelector(".co-excerpt-row").textContent,/块 ID 重复/);
+    assert.doesNotMatch(m.querySelectorAll(".co-excerpt-row")[1].textContent,/重复/);
+    for(const action of ["插入当前笔记","复制摘录","新建总结笔记","生成白板流程图"])
+      assert.ok(byText(m,action).disabled,action);
+  };
+  blocked();
+  byText(m,"重新校验").click();await wait();blocked();
+  const clean=source+"\n\n~~~md"+duplicate+"\n~~~";
+  const v=open(root.path,clean);
+  p.active=p.app.workspace.getLeavesOfType("markdown")[0].view;
+  byText(m,"重新校验").click();await wait();
+  assert.equal(byText(m,"插入当前笔记").disabled,false);
+  v.dispatch({changes:{from:clean.length,insert:"\n正文也有此 ID ^co-move"}});
+  byText(m,"插入当前笔记").click();await wait();
+  blocked();assert.equal(topic.state.doc.length,0);
+});
+
+test("outline header gaps are protected, while insertion before the marker preserves its title and root",async t=>{
+  const {p,open}=setup(t);
+  p.basket.toggle(all()[2]);
+  const before="引言\n\n"+source.replace("## d_move\n","\n## 自定义标题\n\n");
+  const v=open("Code/Caller.md",before);
+  for(const at of [before.indexOf("\n##"),before.indexOf("\n- [")]){
+    v.dispatch({selection:{anchor:at}});
+    const m=await show(p);
+    assert.ok(byText(m,"插入当前笔记").disabled);
+    assert.ok(!byText(m,"复制摘录").disabled);
+    byText(m,"继续选择").click();
+  }
+  v.dispatch({selection:{anchor:3}});
+  const m=await show(p);
+  byText(m,"插入当前笔记").click();await wait();
+  const after=v.state.doc.toString(),tree=new api.OutlineTree(after);
+  assert.equal(api.parseReferences(after).length,1);
+  assert.equal(tree.markers[0].heading.title,"自定义标题");
+  assert.equal(tree.markers[0].first,tree.nodes[0].entry.from);
+  undo(v);assert.equal(v.state.doc.toString(),before);
+});
+
+test("the stale checkbox focuses repair for the exact call site after reordering",async t=>{
+  const {p,open}=setup(t);
+  host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});
+  const second=source.split("\n")[3].replace("co-call","co-second");
+  const text=source+"\n"+second;
+  const [,a,b]=indexed("Code/Caller.md",text),[target,child]=indexed("Def.md",def);
+  p.basket.toggle(child,{call:b,definition:target});
+  p.basket.toggle(child,{call:a,definition:target});
+  p.basket.move(0,1);
+  open("Def.md",def.replace("L12-L20","L12-L21"));
+  const caller=open(a.path,text),reader=p.read(caller,api.parseEntries(text)[0]);
+  byText(reader.contentEl,"选择步骤").click();
+  await reader.follow(b.entry);
+  const box=pick(reader.contentEl,"lock");
+  assert.ok(box.indeterminate);box.click();await wait();
+  const rows=modal().querySelectorAll(".co-excerpt-row");
+  assert.equal(rows.length,2);
+  assert.equal(document.activeElement,byText(rows[1],"重新选择"));
+  assert.ok(byText(rows[0],"重新选择"));
+});

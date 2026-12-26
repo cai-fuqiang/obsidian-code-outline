@@ -6,18 +6,31 @@ import { targetParts } from "./kinds";
 import {declaration,hasDeclaration} from "./declarations";
 import type { Ref } from "./source";
 
-export type IndexedNode = { path:string; entry:Entry; version?:string; shared?:{origin:Ref;root:string} };
+export type IndexedNode = { path:string; entry:Entry; duplicateId?:boolean; version?:string; shared?:{origin:Ref;root:string} };
 function indexedEntries(path:string,text:string):IndexedNode[]{
   const note=scanNote(text);
+  const entries=parseScanned(note);
+  if(!entries.length)return [];
+  // The editor keeps only the first entry per ID. Native block links can
+  // still collide with a later entry or an ordinary paragraph in this note.
+  const counts=new Map<string,number>();
+  for(const [i,line] of note.lines.entries()){
+    if(note.skip.has(i)||!line.text.includes("^co-"))continue;
+    const id=/(?:^|[ \t])\^(co-[a-zA-Z0-9-]+)[ \t]*$/.exec(line.text)?.[1];
+    if(id)counts.set(id,(counts.get(id)??0)+1);
+  }
   const titles=new Map(note.markers.map(m=>[m.first,m.heading?.title]));
   let prior:Entry|undefined,version:string|undefined;
-  return parseScanned(note).map(entry=>{
+  return entries.map(entry=>{
     if(!prior||entry.from>prior.to+1||!entry.indent||prior.ref.sha!==entry.ref.sha){
       const alias=titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
       version=alias&&alias!==entry.ref.sha.slice(0,8)?alias:undefined;
     }
     prior=entry;
-    return version?{path,entry,version}:{path,entry};
+    const node:IndexedNode={path,entry};
+    if(version)node.version=version;
+    if((counts.get(entry.id)??0)>1)node.duplicateId=true;
+    return node;
   });
 }
 export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[] };

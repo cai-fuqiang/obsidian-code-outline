@@ -27,7 +27,7 @@ export class ReferenceCatalog {
     for(const n of nodes){
       if(n.shared)continue;
       const key=nodeKey(n);
-      this.byId.set(key,this.byId.has(key)?undefined:n);
+      this.byId.set(key,n.duplicateId||this.byId.has(key)?undefined:n);
       if(last?.path!==n.path||last.entry.to+1<n.entry.from)stack.length=0;
       while(stack.length&&width(stack.at(-1)!.entry.indent)>=width(n.entry.indent))stack.pop();
       if(stack.length)this.parent.set(n,stack.at(-1)!);

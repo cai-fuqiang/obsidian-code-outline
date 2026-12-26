@@ -89,9 +89,10 @@ export function basketTarget(app:App,inReader:boolean):BasketTarget {
   const view=active();
   if(!view||view.state.readOnly||!filePath(view))return {hint:"插入需要可编辑的 Markdown 笔记。"};
   const {doc,selection}=view.state,path=filePath(view),line=doc.lineAt(selection.main.head);
-  const text=doc.toString(),refs=parseReferences(text);
+  const text=doc.toString(),refs=parseReferences(text),before=new OutlineTree(text);
   if(selection.ranges.length!==1||!selection.main.empty||line.text.trim()||
-    literalLines(text).has(line.number-1)||parseEntries(text).some(e=>e.from<=line.from&&line.from<=e.to)||
+    literalLines(text).has(line.number-1)||before.blocked(line.from)||
+    before.nodes.some(({entry:e})=>e.from<=line.from&&line.from<=e.to)||
     refs.some(r=>r.from<=line.from&&line.from<=r.to)){
     return {view,hint:"请将单个光标放在正文空行，避开代码、属性、大纲和已有摘录。"};
   }
@@ -113,8 +114,14 @@ export function basketTarget(app:App,inReader:boolean):BasketTarget {
       parsed.length!==refs.length+1||parsed.filter(r=>r!==added).some((r,i)=>
         next.slice(r.from,r.to)!==text.slice(refs[i].from,refs[i].to)))
       throw Error("此处会影响摘录结构，请换一个正文空行。");
-    const before=new OutlineTree(text),after=new OutlineTree(next);
+    const after=new OutlineTree(next);
     before.verifyProtected(after);
+    const shifted=(pos?:number)=>pos===undefined||pos<line.from?pos:pos+insert.length-line.length;
+    if(before.markers.length!==after.markers.length||before.markers.some((m,i)=>{
+      const nextMarker=after.markers[i];
+      return shifted(m.from)!==nextMarker.from||shifted(m.heading?.from)!==nextMarker.heading?.from||
+        shifted(m.first)!==nextMarker.first;
+    }))throw Error("此处会影响大纲标题或格式标记，请换一个正文空行。");
     if(before.nodes.length!==after.nodes.length||before.nodes.some(({entry:e,parent},i)=>{
       const n=after.nodes[i];
       return parent?.entry.id!==n.parent?.entry.id||text.slice(e.from,e.to)!==next.slice(n.entry.from,n.entry.to);

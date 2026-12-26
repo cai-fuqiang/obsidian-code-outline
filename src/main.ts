@@ -1,4 +1,5 @@
 import {ExcerptBasket} from "./excerpt-basket";
+import type {Choice} from "./excerpt";
 import {ExcerptModal,previewReferences} from "./excerpt-modal";
 import {noteReferences} from "./reference-canvas";
 import {ReferenceCatalog} from "./reference-catalog";
@@ -56,7 +57,7 @@ export default class CodeOutlinePlugin extends Plugin {
   private basket!:ExcerptBasket;
   private basketModal?:ExcerptModal;
   private noteRevision=0;
-  private openBasket=()=>{
+  private openBasket=(focus?:Choice)=>{
     if(this.basketModal)return;
     const reader=this.reader;
     const target=basketTarget(this.app,!!reader);
@@ -68,7 +69,7 @@ export default class CodeOutlinePlugin extends Plugin {
       return new ReferenceCatalog(this.app,snapshot.nodes,snapshot.failed);
     };
     this.basketModal=new ExcerptModal(this.app,this.basket,load,()=>{this.basketModal=undefined;},
-      {index:this.index,target,finishReader:()=>reader?.shutdown()});
+      {index:this.index,target,focus,finishReader:()=>reader?.shutdown()});
     this.basketModal.open();
   };
   private orders!:OrderControls;
@@ -82,7 +83,7 @@ export default class CodeOutlinePlugin extends Plugin {
   onload(): void {
     this.index=new VaultIndex(this.app);
     this.basket=new ExcerptBasket(this.app);
-    this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:this.openBasket});
+    this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
     this.refs=new ReferenceView(this.app,this.index,this.store,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));

@@ -1,5 +1,5 @@
 import {App,Modal,Notice} from "obsidian";
-import {Excerpt} from "./excerpt";
+import {Excerpt,type Choice} from "./excerpt";
 import {label} from "./ranges";
 import type {ReferenceCatalog} from "./reference-catalog";
 import {canvasData} from "./reference-canvas";
@@ -10,7 +10,7 @@ import type {VaultIndex} from "./vault-index";
 import {IndexModal} from "./index-modal";
 import {parseRef} from "./source";
 
-type Options={index:VaultIndex;target:BasketTarget;finishReader:()=>void}|{path:string};
+type Options={index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
 type Format="copy"|"insert"|"canvas"|"summary";
 
 function outputPath(app:App,source:string,format:"canvas"|"summary"){
@@ -71,7 +71,7 @@ export class ExcerptModal extends Modal {
       if(!valid())return;
       const candidate=session.replacement(i,node,catalog);
       const original=session.review(catalog)[i].item;
-      const describe=(item:typeof candidate)=>item.lastTitle+" · "+item.node.path+" · "+item.node.url;
+      const describe=(item:Choice)=>(item.lastTitle||item.node.id)+" · "+item.node.path+" · "+item.node.url;
       const drop=original.via&&!candidate.via;
       const panel=this.confirm("第 "+(i+1)+" 步，从 "+describe(original)+" 改为 "+describe(candidate)+
         (drop?"。原调用上下文不再适用，将改为直接选择。":"。"),"确认替换",()=>{
@@ -109,7 +109,17 @@ export class ExcerptModal extends Modal {
       const warning=root.createDiv({cls:"co-basket-warning",text:basket.warning});
       if(basket.locked)warning.createEl("button",{text:"重置草稿"}).onclick=()=>
         this.confirm("重置后将丢弃无法读取的草稿。","确认重置",()=>{if(valid())basket.clear();});
-      else warning.createEl("button",{text:"重试保存"}).onclick=()=>{if(valid())basket.save();};
+      else if(basket.conflict){
+        const old=basket.conflict.items;
+        if(old)warning.createEl("button",{text:"恢复本机草稿"}).onclick=()=>
+          this.confirm("恢复本机的 "+old.length+" 步，将丢弃本次的 "+rows.length+" 步。","确认恢复",()=>{
+            if(valid())basket.save("restore");
+          });
+        warning.createEl("button",{text:"覆盖本机草稿"}).onclick=()=>
+          this.confirm("用本次的 "+rows.length+" 步覆盖本机旧草稿，旧数据将丢失。","确认覆盖",()=>{
+            if(valid())basket.save("overwrite");
+          });
+      }else warning.createEl("button",{text:"重试保存"}).onclick=()=>{if(valid())basket.save();};
     }
     root.createDiv({cls:"co-parent-help",text:!basket?
       "将新建独立白板，可拖动节点和编辑连线。箭头表示已确认的直接调用。":
@@ -121,7 +131,7 @@ export class ExcerptModal extends Modal {
       const row=list.createDiv("co-excerpt-row");
       row.style.setProperty("--step-depth",String(Math.min(4,depth)));
       const heading=row.createDiv("co-ref-actions");
-      heading.createEl("strong",{text:(i+1)+". "+(node?.entry.title??item.lastTitle)});
+      heading.createEl("strong",{text:(i+1)+". "+(node?.entry.title||item.lastTitle||item.node.id)});
       for(const [text,by] of [["上移",-1],["下移",1],["移除",0]] as const){
         const b=heading.createEl("button",{type:"button",text,attr:{"aria-label":text+"第 "+(i+1)+" 步"}});
         b.disabled=i+by<0||i+by>=rows.length;
@@ -130,9 +140,11 @@ export class ExcerptModal extends Modal {
           if(by)session.move(i,by);else session.remove(i);
         });
       }
-      if(error&&basket&&options)heading.createEl("button",{text:"重新选择"}).onclick=()=>{
-        if(valid())this.repair(i,basket,options.index,valid);
-      };
+      if(error&&basket&&options){
+        const repair=heading.createEl("button",{text:"重新选择",attr:{"aria-label":"重新选择第 "+(i+1)+" 步"}});
+        repair.onclick=()=>{if(valid())this.repair(i,basket,options.index,valid);};
+        if(options.focus===item)this.focusStep={index:i,action:"重新选择"};
+      }
       if(node?.entry.note)row.createDiv({cls:"co-excerpt-note",text:node.entry.note});
       row.createDiv({cls:"co-ref-relation"+(error?" is-error":""),text:relation});
       if(context)row.createDiv({text:context});
@@ -144,6 +156,7 @@ export class ExcerptModal extends Modal {
       row.createDiv({cls:"co-parent-help",text:[item.node.path,ref.path,label(ref),ref.sha.slice(0,8)].join(" · ")});
     }
     list.scrollTop=scroll;
+    if(options)options.focus=undefined;
     if(this.focusStep){
       const {index,action}=this.focusStep;
       this.focusStep=undefined;
@@ -156,10 +169,12 @@ export class ExcerptModal extends Modal {
     const source="path" in this.options?this.options.path:rows[0]?.item.node.path;
     const paths=source?{summary:outputPath(this.host,source,"summary"),canvas:outputPath(this.host,source,"canvas")}:undefined;
     const blocked=!rows.length||rows.some(r=>r.error);
-    if(options&&paths){
+    if(paths){
       const hints=root.createDiv("co-basket-target");
-      hints.createDiv({text:options.target.hint});
-      hints.createDiv({text:"新建总结 · "+paths.summary});
+      if(options){
+        hints.createDiv({text:options.target.hint});
+        hints.createDiv({text:"新建总结 · "+paths.summary});
+      }
       hints.createDiv({text:"生成白板 · "+paths.canvas});
     }
     const actions=root.createDiv("co-ref-actions");
