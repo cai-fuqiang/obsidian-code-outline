@@ -43,7 +43,7 @@ export class FileVersionModal extends Modal {
       try{
         const source=groups[Number(file.value)][0].from,ref=versionTarget(source,target.value).ref;
         if(ref.path!==source.path)throw Error("文件路径发生变化，请使用单节点对比。");
-        const [old,next,known]=await Promise.all([this.store.get(source),this.store.get(ref),this.hooks.known()]);
+        const [old,next,known]=await Promise.all([this.store.get(source),this.store.get(ref,false),this.hooks.known()]);
         if(token!==this.generation)return;
         const rows=planFile(this.tree,source,ref,old,next,known);
         const picks:FilePick[]=rows.map(row=>({row,action:row.kind==="same"||row.kind==="shift"?"share":"skip"}));

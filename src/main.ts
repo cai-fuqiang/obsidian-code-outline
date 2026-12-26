@@ -1,3 +1,7 @@
+import {hasDispatch} from "./relations";
+import {BatchModal,Favorites,FavoritesModal} from "./organize";
+import {RelationModal} from "./relation-modal";
+import {LocalGit,GitSettings} from "./local-git";
 import {ReadingMap} from "./reading-map";
 import {BrokenLinksModal,linkLocation} from "./link-report";
 import {inProse,verifyLinkInsert} from "./reference-boundary";
@@ -80,10 +84,12 @@ export default class CodeOutlinePlugin extends Plugin {
   private transfers!:TransferService;
   private archives!:ArchiveService;
   private bridge!:EditorBridge;
+  private favorites!:Favorites;
   private library!:KnowledgeLibrary;
 
   onload(): void {
     this.index=new VaultIndex(this.app);
+    this.favorites=new Favorites(this.app);
     this.basket=new ExcerptBasket(this.app);
     this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
     this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
@@ -103,6 +109,18 @@ export default class CodeOutlinePlugin extends Plugin {
     this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
     this.archives=new ArchiveService(this.app,this.store,this.index,path=>this.orders.settings(noteScope(this.app,path)).manual);
     this.bridge=new EditorBridge(this.app,this.index,this.archives,(draft,done)=>this.archiveOnly(undefined,draft,done));
+    const local=this.store.local=new LocalGit(this.app);
+    this.addCommand({id:"local-git",name:"配置本机 Git 仓库与编辑器",callback:()=>new GitSettings(this.app,local).open()});
+    this.store.openEditor=ref=>void this.bridge.jump(local,ref).then(result=>new Notice(result),error=>{
+      const message=document.createDocumentFragment();
+      message.append(String(error)+" ");
+      const copy=document.createElement("button");copy.textContent="复制源码位置";
+      copy.onclick=async()=>{
+        try{await navigator.clipboard.writeText(ref.url);new Notice("已复制永久链接。");}
+        catch{new Notice(ref.url,15000);}
+      };
+      message.append(copy);new Notice(message,15000);
+    });
     this.app.workspace.onLayoutReady?.(()=>this.bridge.restore());
     for(const [id,name,action] of [
       ["enable-vim","启用本机 Vim 联动并复制目录",()=>this.bridge.enable()],
@@ -111,7 +129,7 @@ export default class CodeOutlinePlugin extends Plugin {
     ] as const)this.addCommand({id,name,callback:()=>void action().catch(e=>new Notice(String(e)))});
     this.registerObsidianProtocolHandler?.("code-outline",data=>{
       const ref=parseRef(data.url||"");
-      if(!ref){new Notice("请输入带提交 SHA 和行号的 GitHub 永久链接。");return;}
+      if(!ref){new Notice("请输入带提交 SHA 和行号的源码永久链接。");return;}
       if(data.mode==="record")this.archiveOnly(undefined,{ref,note:(data.note||"").replace(/[\r\n]/g," ")});
       else if(data.mode==="jump")void this.jumpSource(ref).catch(e=>new Notice(String(e)));
       else this.lookupSource(ref,data.mode);
@@ -132,14 +150,16 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry,view,draft,more,preserve) => this.fromSelection(view,entry,draft,more,preserve),
         (entry,view)=>this.read(view,entry),
         (owner,view,entry,link)=>{
-          if(link || !entry.target)this.linkDefinition(view,entry);
+          if(!link&&!entry.target&&hasDispatch(entry.detail))this.relations(view,entry);
+          else if(link || !entry.target)this.linkDefinition(view,entry);
           else void this.read(view,owner).follow(entry);
         },
         (entry,view,title)=>this.renameOutline(entry,view,title),this.orders,
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection),
-        {basket:this.basket,open:this.openBasket}),
+        {basket:this.basket,open:this.openBasket},(entry,view)=>this.relations(view,entry),
+        (entry,view)=>this.favorite(view,entry)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.noteRevision++;this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),
@@ -238,6 +258,19 @@ export default class CodeOutlinePlugin extends Plugin {
           }
         }).open();
     };
+    this.addCommand({id:"favorites",name:"查看收藏的分析节点",callback:()=>{
+      const reader=this.reader;
+      new FavoritesModal(this.app,this.favorites,()=>this.index.refresh(reader?.view),node=>this.openIndexed(node,reader?.view,reader)).open();
+    }});
+    this.addCommand({id:"batch-organize",name:"批量整理本篇节点",callback:()=>{
+      const view=this.reader?.view??active();if(!view)return;
+      const tree=this.tree(view),path=filePath(view);
+      new BatchModal(this.app,tree,({changes,parents})=>{
+        const [id,parent]=parents.entries().next().value!;
+        if(filePath(view)!==path)throw Error("来源已切换，请重新选择。");
+        return this.commit(view,tree,()=>changes,id,parent,undefined,true,parents);
+      }).open();
+    }});
     this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>search(false)});
     this.addCommand({id:"analysis-queue",name:"全局待分析与疑问列表",callback:()=>search(true)});
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
@@ -388,11 +421,14 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private overview(view:EditorView,current?:Entry){
     const reader=this.reader;
-    new ReadingMap(this.app,view,this.index,current,async node=>{
+    new ReadingMap(this.app,view,this.index,current,async (node,line)=>{
       const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
       if(this.reader!==reader||dest.entry.ref.url!==node.entry.ref.url)
         throw Error("阅读窗口或源码已变化，请重新打开目录。");
-      if(reader)reader.openSection(dest);
+      if(line){
+        const active=reader||this.read(dest.view,dest.entry);
+        active.openAccess(dest,dest.entry,line,()=>this.overview(view,current));
+      }else if(reader)reader.openSection(dest);
       else this.read(dest.view,dest.entry);
     }).open();
   }
@@ -429,6 +465,8 @@ export default class CodeOutlinePlugin extends Plugin {
           return tree.edit(n,{...n.entry,fieldGroup:name,parentId});
         }),fields[0].id,parentId,undefined,true);
       },
+      favorite:entry=>this.favorite(reader.view,entry),
+      relations:entry=>this.relations(reader.view,entry),
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
@@ -700,6 +738,23 @@ export default class CodeOutlinePlugin extends Plugin {
     this.archiveOnly(undefined,{ref,title:entry.title,kind:"function"},node=>{
       try{connect(node);}catch(e){new Notice(String(e));}
     });
+  }
+
+  private async favorite(view:EditorView,entry:Entry){
+    try{
+      const path=filePath(view),snapshot=await this.index.refresh(view);
+      const node=new ReferenceCatalog(this.app,snapshot.nodes,snapshot.failed).current({path,entry});
+      this.favorites.toggle(node);
+    }catch(e){new Notice(String(e));}
+  }
+
+  private relations(view:EditorView,entry:Entry){
+    const path=filePath(view),tree=this.tree(view),node=tree.byId.get(entry.id);
+    if(!path||!node||entry.ref.url!==node.entry.ref.url||node.entry.detail!==entry.detail){new Notice("请重新选择来源。");return;}
+    const parentId=node.parent?.entry.id||"";
+    new RelationModal(this.app,view,this.index,this.store,{path,entry},detail=>
+      filePath(view)===path&&this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true),
+      target=>this.openIndexed(target,view,this.reader)).open();
   }
 
   private fieldAccess(view:EditorView,entry:Entry,selection?:AccessSelection) {

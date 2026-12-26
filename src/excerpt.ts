@@ -60,7 +60,7 @@ export function stepContext(catalog:ReferenceCatalog,node:IndexedNode){
     const target=catalog.definition(node);
     parts.push("L"+node.entry.ref.start);
     parts.push(target?"已关联 "+target.entry.title+(sameRevision(node.entry.ref,target.entry.ref)?"":"（跨版本）"):
-      node.entry.target?"调用目标失效":"未关联定义");
+      node.entry.target?"调用目标失效":node.entry.implementations?"条件实现 · "+node.entry.implementations:"未关联定义");
   }
   return parts.join(" · ");
 }

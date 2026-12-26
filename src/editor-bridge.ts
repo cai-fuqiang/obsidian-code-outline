@@ -1,3 +1,4 @@
+import type {LocalGit} from "./local-git";
 import {accessDetail} from "./field-access";
 import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
@@ -105,23 +106,70 @@ export class EditorBridge {
     if(dir)await this.fs.unlink(dir+"/index.json").catch(e=>{if(e.code!=="ENOENT")throw e;});
     new Notice("已停止 Vim 联动。未处理的草稿保留在 "+dir);
   }
+  async jump(local:LocalGit,ref:Ref){
+    const dir=this.folder;
+    if(!dir)throw Error("尚未启用本机 Vim 联动。");
+    const session=local.config().session||"default";
+    if(!/^[\w-]{1,48}$/.test(session))throw Error("无效的会话名。");
+    const location=await local.location(ref);
+    if(dir!==this.folder)throw Error("联动已停止。");
+    const base=dir+"/open-"+session+"-"+crypto.randomUUID();
+    const request=base+".json",ack=base+".ack";
+    try{
+      await this.fs.writeFile(base+".tmp",JSON.stringify({...location,expires:Date.now()+4500}),{mode:0o600});
+      await this.fs.rename(base+".tmp",request);
+      for(let i=0;i<45&&dir===this.folder;i++){
+        await new Promise(resolve=>setTimeout(resolve,100));
+        const reply=await this.fs.readFile(ack,"utf8").catch(e=>{if(e.code!=="ENOENT")throw e;});
+        if(reply){
+          if(!reply.startsWith("OK "))throw Error(reply);
+          return reply.slice(3).trim();
+        }
+      }
+      throw Error("编辑器会话 "+session+" 未响应，请检查 :CodeOutlineListen。");
+    }finally{
+      for(const path of [request,ack,base+".tmp"])await this.fs.unlink(path).catch(()=>{});
+    }
+  }
+
+  private async complete(file:string,claimed:string){
+    // New clients include a stable delivery ID. Keep the original payload as a
+    // receipt so an editor can show the result even while Obsidian is closed.
+    const data=JSON.parse(await this.fs.readFile(claimed,"utf8"));
+    if(data.id&&file.endsWith("/note-"+data.id+".json"))await this.fs.rename(claimed,file+".done");
+    else await this.fs.unlink(claimed);
+    this.dirty=true;
+  }
+
   private async tick(){
     const dir=this.folder;
     if(this.busy||!dir)return;
     this.busy=true;
     try{
-      const requests=(await this.fs.readdir(dir)).filter(n=>/^note-[a-zA-Z0-9-]+\.json$/.test(n)).sort();
-      for(const name of requests.slice(0,8)){
+      const names=new Set(await this.fs.readdir(dir));
+      const requests=new Set(Array.from(names).filter(n=>/^note-[a-zA-Z0-9-]+\.json(?:\.working)?$/.test(n))
+        .map(n=>n.replace(/\.working$/,"")).sort());
+      for(const name of Array.from(requests).slice(0,8)){
         if(dir!==this.folder)return;
-        const file=dir+"/"+name,claimed=file+".review";
-        // Claim before writing. Crashes and ambiguous targets remain visible for manual review.
-        await this.fs.rename(file,claimed);
+        const file=dir+"/"+name,claimed=file+".working";
+        // Recover a claim interrupted by shutdown. Never overwrite an existing review.
+        if(names.has(name+".done")||names.has(name+".review")||names.has(name+".working")){
+          if(names.has(name)){
+            const prior=await this.fs.readFile(file+(names.has(name+".done")?".done":names.has(name+".review")?".review":".working"),"utf8");
+            if(prior===await this.fs.readFile(file,"utf8"))await this.fs.unlink(file);
+            else await this.fs.rename(file,dir+"/note-"+crypto.randomUUID()+".json.review");
+          }
+          if(!names.has(name+".working"))continue;
+        }else await this.fs.rename(file,claimed);
         try{
           const draft=decodeDraft(await this.fs.readFile(claimed,"utf8"));
           await importDraft(this.service,draft,()=>this.folder===dir);
-          await this.fs.unlink(claimed);
-          this.dirty=true;
-        }catch(e){new Notice("Vim 草稿已保留，请运行「处理 Vim 草稿」。"+String(e),9000);}
+          await this.complete(file,claimed);
+        }catch(e){
+          if(this.folder!==dir)return;
+          await this.fs.rename(claimed,file+".review");
+          new Notice("Vim 草稿已保留，请运行「处理 Vim 草稿」。"+String(e),9000);
+        }
       }
       if(!this.dirty||dir!==this.folder)return;
       this.dirty=false;
@@ -141,6 +189,6 @@ export class EditorBridge {
     if(!name){new Notice("没有待确认的草稿。");return;}
     const file=dir+"/"+name;
     const draft=decodeDraft(await this.fs.readFile(file,"utf8"));
-    this.review(draft,()=>void this.fs.unlink(file).catch(e=>new Notice(String(e))));
+    this.review(draft,()=>void this.complete(file.slice(0,-7),file).catch(e=>new Notice(String(e))));
   }
 }

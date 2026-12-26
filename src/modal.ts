@@ -40,7 +40,7 @@ export class OutlineModal extends Modal {
       const row = form.createDiv({ cls: "co-form-field" });
       return row.createEl("label", { text: label });
     };
-    const url = field("GitHub 永久链接 · 从一行开始").createEl("input", { type: "text" });
+    const url = field("源码永久链接 · 从一行开始").createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
     const preview = form.createDiv({ cls: "co-form-preview" });
@@ -293,7 +293,7 @@ export class OutlineModal extends Modal {
     actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
     const submit = (again: boolean) => {
       const ref = parseRef(url.value.trim());
-      if (!ref) { new Notice("请输入包含完整提交 SHA 和行号的 GitHub 链接"); url.focus(); return; }
+      if (!ref) { new Notice("请输入包含完整提交 SHA 和行号的源码链接"); url.focus(); return; }
       const draft = preview.querySelector<HTMLInputElement>(".co-line-input");
       if (draft?.value.trim()) {
         new Notice("请先保存或取消行批注，再保存节点。");

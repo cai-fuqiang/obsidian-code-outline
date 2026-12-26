@@ -1,3 +1,4 @@
+import {relations} from "./relations";
 import type {Entry} from "./formats";
 import {width} from "./formats/model";
 import {declaration} from "./declarations";
@@ -7,7 +8,7 @@ import {parseRef,type Ref} from "./source";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
-export const operations=["读取","写入","初始化","校验","其他"] as const;
+export const operations=["读取","写入","初始化","校验","释放","其他"] as const;
 export type Operation=typeof operations[number];
 export type AccessSelection={line:number;text:string;record?:string};
 export type AccessInput={line:number;operation:Operation;object:string;note:string};
@@ -36,7 +37,7 @@ export function accesses(detail:string):Access[]{
   for(const [row,raw] of detail.split("\n").entries()){
     const start=offset;offset+=raw.length+1;
     if(links.get(start)!=="co-access")continue;
-    const m=/^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^\[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
+    const m=/^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^\[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
     if(!m)continue;
     const link=links.get(start+raw.length-m[6].length-(m[7]===undefined?0:m[7].length+3))||"";
     found.push({row,raw,origin:m[1],qualified:m[2],line:Number(m[3]),operation:m[4] as Operation,
@@ -64,21 +65,21 @@ export function lineAccesses(root:Entry,children:Entry[]){
 
 // Keep the machine marker out of hover text, Vim previews and rich Markdown.
 export function accessDetail(detail:string) {
-  if(!detail.includes("<!-- co-access "))return detail;
+  if(!detail.includes("<!-- co-"))return detail;
   const lines=detail.split("\n");
-  for(const a of accesses(detail))lines[a.row]=a.raw.slice(a.raw.indexOf("--> ")+4);
+  for(const a of [...accesses(detail),...relations(detail)])lines[a.row]=a.raw.slice(a.raw.indexOf("--> ")+4);
   return lines.join("\n");
 }
 
 export function proseEditor(detail:string){
-  const records=accesses(detail);
+  const records=[...accesses(detail),...relations(detail)].sort((a,b)=>a.row-b.row);
   const rows=new Set(records.map(r=>r.row));
   const prose=detail.split("\n").filter((_,i)=>!rows.has(i)).join("\n");
   return {prose,merge:(value:string)=>{
     if(value===prose)return detail;
     const next=[...(value?[value]:[]),...records.map(r=>r.raw)].join("\n");
-    if(records.length&&accesses(next).length!==records.length)
-      throw Error("请检查详情中的代码围栏或注释，确保已有字段关联仍可解析。");
+    if(records.length&&accesses(next).length+relations(next).length!==records.length)
+      throw Error("请检查详情中的代码围栏或注释，确保已有源码关联仍可解析。");
     return next;
   }};
 }

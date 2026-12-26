@@ -1,3 +1,4 @@
+import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
 import {checkBlockId} from "./formats";
 import {bindBasket,basketCheck,type BasketControls} from "./excerpt-basket";
@@ -14,7 +15,7 @@ import { App, Modal, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { Entry, rowsFor, parseEntries, noteRenderer } from "./outline";
-import { contains, descendants, label, RangeDraft } from "./ranges";
+import {editorRange, contains, descendants, label, RangeDraft } from "./ranges";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
@@ -33,6 +34,8 @@ type Actions = {
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
   visited?:(view:EditorView,entry:Entry)=>void;
+  favorite?:(entry:Entry)=>void;
+  relations?:(entry:Entry)=>void;
   access?:(entry:Entry,selection?:AccessSelection)=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
@@ -150,19 +153,29 @@ export class FunctionReader extends Modal {
     const forward=control(bar,"arrow-right","前进",()=>this.future.length ? this.travel(this.future,this.past) : this.forwardRoot());
     this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length && !this.ahead.length;};
     this.updateButtons();
-    this.numbers=control(bar,"list-ordered","显示编号",()=>{
+    const more=bar.createEl("details",{cls:"co-reader-options"});
+    more.createEl("summary",{text:"更多",attr:{"aria-label":"更多阅读操作"}});
+    const tools=more.createDiv("co-reader-options-list");
+    tools.onclick=()=>{more.open=false;};
+    more.onkeydown=event=>{
+      if(more.open&&event.key==="Escape"){
+        event.preventDefault();event.stopPropagation();more.open=false;more.querySelector("summary")?.focus();
+      }
+    };
+    host.addEventListener("pointerdown",event=>{if(!more.contains(event.target as Node))more.open=false;});
+    this.numbers=control(tools,"list-ordered","显示编号",()=>{
       this.actions.orders.toggleNumbers(this.view);
       this.renderTree();
     });
     const overview=()=>this.actions.overview?.(this.currentEntry());
     if(this.actions.overview)control(bar,"network","分析目录与调用关系 · Alt+G",overview);
     if(this.actions.chooseComparison){
-      this.compareButton=control(bar,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
+      this.compareButton=control(tools,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
       this.compareButton.setAttribute("aria-pressed","false");
     }
-    if(this.actions.version)control(bar,"git-compare","对比源码版本",()=>this.actions.version?.(this.byId.get(this.panel?.id||this.active)||this.root));
-    control(bar,"undo-2","撤销笔记修改",()=>undo(this.view));
-    control(bar,"redo-2","重做笔记修改",()=>redo(this.view));
+    if(this.actions.version)control(tools,"git-compare","对比源码版本",()=>this.actions.version?.(this.byId.get(this.panel?.id||this.active)||this.root));
+    control(tools,"undo-2","撤销笔记修改",()=>undo(this.view));
+    control(tools,"redo-2","重做笔记修改",()=>redo(this.view));
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
     if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
     control(bar,"x","退出阅读",()=>this.close());
@@ -382,7 +395,11 @@ export class FunctionReader extends Modal {
 
   async follow(call:Entry) {
     if(!this.live || !this.byId.has(call.id))return;
-    if(call.kind==="call" && !call.target) {this.actions.link(call);return;}
+    if(call.kind==="call" && !call.target) {
+      if(this.actions.relations&&hasDispatch(call.detail))this.actions.relations(call);
+      else this.actions.link(call);
+      return;
+    }
     const token=++this.navigationId;
     const snapshot=this.snapshot;
     try {
@@ -763,7 +780,7 @@ export class FunctionReader extends Modal {
           else show(entry);
         };
         if(entry.kind==="call") {
-          const action=entry.target?"进入定义":"关联定义";
+          const action=entry.target?"进入定义":hasDispatch(entry.detail)?"源码关系":"关联定义";
           const go=headline.createEl("button",{type:"button",cls:"co-call-target",attr:{title:action,"aria-label":action}});
           if(layout||!entry.target)go.textContent=action;
           else setIcon(go,"arrow-up-right");
@@ -800,6 +817,9 @@ export class FunctionReader extends Modal {
             if(event.key==="Escape"){event.stopPropagation();actions.hidden=true;more.setAttribute("aria-expanded","false");more.focus();}
           };
         }
+        if(this.actions.favorite)control(actions,"bookmark","收藏或取消收藏 "+entry.title,()=>this.actions.favorite!(entry));
+        if(this.actions.relations)control(actions,"network","源码关系 "+entry.title,()=>this.actions.relations!(entry));
+        if(this.store.openEditor)control(actions,"terminal","在编辑器中打开 "+entry.title,()=>this.store.openEditor!(editorRange(entry)));
         if(this.actions.access&&(!decl||decl.field)){
           const records=accesses(entry.detail);
           if(decl||records.length){
@@ -815,7 +835,7 @@ export class FunctionReader extends Modal {
         if(this.actions.status&&!entry.status)control(actions,"list-checks","设置分析状态 "+entry.title,()=>this.actions.status?.(entry));
         if(entry.kind==="call"){
           control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
-          if(entry.target)control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
+          if(entry.target||hasDispatch(entry.detail))control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
         }
         if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;

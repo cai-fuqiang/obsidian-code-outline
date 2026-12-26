@@ -2,7 +2,7 @@ import { setIcon } from "obsidian";
 import { basketCheck,type BasketControls } from "./excerpt-basket";
 import type { Entry } from "./formats";
 import { kinds } from "./kinds";
-import { label, sameFile } from "./ranges";
+import {editorRange, label, sameFile } from "./ranges";
 
 type FlowRow = {entry:Entry; parent?:string};
 // An omitted focus follows the initial chain. "" explicitly selects the root list.
@@ -37,6 +37,7 @@ function level({rows,state}:FlowView) {
 }
 
 type Actions = {
+  openEditor?:(ref:Entry["ref"])=>void;
   navigate:(state:FlowState)=>void;
   markdown:(el:HTMLElement,text:string)=>void;
   read?:(entry:Entry)=>void;
@@ -120,7 +121,10 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     const ref=row.createEl("a",{cls:"co-flow-ref",text:label(entry.ref),attr:{
       href:entry.ref.url,target:"_blank",rel:"noopener noreferrer",title:entry.ref.path+" · 在 GitHub 打开",
     }});
-    ref.onclick=e=>e.stopPropagation();
+    if(entry.ref.repo.startsWith("local:")){
+      ref.title="在编辑器中打开";
+      ref.onclick=e=>{e.preventDefault();e.stopPropagation();actions.openEditor?.(editorRange(entry));};
+    }else ref.onclick=e=>e.stopPropagation();
   }
   if(selecting)return selecting.basket.subscribe(()=>checks.forEach(update=>update()));
 }

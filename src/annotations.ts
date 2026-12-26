@@ -9,7 +9,7 @@ export function canAttach(ref: Ref, line: number, url: string): boolean {
 // This is a plain Markdown link. The prefix distinguishes it from prose links
 // and the full URL lets the annotation stand on its own outside the plugin.
 export function readAnnotation(body: string, ref: Ref): [number, string] | null {
-  const match = /^\[L(\d+)\]\((https:\/\/[^\s)]+)\)\s+💬\s+(.+)$/u.exec(body);
+  const match = /^\[L(\d+)\]\(((?:https|co-git):\/\/[^\s)]+)\)\s+💬\s+(.+)$/u.exec(body);
   if (!match) return null;
   const anchor = parseRef(match[2]);
   if (!anchor || anchor.start !== Number(match[1]) || anchor.start !== anchor.end ||

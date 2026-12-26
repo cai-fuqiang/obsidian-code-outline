@@ -19,7 +19,7 @@ export class VersionModal extends Modal {
     root.createEl("h2",{text:"源码版本对比与迁移"});
     root.createDiv({cls:"co-parent-help",text:original.title+" · "+original.ref.path+" "+label(original.ref)+" · "+original.ref.sha});
     root.createDiv({cls:"co-parent-help",text:"新建独立大纲；原节点、原链接、已有引用不会修改。其它文件或提交的子节点保留原链接，请确认。"});
-    const target=root.createEl("input",{type:"text",cls:"co-version-target",attr:{placeholder:"新的完整 commit SHA 或 GitHub Permalink","aria-label":"目标版本"}});
+    const target=root.createEl("input",{type:"text",cls:"co-version-target",attr:{placeholder:"新的完整 commit SHA 或源码永久链接","aria-label":"目标版本"}});
     target.value=this.initial;
     if(this.batch)root.createEl("button",{type:"button",cls:"co-file-open",text:"按文件检查复用与批量迁移"}).onclick=()=>{
       this.close();this.batch?.(target.value);
@@ -34,7 +34,7 @@ export class VersionModal extends Modal {
       const token=++this.generation;result.empty();load.disabled=true;status.textContent="正在读取两个版本…";
       try{
         const {ref,explicit}=versionTarget(original.ref,target.value);
-        const [oldLines,newLines]=await Promise.all([this.store.get(original.ref),this.store.get(ref)]);
+        const [oldLines,newLines]=await Promise.all([this.store.get(original.ref),this.store.get(ref,false)]);
         if(!this.live||token!==this.generation)return;
         if(!snippet(oldLines,original.ref).length||!newLines.length)throw Error("原选区无效或目标文件为空。");
         if(explicit&&!snippet(newLines,ref).length)throw Error("目标永久链接超出文件行数。");

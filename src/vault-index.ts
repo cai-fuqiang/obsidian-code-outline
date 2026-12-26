@@ -1,3 +1,5 @@
+import {relationIndex} from "./relations";
+import {ReferenceCatalog} from "./reference-catalog";
 import {scanLinks,type LinkRecord} from "./vault-links";
 import type { App } from "obsidian";
 import type { EditorView } from "@codemirror/view";
@@ -122,6 +124,15 @@ export class VaultIndex {
       if(l.kind==="调用点"&&l.error&&l.owner){
         const call=byKey.get(l.source+"#^"+l.owner);
         if(call)call.linkError=l.error;
+      }
+    }
+    if(result.nodes.some(n=>n.entry.kind==="call"&&n.entry.detail.includes("<!-- co-relation "))){
+      const catalog=new ReferenceCatalog(this.app,result.nodes,result.failed);
+      for(const {source,record,error} of relationIndex(result.nodes,catalog)){
+        if(!error&&record.kind==="条件实现"){
+          // Keep resolution on this snapshot. Cached entries must not retain a count after a target moves.
+          source.entry={...source.entry,implementations:(source.entry.implementations??0)+1};
+        }
       }
     }
     return result;

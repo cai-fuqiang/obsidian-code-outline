@@ -139,7 +139,12 @@ local function test()
   clipboard=nil
   keys(",xy")
   eq(clipboard,expected)
-  print("GitHub permalink tests passed")
+  git("config","remote.origin.promisor","true")
+  git("config","remote.origin.partialclonefilter","blob:none")
+  eq(require("code_outline").permalink(1,1),expected)
+  git("config","codeoutline.id","team/core")
+  eq(require("code_outline").permalink(1,1),expected:gsub("https://github.com/torvalds/linux","co-git://team/core"))
+  print("GitHub and internal permalink tests passed")
 end
 local ok,err=xpcall(test,debug.traceback)
 vim.fn.delete(repo,"rf")

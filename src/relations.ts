@@ -1,0 +1,71 @@
+import {parseRef,type Ref} from "./source";
+import {targetParts} from "./kinds";
+import {wikiLinks} from "./transfer";
+import type {IndexedNode} from "./vault-index";
+import type {ReferenceCatalog} from "./reference-catalog";
+
+export const relationKinds=["条件实现","待确认","宏定义","内嵌","指针","保护","依赖"] as const;
+type Kind=typeof relationKinds[number];
+export type RelationInput={kind:Kind;line:number;condition:string;evidence?:Ref};
+export type Relation=RelationInput&{row:number;raw:string;origin:string;destination:string;link:string};
+const encode=(ref:Ref)=>encodeURIComponent(ref.url).replaceAll("-","%2D");
+
+export function relations(detail:string){
+  const rows:Relation[]=[];
+  if(!detail.includes("<!-- co-relation "))return rows;
+  const links=new Map(wikiLinks(detail).map(l=>[l.from,l.link]));
+  let offset=0;
+  for(const [row,raw] of detail.split("\n").entries()){
+    const start=offset;offset+=raw.length+1;
+    const m=/^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^\[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
+    if(!m||!relationKinds.includes(m[4] as Kind))continue;
+    const link=links.get(start+raw.indexOf("[["));
+    if(!link)continue;
+    const evidence=m[6]?parseRef(m[6]):undefined;
+    if(evidence===null)continue;
+    rows.push({row,raw,link,origin:m[1],destination:m[2],line:Number(m[3]),kind:m[4] as Kind,evidence,condition:m[7]});
+  }
+  return rows;
+}
+
+function problem(source:IndexedNode,r:Relation,target?:IndexedNode){
+  const e=source.entry;
+  if(source.shared||source.duplicateId||e.unsafeMetadata||encode(e.ref)!==r.origin||r.line<e.ref.start||r.line>e.ref.end)return "来源已变化，请重新核对";
+  if(!target||target.shared||target.duplicateId||target.entry.unsafeMetadata||encode(target.entry.ref)!==r.destination)return "目标缺失、重号或已变化";
+  if(r.kind==="条件实现"&&(!r.evidence||target.entry.kind!=="function"||e.kind!=="call"))return "条件实现需要调用点、函数定义和赋值依据";
+  if(r.evidence&&(r.evidence.repo.toLowerCase()!==e.ref.repo.toLowerCase()||r.evidence.sha!==e.ref.sha))return "依据须与来源同仓库同提交";
+}
+
+export function hasDispatch(detail:string){
+  return relations(detail).some(r=>r.kind==="条件实现"||r.kind==="待确认");
+}
+
+export function relationIndex(nodes:IndexedNode[],catalog:ReferenceCatalog){
+  return nodes.filter(n=>!n.shared).flatMap(source=>relations(source.entry.detail).map(record=>{
+    const target=catalog.lookup(record.link,source.path);
+    return {source,record,target,error:problem(source,record,target)};
+  }));
+}
+
+export function editRelation(source:IndexedNode,prior?:Relation,next?:{input:RelationInput;link:string;target:IndexedNode}){
+  const e=source.entry,lines=e.detail?e.detail.split("\n"):[];
+  if(prior&&lines[prior.row]!==prior.raw)throw Error("关系已变化。");
+  if(!next){
+    if(!prior)throw Error("请选择一条关系。");
+    lines.splice(prior.row,1);
+    return lines.join("\n");
+  }
+  const {target,link,input}=next,{kind,line,evidence}=input,condition=input.condition.trim();
+  if(!condition||/[\r\n]|<!--|\[\[/.test(condition)||targetParts(link)?.id!==target.entry.id)throw Error("请填写单行条件或说明并选择有效目标。");
+  const title=target.entry.title.replace(/[\[\]|\r\n]/g," ");
+  const row=prior?.row??lines.length;
+  const raw="<!-- co-relation "+encode(e.ref)+" "+encode(target.entry.ref)+" --> L"+line+" "+kind+" [["+link+"|"+title+"]]"+
+    (evidence?" [依据]("+evidence.url+")":"")+" · "+condition;
+  lines[row]=raw;
+  const result=lines.join("\n"),records=relations(result),r=records.find(x=>x.row===row);
+  if(!r||r.raw!==raw||r.link!==link)throw Error("关系格式或详情中的 Markdown 未闭合。");
+  const error=problem(source,r,target);
+  if(error)throw Error(error);
+  if(records.some(x=>x.row!==row&&x.raw===raw))throw Error("已有相同关系。");
+  return result;
+}

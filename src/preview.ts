@@ -6,7 +6,7 @@ import { declaration } from "./declarations";
 import { scanC, scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { annotationColumn, embedChildren, selectionPanel } from "./selection";
-import { label, type RangeActions, type RangeDraft } from "./ranges";
+import { fileRange, label, type RangeActions, type RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
@@ -188,6 +188,11 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
+      if(store.openEditor){
+        const open=button(panel,"",()=>store.openEditor!(fileRange(ref,line,line)));
+        obsidian.setIcon(open,"arrow-up-right");open.title="在编辑器中打开 L"+line;
+        open.setAttribute("aria-label",open.title);open.className="co-note-editor";
+      }
       if(annotations?.readOnly){view.disabled=true;panel.appendChild(view);return;}
       if(!inline)view.title="编辑行批注";
       view.setAttribute("aria-description","编辑第 "+line+" 行批注");
@@ -287,6 +292,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     name.href = ref.url;
     name.textContent = ref.path;
     name.title = "打开 GitHub · " + ref.repo;
+    if(ref.repo.startsWith("local:")){
+      name.title="在编辑器中打开";
+      name.onclick=e=>{e.preventDefault();store.openEditor?.(ref);};
+    }
     name.target = "_blank";
     name.rel = "noopener noreferrer";
     bar.appendChild(name);
@@ -333,6 +342,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     button(context, "跳转行", () => {
       root.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
     });
+    if(store.openEditor)button(context,"在编辑器中打开",()=>store.openEditor!(ref));
     if (choose) {
       const picker = root.createDiv({cls:"co-picker"});
       const range = picker.createSpan({cls:"co-selected-range"});
@@ -501,6 +511,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       number.className = "co-preview-number";
       number.textContent = String(n);
       number.href = ref.url.split("#")[0] + "#L" + n;
+      if(ref.repo.startsWith("local:"))number.addEventListener("click",e=>{
+        e.preventDefault();
+        if((!choose&&!picker)||e.metaKey||e.ctrlKey)store.openEditor?.(fileRange(ref,n,n));
+      });
       number.target = "_blank";
       number.rel = "noopener noreferrer";
       if (choose || picker) {
@@ -510,7 +524,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           else select(shift || ref.start === ref.end ? anchor : n,n);
         };
         number.draggable = false;
-        number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开 GitHub" : "");
+        number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开"+(ref.repo.startsWith("local:")?"编辑器":" GitHub") : "");
         number.setAttribute("role","button");
         number.setAttribute("aria-pressed",String(!picker && selected));
         number.onpointerdown = e => {
@@ -631,6 +645,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       message.textContent = error instanceof Error ? error.message : "源码加载失败";
       root.appendChild(message);
       button(root, "重试", () => { void load(); });
+      if(store.openEditor)button(root,"在编辑器中打开",()=>store.openEditor!(ref));
+      if(ref.repo.startsWith("local:"))return;
       const link = document.createElement("a");
       link.className = "co-preview-link";
       link.href = ref.url;

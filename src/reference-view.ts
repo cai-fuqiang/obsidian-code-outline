@@ -12,7 +12,7 @@ import {proseEditor} from "./field-access";
 import {repairLink} from "./note-links";
 import {renderPreview} from "./preview";
 import {wikiLinks} from "./transfer";
-import {label} from "./ranges";
+import {editorRange,label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
 import {parseReferences,type ReferenceBlock,type ReferenceLink} from "./reference-format";
 import type {SourceStore} from "./source";
@@ -316,8 +316,9 @@ export class ReferenceView {
       },"co-ref-note");
       note.setAttribute("aria-expanded","false");note.title="展开或收起简注";
     }
-    body.createEl("a",{cls:"co-ref-location",text:e.ref.path+" "+label(e.ref)+" · "+e.ref.sha.slice(0,8),
+    const location=body.createEl("a",{cls:"co-ref-location",text:e.ref.path+" "+label(e.ref)+" · "+e.ref.sha.slice(0,8),
       attr:{href:e.ref.url,target:"_blank",rel:"noopener",title:e.ref.repo+" · "+e.ref.sha}});
+    if(e.ref.repo.startsWith("local:"))location.onclick=ev=>{ev.preventDefault();this.store.openEditor?.(editorRange(e));};
     const actions=body.createDiv("co-ref-actions");
     const panel=(text:string,render:(host:HTMLElement)=>(()=>void)|void)=>{
       let dispose:(()=>void)|void;
@@ -350,7 +351,9 @@ export class ReferenceView {
         else host.createDiv({text});
       }
     });
+    if(this.store.openEditor)button(actions,"在编辑器中打开",()=>this.store.openEditor!(editorRange(e)));
     if(definition)button(actions,"进入定义",()=>open(definition));
+    else if(e.implementations)button(actions,"查看条件实现 · "+e.implementations,()=>open(node));
     else if(e.kind==="call")actions.createSpan({text:e.target?"调用目标失效":"未关联定义"});
   }
 }

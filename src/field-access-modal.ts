@@ -10,7 +10,7 @@ import {label} from "./ranges";
 import type {IndexedNode,VaultIndex} from "./vault-index";
 
 export type {AccessSelection} from "./field-access";
-type Filters={query:string;op:string;version:string;scroll:number};
+type Filters={lifecycle?:boolean;query:string;op:string;version:string;scroll:number};
 type Actions={
   commit:(entry:IndexedNode,detail:string)=>boolean;
   visit:(target:IndexedNode,line:number|undefined,back:()=>void)=>Promise<void>;
@@ -89,6 +89,8 @@ export class FieldAccessModal extends Modal {
     const filter=this.filters;
     query.value=filter.query;op.value=filter.op;
     version.value=ids.includes(filter.version)?filter.version:JSON.stringify([this.node.path,field.id]);
+    const lifecycle=bar.createEl("label",{text:"按生命周期排序"}).createEl("input",{type:"checkbox"});
+    lifecycle.checked=!!filter.lifecycle;
     const count=root.createDiv({cls:"co-parent-help"});
     const list=root.createDiv({cls:"co-index-results co-access-list"});
     const render=()=>{
@@ -98,11 +100,15 @@ export class FieldAccessModal extends Modal {
       const all=lookup.to(target);
       const matches=all.filter(r=>(!op.value||op.value===r.access.operation)&&
         [r.owner.entry.title,r.source.entry.title,r.source.entry.ref.path,r.access.object,r.access.note].join(" ").toLowerCase().includes(query.value.trim().toLowerCase()));
+      if(lifecycle.checked){
+        const order=["初始化","读取","校验","写入","释放","其他"];
+        matches.sort((a,b)=>order.indexOf(a.access.operation)-order.indexOf(b.access.operation));
+      }
       count.textContent="仅统计本库明确记录的访问 · "+matches.length+" / "+all.length+" · "+target.entry.ref.sha.slice(0,8);
       for(const r of matches){
         const a=r.access;
         const b=button(list,"",()=>{
-          this.filters={query:query.value,op:op.value,version:version.value,scroll:list.scrollTop};
+          this.filters={lifecycle:lifecycle.checked,query:query.value,op:op.value,version:version.value,scroll:list.scrollTop};
           void this.jump(r.source,a.line);
         },"co-index-result");
         b.createEl("strong",{text:[a.operation,a.object,r.owner.entry.title].filter(Boolean).join(" · ")});
@@ -112,7 +118,7 @@ export class FieldAccessModal extends Modal {
       }
       if(!matches.length)list.createDiv({cls:"co-parent-help",text:all.length?"没有符合筛选的访问。":"在函数源码上选行，点击「关联字段」开始记录。"});
     };
-    query.oninput=op.onchange=version.onchange=()=>{render();list.scrollTop=0;};
+    query.oninput=lifecycle.onchange=op.onchange=version.onchange=()=>{render();list.scrollTop=0;};
     render();list.scrollTop=filter.scroll;
   }
 
@@ -183,7 +189,7 @@ export class FieldAccessModal extends Modal {
       const candidates=form.createEl("select",{cls:"co-field-choices",attr:{"aria-label":"同版本字段"}});
       const info=form.createDiv({cls:"co-parent-help"});
       let choices:IndexedNode[]=[];
-      const note=form.createEl("label",{text:"说明（可选）"}).createEl("input",{type:"text",cls:"co-access-note"});
+      const note=form.createEl("label",{text:"场景、适用条件或说明（可选）"}).createEl("input",{type:"text",cls:"co-access-note"});
       note.value=prior?.note||"";
       const controls=form.createDiv({cls:"co-access-bar"});
       const create=button(controls,"从声明归档…",()=>{
@@ -229,7 +235,7 @@ export class FieldAccessModal extends Modal {
         choices.forEach((n,i)=>option(candidates,declaration(n.entry)!.qualified+" · "+n.entry.ref.path+" "+label(n.entry.ref)+" · "+n.path,String(i)));
         if(pick!==undefined&&pick>=0)candidates.value=String(pick);
         info.textContent=choices.length?"同一提交 · "+choices.length+" 个候选":
-          "未找到同版本字段。若访问的是宏或别名，请搜索实际成员。也可粘贴字段声明的 GitHub 永久链接，先归档再关联。";
+          "未找到同版本字段。若访问的是宏或别名，请搜索实际成员。也可粘贴字段声明的源码永久链接，先归档再关联。";
         create.hidden=!parseRef(query.value.trim());
         if(!choices.length||!selected||prior||!query.value.trim()||inferred&&!exact.length)form.open=true;
         renderQuick();

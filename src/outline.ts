@@ -1,3 +1,4 @@
+import {hasDispatch} from "./relations";
 import {accessDetail,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
 import {bindings} from "./reuse";
@@ -6,7 +7,7 @@ import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
-import { expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
+import {editorRange, expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
@@ -87,6 +88,8 @@ export function outlineExtension(
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
   access?:(entry:Entry,view:EditorView,selection?:AccessSelection)=>void,
   excerpts?:BasketControls,
+  relations?:(entry:Entry,view:EditorView)=>void,
+  favorite?:(entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -256,7 +259,7 @@ export function outlineExtension(
         const renderer=noteRenderer(app,view);
         const path=view.state.field(editorInfoField,false)?.file?.path;
         const excerpt=path&&excerpts?{path,...excerpts}:undefined;
-        const unsubscribe=renderFlow(body,this.flow,{navigate,excerpt,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
+        const unsubscribe=renderFlow(body,this.flow,{navigate,excerpt,openEditor:store.openEditor,markdown:renderer.markdown,read:read ? item=>read(item,view) : undefined});
         cleanup.set(host,()=>{unbindBasket?.();unsubscribe?.();renderer.unload();});
         return host;
       }
@@ -304,6 +307,9 @@ export function outlineExtension(
       if(detailButton) setIcon(detailButton,"message-square-text");
       const extras = actions.createDiv({cls:"co-extras"});
       if(status && !entry.status)setIcon(button(extras,"co-action co-set-status","","设置分析状态",()=>status(entry,view)),"list-checks");
+      if(favorite)setIcon(button(extras,"co-action co-favorite","","收藏或取消收藏",()=>favorite(entry,view)),"bookmark");
+      if(relations)setIcon(button(extras,"co-action co-relations-open","","源码关系",()=>relations(entry,view)),"network");
+      if(store.openEditor)setIcon(button(extras,"co-action co-open-editor","","在编辑器中打开",()=>store.openEditor!(editorRange(entry))),"terminal");
       const sourceButton = button(actions, "co-source-toggle", "",
         this.sourceOpen ? "收起本节点源码" : "展开本节点源码", () => change("source"));
       setIcon(sourceButton, "code-xml");
@@ -313,12 +319,17 @@ export function outlineExtension(
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" },
       });
       setIcon(link.createSpan(), "arrow-up-right");
+      if(entry.ref.repo.startsWith("local:")){
+        link.title="在编辑器中打开";
+        link.onclick=e=>{e.preventDefault();store.openEditor?.(editorRange(entry));};
+      }
       link.addEventListener("click", e => e.stopPropagation());
       if (entry.kind==="call" && definition) {
-        const action=entry.target?"进入定义":"关联定义";
-        const go=button(left,"co-call-target",action,action,()=>definition(entry,view,entry,false));
-        go.title=entry.target?"进入定义 · "+entry.target:"关联已有节点或粘贴函数定义";
-        if(entry.target)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
+        const dispatch=!entry.target&&relations&&hasDispatch(entry.detail);
+        const action=entry.target?"进入定义":dispatch?"源码关系":"关联定义";
+        const go=button(left,"co-call-target",action,action,()=>dispatch?relations!(entry,view):definition(entry,view,entry,false));
+        go.title=entry.target?"进入定义 · "+entry.target:dispatch?"查看条件实现与候选":"关联已有节点或粘贴函数定义";
+        if(entry.target||dispatch)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
       }
       if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");

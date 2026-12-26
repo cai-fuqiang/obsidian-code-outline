@@ -1,3 +1,4 @@
+import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
 import { styleStatus } from "./analysis-state";
@@ -388,7 +389,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       setIcon(indicator,"text");
     }
     if(child.kind==="call" && tools.follow) {
-      const follow=button(chip,child.target?"进入定义":"关联定义",()=>tools.follow?.(child),"co-call-target");
+      const follow=button(chip,child.target?"进入定义":hasDispatch(child.detail)?"源码关系":"关联定义",()=>tools.follow?.(child),"co-call-target");
       follow.setAttribute("aria-description",child.target || "保留调用点，单独关联定义");
       follow.ondblclick=e=>e.stopPropagation();
     }

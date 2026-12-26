@@ -29,7 +29,7 @@ export function offsetEntry(e:Entry,source:Ref,target:Ref){
   const delta=target.start-source.start;
   const lineNotes=new Map<number,string>();
   for(const [line,note] of e.lineNotes)lineNotes.set(line+delta,note);
-  return {...e,ref:fileRange(target,e.ref.start+delta,e.ref.end+delta),lineNotes};
+  return {...e,implementations:undefined,ref:fileRange(target,e.ref.start+delta,e.ref.end+delta),lineNotes};
 }
 
 // Keep edit and link resolution on physical entries. Only reading queries expand shared versions.

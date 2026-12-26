@@ -186,3 +186,12 @@
 }
 .co-map-graph:not(:has(.co-map-in .co-map-edge)) .co-map-center::before,
 .co-map-graph:not(:has(.co-map-out .co-map-edge)) .co-map-center::after {display:none}
+
+.co-git-row,.co-relations .co-map-graph {margin-block:1em;overflow-wrap:anywhere}
+.co-git-row button,.co-relations button {margin:.2em}
+.co-relations .co-map-node {white-space:normal}
+.co-relations :is(.co-map-edge,.co-unconfirmed) {margin-bottom:1em;font-size:var(--font-ui-small)}
+.co-relations .co-unconfirmed {border:1px dashed var(--text-muted);padding:.4em}
+.co-relations summary {cursor:pointer;color:var(--text-accent)}
+.co-access-modal .co-batch-row {display:flex;align-items:center;gap:.6em;cursor:pointer}
+.co-access-modal .co-batch-row input {width:auto;flex:none}

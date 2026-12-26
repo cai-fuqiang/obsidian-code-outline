@@ -11,7 +11,7 @@ export function versionTarget(original:Ref,input:string){
   const explicit=parseRef(input);
   const ref=explicit||(/^[a-fA-F0-9]{40}$/.test(input)?parseRef(original.url.replace("/blob/"+original.sha+"/","/blob/"+input+"/")):null);
   if(!ref||ref.repo.toLowerCase()!==original.repo.toLowerCase()||ref.sha===original.sha)
-    throw Error("请输入同一仓库、不同提交的完整 40 位 SHA 或 GitHub 永久链接。");
+    throw Error("请输入同一仓库、不同提交的完整 40 位 SHA 或源码永久链接。");
   return {ref,explicit:!!explicit};
 }
 function exactRanges(needle:string[],lines:string[],within:Range):Range[]{

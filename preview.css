@@ -381,3 +381,5 @@
   background:color-mix(in srgb,var(--field-color) 17%,transparent);box-shadow:inset 0 0 0 1px var(--field-color);
 }
 .co-preview .co-folded-code .co-access-source,.co-preview .co-hide-annotations .co-line-fields {display:none}
+.co-preview .co-note-editor {flex:none;align-self:flex-start;padding:2px;box-shadow:none;background:transparent;color:var(--text-muted)}
+.co-preview .co-note-editor svg {width:1em;height:1em}

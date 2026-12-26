@@ -72,7 +72,7 @@ export function extendCanvas(raw:string,flow:CanvasData){
   const key=(n:CanvasData["nodes"][number])=>{
     if(n.type!=="text"||typeof n.text!=="string")return;
     const link=wikiLinks(n.text)[0]?.link;
-    const url=n.text.match(/\]\((https:\/\/github\.com\/[^\s)]+#L\d+(?:-L\d+)?)\)/)?.[1];
+    const url=n.text.match(/\]\(((?:https:\/\/github\.com\/|co-git:\/\/)[^\s)]+#L\d+(?:-L\d+)?)\)/)?.[1];
     if(link&&url)return JSON.stringify([link,url]);
   };
   for(const item of [...data.nodes,...data.edges]){

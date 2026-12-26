@@ -6,6 +6,7 @@ import type { Ref } from "../source";
 export type Entry = Semantics & {
   id: string;
   fieldGroup?: string;
+  implementations?: number; // Resolved in the vault snapshot only.
   status?: AnalysisStatus;
   unknownMetadata: string[];
   unsafeMetadata?: boolean;

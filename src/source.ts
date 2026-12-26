@@ -1,9 +1,10 @@
+import {gitSource,type LocalGit} from "./local-git";
 import { requestUrl } from "obsidian";
 
 export type Ref = { repo: string; sha: string; path: string; start: number; end: number; url: string };
 
 export function parseRef(url: string): Ref | null {
-  const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
+  const match = /^(?:https:\/\/github\.com\/|co-git:\/\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
   if (!match) return null;
   const [, owner, name, hash, encoded, first, last] = match;
   if ([owner, name].some(s => s === "." || s === "..")) return null;
@@ -12,9 +13,10 @@ export function parseRef(url: string): Ref | null {
   if (parts.some(s => !s || s === "." || s === ".." || /[\/\\\x00-\x1f\x7f]/.test(s))) return null;
   const start = Number(first), end = Number(last || first);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
-  const repo = owner + "/" + name, sha = hash.toLowerCase(), path = parts.join("/");
+  const internal=url.startsWith("co-git://");
+  const repo = (internal?"local:":"")+owner + "/" + name, sha = hash.toLowerCase(), path = parts.join("/");
   if (parts.some(s => /[\ud800-\udfff]/u.test(s))) return null;
-  const canonical = 'https://github.com/' + repo + '/blob/' + sha + '/' + parts.map(s => encodeURIComponent(s).replaceAll('(', '%28').replaceAll(')', '%29')).join('/') + '#L' + start + (end === start ? '' : '-L' + end);
+  const canonical = (internal?'co-git://':'https://github.com/') + owner + '/' + name + '/blob/' + sha + '/' + parts.map(s => encodeURIComponent(s).replaceAll('(', '%28').replaceAll(')', '%29')).join('/') + '#L' + start + (end === start ? '' : '-L' + end);
   return { repo, sha, path, start, end, url: canonical };
 }
 
@@ -76,6 +78,8 @@ function splitSource(text: string): string[] {
 const SOURCE_DB_VERSION = 1;
 
 export class SourceStore {
+  local?:LocalGit;
+  openEditor?:(ref:Ref)=>void;
   private memory = new Map<string, string>();
   private pending = new Map<string, Promise<string[]>>();
   private db: Promise<IDBDatabase | null> | null = null;
@@ -129,7 +133,23 @@ export class SourceStore {
     });
   }
 
-  async get(ref: Ref): Promise<string[]> {
+  async get(ref: Ref, checkRange=true): Promise<string[]> {
+    const internal=ref.repo.startsWith("local:")||ref.url.startsWith("co-git://");
+    const map=this.local?.mapping(ref.repo);
+    if(internal&&!map)throw Error("内部仓库未绑定，请配置本机 Git 仓库。");
+    if(map){
+      let lines:string[]|undefined;
+      try{lines=splitSource((await gitSource(ref,map)).data);}
+      catch(e){if(internal||!map.fallback)throw e;}
+      if(lines){
+        if(checkRange&&!snippet(lines,ref).length)throw Error("链接行号超出本地提交中的文件范围。");
+        return lines;
+      }
+    }
+    return this.remote(ref);
+  }
+
+  private async remote(ref:Ref):Promise<string[]> {
     const key = ref.repo.toLowerCase() + "/" + ref.sha + "/" + ref.path;
     const cached = this.memory.get(key);
     if (cached !== undefined) return splitSource(cached);

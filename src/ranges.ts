@@ -29,6 +29,17 @@ export function fileRange(ref: Ref, start: number, end: number): Ref {
   return {...ref,start,end,url};
 }
 
+export function editorRange(entry:Entry){
+  const {ref}=entry;
+  if(entry.kind==="call")return fileRange(ref,ref.start,ref.start);
+  const selection=entry.unknownMetadata.find(t=>t.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
+  if(selection){
+    const start=Number(selection[1]),end=Number(selection[2]);
+    if(start>=ref.start&&end<=ref.end&&start<=end)return fileRange(ref,start,end);
+  }
+  return ref;
+}
+
 export function sameFile(a:Ref,b:Ref) {
   return a.url.split("#")[0] === b.url.split("#")[0];
 }

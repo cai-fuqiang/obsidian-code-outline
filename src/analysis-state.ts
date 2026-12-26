@@ -15,11 +15,11 @@ export function statusMarker(status?:AnalysisStatus) {
   return " <!-- co-status "+status+" -->";
 }
 export function statusLabel(status?:AnalysisStatus){return status?analysisStatuses[status].label:"未标记";}
-type WorkNode={status?:AnalysisStatus;kind?:string;target?:string};
+type WorkNode={implementations?:number;status?:AnalysisStatus;kind?:string;target?:string};
 export function matchesWork(node:WorkNode,filter:WorkFilter,error?:string) {
   if(filter==="broken")return !!error;
   if(filter==="all")return true;
-  const unlinked=node.kind==="call"&&!node.target;
+  const unlinked=node.kind==="call"&&!node.target&&!node.implementations;
   if(filter==="unlinked")return unlinked;
   if(filter==="unset")return !node.status;
   if(filter==="pending")return !!error||unlinked||!!node.status&&node.status!=="done";

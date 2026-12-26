@@ -28,6 +28,8 @@ class LinkTest(unittest.TestCase):
             self.assertEqual(permalink(path, 3, 3, "upstream"), base+"#L3")
             with self.assertRaises(ValueError):
                 permalink(path, 1, 4)
+            git("config", "codeoutline.id", "team/core")
+            self.assertEqual(permalink(path, 1, 2), base.replace("https://github.com/torvalds/linux", "co-git://team/core")+"#L1-L2")
             path.write_text("edited\n")
             with self.assertRaises(ValueError):
                 permalink(path, 1, 1)

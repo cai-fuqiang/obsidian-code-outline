@@ -67,7 +67,8 @@ export class IndexModal extends Modal {
         if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
         if(node.linkError)heading.createSpan({cls:"co-index-unlinked",text:node.linkError});
-        if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
+        if(entry.implementations)heading.createSpan({cls:"co-index-meta",text:"条件实现 · "+entry.implementations});
+        else if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         const decl=declaration(entry);
         const type=decl?"struct "+decl.qualified:entry.kind?kinds[entry.kind].label:"普通节点";
         item.createSpan({cls:"co-index-meta",text:[type,this.context?.(node),path].filter(Boolean).join(" · ")});

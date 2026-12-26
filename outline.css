@@ -122,6 +122,7 @@
   .co-entry .co-toolbar {font-size:.88em}
 }
 @container (max-width: 465px) {
+  .co-entry .co-extras {flex-wrap:wrap;width:min(11em,52cqw);justify-content:flex-end}
   .co-entry .co-toolbar {gap:.13em}
   .co-entry .co-new .co-tool-label, .co-entry .co-tab > span:first-child {display:none}
   .co-entry .co-tool {padding:.3em .4em}

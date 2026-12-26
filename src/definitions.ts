@@ -82,7 +82,7 @@ export class DefinitionModal extends Modal {
       if(!canDefine(entry) || entry.id===call.id)continue;
       select.createEl("option",{text:entry.title+" · "+entry.ref.path+" "+label(entry.ref)+" · "+entry.id}).value=entry.id;
     }
-    const input=root.createEl("label",{text:"GitHub 永久链接或 Obsidian 块引用"}).createEl("input",{type:"text",cls:"co-definition-input"});
+    const input=root.createEl("label",{text:"源码永久链接或 Obsidian 块引用"}).createEl("input",{type:"text",cls:"co-definition-input"});
     input.placeholder="https://github.com/…#L123 或 [[VFS#^co-001]]";
     const info=root.createDiv({cls:"co-parent-help"});
     const suggestions=root.createDiv("co-ref-actions");

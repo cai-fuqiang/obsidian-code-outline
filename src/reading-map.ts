@@ -1,3 +1,4 @@
+import {relationIndex,type Relation} from "./relations";
 import {App,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {filePath} from "./definitions";
@@ -8,8 +9,8 @@ import {ReferenceCatalog} from "./reference-catalog";
 import {searchNodes,type IndexedNode,type IndexSnapshot,type VaultIndex} from "./vault-index";
 import {sameRevision} from "./field-access";
 
-type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode};
-function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
+type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode;record?:Relation};
+export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
   const incoming=new Map<IndexedNode,Edge[]>(),outgoing=new Map<IndexedNode,Edge[]>();
   const add=(map:Map<IndexedNode,Edge[]>,node:IndexedNode,edge:Edge)=>{
     const list=map.get(node)??[];list.push(edge);map.set(node,list);
@@ -24,14 +25,23 @@ function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
     const edge={from,site,to};
     add(incoming,to,edge);add(outgoing,from,edge);
   }
-  return {incoming,outgoing};
+  const candidates:Edge[]=[];
+  for(const {source:site,target:to,record,error} of relationIndex(snapshot.nodes,catalog)){
+    if(error||!to||site.entry.kind!=="call"||!["待确认","条件实现"].includes(record.kind))continue;
+    const from=catalog.owner(site)??site;
+    if(from.duplicateId)continue;
+    const edge={from,site,to,record};
+    if(record.kind==="待确认"){candidates.push(edge);continue;}
+    add(incoming,to,edge);add(outgoing,from,edge);
+  }
+  return {incoming,outgoing,candidates};
 }
 
 export class ReadingMap extends Modal {
   private live=false;
   private busy=false;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,
-    private current:Entry|undefined,private pick:(node:IndexedNode)=>Promise<void>){super(host);}
+    private current:Entry|undefined,private pick:(node:IndexedNode,line?:number)=>Promise<void>){super(host);}
   onClose(){this.live=false;this.contentEl.empty();}
   onOpen(){
     this.live=true;
@@ -48,10 +58,10 @@ export class ReadingMap extends Modal {
     const search=root.createEl("input",{type:"search",attr:{placeholder:"搜索节点、路径和注释","aria-label":"筛选分析目录"}});
     const status=root.createDiv({cls:"co-parent-help",attr:{"aria-live":"polite"}});
     const result=root.createDiv("co-map-body");
-    const choose=async(n:IndexedNode)=>{
+    const choose=async(n:IndexedNode,line?:number)=>{
       if(this.busy||!this.live)return;
       this.busy=true;
-      try{await this.pick(n);if(this.live)this.close();}
+      try{await this.pick(n,line);if(this.live)this.close();}
       catch(e){if(this.live)new Notice(String(e));}
       finally{this.busy=false;}
     };
@@ -98,11 +108,12 @@ export class ReadingMap extends Modal {
         if(!this.current)throw Error("请先打开包含源码节点的笔记。");
         const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
         const selected=catalog.current({path,entry:this.current});
-        const {incoming,outgoing}=callEdges(catalog,snap);
+        const {incoming,outgoing,candidates}=callEdges(catalog,snap);
         const history:IndexedNode[]=[];
         const draw=(center:IndexedNode)=>{
           result.empty();
-          status.textContent=(snap.failed.length?snap.failed.length+" 篇读取失败 · ":"")+"仅显示已关联的直接调用。点击两侧节点可继续展开，点击行号查看调用点。";
+          status.textContent=(snap.failed.length?snap.failed.length+" 篇读取失败 · ":"")+"点击两侧节点展开调用路径，点击行号核对来源。待确认项单独列出。";
+          if(history.length)result.createDiv({cls:"co-parent-help",text:[...history,center].map(n=>n.entry.title).join(" › ")});
           if(history.length)result.createEl("button",{type:"button",text:"← 返回上一级"}).onclick=()=>draw(history.pop()!);
           const graph=result.createDiv("co-map-graph");
           const card=(box:HTMLElement,n:IndexedNode,action:()=>void)=>{
@@ -117,15 +128,16 @@ export class ReadingMap extends Modal {
             const col=graph.createDiv(left?"co-map-in":"co-map-out");
             col.createEl("h3",{text:(left?"调用者":"调用目标")+" · "+edges.length});
             if(!edges.length)col.createDiv({cls:"co-parent-help",text:"暂无已关联调用"});
-            for(const {from,site,to} of edges){
+            for(const {from,site,to,record} of edges){
               const n=left?from:to;
               const item=col.createDiv("co-map-edge");
               const b=card(item,n,()=>{if(n!==center){history.push(center);draw(n);}});
-              if(n===center){b.disabled=true;b.createSpan({text:"递归调用"});}
+              if(n===center||history.includes(n)){b.disabled=true;b.createSpan({text:n===center?"递归调用":"循环路径，已停止"});}
+              if(record)b.createSpan({text:record.kind+" · "+record.condition});
               const version=sameRevision(site.entry.ref,to.entry.ref)?"":" · 跨版本";
-              const link=item.createEl("button",{type:"button",text:"调用 "+label(site.entry.ref)+version,cls:"co-map-site"});
+              const link=item.createEl("button",{type:"button",text:(record?"实现 L"+record.line:"调用 "+label(site.entry.ref))+version,cls:"co-map-site"});
               link.title=site.path+" · "+site.entry.ref.path;
-              link.onclick=()=>void choose(site);
+              link.onclick=()=>void choose(site,record?.line);
             }
           };
           side(true);
@@ -133,6 +145,11 @@ export class ReadingMap extends Modal {
           focus.createEl("h3",{text:"当前节点"});
           card(focus,center,()=>void choose(center)).createSpan({text:"打开阅读"});
           side(false);
+          for(const {from,to,site,record} of candidates){
+            if(center!==from&&center!==to)continue;
+            const version=sameRevision(site.entry.ref,to.entry.ref)?"":" · 跨版本";
+            result.createEl("button",{cls:"co-map-site",text:"待确认 · "+(center===from?to:from).entry.title+" · "+record!.condition+" · L"+record!.line+version}).onclick=()=>void choose(site,record!.line);
+          }
           result.scrollTop=0;
         };
         draw(selected.entry.kind==="function"?selected:catalog.owner(selected)??selected);

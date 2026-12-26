@@ -34,7 +34,8 @@ function! s:Current(link) abort
     let s:index = l:data
     let s:stamp = l:stamp
   endif
-  let l:m = matchlist(a:link, '^https://github.com/\([^/]\+/[^/]\+\)/blob/\([a-f0-9]\{40}\)/\(.*\)#L')
+  let l:normalized = substitute(a:link,'^co-git://','https://github.com/local:','')
+  let l:m = matchlist(l:normalized, '^https://github.com/\([^/]\+/[^/]\+\)/blob/\([a-f0-9]\{40}\)/\(.*\)#L')
   if empty(l:m) | throw 'Code Outline: 无法确认源码位置' | endif
   let l:key = tolower(l:m[1]).'/'.l:m[3]
   let l:rows = get(s:index.files,l:key,[])
@@ -103,7 +104,8 @@ function! s:Refresh(force) abort
 endfunction
 
 function! CodeOutlineLocalPreview(first,last) abort
-  let [l:now,l:old]=s:Current(s:Link(a:first,a:last))
+  let l:link=s:Link(a:first,a:last)
+  let [l:now,l:old]=s:Current(l:link)
   call filter(l:now,'v:val.start<=a:first && v:val.end>=a:last')
   call sort(l:now,{a,b->(a.end-a.start)-(b.end-b.start)})
   let l:symbols=s:Symbols(l:old)
@@ -111,6 +113,8 @@ function! CodeOutlineLocalPreview(first,last) abort
   call filter(l:old,'index(l:names,v:val.title)>=0 || get(l:symbols,v:val.title,0)==a:first')
   let l:out=['Code Outline · '.strftime('%m-%d %H:%M',s:index.updated/1000)]
   if s:index.failed | call add(l:out,'部分笔记读取失败') | endif
+  let l:queue=CodeOutlineDeliveries(s:Dir(),l:link,a:first,a:last)
+  call extend(l:out,l:queue)
   for l:e in l:now
     let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问'},l:e.status,'笔记')
     call add(l:out,printf('%s  %s  L%d–%d',l:status,l:e.title,l:e.start,l:e.end))
@@ -123,7 +127,7 @@ function! CodeOutlineLocalPreview(first,last) abort
   for l:e in l:old
     call add(l:out,'◇ 历史版本 · '.l:e.title.' · '.strpart(l:e.sha,0,8).'  '.l:e.note)
   endfor
-  if empty(l:now) && empty(l:old) | call add(l:out,'该位置暂无记录') | endif
+  if empty(l:queue) && empty(l:now) && empty(l:old) | call add(l:out,'该位置暂无记录') | endif
   if has('nvim')
     call luaeval('require("code_outline").preview(_A)',l:out)
   elseif exists('*popup_atcursor')
@@ -139,11 +143,12 @@ function! CodeOutlineEnqueue(dir,link,note) abort
     throw 'Code Outline: 简注限 2048 字，不能包含换行或插件标记'
   endif
   if empty(a:dir) || !filereadable(a:dir.'/index.json') | throw 'Code Outline: 请先启用本机 Vim 联动' | endif
-  let l:base=printf('%s/note-%d-%d-%d',a:dir,localtime(),getpid(),rand())
-  if writefile([json_encode({'url':a:link,'note':a:note})],l:base.'.tmp') || rename(l:base.'.tmp',l:base.'.json')
+  let l:id=printf('%d-%d-%d',localtime(),getpid(),rand())
+  let l:base=a:dir.'/note-'.l:id
+  if writefile([json_encode({'id':l:id,'url':a:link,'note':a:note})],l:base.'.tmp') || rename(l:base.'.tmp',l:base.'.json')
     throw 'Code Outline: 无法保存本机草稿'
   endif
-  echom 'Code Outline: 已加入本机队列，等待 Obsidian 归档'
+  echom 'Code Outline: 已排队，等待 Obsidian 归档'
   return 1
 endfunction
 
@@ -196,3 +201,98 @@ for [s:key,s:command] in items({'cn':'QuickNote','co':'Jump','cp':'Preview','cr'
     endif
   endfor
 endfor
+
+function! CodeOutlineDeliveries(dir,link,first,last) abort
+  let l:out=[]
+  let l:prefix=split(a:link,'#')[0]
+  for l:name in reverse(sort(readdir(a:dir, 'v:val =~# "^note-.*\\.json\\%(\\.working\\|\\.done\\|\\.review\\)\\?$"')))
+    try
+      let l:data=json_decode(join(readfile(a:dir.'/'.l:name),"\n"))
+      let l:range=matchlist(l:data.url,'^\(.*\)#L\(\d\+\)\%(-L\(\d\+\)\)\?$')
+      if empty(l:range) || l:range[1]!=#l:prefix || str2nr(l:range[2])>a:last || str2nr(empty(l:range[3])?l:range[2]:l:range[3])<a:first | continue | endif
+      let l:state=l:name =~# '\.done$'?'已归档':l:name =~# '\.review$'?'待确认 · 处理 Vim 草稿':'已排队'
+      call add(l:out,l:state.'  L'.l:range[2].'  '.l:data.note)
+    catch
+      " A claim or receipt can be renamed between listing and reading.
+    endtry
+  endfor
+  return l:out
+endfunction
+
+" Only a named, opt-in session consumes requests. No Ex commands come from the queue.
+function! s:OpenSource(req) abort
+  let l:r=a:req
+  if l:r.expires < localtime()*1000 || l:r.start<1 || l:r.end<l:r.start || l:r.end>len(l:r.lines)
+    throw 'Code Outline: 定位请求过期或超出范围'
+  endif
+  let l:path=l:r.path
+  let l:live=l:r.current && filereadable(l:path) && resolve(l:path)==#l:path
+  if l:live
+    let l:head=systemlist('git -C '.shellescape(l:r.root).' rev-parse HEAD')
+    let l:live=!v:shell_error && l:head==#[l:r.sha] && readfile(l:path)==#l:r.lines
+  endif
+  let l:buf=-1
+  if l:live
+    for l:b in getbufinfo({'bufloaded':1})
+      if resolve(l:b.name)==#l:path
+        let l:buf=l:b.bufnr
+        if l:b.changed || getbufline(l:buf,1,'$')!=#l:r.lines || getbufvar(l:buf,'&endofline')!=l:r.eol
+          let l:live=0
+          break
+        endif
+      endif
+    endfor
+  endif
+  if l:live
+    if l:buf<0
+      execute 'tabedit '.fnameescape(l:path)
+    elseif l:buf!=bufnr()
+      execute 'tab sbuffer '.l:buf
+    endif
+    let l:live=!&modified && resolve(expand('%:p'))==#l:path && getline(1,'$')==#l:r.lines && &endofline==l:r.eol
+  endif
+  if !l:live
+    noautocmd tabnew
+    setlocal buftype=nofile bufhidden=wipe noswapfile nomodeline
+    call setline(1,l:r.lines)
+    let b:code_outline_snapshot=l:r.sha
+    let b:code_outline_path=l:path
+    setlocal readonly nomodifiable nomodified
+  endif
+  call cursor(l:r.start,1)
+  normal! zvzt
+  call setpos("'<",[0,l:r.start,1,0])
+  call setpos("'>",[0,l:r.end,2147483647,0])
+  if exists('w:co_match') | silent! call matchdelete(w:co_match) | endif
+  let w:co_match=matchadd('Visual','\%>'.(l:r.start-1).'l\%<'.(l:r.end+1).'l.*')
+  return l:live?'已定位到当前源码':'已打开只读快照 · '.strpart(l:r.sha,0,8)
+endfunction
+
+function! s:Listen(dir,name,timer) abort
+  if mode(1) !~# '^[nc]' || !isdirectory(a:dir) | return | endif
+  for l:name in readdir(a:dir)
+    if l:name !~# '^open-'.a:name.'-[a-f0-9-]\{36}\.json$' | continue | endif
+    let l:base=a:dir.'/'.strpart(l:name,0,strlen(l:name)-5)
+    if rename(l:base.'.json',l:base.'.claimed') | continue | endif
+    try
+      let l:reply='OK '.s:OpenSource(json_decode(join(readfile(l:base.'.claimed'),"\n")))
+    catch
+      let l:reply=v:exception
+    finally
+      call delete(l:base.'.claimed')
+    endtry
+    call writefile([l:reply],l:base.'.reply')
+    call rename(l:base.'.reply',l:base.'.ack')
+  endfor
+endfunction
+
+function! CodeOutlineListen(name) abort
+  let l:name=empty(a:name)?'default':a:name
+  if l:name !~# '^[a-zA-Z0-9_-]\{1,48}$' || empty(s:Dir())
+    throw 'Code Outline: 请配置联动目录和有效会话名'
+  endif
+  if exists('s:timer') | call timer_stop(s:timer) | endif
+  let s:timer=timer_start(250,function('s:Listen',[s:Dir(),l:name]),{'repeat':-1})
+endfunction
+command! -nargs=? CodeOutlineListen call CodeOutlineListen(<q-args>)
+if !empty(get(g:,'code_outline_session','')) | call CodeOutlineListen(g:code_outline_session) | endif

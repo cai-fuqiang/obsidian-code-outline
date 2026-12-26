@@ -9,7 +9,7 @@ local function fail(message)
 end
 
 local function git(dir, args, message)
-  local cmd = vim.list_extend({ "git", "-C", dir }, args)
+  local cmd = vim.list_extend({ "git", "--no-replace-objects", "-C", dir }, args)
   local result = vim.system(cmd, { text = true }):wait(5000)
   if result.code ~= 0 then
     fail(message)
@@ -35,7 +35,7 @@ local function repository(dir, requested)
   local output = git(dir, { "remote", "-v" }, "无法读取 Git 远端。")
   local remotes = {}
   for line in output:gmatch("[^\n]+") do
-    local name, url = line:match("^(%S+)%s+(.+) %(fetch%)$")
+    local name, url = line:match("^(%S+)%s+(.+) %(fetch%)")
     if name then remotes[name] = github(url) end
   end
   if requested then
@@ -69,7 +69,17 @@ function M.permalink(first, last, remote)
   local prefix, sha = head:match("^([^\n]*)\n(%x+)\n?$")
   if not sha or #sha ~= 40 then fail("未找到 40 位 Git 提交 SHA。") end
   local path = prefix .. vim.fs.basename(file)
-  local repo = repository(dir, remote or vim.b.code_outline_remote or options.remote or vim.g.code_outline_remote)
+  local id = vim.system({ "git", "-C", dir, "config", "--local", "--get", "codeoutline.id" }, { text = true }):wait(5000)
+  local base
+  if id.code == 1 then
+    base = "https://github.com/" .. repository(dir, remote or vim.b.code_outline_remote or options.remote or vim.g.code_outline_remote)
+  else
+    local name = vim.trim(id.stdout or "")
+    if id.code ~= 0 or not name:match("^[%w_.%-]+/[%w_.%-]+$") or not github("https://github.com/" .. name) then
+      fail("请检查 codeoutline.id。")
+    end
+    base = "co-git://" .. name:lower()
+  end
   local data = git(dir, { "cat-file", "blob", sha .. ":" .. path }, "当前文件未包含在 HEAD 提交中。")
   first = first or vim.api.nvim_win_get_cursor(0)[1]
   last = last or first
@@ -83,7 +93,7 @@ function M.permalink(first, last, remote)
     fail("当前文件与 HEAD 不一致，无法保证行号准确。")
   end
   local range = "#L" .. first .. (last == first and "" or "-L" .. last)
-  return "https://github.com/" .. repo .. "/blob/" .. sha .. "/" .. encode(path) .. range
+  return base .. "/blob/" .. sha .. "/" .. encode(path) .. range
 end
 
 local function execute(args, open)
@@ -93,7 +103,7 @@ local function execute(args, open)
     vim.notify(url, vim.log.levels.WARN, { title = "Code Outline" })
     return
   end
-  if open then
+  if open and not url:match("^co%-git://") then
     local _, err = vim.ui.open(url)
     if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
     return
@@ -172,6 +182,7 @@ end
 function M.setup(opts)
   options = opts or {}
   if options.local_dir then vim.g.code_outline_dir = options.local_dir end
+  if options.session then vim.g.code_outline_session = options.session end
   if options.local_keys == false then vim.g.code_outline_keys = 0 end
   vim.cmd.source(vim.fn.fnameescape(local_script))
   for suffix, mode in pairs({

@@ -165,3 +165,12 @@
   .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item:not(:hover,:focus-within,.is-active)
     > :is(.co-reader-more:not([aria-expanded="true"]),.co-source-toggle) {opacity:0}
 }
+.co-reader-options {position:relative;flex:none}
+.co-reader-options summary {cursor:pointer;color:var(--co-soft);font-size:.9em}
+.co-reader-options-list {position:absolute;z-index:20;top:100%;right:0;background:var(--background-primary);box-shadow:var(--shadow-s);border:1px solid var(--co-line);border-radius:8px;padding:.35em}
+.co-reader .co-reader-options-list .co-reader-control {width:100%;display:flex;justify-content:flex-start;gap:.5em;white-space:nowrap}
+.co-reader-options-list .co-reader-control::after {content:attr(aria-label)}
+@media(max-width:550px){
+  .co-reader .co-reader-bar {gap:.3em;padding:.4em}
+  .co-reader .co-reader-bar .co-crumbs {flex-basis:75%}
+}

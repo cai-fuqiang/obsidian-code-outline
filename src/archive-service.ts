@@ -58,7 +58,10 @@ export class ArchiveService {
     if(target&&(!("extension" in target)||target.path!==path))throw Error("目标路径冲突："+path);
   }
   async prepare(ref:Ref,source?:EditorView,folder?:string,selected?:string) {
-    const [snapshot,lines]=await Promise.all([this.index.refresh(source),this.store.get(ref).catch(()=>undefined)]);
+    const [snapshot,lines]=await Promise.all([this.index.refresh(source),this.store.get(ref).catch(error=>{
+      if(ref.repo.startsWith("local:")||this.store.local?.mapping(ref.repo))throw error;
+      return undefined;
+    })]);
     if(snapshot.failed.length)throw Error("部分笔记读取失败，请重建索引后重试。");
     const shared=withReuse(snapshot).nodes.filter(n=>n.shared&&contains(n.entry.ref,ref));
     const known=snapshot.nodes.filter(n=>managed(n.entry)&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
