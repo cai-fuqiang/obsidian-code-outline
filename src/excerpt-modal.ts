@@ -2,7 +2,7 @@ import {App,Modal,Notice} from "obsidian";
 import {Excerpt,type Choice} from "./excerpt";
 import {label} from "./ranges";
 import type {ReferenceCatalog} from "./reference-catalog";
-import {canvasData} from "./reference-canvas";
+import {canvasData,extendCanvas} from "./reference-canvas";
 import {flowText} from "./reference-format";
 import {ExcerptBasket} from "./excerpt-basket";
 import type {BasketTarget} from "./reference-insert";
@@ -11,7 +11,7 @@ import {IndexModal} from "./index-modal";
 import {parseRef} from "./source";
 
 type Options={index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
-type Format="copy"|"insert"|"canvas"|"summary";
+type Format="copy"|"insert"|"canvas"|"summary"|"append";
 
 function outputPath(app:App,source:string,format:"canvas"|"summary"){
   const canvas=format==="canvas";
@@ -179,7 +179,11 @@ export class ExcerptModal extends Modal {
     }
     const actions=root.createDiv("co-ref-actions");
     const buttons:HTMLButtonElement[]=[];
-    const submit=async(format:Format)=>{
+    const boards=this.host.vault.getFiles?.().filter(f=>f.extension==="canvas")||[];
+    let picked:string|undefined;
+    const isOpen=(path:string)=>this.host.workspace.getLeavesOfType("canvas")
+      .some(leaf=>leaf.view.getState?.().file===path||leaf.getViewState?.().state?.file===path);
+    const submit=async(format:Format,approved?:{path:string;before:string;after:string})=>{
       if(!valid()||blocked||!source||!paths)return;
       this.busy=true;
       for(const button of buttons)button.disabled=true;
@@ -196,6 +200,33 @@ export class ExcerptModal extends Modal {
           if(!options?.target.insert)return;
           options.target.insert(options.index,steps);
           this.close();options.target.view?.focus();
+        }else if(format==="append"){
+          const path=picked;
+          const file=path&&this.host.vault.getFileByPath(path);
+          if(!path||!file||file.extension!=="canvas"||file.path!==path)throw Error("请选择已有白板。");
+          if(isOpen(path))throw Error("请先保存并关闭待更新的白板。");
+          const before=await this.host.vault.read(file);
+          if(!live()||picked!==path)return;
+          const merged=extendCanvas(before,canvasData(snapshot,steps.map(r=>r.node)));
+          if(!approved){
+            if(!merged.nodes){new Notice("白板已包含全部步骤，文件未改动。");return;}
+            const panel=this.confirm("向 "+path+" 追加 "+merged.nodes+" 张卡片、"+merged.edges+
+              " 条连线。保留原有文字、位置和连线，不删除旧步骤。","确认追加",()=>{
+              if(!valid()||picked!==path||!root.contains(panel))return;
+              panel.remove();
+              void submit("append",{path,before,after:merged.text});
+            });
+            return;
+          }
+          if(path!==approved.path||before!==approved.before||merged.text!==approved.after)
+            throw Error("白板或来源已变化，请重新预览。");
+          await this.host.vault.process(file,raw=>{
+            if(!live()||picked!==path||file.path!==path||raw!==before||isOpen(path))
+              throw Error("白板已打开或内容有变化，请重新预览。");
+            return merged.text;
+          });
+          new Notice("已追加 "+merged.nodes+" 张卡片 · "+path);
+          if(this.live)this.close();
         }else if(format==="copy"){
           await navigator.clipboard.writeText(flowText(steps));
           if(this.live){new Notice("已复制摘录，请粘贴到专题笔记空行。");this.close();}
@@ -209,7 +240,7 @@ export class ExcerptModal extends Modal {
           await open();
         }
       }catch(e){
-        const error={canvas:"未能创建白板",summary:"未能新建总结笔记",copy:"未能复制",insert:"未能插入"};
+        const error={append:"未能追加白板",canvas:"未能创建白板",summary:"未能新建总结笔记",copy:"未能复制",insert:"未能插入"};
         if(this.live)new Notice(error[format]+"，已保留选择。"+String(e));
       }finally{
         this.busy=false;
@@ -229,6 +260,21 @@ export class ExcerptModal extends Modal {
       add("新建总结笔记","summary");
       add("生成白板流程图","canvas");
       if(rows.some(r=>r.error))actions.createEl("button",{text:"重新校验"}).onclick=()=>{if(valid())void this.render();};
+    }
+    if(boards.length&&!blocked){
+      const more=root.createEl("details",{cls:"co-canvas-extend"});
+      more.createEl("summary",{text:"追加到已有白板"});
+      const form=more.createDiv("co-ref-actions");
+      const pick=form.createEl("select",{attr:{"aria-label":"选择要追加的白板"}});
+      pick.createEl("option",{text:"选择已关闭的白板"}).value="";
+      for(const file of boards)pick.createEl("option",{text:file.path}).value=file.path;
+      const preview=form.createEl("button",{text:"预览追加"});
+      preview.disabled=true;
+      pick.onchange=()=>{
+        picked=pick.value;preview.disabled=!picked;
+        root.querySelector(".co-basket-confirm")?.remove();
+      };
+      preview.onclick=()=>{if(valid())void submit("append");};
     }
     actions.createEl("button",{text:basket?"继续选择":"取消"}).onclick=()=>this.close();
     if(basket&&rows.length)actions.createEl("button",{text:"清空",cls:"co-basket-clear"}).onclick=()=>{

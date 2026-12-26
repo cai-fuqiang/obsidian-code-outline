@@ -9,7 +9,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"copyLink"|"copyCard"|"deep"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
+export type OrderRequest=Move|{type:"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -98,16 +98,19 @@ export class OrderControls {
           item(label,()=>run({type}));
         popup.addSeparator();
       }
-      item("复制节点引用",()=>run({type:"copyLink"}));
-      item("复制节点卡片",()=>run({type:"copyCard"}));
-      item("查看引用笔记",()=>run({type:"incoming"}));
+      item("复制…",()=>{
+        const copy=new Menu();
+        copy.addItem(i=>i.setTitle("普通双链").onClick(()=>run({type:"copyLink"})));
+        copy.addItem(i=>i.setTitle("可展开卡片").onClick(()=>run({type:"copyCard"})));
+        copy.showAtMouseEvent(event);
+      });
+      item("谁引用了它",()=>run({type:"incoming"}));
       const decl=declaration(entry);
       if(!decl||decl.field)item(decl?"已记录访问":"关联字段",()=>run({type:"access"}));
       if(entry.kind==="function"&&!row.parent)item("管理函数版本组…",()=>run({type:"group"}));
       if(entry.kind==="call"){
-        item("深入分析此函数",()=>run({type:"deep"}));
-        item("关联已有分析",()=>run({type:"associate"}));
-        item("稍后分析",()=>run({type:"later"}));
+        item("进入或关联定义",()=>run({type:"associate"}));
+        item("标为待分析",()=>run({type:"later"}));
       }
       for(const [line,note] of entry.lineNotes)
         item((declaration(entry)?.field===""?"提升行批注为字段":"提升行批注为节点")+" · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));

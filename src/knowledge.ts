@@ -1,3 +1,5 @@
+import type {LinkRecord} from "./vault-links";
+import {BrokenLinksModal} from "./link-report";
 import {accessDetail} from "./field-access";
 import {declaration} from "./declarations";
 import {withReuse} from "./reuse";
@@ -97,7 +99,7 @@ export class KnowledgePanel {
     this.picker=selects.createEl("select",{attr:{"aria-label":"版本"}});
     this.picker.onchange=()=>{this.library.select(this.picker.value);};
     const status=selects.createEl("select",{attr:{"aria-label":"分析状态"}});
-    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["review","待复审"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["unset","未标记"]])
+    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["review","待复审"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["broken","失效调用"],["unset","未标记"]])
       status.createEl("option",{text}).value=value;
     status.onchange=()=>{this.status=status.value as WorkFilter;this.render();};
     this.message=root.createDiv({cls:"co-k-message",attr:{"aria-live":"polite"}});
@@ -142,7 +144,7 @@ export class KnowledgePanel {
     b.dataset.kind=decl?(decl.field?"field":"struct"):e.kind||"plain";
     const title=versionOnly?version:e.title;
     const description=[type||"节点",path,e.ref.path+" "+label(e.ref),version,e.ref.sha,
-      e.status&&statusLabel(e.status),e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
+      node.linkError,e.status&&statusLabel(e.status),e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
     b.title=e.title+"\n"+description;
     b.setAttribute("aria-description",description);
     b.createSpan({cls:"co-k-text",text:title});
@@ -196,7 +198,7 @@ export class KnowledgePanel {
     this.picker.value=this.version;
     const result=this.result,scroll=result.scrollTop;
     result.empty();this.filters.empty();
-    const base=searchNodes(this.snapshot.nodes,this.query).filter(n=>(!this.version||revision(n)===this.version)&&matchesWork(n.entry,this.status));
+    const base=searchNodes(this.snapshot.nodes,this.query).filter(n=>(!this.version||revision(n)===this.version)&&matchesWork(n.entry,this.status,n.linkError));
     const searching=!!this.query||this.status!=="all";
     const filtered=searching||!!this.version;
     const matching=new Map<IndexedNode,IndexedNode[]>();
@@ -209,18 +211,50 @@ export class KnowledgePanel {
     }
     const indexed=new Map(base.map(n=>[identity(n),n]));
     const recent=this.library.recent.flatMap(key=>indexed.get(key)||[]);
+    const topics=new Map<string,LinkRecord[]>();
+    const matches=new Set(base),query=this.query.toLowerCase();
+    for(const l of this.snapshot.links||[]){
+      if(l.owner||l.kind==="字段")continue;
+      if(!l.node){
+        if(this.version||this.status!=="all"||!(l.source+" "+l.link+l.alias).toLowerCase().includes(query))continue;
+      }else if(!matches.has(l.node)){
+        if(!l.source.toLowerCase().includes(query)&&!l.alias.toLowerCase().includes(query))continue;
+        if(this.version&&revision(l.node)!==this.version||!matchesWork(l.node.entry,this.status,l.node.linkError))continue;
+      }
+      if(!topics.has(l.source))topics.set(l.source,[]);
+      topics.get(l.source)!.push(l);
+    }
     const views:Record<string,IndexedNode[]>={
       tree:[...matching.keys()],
-      recent,pending:base.filter(n=>matchesWork(n.entry,"pending")),question:base.filter(n=>n.entry.status==="question")
+      recent,pending:base.filter(n=>matchesWork(n.entry,"pending",n.linkError)),question:base.filter(n=>n.entry.status==="question")
     };
-    for(const [name,text] of [["tree","源码"],["recent","最近"],["pending","待办"],["question","疑问"]]){
-      const b=this.filters.createEl("button",{type:"button",text:text+" "+views[name].length});
+    for(const [name,text] of [["tree","源码"],["topics","专题"],["recent","最近"],["pending","待办"],["question","疑问"]]){
+      const b=this.filters.createEl("button",{type:"button",text:text+" "+(name==="topics"?topics.size:views[name].length)});
       b.dataset.mode=name;
       b.setAttribute("aria-pressed",String(this.mode===name));
       b.onclick=()=>{this.mode=name;this.render();};
     }
     const rows=views[this.mode];
     const failed=this.snapshot.failed.length;
+    if(this.mode==="topics"){
+      this.message.textContent=(failed?failed+" 篇读取失败 · ":"")+
+        (topics.size?topics.size+" 篇引用笔记":"在正文中引用源码节点后，笔记会在这里显示。");
+      for(const [path,links] of [...topics].sort(([a],[b])=>compare(a,b))){
+        this.folder(result,"topic:"+path,path,"book-open",links.length,searching||topics.size===1,body=>{
+          const open=body.createEl("button",{text:"打开专题笔记",cls:"co-k-node"});
+          open.onclick=()=>this.library.openTopic(path);
+          for(const l of links){
+            if(l.node)this.node(body,l.node);
+            else body.createEl("button",{text:"L"+l.line+" · "+l.error+" · "+l.link,cls:"co-k-node"})
+              .onclick=()=>this.library.review(path);
+          }
+        });
+      }
+      result.scrollTop=scroll;return;
+    }
+    if(this.mode==="pending"){
+      result.createEl("button",{text:"检查全库失效引用",cls:"co-k-more"}).onclick=()=>this.library.review();
+    }
     this.message.textContent=(failed?failed+" 篇笔记读取失败 · ":"")+
       (rows.length?(this.mode!=="tree"?rows.length+" 条记录":
         rows.length+" 个主节点"+(searching?" · "+base.length+" 条匹配":"")):
@@ -267,6 +301,12 @@ export class KnowledgeLibrary {
       if(Array.isArray(ids))this.recent=ids.filter(id=>typeof id==="string").slice(0,30);
     }catch{/* keep this session in memory */}
   }
+  openTopic(path:string){
+    const file=this.app.vault.getFileByPath(path);
+    if(!file){new Notice("专题笔记已移动，请刷新索引。");return;}
+    void this.app.workspace.getLeaf("tab").openFile(file).catch(e=>new Notice(String(e)));
+  }
+  review(path?:string){new BrokenLinksModal(this.app,this.index,()=>this.changed(),path).open();}
   remember(node:IndexedNode){
     const id=identity(node);
     this.recent=[id,...this.recent.filter(r=>r!==id)].slice(0,30);

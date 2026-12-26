@@ -7,7 +7,7 @@ import { fileRange, label } from "./ranges";
 import { localFunctions, supportsStructure } from "./structure";
 import { parseRef, Ref, SourceStore } from "./source";
 import { IndexModal } from "./index-modal";
-import { definitionNode, VaultIndex } from "./vault-index";
+import { definitionNode, identicalRange, type IndexedNode,VaultIndex } from "./vault-index";
 
 export function filePath(view:EditorView) {
   return view.state.field(editorInfoField,false)?.file?.path || "";
@@ -64,7 +64,7 @@ type LinkAction={type:"existing";target:string}|{type:"new";ref:Ref}|{type:"clea
 export class DefinitionModal extends Modal {
   private live=false;
   constructor(private host:App,private store:SourceStore,private call:Entry,private entries:Entry[],
-    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView) {super(host);}
+    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView,private navigate?:()=>void) {super(host);}
   onOpen() {
     this.live=true;
     const root=this.contentEl;
@@ -83,15 +83,37 @@ export class DefinitionModal extends Modal {
     const input=root.createEl("label",{text:"GitHub 永久链接或 Obsidian 块引用"}).createEl("input",{type:"text",cls:"co-definition-input"});
     input.placeholder="https://github.com/…#L123 或 [[VFS#^co-001]]";
     const info=root.createDiv({cls:"co-parent-help"});
+    const suggestions=root.createDiv("co-ref-actions");
+    let candidates:IndexedNode[]=[];
+    let picked:IndexedNode|undefined;
     const update=()=>{
       const ref=parseRef(input.value.trim());
+      suggestions.empty();
+      const same=candidates.filter(n=>ref?identicalRange(n.entry.ref,ref):
+        n.entry.title===call.title&&n.entry.ref.repo.toLowerCase()===call.ref.repo.toLowerCase()&&n.entry.ref.sha===call.ref.sha);
+      if(same.length&&(!input.value||ref)&&this.index&&this.view){
+        suggestions.createSpan({text:ref?"相同源码范围":"同版本同名候选"});
+        for(const n of same.slice(0,6)){
+          const target=this.index.target(n,filePath(this.view));
+          if(!target)continue;
+          const b=suggestions.createEl("button",{type:"button",text:n.path+" · "+label(n.entry.ref),cls:"co-definition-match"});
+          b.title=n.entry.title+" · "+n.entry.ref.path+" · "+n.entry.id;
+          b.onclick=()=>{picked=n;select.value="";input.value="[["+target+"]]";update();};
+        }
+      }
       info.textContent=ref ? "将预览 "+ref.path+" "+label(ref)+"，确认后新增函数定义节点。" : "复用已有节点时，所有调用点共用同一份分析。";
     };
-    input.oninput=()=>{select.value="";update();};
-    select.onchange=()=>{input.value=select.value?"[[#^"+select.value+"]]":"";update();};
+    input.oninput=()=>{picked=undefined;select.value="";update();};
+    select.onchange=()=>{picked=undefined;input.value=select.value?"[[#^"+select.value+"]]":"";update();};
     update();
     if(this.index && this.view) {
       const index=this.index,view=this.view;
+      void index.refresh(view).then(snapshot=>{
+        if(!this.live)return;
+        candidates=snapshot.nodes.filter(n=>!n.duplicateId&&canDefine(n.entry)&&
+          !(n.path===filePath(view)&&n.entry.id===call.id));
+        update();
+      }).catch(()=>{if(this.live)info.textContent="无法读取已有定义，请重试。";});
       const browse=root.createEl("button",{type:"button",cls:"co-global-definition",text:"在所有笔记中查找已有定义"});
       browse.onclick=()=>{
         const draft=parseRef(input.value.trim());
@@ -106,10 +128,15 @@ export class DefinitionModal extends Modal {
           if(!current)throw Error("定义已变化，请重新搜索");
           const target=index.target(current,filePath(view));
           if(!target)throw Error("无法建立可靠的笔记块引用，请检查笔记路径");
-          select.value="";input.value="[["+target+"]]";update();
+          picked=current;select.value="";input.value="[["+target+"]]";update();
           info.textContent="已选择 "+node.path+" · "+node.entry.title+"，点击继续保存关联。";
         },draft?.url||call.title,true).open();
       };
+    }
+    if(this.navigate){
+      const separate=root.createEl("button",{text:call.target?"进入当前定义":"查找匹配定义或独立归档",cls:"co-deep-definition"});
+      separate.onclick=()=>{this.close();this.navigate?.();};
+      if(!call.target)root.createDiv({cls:"co-parent-help",text:"独立归档优先查找同版本已有分析。粘贴永久链接后点「继续」可在当前调用点下新建定义。"});
     }
     const actions=root.createDiv({cls:"co-form-actions"});
     const button=(text:string,cls:string,run:()=>void)=>{
@@ -130,13 +157,13 @@ export class DefinitionModal extends Modal {
           if(found.length!==1) {
             info.textContent="未找到唯一、明确的同文件定义。请粘贴永久链接或选择已有节点。";return;
           }
-          select.value="";
+          picked=undefined;select.value="";
           input.value=fileRange(call.ref,found[0].start,found[0].end).url;update();
         } catch {info.textContent="无法获取源文件，请手动粘贴链接。";}
         finally {lookup.disabled=false;}
       });
     }
-    button("稍后分析","co-later",()=>this.close());
+    button("暂不关联","co-later",()=>this.close());
     const confirm=button("继续","mod-cta",async()=>{
       if(confirm.disabled)return;
       const raw=input.value.trim();
@@ -156,7 +183,11 @@ export class DefinitionModal extends Modal {
         if(snapshot.failed.includes(path))throw Error("读取关联笔记失败，请重试。");
         const dest=snapshot.nodes.find(n=>n.path===path&&n.entry.id===parts.id);
         if(dest?.duplicateId)throw Error(duplicateMessage(path,parts.id,dest.duplicateLines));
+        if(parts.file&&this.host.metadataCache.getFirstLinkpathDest(parts.file,from)?.path!==path)
+          throw Error("关联笔记已变化，请重新选择。");
         if(!dest||!canDefine(dest.entry))throw Error("请选择已存在的定义节点。");
+        if(picked&&(picked.path!==dest.path||picked.entry.id!==dest.entry.id||picked.entry.ref.url!==dest.entry.ref.url))
+          throw Error("选择的定义已变化，请重新选择。");
         submit({type:"existing",target});
       }catch(e){if(this.live)new Notice(String(e));}
       finally{confirm.disabled=false;}

@@ -115,3 +115,9 @@
 .co-excerpt-modal .co-basket-confirm {margin:.6em 0;padding:.65em;background:var(--co-tint);overflow-wrap:anywhere}
 .co-excerpt-modal .co-basket-via {font-size:.9em;color:var(--co-purple)}
 .co-excerpt-modal .co-excerpt-list {overscroll-behavior:contain;max-height:min(48vh,36em)}
+.co-flow-editor .co-excerpt-row:focus {outline:1px solid var(--interactive-accent);outline-offset:-1px}
+.co-flow-editor .co-excerpt-note {white-space:pre-wrap;max-height:8em;overflow:auto}
+.co-flow-editor .co-excerpt-row {border-inline-start:2px solid var(--co-line);padding-inline-start:.65em}
+.co-canvas-extend {margin-top:.75em;font-size:.92em}
+.co-canvas-extend summary {cursor:pointer;color:var(--co-purple)}
+.co-canvas-extend select {min-width:0;max-width:100%;flex:1}

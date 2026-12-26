@@ -1,3 +1,5 @@
+import {FlowEditModal} from "./flow-edit";
+import type {ExcerptBasket} from "./excerpt-basket";
 import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,type MarkdownPostProcessorContext} from "obsidian";
 import {StateField,type EditorState} from "@codemirror/state";
 import {Decoration,WidgetType,type DecorationSet,EditorView} from "@codemirror/view";
@@ -44,7 +46,9 @@ export class ReferenceView {
   private generation=0;
   private sections=new WeakMap<MarkdownPostProcessorContext,{source:string;text:string;blocks:ReferenceBlock[];lines:number[]}>();
   private pendingMount=false;
+  private editor?:FlowEditModal;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
+    private basket:()=>ExcerptBasket,private revision:()=>number,
     private open:(node:IndexedNode,source?:EditorView)=>Promise<void>){}
   extension(){
     const cache=new WeakMap<EditorState["doc"],ReferenceBlock[]>();
@@ -165,6 +169,7 @@ export class ReferenceView {
     this.mounts.delete(el);
   }
   close(){
+    this.editor?.close();
     this.generation++;clearTimeout(this.timer);
     for(const el of this.mounts.keys())this.remove(el);
   }
@@ -247,6 +252,13 @@ export class ReferenceView {
     const renderer=noteRenderer(this.app,m.path);
     m.disposers.add(renderer.unload);
     const writable=view&&!view.state.readOnly;
+    if(view&&writable)button(tools,"编辑步骤",()=>{
+      if(this.editor)return;
+      if(!this.mounts.has(el)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==m.path||
+        view.state.sliceDoc(block.from,block.to)!==m.raw){new Notice("摘录已变化，请重新打开。");return;}
+      this.editor=new FlowEditModal(this.app,view,block,catalog,this.index,this.basket(),this.revision,()=>{this.editor=undefined;});
+      this.editor.open();
+    },"co-ref-edit");
     if(writable)button(tools,block.context?"编辑引言":"＋ 引言",()=>edit(null),"co-ref-intro-edit");
     button(tools,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
       const snapshot=await this.index.refresh(m.view);

@@ -7,7 +7,7 @@ export const analysisStatuses={
   done:{label:"已理解",icon:"check-circle"},
 } as const;
 export type AnalysisStatus=keyof typeof analysisStatuses;
-export type WorkFilter=AnalysisStatus|"all"|"pending"|"unset"|"unlinked";
+export type WorkFilter=AnalysisStatus|"all"|"pending"|"unset"|"unlinked"|"broken";
 export function isAnalysisStatus(value:string):value is AnalysisStatus {return Object.hasOwn(analysisStatuses,value);}
 export function statusMarker(status?:AnalysisStatus) {
   if(status===undefined)return "";
@@ -16,12 +16,13 @@ export function statusMarker(status?:AnalysisStatus) {
 }
 export function statusLabel(status?:AnalysisStatus){return status?analysisStatuses[status].label:"未标记";}
 type WorkNode={status?:AnalysisStatus;kind?:string;target?:string};
-export function matchesWork(node:WorkNode,filter:WorkFilter) {
+export function matchesWork(node:WorkNode,filter:WorkFilter,error?:string) {
+  if(filter==="broken")return !!error;
   if(filter==="all")return true;
   const unlinked=node.kind==="call"&&!node.target;
   if(filter==="unlinked")return unlinked;
   if(filter==="unset")return !node.status;
-  if(filter==="pending")return unlinked||!!node.status&&node.status!=="done";
+  if(filter==="pending")return !!error||unlinked||!!node.status&&node.status!=="done";
   return node.status===filter;
 }
 export function fillStatusSelect(select:HTMLSelectElement,status?:AnalysisStatus){

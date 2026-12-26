@@ -331,7 +331,8 @@ export class OutlineModal extends Modal {
 
 export class DeleteModal extends Modal {
   constructor(app: App, private title: string, private descendants: number,
-    private confirmed: (subtree: boolean) => boolean, private ownNotes=0, private totalNotes=0) { super(app); }
+    private confirmed: (subtree: boolean) => boolean, private ownNotes=0, private totalNotes=0,
+    private preview?:()=>Promise<(subtree:boolean)=>string[]>,private revision?:()=>number) { super(app); }
 
   onOpen(): void {
     const root = this.contentEl;
@@ -343,11 +344,23 @@ export class DeleteModal extends Modal {
     const impact = (n:number) => { warning.textContent = n ? "将一并删除 " + n + " 条行批注，其他预览中也将不再显示。" : ""; };
     impact(this.ownNotes);
     const hint = root.createEl("p",{cls:"co-parent-help"});
+    const report=root.createDiv("co-delete-report");
     let subtree = false;
     const actions = root.createDiv({cls:"co-form-actions"});
     const cancel = actions.createEl("button",{type:"button", text:"取消"});
     cancel.onclick = () => this.close();
     const confirm = actions.createEl("button",{type:"button",cls:"mod-warning co-confirm-delete",text:"删除节点"});
+    let show:((all:boolean)=>string[])|undefined,revision=this.revision?.();
+    const draw=()=>{if(show)report.textContent=show(subtree).join("\n");};
+    const load=()=>{
+      if(!this.preview)return;
+      revision=this.revision?.();confirm.disabled=true;
+      report.textContent="正在检查引用…";
+      void this.preview().then(result=>{show=result;draw();},()=>{
+        show=()=>["检查不完整，无法读取引用。请确认后再删除。"];draw();
+      }).finally(()=>{confirm.disabled=false;});
+    };
+    load();
     if (this.descendants) {
       hint.textContent = "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
       const choice = document.createElement("label");
@@ -356,14 +369,19 @@ export class DeleteModal extends Modal {
       choice.createSpan({text:"同时删除全部 " + this.descendants + " 个后代节点"});
       root.insertBefore(choice,actions);
       box.onchange = () => {
-        subtree = box.checked;
+        subtree = box.checked;draw();
         impact(subtree ? this.totalNotes : this.ownNotes);
         confirm.textContent = subtree ? "删除 " + (this.descendants+1) + " 个节点" : "删除节点";
         hint.textContent = subtree ? "整棵子树及其注释将被删除。" :
           "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
       };
     } else hint.textContent = "这个节点没有子节点。";
-    confirm.onclick = () => { if (this.confirmed(subtree)) this.close(); };
+    confirm.onclick = () => {
+      if(this.preview&&revision!==this.revision?.()){
+        new Notice("笔记有变化，请重新核对引用。");load();return;
+      }
+      if (this.confirmed(subtree)) this.close();
+    };
     cancel.focus();
   }
 

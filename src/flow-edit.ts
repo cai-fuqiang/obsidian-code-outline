@@ -1,0 +1,182 @@
+import {App,Modal,Notice} from "obsidian";
+import type {EditorView} from "@codemirror/view";
+import {isolateHistory} from "@codemirror/commands";
+import {filePath} from "./definitions";
+import type {ExcerptBasket} from "./excerpt-basket";
+import {verifyOutlines} from "./reference-boundary";
+import {ReferenceCatalog} from "./reference-catalog";
+import {parseReferences,referenceLink,type ReferenceBlock} from "./reference-format";
+import type {VaultIndex} from "./vault-index";
+
+type Step={
+  depth:number; raw:string; title:string; note?:string;
+  added?:{index:number;revision:number;signature:string};
+};
+
+// Each row owns its link and quoted lines, stripped of the common list indent.
+// Keep the original bytes of quotes and aliases, even for repeated targets.
+export class FlowDraft {
+  rows:Step[];
+  constructor(private text:string,private block:ReferenceBlock,catalog:ReferenceCatalog,path:string){
+    if(block.kind!=="flow"||!block.links.length)throw Error("无法定位流程。");
+    this.rows=block.links.map(l=>{
+      const indent="  ".repeat(l.depth);
+      const raw=text.slice(l.from-indent.length-2,l.context?.to??l.to)
+        .split("\n").map(line=>line.slice(indent.length)).join("\n");
+      const node=catalog.lookup(l.link,path);
+      return {raw,depth:l.depth,title:node?.entry.title||l.alias.slice(1)||l.link,note:l.context?.markdown};
+    });
+  }
+  end(i:number){
+    let j=i+1;
+    while(j<this.rows.length&&this.rows[j].depth>this.rows[i].depth)j++;
+    return j;
+  }
+  sibling(i:number,dir:-1|1){
+    const d=this.rows[i].depth;
+    let j=dir===1?this.end(i):i-1;
+    if(dir===-1)while(j>=0&&this.rows[j].depth>d)j--;
+    return this.rows[j]?.depth===d?j:-1;
+  }
+  move(i:number,dir:-1|1){
+    const j=this.sibling(i,dir);
+    if(j<0)return i;
+    const a=Math.min(i,j),b=Math.max(i,j),end=this.end(b);
+    const last=this.rows.splice(b,end-b);
+    this.rows.splice(a,0,...last);
+    return dir===-1?a:a+last.length;
+  }
+  remove(i:number,group:boolean){
+    const end=this.end(i);
+    if(group?end-i===this.rows.length:this.rows.length===1)throw Error("请至少保留一个步骤。");
+    if(!group)for(let j=i+1;j<end;j++)this.rows[j].depth--;
+    this.rows.splice(i,group?end-i:1);
+  }
+  change(){
+    const {text,rows,block}=this,first=block.links[0],last=block.links.at(-1)!;
+    const from=first.from-2,to=last.context?.to??last.to;
+    const eol=text.slice(from-2,from)==="\r\n"?"\r\n":"\n";
+    const insert=rows.map(r=>r.raw.split("\n").map(s=>"  ".repeat(r.depth)+s).join("\n")).join(eol);
+    const next=text.slice(0,from)+insert+text.slice(to);
+    const before=parseReferences(text),after=parseReferences(next);
+    const updated=after.find(r=>r.from===block.from);
+    if(!updated||updated.kind!=="flow"||updated.to!==block.to+insert.length-(to-from)||
+       updated.context?.markdown!==block.context?.markdown||updated.links.length!==rows.length||
+       updated.links.some((l,i)=>l.depth!==rows[i].depth||l.context?.markdown!==rows[i].note||
+         "- "+next.slice(l.from,l.to)!==rows[i].raw.split(/\r?\n/,1)[0])||
+       before.length!==after.length||before.some((r,i)=>r.from!==block.from&&
+         text.slice(r.from,r.to)!==next.slice(after[i].from,after[i].to)))
+      throw Error("步骤或注解结构不完整，未写入。");
+    verifyOutlines(text,next,from);
+    return {from,to,insert};
+  }
+}
+
+export class FlowEditModal extends Modal {
+  private live=false;
+  private busy=false;
+  private dirty=false;
+  private draft:FlowDraft;
+  private doc;
+  private path;
+  constructor(private host:App,private view:EditorView,block:ReferenceBlock,catalog:ReferenceCatalog,
+    private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void){
+    super(host);
+    this.shouldRestoreSelection=false;
+    this.doc=view.state.doc;this.path=filePath(view);
+    this.draft=new FlowDraft(this.doc.toString(),block,catalog,this.path);
+  }
+  onOpen(){
+    this.live=true;
+    this.contentEl.addClass("co-modal","co-excerpt-modal","co-flow-editor");
+    this.render();
+  }
+  onClose(){this.live=false;this.closed();this.contentEl.empty();}
+  private async apply(anchor?:number){
+    if(this.busy||!this.live)return;
+    this.busy=true;
+    const {view,path,doc,index,basket,draft}=this;
+    const version=basket.revision,notes=this.revision();
+    try{
+      const isInsert=anchor!==undefined;
+      if(isInsert||draft.rows.some(r=>r.added)){
+        const snap=await index.refresh(view);
+        if(!this.live)return;
+        if(basket.revision!==version||notes!==this.revision())throw Error("摘录篮或笔记已变化，请重新核对。");
+        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
+        const current=basket.review(catalog);
+        const make=(i:number)=>{
+          const row=current[i],node=row?.node;
+          if(!node)throw Error("摘录篮第 "+(i+1)+" 步失效 · "+(row?.error||"选择已变化"));
+          const target=index.target(node,path);
+          if(!target)throw Error("无法确认引用位置 · "+node.path);
+          const raw="- "+referenceLink(node,target);
+          const signature=JSON.stringify([raw,row.depth,row.label,row.context,node.entry.title,node.entry.note]);
+          return {raw,title:node.entry.title,depth:row.depth,added:{index:i,revision:version,signature}};
+        };
+        for(const {added} of draft.rows)if(added&&(version!==added.revision||make(added.index).added.signature!==added.signature))
+          throw Error("摘录篮或来源已变化，请移除新增项后重新插入。");
+        if(isInsert){
+          if(!current.length)throw Error("请先选择摘录。");
+          const at=anchor<0?0:draft.end(anchor),level=anchor<0?0:draft.rows[anchor].depth;
+          const steps=current.map((_,i)=>make(i));
+          for(const s of steps)s.depth+=level;
+          draft.rows.splice(at,0,...steps);this.dirty=true;this.render(at);return;
+        }
+      }
+      if(!view.dom.isConnected||view.state.readOnly||filePath(view)!==path||!view.state.doc.eq(doc))
+        throw Error("总结笔记已变化或不可编辑，请重新打开。");
+      const changes=draft.change();
+      if(doc.sliceString(changes.from,changes.to)!==changes.insert)
+        view.dispatch({changes,annotations:isolateHistory.of("full")});
+      this.close();
+    }catch(e){if(this.live)new Notice(e instanceof Error?e.message:String(e));}
+    finally{this.busy=false;}
+  }
+  private render(focus?:number){
+    const {contentEl:root,draft,basket}=this,rows=draft.rows;
+    const scroll=root.querySelector(".co-excerpt-list")?.scrollTop??0;
+    root.empty();
+    root.createEl("h2",{text:"编辑步骤 · "+rows.length+" 步"});
+    const add=(el:HTMLElement,text:string,fn:()=>void,disabled=false,cls="")=>{
+      const b=el.createEl("button",{type:"button",text,cls});
+      b.disabled=disabled;b.onclick=()=>{if(this.live&&!this.busy)fn();};
+      return b;
+    };
+    const head=root.createDiv("co-ref-actions");
+    if(basket.size)add(head,"在开头插入",()=>void this.apply(-1));
+    head.createSpan({cls:"co-parent-help",text:basket.size?"摘录篮 "+basket.size+" 步 · 插入到所选步骤及其子项之后":"摘录篮为空，可先在阅读窗口勾选步骤。"});
+    root.createDiv({cls:"co-parent-help",text:"移动时带上注解和全部子项。保存前仅预览，取消可放弃全部调整。"});
+    const list=root.createDiv("co-excerpt-list");
+    rows.forEach((r,i)=>{
+      const row=list.createDiv("co-excerpt-row");
+      row.style.setProperty("--step-depth",String(Math.min(6,r.depth)));
+      row.tabIndex=-1;
+      const tools=row.createDiv("co-ref-actions");
+      tools.createEl("strong",{text:(i+1)+". "+(r.added?"新增 · ":"")+r.title});
+      for(const dir of [-1,1] as const)add(tools,dir<0?"上移":"下移",()=>{
+        this.dirty=true;this.render(draft.move(i,dir));
+      },draft.sibling(i,dir)<0);
+      if(basket.size)add(tools,"从篮中插入",()=>void this.apply(i));
+      add(tools,"移除",()=>{
+        root.querySelector(".co-basket-confirm")?.remove();
+        const end=draft.end(i),count=end-i-1;
+        const panel=row.createDiv("co-basket-confirm");
+        const notes=rows.slice(i,end).filter(s=>s.note!==undefined).length;
+        panel.createDiv({text:"第 "+(i+1)+" 步"+(r.note!==undefined?"含本文注解":"无注解")+"，有 "+count+" 个子项。整组共 "+notes+" 条注解，移除的步骤会一并移除其注解。"});
+        const actions=panel.createDiv("co-ref-actions");
+        const remove=(group:boolean)=>{draft.remove(i,group);this.dirty=true;this.render(Math.min(i,rows.length-1));};
+        add(actions,"返回",()=>panel.remove()).focus();
+        add(actions,"仅移除本步",()=>remove(false));
+        if(count)add(actions,"移除整组",()=>remove(true),count+1===rows.length);
+      },rows.length===1);
+      if(r.note!==undefined)row.createDiv({cls:"co-excerpt-note",text:r.note});
+      for(const b of tools.querySelectorAll("button"))b.setAttribute("aria-label",b.textContent+" · 第 "+(i+1)+" 步");
+    });
+    list.scrollTop=scroll;
+    const actions=root.createDiv("co-form-actions");
+    add(actions,"取消",()=>this.close());
+    add(actions,"保存步骤",()=>void this.apply(),!this.dirty,"mod-cta");
+    if(focus!==undefined)(list.children[focus] as HTMLElement)?.focus();
+  }
+}

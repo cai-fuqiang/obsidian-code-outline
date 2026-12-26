@@ -48,7 +48,7 @@ export function relation(catalog:ReferenceCatalog,previous:IndexedNode|undefined
   if(distance>=0)return distance===0?"包含":"包含 · 已省略中间层级";
   if(previous.entry.kind==="call")return uncertain;
   if(previous!==node&&ancestors[0]&&ancestors[0]===catalog.ancestors(previous)[0]){
-    return previous.entry.kind==="flow"&&node.entry.kind==="flow"?"并列分支":"同级 · 按本文顺序";
+    return previous.entry.kind==="flow"&&node.entry.kind==="flow"?"同级控制流 · 按本文顺序":"同级 · 按本文顺序";
   }
   return uncertain;
 }

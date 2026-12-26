@@ -33,31 +33,14 @@ export function noteReferences(text:string,from:number,to:number){
   return result;
 }
 
-/** Reuse the source hierarchy for parallel conditions. All other steps follow
- * the selected order. An arrow is reserved for a verified direct call. */
+/** Sibling control-flow nodes do not establish mutually exclusive paths. */
 export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):CanvasData {
   if(!selected.length)throw Error("请先选择节点。");
   const steps=selected.map(n=>catalog.current(n));
   const nodes:CanvasTextData[]=[],edges:CanvasEdgeData[]=[];
   const id=(i:number)=>i.toString(16).padStart(16,"0");
-  const children=steps.map(()=>[] as number[]);
-  const depth:number[]=[];
-  const active:number[]=[];
   for(const [i,node] of steps.entries()){
-    const e=node.entry,previous=steps[i-1];
-    let parent=i-1;
-    if(previous&&e.kind==="flow"&&sameRevision(previous.entry.ref,e.ref)){
-      const owner=catalog.ancestors(node)[0],target=catalog.definition(previous);
-      if(owner&&sameRevision(owner.entry.ref,e.ref)&&(!target||target!==catalog.owner(node))){
-        // Only fork inside the active path. A later return to this function
-        // through a different call site must not attach to its earlier visit.
-        const at=active.slice().reverse().find(k=>steps[k]===owner);
-        if(at!==undefined&&children[at].some(k=>steps[k].entry.kind==="flow"&&steps[k]!==node))parent=at;
-      }
-    }
-    depth.push(parent<0?0:depth[parent]+1);
-    active.length=depth[i];active.push(i);
-    if(parent>=0)children[parent].push(i);
+    const e=node.entry,parent=i-1;
     const location=e.ref.path+" "+label(e.ref)+" · "+e.ref.sha.slice(0,8);
     const safe=location.replace(/([\\[\]])/g,"\\$1");
     nodes.push({id:id(i+1),type:"text",x:0,y:0,width:340,
@@ -72,16 +55,57 @@ export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):Canv
       fromSide:"bottom",toSide:"top",fromEnd:"none",toEnd:direct?"arrow":"none",
       label:description.startsWith("按本文顺序")?"讲解顺序":description});
   }
-  // Size subtrees bottom up, then allocate non-overlapping columns and center parents.
-  const spans=nodes.map(()=>1),left=nodes.map(()=>0);
-  for(let i=nodes.length-1;i>=0;i--)if(children[i].length)
-    spans[i]=children[i].reduce((total,k)=>total+spans[k],0);
-  const pitch=nodes.reduce((h,n)=>Math.max(h,n.height),0)+100;
-  for(const [i,box] of nodes.entries()){
-    let x=left[i];
-    box.x=(x+(spans[i]-1)/2)*440;
-    box.y=depth[i]*pitch;
-    for(const child of children[i]){left[child]=x;x+=spans[child];}
-  }
+  let y=0;
+  for(const box of nodes){box.y=y;y+=box.height+100;}
   return {nodes,edges};
+}
+
+// A generated card embeds both a native block link and a fixed source URL.
+// Match occurrences in file order. A card with a changed or missing anchor
+// is user content and must never be rewritten.
+export function extendCanvas(raw:string,flow:CanvasData){
+  const data:CanvasData=JSON.parse(raw);
+  if(!Array.isArray(data?.nodes)||!Array.isArray(data.edges))throw Error("白板格式无法识别。");
+  const used=new Set<string>(),mapping=new Map<string,string>(),added=new Set<string>();
+  const available=new Map<string,string[]>();
+  let bottom=0,serial=0;
+  const key=(n:CanvasData["nodes"][number])=>{
+    if(n.type!=="text"||typeof n.text!=="string")return;
+    const link=wikiLinks(n.text)[0]?.link;
+    const url=n.text.match(/\]\((https:\/\/github\.com\/[^\s)]+#L\d+(?:-L\d+)?)\)/)?.[1];
+    if(link&&url)return JSON.stringify([link,url]);
+  };
+  for(const item of [...data.nodes,...data.edges]){
+    if(typeof item?.id!=="string"||used.has(item.id))throw Error("白板 ID 无效或重复。");
+    used.add(item.id);
+  }
+  for(const n of data.nodes){
+    if(![n.x,n.y,n.width,n.height].every(Number.isFinite))throw Error("白板坐标无效。");
+    bottom=Math.max(bottom,n.y+n.height);
+    const id=key(n);
+    if(!id)continue;
+    if(!available.has(id))available.set(id,[]);
+    available.get(id)!.push(n.id);
+  }
+  const allocate=()=>{
+    let id:string;
+    do{id=(++serial).toString(16).padStart(16,"0");}while(used.has(id));
+    used.add(id);return id;
+  };
+  for(const n of flow.nodes){
+    const k=key(n);
+    if(!k)throw Error("无法识别源码卡片。");
+    const previous=available.get(k)?.shift();
+    if(previous){mapping.set(n.id,previous);continue;}
+    const id=allocate();mapping.set(n.id,id);added.add(id);
+    const y=bottom+100;
+    data.nodes.push({...n,id,y});bottom=y+n.height;
+  }
+  const count=data.edges.length;
+  for(const edge of flow.edges){
+    const fromNode=mapping.get(edge.fromNode),toNode=mapping.get(edge.toNode);
+    if(!fromNode||!toNode)throw Error("白板连线缺少端点。");
+    if(added.has(fromNode)||added.has(toNode))data.edges.push({...edge,id:allocate(),fromNode,toNode});
+  }
+  return {text:added.size?JSON.stringify(data,null,2):raw,nodes:added.size,edges:data.edges.length-count};
 }

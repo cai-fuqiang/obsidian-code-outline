@@ -24,13 +24,13 @@ test("canvas links exactly the selected occurrences with no invented calls",()=>
   const cross=graph([root,call,changed],[call,changed]);
   assert.match(cross.edges[0].label,/跨版本/);assert.equal(cross.edges[0].toEnd,"none");
 });
-test("selected sibling conditions branch from their selected parent without overlaps",()=>{
-  const siblings=def+"\n"+def.split("\n").at(-1).replace("co-check","co-else").replace("if (IS_ROOT(dentry))","else");
+test("sibling conditions follow the author's order without inferring exclusive branches",()=>{
+  const siblings=def+"\n"+def.split("\n").at(-1).replace("co-check","co-else").replace("if (IS_ROOT(dentry))","if (other)");
   const nodes=indexed("Def.md",siblings);
   const {nodes:boxes,edges}=graph(nodes,nodes.slice(1));
   assert.equal(edges.length,2);
-  assert.ok(edges.every(e=>e.fromNode===boxes[0].id));
-  assert.equal(boxes[1].y,boxes[2].y);assert.ok(Math.abs(boxes[1].x-boxes[2].x)>boxes[1].width);
+  assert.equal(edges[1].fromNode,boxes[1].id);assert.match(edges[1].label,/同级控制流/);
+  assert.ok(boxes[2].y>boxes[1].y+boxes[1].height);assert.equal(edges[1].toEnd,"none");
 });
 test("note selection produces a new editable canvas next to the note, preserving prose and previous layouts",async t=>{
   const {p,open,files,opened}=boardHost(t);
@@ -118,4 +118,37 @@ test("editor context menu exports only selected occurrences and never falls back
   v.dispatch({selection:{anchor:0}});action();await wait();
   assert.equal(document.querySelector(".co-excerpt-modal"),null);
   assert.match(warnings.at(-1),/选区已变化/);
+});
+test("incremental canvas pairs duplicates, preserves hand edits and never reinserts on a second pass",()=>{
+  const nodes=physical(),one=graph(nodes,nodes.slice(0,2)),flow=graph(nodes,[...nodes.slice(0,3),nodes[2]]);
+  one.nodes[0].x=550;one.nodes[1].text+="\n\n私有说明";one.edges[0].label="手改";
+  one.nodes.push({type:"text",id:"custom",x:42,y:2000,width:300,height:300,text:"手工卡片"});
+  one.extra="保留";
+  const result=api.extendCanvas(JSON.stringify(one),flow),board=JSON.parse(result.text);
+  assert.equal(result.nodes,2);assert.equal(result.edges,2);
+  assert.deepEqual(board.nodes.slice(0,3),one.nodes);assert.deepEqual(board.edges[0],one.edges[0]);
+  assert.equal(board.extra,one.extra);assert.ok(board.nodes[3].y>2300);
+  assert.equal(board.edges[1].fromNode,one.nodes[1].id);assert.equal(board.edges[1].toEnd,"arrow");
+  assert.equal(new Set([...board.nodes,...board.edges].map(n=>n.id)).size,8);
+  assert.deepEqual(api.extendCanvas(result.text,flow),{text:result.text,nodes:0,edges:0});
+  assert.throws(()=>api.extendCanvas("{}",flow));
+});
+test("append requires preview and rejects a changed or open board, then adds only missing cards",async t=>{
+  const {p,open}=setup(t),file={path:"Note.canvas",extension:"canvas"};
+  let raw='{"nodes":[],"edges":[]}',writes=0,opened=false;
+  const v=p.app.vault,lookup=v.getFileByPath,read=v.read,leaves=p.app.workspace.getLeavesOfType;
+  v.getFiles=()=>[file];v.getFileByPath=path=>path===file.path?file:lookup(path);
+  v.read=f=>f===file?Promise.resolve(raw):read(f);
+  v.process=async(f,change)=>{assert.equal(f,file);raw=change(raw);writes++;};
+  p.app.workspace.getLeavesOfType=type=>type==="canvas"?(opened?[{view:{getState:()=>({file:file.path})}}]:[]):leaves();
+  open("Topic.md",card);
+  p.commands.find(c=>c.id==="references-to-canvas").callback();await wait();
+  const pick=document.querySelector(".co-canvas-extend select");
+  pick.value=file.path;pick.onchange();
+  const action=async name=>{byText(document,name).click();await wait();};
+  await action("预览追加");assert.equal(writes,0);
+  raw+=" ";await action("确认追加");assert.equal(writes,0);assert.match(warnings.at(-1),/变化/);
+  opened=true;await action("预览追加");assert.match(warnings.at(-1),/关闭/);
+  opened=false;await action("预览追加");await action("确认追加");
+  assert.equal(writes,1);assert.equal(JSON.parse(raw).nodes.length,1);
 });

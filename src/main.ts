@@ -1,3 +1,4 @@
+import {BrokenLinksModal,linkLocation} from "./link-report";
 import {inProse,verifyLinkInsert} from "./reference-boundary";
 import {ExcerptBasket} from "./excerpt-basket";
 import type {Choice} from "./excerpt";
@@ -85,7 +86,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.index=new VaultIndex(this.app);
     this.basket=new ExcerptBasket(this.app);
     this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
-    this.refs=new ReferenceView(this.app,this.index,this.store,(node,view)=>this.openIndexed(node,view));
+    this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
@@ -216,20 +217,29 @@ export default class CodeOutlinePlugin extends Plugin {
         tree.nodes.find(n=>n.entry.from>=pos) || tree.nodes.at(-1);
       if(node)this.read(view,node.entry);else new Notice("请先添加源码节点。");
     };
-    this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>{
+    const search=(pending:boolean)=>{
       const md=this.app.workspace.getActiveViewOfType(MarkdownView);
       const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
-      new IndexModal(this.app,"全库源码节点搜索"+(this.library.version?" · "+this.library.version.slice(-40,-32):""),()=>this.library.reading(view),node=>this.openIndexed(node,view),"",false,"all").open();
-    }});
-    this.addCommand({id:"analysis-queue",name:"全局待分析与疑问列表",callback:()=>{
-      const md=this.app.workspace.getActiveViewOfType(MarkdownView);
-      const view=(md?.editor as unknown as {cm?:EditorView})?.cm;
-      new IndexModal(this.app,"全局分析进度"+(this.library.version?" · "+this.library.version.slice(-40,-32):""),()=>this.library.reading(view),node=>this.openIndexed(node,view),"",false,"pending",async(node,refresh)=>{
+      const title=(pending?"全局分析进度":"全库源码节点搜索")+(this.library.version?" · "+this.library.version.slice(-40,-32):"");
+      const resolve=async(node:IndexedNode)=>{
         const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
         if(dest.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
-        this.changeStatus(dest.view,dest.entry,refresh);
-      }).open();
-    }});
+        return dest;
+      };
+      new IndexModal(this.app,title,()=>this.library.reading(view),node=>this.openIndexed(node,view),"",false,
+        pending?"pending":"all",async(node,refresh)=>{
+          const dest=await resolve(node);this.changeStatus(dest.view,dest.entry,refresh);
+        },undefined,{
+          header:(root,refresh)=>{
+            root.createEl("button",{text:"检查全库失效引用"}).onclick=()=>new BrokenLinksModal(this.app,this.index,refresh).open();
+          },
+          repair:async(node,refresh)=>{
+            const dest=await resolve(node);this.linkDefinition(dest.view,dest.entry,refresh);
+          }
+        }).open();
+    };
+    this.addCommand({id:"search-index",name:"全库源码节点搜索",callback:()=>search(false)});
+    this.addCommand({id:"analysis-queue",name:"全局待分析与疑问列表",callback:()=>search(true)});
     this.addCommand({id:"rebuild-index",name:"重建全库源码索引",callback:()=>{
       this.index.clear();this.bridge.changed();this.library.changed();
       void this.index.refresh().then(s=>new Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length?`，${s.failed.length} 篇读取失败`:""}`),()=>new Notice("索引重建失败"));
@@ -295,36 +305,67 @@ export default class CodeOutlinePlugin extends Plugin {
   private references(view:EditorView,entry:Entry) {
     const path=filePath(view);
     const within=this.reader?.view===view?this.reader:undefined;
-    new IndexModal(this.app,"引用此分析的调用点 · "+entry.title,async()=>{
+    const modal=new IndexModal(this.app,"谁引用了它 · "+entry.title,async()=>{
       const current=this.tree(view).byId.get(entry.id)?.entry;
       if(!current || !definitionNode(current) || current.ref.url!==entry.ref.url)throw Error("定义节点已变化，请重新选择。");
       const snapshot=await this.index.refresh(view);
       return {...snapshot,nodes:this.index.incoming(snapshot,path,entry.id)};
-    },node=>this.openIndexed(node,view,within)).open();
+    },node=>this.openIndexed(node,view,within),"",false,undefined,undefined,undefined,{
+      header:root=>{
+        const tabs=root.createDiv("co-ref-actions"),all=root.createDiv("co-index-results");
+        all.hidden=true;
+        const calls=tabs.createEl("button",{text:"调用点"}),notes=tabs.createEl("button",{text:"全部引用"});
+        const toggle=(on:boolean)=>{
+          all.hidden=!on;
+          for(const el of Array.from(root.children) as HTMLElement[])if(el!==tabs&&el!==all&&el.tagName!=="H2")el.hidden=on;
+          calls.disabled=!on;notes.disabled=on;
+        };
+        calls.disabled=true;
+        calls.onclick=()=>toggle(false);
+        notes.onclick=async()=>{
+          toggle(true);all.textContent="读取中…";
+          try{
+            const snap=await this.index.refresh(view);all.empty();
+            if(snap.failed.length)all.createDiv({text:"检查不完整 · "+snap.failed.length+" 篇读取失败"});
+            const links=snap.links?.filter(l=>l.path===path&&l.id===entry.id)||[];
+            for(const l of links)linkLocation(this.app,all,l).addEventListener("click",()=>modal.close());
+            if(!links.length)all.createDiv({text:"没有找到引用。"});
+          }catch(e){all.textContent=String(e);}
+        };
+      }
+    });
+    modal.open();
   }
 
-  private linkDefinition(view:EditorView,entry:Entry) {
+  private linkDefinition(view:EditorView,entry:Entry,refresh?:()=>void) {
     const tree=this.tree(view);
     const n=tree.byId.get(entry.id);
     if(!n || n.entry.kind!=="call" || n.entry.ref.url!==entry.ref.url || n.entry.target!==entry.target) {
       new Notice("调用点已变化，请重新选择。");return;
     }
-    const call=n.entry,parentId=n.parent?.entry.id||"";
+    const call=n.entry,parentId=n.parent?.entry.id||"",path=filePath(view);
     const link=(target?:string)=>tree.edit(n,{...call,target,parentId});
     new DefinitionModal(this.app,this.store,call,tree.nodes.map(n=>n.entry),action=>{
+      if(filePath(view)!==path){new Notice("笔记已切换，请重新打开。");return false;}
       if(!this.unchanged(view,tree.text))return false;
       if(action.type!=="new") {
-        return this.commit(view,tree,()=>link(action.type==="existing"?action.target:undefined),call.id,parentId,undefined,true);
+        const saved=this.commit(view,tree,()=>link(action.type==="existing"?action.target:undefined),call.id,parentId,undefined,true);
+        if(saved)refresh?.();
+        return saved;
       }
       const line=view.state.doc.lineAt(call.from);
       const initial:FormValue={ref:action.ref,parentId:call.id,title:call.title,kind:"function",note:"",detail:"",lineNotes:new Map()};
       new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),value=>{
         if(value.kind!=="function"){new Notice("请保持节点类型为函数定义。");return false;}
         const id=freshId(tree.byId);
-        return this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
+        const saved=this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
+        if(saved)refresh?.();
+        return saved;
       },undefined,false,[],true,ref=>this.duplicates(view,ref)).open();
       return true;
-    },this.index,view).open();
+    },this.index,view,()=>{
+      if(this.unchanged(view,tree.text))void this.deep(view,call).catch(e=>new Notice(String(e)));
+    }).open();
   }
 
   private chooseComparison(reader:FunctionReader) {
@@ -703,9 +744,8 @@ export default class CodeOutlinePlugin extends Plugin {
         case "group":return new GroupModal(this.app,view,tree,n.entry).open();
         case "copyCard":return void copyCard({path:filePath(view),entry:n.entry});
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
-        case "deep":return void this.deep(view,n.entry).catch(e=>new Notice(String(e)));
         case "access":return this.fieldAccess(view,n.entry);
-        case "incoming":return this.noteLinks(view,{path:filePath(view),entry:n.entry});
+        case "incoming":return definitionNode(n.entry)?this.references(view,n.entry):this.noteLinks(view,{path:filePath(view),entry:n.entry});
         case "associate":return this.linkDefinition(view,n.entry);
         case "later":{
           const parentId=n.parent?.entry.id||"";
@@ -775,10 +815,24 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) { new Notice("节点已变化，请重新打开"); return; }
-    new DeleteModal(this.app,n.entry.title,n.count,subtree =>
-      this.commit(view,tree,()=>tree.remove(n,subtree),entry.id,"",subtree ? "subtree" : "only")
-    ,n.entry.lineNotes.size,tree.nodes.slice(n.index,n.index+n.count+1)
-      .reduce((sum,node)=>sum+node.entry.lineNotes.size,0)).open();
+    const path=filePath(view);
+    const preview=async()=>{
+      const snap=await this.index.refresh(view);
+      return (all:boolean)=>{
+        const ids=new Set(tree.nodes.slice(n.index,n.index+1+(all?n.count:0)).map(m=>m.entry.id));
+        const hits=(snap.links||[]).filter(l=>l.path===path&&ids.has(l.id)&&
+          !(l.source===path&&l.from>=n.entry.from&&l.from<=(all?n.end:n.entry.to)));
+        const result=[hits.length?"将影响 "+hits.length+" 处引用，其中 "+hits.filter(l=>l.kind==="调用点").length+" 处调用。":"未发现其他引用。"];
+        if(snap.failed.length)result.unshift("检查不完整，读取失败 · "+snap.failed.join("、"));
+        for(const l of hits)result.push(l.source+" · L"+l.line+" · "+l.kind+" · "+l.id);
+        return result;
+      };
+    };
+    const notes=tree.nodes.slice(n.index,n.index+n.count+1).reduce((sum,node)=>sum+node.entry.lineNotes.size,0);
+    new DeleteModal(this.app,n.entry.title,n.count,subtree=>{
+      if(filePath(view)!==path){new Notice("笔记已切换，请重新打开。");return false;}
+      return this.commit(view,tree,()=>tree.remove(n,subtree),entry.id,"",subtree?"subtree":"only");
+    },n.entry.lineNotes.size,notes,this.app.vault?preview:undefined,()=>this.noteRevision).open();
   }
 
   private renameOutline(entry:Entry,view:EditorView,title:string) {

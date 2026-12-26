@@ -1,4 +1,5 @@
-import {blockIdLines,duplicateMessage} from "./formats";
+import {scanLinks} from "./vault-links";
+import {blockIdLines,duplicateMessage,parseEntries} from "./formats";
 import {ReferenceCatalog} from "./reference-catalog";
 import {App,Modal,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
@@ -9,10 +10,10 @@ import type {Entry} from "./formats";
 import {IndexModal} from "./index-modal";
 import {targetParts} from "./kinds";
 import {label} from "./ranges";
-import {allocateId,wikiLinks,type ResolveLink} from "./transfer";
+import {allocateId,type ResolveLink} from "./transfer";
 import type {TransferService} from "./transfer-service";
 import {OutlineTree} from "./tree";
-import type {IndexedNode,VaultIndex} from "./vault-index";
+import {definitionNode,type IndexedNode,type VaultIndex} from "./vault-index";
 
 export class GroupModal extends Modal {
   constructor(app:App,private view:EditorView,private tree:OutlineTree,private entry:Entry){super(app);}
@@ -56,14 +57,9 @@ export class GroupModal extends Modal {
 }
 
 export function linksIn(text:string,path:string,resolve:ResolveLink){
-  return wikiLinks(text).flatMap(link=>{
-    const parts=targetParts(link.link);
-    if(!parts)return [];
-    const line=text.slice(text.lastIndexOf("\n",link.from-1)+1,link.from);
-    const kind=line.endsWith("!")?"嵌入":/<!-- co-type call -->\s*$/.test(line)?"调用点":"链接";
-    return [{...link,kind,id:parts.id,path:parts.file?resolve(parts.file,path):path,
-      context:line.replace(/!$/,"").trim(),line:text.slice(0,link.from).split("\n").length}];
-  });
+  return scanLinks(text,path,parseEntries(text)).map(l=>({
+    ...l,path:l.file?resolve(l.file,path):path
+  }));
 }
 
 export class LinkReader extends Modal {
@@ -136,6 +132,9 @@ export class LinkReader extends Modal {
       const context=lines[l.line-1];
       row.createDiv({cls:"co-parent-help",text:"L"+l.line+" · "+context.replace(/!?\[\[[^\]]+\]\]/g,"").trim()});
       if(l.path&&show(row,l.path,l.id,new Set()))continue;
+      if(l.kind==="字段"){
+        row.createDiv({text:"请在来源节点的「关联字段」中修复。"});continue;
+      }
       const fix=row.createEl("button",{text:"修复失效引用 · "+l.link});
       fix.onclick=()=>repairLink(host,this.index,source,original,l,()=>this.close(),l.kind==="调用点");
     }
@@ -147,12 +146,16 @@ export class LinkReader extends Modal {
 export function repairLink(host:App,index:VaultIndex,source:EditorView,original:string,l:{from:number;to:number;alias:string},done:()=>void,definition=false){
   const path=filePath(source);
   new IndexModal(host,"选择新的引用目标",()=>index.refresh(source),async node=>{
-    new ReferenceCatalog(host,(await index.refresh(source)).nodes).current(node);
+    const snapshot=await index.refresh(source);
+    const current=new ReferenceCatalog(host,snapshot.nodes,snapshot.failed).current(node);
+    if(definition&&!definitionNode(current.entry))throw Error("目标已不再是函数定义，请重新选择。");
     if(!source.dom.isConnected||source.state.readOnly||source.state.doc.toString()!==original||filePath(source)!==path)
       throw Error("原文已变化，请重新打开。");
-    const target=index.target(node,path);
+    const target=index.target(current,path);
     if(!target)throw Error("无法确认引用位置。");
     const insert="[["+target+l.alias+"]]";
+    if(!snapshot.links?.some(r=>r.source===path&&r.from===l.from&&r.to===l.to&&r.alias===l.alias))
+      throw Error("原引用位置已变化，请重新打开。");
     const next=new OutlineTree(original.slice(0,l.from)+insert+original.slice(l.to));
     new OutlineTree(original).verifyProtected(next);
     if(next.nodes.some(n=>n.entry.unsafeMetadata))throw Error("大纲格式不安全，请手动修复。");

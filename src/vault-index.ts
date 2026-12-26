@@ -1,3 +1,4 @@
+import {scanLinks,type LinkRecord} from "./vault-links";
 import type { App } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
@@ -6,7 +7,7 @@ import { targetParts } from "./kinds";
 import {declaration,hasDeclaration} from "./declarations";
 import type { Ref } from "./source";
 
-export type IndexedNode = { path:string; entry:Entry; duplicateId?:boolean; duplicateLines?:number[]; version?:string; shared?:{origin:Ref;root:string} };
+export type IndexedNode = { path:string; entry:Entry; linkError?:string; duplicateId?:boolean; duplicateLines?:number[]; version?:string; shared?:{origin:Ref;root:string} };
 function indexedEntries(path:string,text:string):IndexedNode[]{
   const note=scanNote(text);
   const entries=parseScanned(note);
@@ -27,8 +28,8 @@ function indexedEntries(path:string,text:string):IndexedNode[]{
     return node;
   });
 }
-export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[] };
-type CachedNote = { stamp:string; entries:IndexedNode[] };
+export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[]; links?:LinkRecord[] };
+type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
 export function identicalRange(a:Ref,b:Ref) {
@@ -65,7 +66,18 @@ export class VaultIndex {
     return task;
   }
   private async read(current?:EditorView):Promise<IndexSnapshot> {
-    const result:IndexSnapshot={nodes:[],failed:[]};
+    const links:LinkRecord[]=[];
+    const result:IndexSnapshot={nodes:[],failed:[],links};
+    const scan=(path:string,text:string,stamp=""):CachedNote=>{
+      const entries=indexedEntries(path,text);
+      return {stamp,entries,links:scanLinks(text,path,entries.map(n=>n.entry))};
+    };
+    const append=(note:CachedNote)=>{
+      // Resolution and call diagnostics belong to this snapshot, not to the cache.
+      for(const n of note.entries)result.nodes.push(n.entry.kind==="call"?{...n}:n);
+      for(const l of note.links)links.push({...l,path:l.file?
+        this.app.metadataCache?.getFirstLinkpathDest(l.file,l.source)?.path:l.source});
+    };
     const live=new Map<string,string>();
     const capture=(cm?:EditorView)=>{
       const path=cm?.state.field(editorInfoField,false)?.file?.path;
@@ -80,19 +92,32 @@ export class VaultIndex {
     for(const path of this.cache.keys())if(!present.has(path))this.cache.delete(path);
     for(const file of files) {
       const path=file.path;
-      const append=(entries:IndexedNode[])=>{for(const node of entries)result.nodes.push(node);};
-      if(live.has(path)){append(indexedEntries(path,live.get(path)!));live.delete(path);continue;}
+      if(live.has(path)){append(scan(path,live.get(path)!));live.delete(path);continue;}
       const stamp=`${file.stat.mtime}:${file.stat.size}`;
       const cached=this.cache.get(path);
-      if(cached?.stamp===stamp){append(cached.entries);continue;}
+      if(cached?.stamp===stamp){append(cached);continue;}
       const generation=this.generation;
       try {
-        const entries=indexedEntries(path,await this.app.vault.cachedRead(file));
-        if(generation===this.generation){this.cache.set(path,{stamp,entries});}
+        const entries=scan(path,await this.app.vault.cachedRead(file),stamp);
+        if(generation===this.generation){this.cache.set(path,entries);}
         append(entries);
       } catch {result.failed.push(path);this.cache.delete(path);}
     }
-    for(const [path,text] of live)for(const node of indexedEntries(path,text))result.nodes.push(node);
+    for(const [path,text] of live)append(scan(path,text));
+    const byKey=new Map(result.nodes.map(n=>[n.path+"#^"+n.entry.id,n]));
+    const failed=new Set(result.failed);
+    for(const l of links){
+      const target=l.path?byKey.get(l.path+"#^"+l.id):undefined;
+      if(l.path&&failed.has(l.path))l.error="读取失败";
+      else if(!target)l.error="目标缺失";
+      else if(target.duplicateId)l.error="块 ID 重复";
+      else if(l.kind==="调用点"&&!definitionNode(target.entry))l.error="目标不是函数定义";
+      else l.node=target;
+      if(l.kind==="调用点"&&l.error&&l.owner){
+        const call=byKey.get(l.source+"#^"+l.owner);
+        if(call)call.linkError=l.error;
+      }
+    }
     return result;
   }
   incoming(snapshot:IndexSnapshot,path:string,id:string) {

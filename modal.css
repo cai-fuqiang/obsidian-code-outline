@@ -148,3 +148,9 @@
 .co-access-modal .co-quick-op:enabled:hover {color:var(--text-on-accent);background:var(--co-purple)}
 .co-access-modal .co-keep-access {padding:0;color:var(--text-accent);font-size:var(--font-ui-small);background:none;box-shadow:none}
 .co-access-modal .co-resume-access {min-width:0;max-width:80%;height:auto;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.co-modal .co-delete-report {white-space:pre-wrap;max-height:12em;overflow:auto;overflow-wrap:anywhere;color:var(--text-muted)}
+.co-modal .co-index-results[hidden] {display:none}
+.co-modal .co-link-location {height:auto;white-space:normal;overflow-wrap:anywhere;text-align:start;justify-content:flex-start;flex:1;min-height:2.4em}
+.co-broken-links .co-index-result-row {align-items:center;gap:.6em}
+.co-definition-match {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
+.co-index-modal > [hidden] {display:none!important}

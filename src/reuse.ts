@@ -45,7 +45,7 @@ export function withReuse(snapshot:IndexSnapshot):IndexSnapshot{
     nodes.push(n);
     if(!root||!targets.length||e.unsafeMetadata||!contains(root.entry.ref,e.ref))continue;
     for(const target of targets){
-      nodes.push({path:n.path,entry:offsetEntry(e,root.entry.ref,target.ref),version:target.version,
+      nodes.push({...n,entry:offsetEntry(e,root.entry.ref,target.ref),version:target.version,
         shared:{origin:e.ref,root:root.entry.id}});
     }
   }

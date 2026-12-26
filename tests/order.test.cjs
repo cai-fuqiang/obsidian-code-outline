@@ -81,6 +81,22 @@ function key(el,key,shiftKey=false) {
   el.dispatchEvent(event);
   assert(event.defaultPrevented,key);
 }
+test("call menu groups copy formats and opens the linked definition without changing the note",async t=>{
+  const {open,menu}=setup(t);
+  const {source}=require("./reference-fixture.cjs");
+  const view=open(source,"Code/Caller.md");
+  grip("call").click();
+  assert(menu.has("谁引用了它"));assert(menu.has("标为待分析"));
+  assert(!menu.has("普通双链"));assert(!menu.has("可展开卡片"));
+  menu.get("复制…")();
+  assert(menu.has("普通双链"));assert(menu.has("可展开卡片"));
+  menu.get("进入或关联定义")();await tick();
+  const form=q(".co-definition-modal");
+  assert.equal(q(".co-deep-definition",form).textContent,"进入当前定义");
+  assert.equal(q(".co-unlink",form).textContent,"解除关联");
+  q(".co-later",form).click();
+  assert.equal(view.state.doc.toString(),source);
+});
 test("keyboard moves are atomic, subtree and numbering survive folding, undo and redo",async t=>{
   const {view,tree,open}=setup(t);
   q('[title="显示编号"]').click();

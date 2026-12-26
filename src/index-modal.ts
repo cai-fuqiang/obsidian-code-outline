@@ -8,11 +8,14 @@ import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index
 export class IndexModal extends Modal {
   private live=false;
   private busy=false;
-  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined){super(app);}
+  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined,
+    private extras?:{header?:(root:HTMLElement,refresh:()=>void)=>void;
+      repair?:(node:IndexedNode,refresh:()=>void)=>Promise<void>}){super(app);}
   onOpen(){
     this.live=true;
     const root=this.contentEl;root.addClass("co-modal","co-index-modal");
     root.createEl("h2",{text:this.title});
+    this.extras?.header?.(root,()=>reload());
     const input=root.createEl("input",{type:"search",cls:"co-index-search",attr:{placeholder:"搜索标题、源码路径、笔记或注释","aria-label":"搜索源码节点"}});input.value=this.query;
     const filter=this.definitions?undefined:root.createEl("select",{cls:"co-index-filter",attr:{"aria-label":"筛选节点类型"}});
     if(filter){
@@ -24,7 +27,7 @@ export class IndexModal extends Modal {
     }
     const work=this.workFilter===undefined?undefined:root.createEl("select",{cls:"co-index-work-filter",attr:{"aria-label":"筛选分析状态"}});
     if(work){
-      for(const [value,text] of [["all","全部状态"],["pending","待处理（含未关联调用点）"],["unset","未标记"],["unlinked","未关联调用点"],...Object.entries(analysisStatuses).map(([id,item])=>[id,item.label])])work.createEl("option",{text}).value=value;
+      for(const [value,text] of [["all","全部状态"],["pending","待处理（含未关联调用点）"],["unset","未标记"],["unlinked","未关联调用点"],["broken","失效调用"],...Object.entries(analysisStatuses).map(([id,item])=>[id,item.label])])work.createEl("option",{text}).value=value;
       work.value=this.workFilter!;
     }
     const status=root.createDiv({cls:"co-parent-help",text:"正在读取笔记索引…"});
@@ -46,12 +49,12 @@ export class IndexModal extends Modal {
         const decl=declaration(n.entry);
         return filter.value===(decl?(decl.field?"field":"struct"):n.entry.kind||"plain");
       });
-      const matches=work?base.filter(n=>matchesWork(n.entry,work.value as WorkFilter)):base;
+      const matches=work?base.filter(n=>matchesWork(n.entry,work.value as WorkFilter,n.linkError)):base;
       if(work)for(const option of Array.from(work.options)){
         const key=option.value as WorkFilter;
-        const labels={all:"全部状态",pending:"待处理（含未关联调用点）",unset:"未标记",unlinked:"未关联调用点"};
+        const labels={all:"全部状态",pending:"待处理（含未关联调用点）",unset:"未标记",unlinked:"未关联调用点",broken:"失效调用"};
         const label=key in labels?labels[key as keyof typeof labels]:analysisStatuses[key as keyof typeof analysisStatuses].label;
-        option.textContent=label+" · "+base.filter(n=>matchesWork(n.entry,key)).length;
+        option.textContent=label+" · "+base.filter(n=>matchesWork(n.entry,key,n.linkError)).length;
       }
       results.empty();rows=[];
       status.textContent=`${matches.length} 个节点${matches.length>100?"（显示前 100 个，请缩小搜索范围）":""}${snapshot.failed.length?` · ${snapshot.failed.length} 篇笔记读取失败，结果可能不完整`:""}`;
@@ -63,6 +66,7 @@ export class IndexModal extends Modal {
         heading.createSpan({cls:"co-index-title",text:entry.title});
         if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
+        if(node.linkError)heading.createSpan({cls:"co-index-unlinked",text:node.linkError});
         if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         const decl=declaration(entry);
         const type=decl?"struct "+decl.qualified:entry.kind?kinds[entry.kind].label:"普通节点";
@@ -71,6 +75,16 @@ export class IndexModal extends Modal {
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);
         if(this.markStatus&&!node.shared){
+          if(node.linkError&&node.linkError!=="读取失败"&&this.extras?.repair){
+            const fix=row.createEl("button",{type:"button",cls:"co-index-mark",text:"修复"});
+            fix.onclick=async()=>{
+              if(this.busy||!this.live)return;
+              this.busy=true;
+              try{await this.extras?.repair?.(node,reload);}
+              catch(e){if(this.live)new Notice(String(e));}
+              finally{this.busy=false;}
+            };
+          }
           const mark=row.createEl("button",{type:"button",cls:"co-index-mark",text:"状态",attr:{title:"修改分析状态 · "+entry.title}});
           mark.onclick=async()=>{
             if(!this.live||this.busy)return;this.busy=true;

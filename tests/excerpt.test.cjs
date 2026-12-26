@@ -33,7 +33,7 @@ test("multiple call sites share one definition without deduplication, siblings a
   const second={...call,entry:{...call.entry,id:"co-second"}};
   const other={...check,entry:{...check.entry,id:"co-else",title:"else"}};
   const c=catalog([...nodes,other,second]);
-  assert.equal(api.relation(c,check,other,1),"并列分支");
+  assert.equal(api.relation(c,check,other,1),"同级控制流 · 按本文顺序");
   const session=new api.Excerpt();
   for(const via of [call,second]){
     session.toggle(via);
