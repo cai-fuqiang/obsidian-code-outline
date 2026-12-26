@@ -21,7 +21,7 @@
 
 启动时读取失败，可在篮内点「重试保存」。如果还没有修改，插件会重新载入本机草稿。如果已经做了修改且本机有旧草稿，请先复制需要保留的内容，再确认「恢复本机草稿」或「覆盖本机草稿」。确认前本机旧草稿保持不变，本次修改只保留在内存中。缺少标题的 v1 草稿仍可打开，来源失效时用块 ID 辨认。
 
-[设计与验收场景](docs/superpowers/plans/2026-12-26-unified-excerpt-basket.md) · [0.7.0 实现评审](docs/feature-review-0.7.0.md) · [后续建议](docs/feature-review-0.6.23.md)
+[设计与验收场景](docs/superpowers/plans/2026-12-26-unified-excerpt-basket.md) · [0.7.0 实现评审](docs/feature-review-0.7.0.md) · [0.7.2 后续计划 · 引用保护、流程编排与功能精简](docs/superpowers/plans/2026-12-26-reference-safety-and-flow-editing.md) · [0.6.23 评审](docs/feature-review-0.6.23.md)
 
 ## 在总结笔记中添加 Markdown 注解（v0.6.23）
 
