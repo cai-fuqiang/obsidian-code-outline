@@ -2045,9 +2045,16 @@ var VaultIndex = class {
       for (const l of note.links) links.push({ ...l, path: l.file ? this.app.metadataCache?.getFirstLinkpathDest(l.file, l.source)?.path : l.source });
     };
     const live = /* @__PURE__ */ new Map();
+    const conflicts = /* @__PURE__ */ new Set();
     const capture = (cm) => {
       const path = cm?.state.field(import_obsidian2.editorInfoField, false)?.file?.path;
-      if (path && cm?.dom.isConnected) live.set(path, cm.state.doc.toString());
+      if (!path || !cm?.dom.isConnected || conflicts.has(path)) return;
+      const text = cm.state.doc.toString();
+      if (live.has(path) && live.get(path) !== text) {
+        conflicts.add(path);
+        live.delete(path);
+        result.failed.push(path);
+      } else live.set(path, text);
     };
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
       capture(leaf.view.editor?.cm);
@@ -2058,6 +2065,7 @@ var VaultIndex = class {
     for (const path of this.cache.keys()) if (!present.has(path)) this.cache.delete(path);
     for (const file of files) {
       const path = file.path;
+      if (conflicts.has(path)) continue;
       if (live.has(path)) {
         append(scan(path, live.get(path)));
         live.delete(path);
@@ -5739,10 +5747,11 @@ function filePath(view) {
 }
 var canDefine = definitionNode;
 async function editorForFile(app, file, source) {
-  if (source && filePath(source) === file.path && source.dom.isConnected) return source;
   const find = (editor) => editor?.cm;
-  const existing = app.workspace.getLeavesOfType("markdown").map((l) => l.view).find((v) => v.file?.path === file.path && v.getMode() === "source" && find(v.editor)?.dom.isConnected);
-  let cm = find(existing?.editor);
+  const existing = app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v.file?.path === file.path && v.getMode() === "source" && find(v.editor)?.dom.isConnected).map((v) => find(v.editor));
+  let cm = source?.dom.isConnected && filePath(source) === file.path ? source : existing[0];
+  if (existing.some((v) => filePath(v) !== file.path || !v.state.doc.eq(cm.state.doc)))
+    throw Error("多个编辑窗口内容不一致，请先核对：" + file.path);
   if (!cm) {
     const leaf = app.workspace.getLeaf("tab");
     await leaf.openFile(file, { active: false, state: { mode: "source" } });
@@ -6938,9 +6947,9 @@ var FlowEditModal = class extends import_obsidian15.Modal {
     this.busy = false;
     this.dirty = false;
     this.shouldRestoreSelection = false;
-    this.doc = view.state.doc;
+    this.originalDoc = view.state.doc;
     this.path = filePath(view);
-    this.draft = new FlowDraft(this.doc.toString(), block, catalog, this.path);
+    this.draft = new FlowDraft(this.originalDoc.toString(), block, catalog, this.path);
   }
   onOpen() {
     this.live = true;
@@ -6955,7 +6964,7 @@ var FlowEditModal = class extends import_obsidian15.Modal {
   async apply(anchor) {
     if (this.busy || !this.live) return;
     this.busy = true;
-    const { view, path, doc, index, basket, draft } = this;
+    const { view, path, originalDoc: doc, index, basket, draft } = this;
     const version = basket.revision, notes = this.revision();
     try {
       const isInsert = anchor !== void 0;
@@ -10346,6 +10355,14 @@ var FunctionReader = class extends import_obsidian30.Modal {
     const prior = this.trail[index];
     if (!prior) return;
     const { view, file } = prior;
+    if (view.dom.isConnected && filePath(view) === file) {
+      try {
+        checkBlockId(view.state.doc.toString(), file, prior.entry.id);
+      } catch (e) {
+        new import_obsidian30.Notice(String(e));
+        return;
+      }
+    }
     const entry = view.dom.isConnected && filePath(view) === file && parseEntries(view.state.doc.toString()).find((n) => n.id === prior.entry.id);
     if (!entry) {
       new import_obsidian30.Notice("原笔记已关闭或阅读节点已删除。");
