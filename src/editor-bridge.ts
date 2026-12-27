@@ -1,3 +1,4 @@
+import {decodeCandidates,fingerprint,type Receipt} from "./editor-candidates";
 import type {LocalGit} from "./local-git";
 import {accessDetail} from "./field-access";
 import {withReuse} from "./reuse";
@@ -11,6 +12,7 @@ import type {VaultIndex,IndexSnapshot} from "./vault-index";
 
 // Desktop only. Keep the opt-in cache and incoming drafts out of the synced vault.
 type Files={
+  stat(path:string):Promise<{size:number}>;
   mkdir(path:string,options:{recursive:true;mode:number}):Promise<unknown>;
   writeFile(path:string,text:string,options:{mode:number}):Promise<void>;
   readFile(path:string,encoding:"utf8"):Promise<string>;
@@ -130,6 +132,41 @@ export class EditorBridge {
     }finally{
       for(const path of [request,ack,base+".tmp"])await this.fs.unlink(path).catch(()=>{});
     }
+  }
+
+  private saving=false;
+  async candidateBatches(){
+    const dir=this.folder;
+    if(!dir)throw Error("请先启用本机 Vim 联动。");
+    const list=[];
+    for(const name of (await this.fs.readdir(dir)).sort()){
+      if(!/^relation-.*\.json$/.test(name))continue;
+      try{
+        const path=dir+"/"+name;
+        if((await this.fs.stat(path)).size>65536)throw Error("候选超过 64 KiB，请拆批。");
+        const raw=await this.fs.readFile(path,"utf8"),batch=decodeCandidates(name,raw);
+        const signature=await fingerprint(JSON.stringify(batch));
+        const read=()=>this.fs.readFile(path+".ack","utf8").catch(e=>{if(e.code==="ENOENT")return "";throw e;});
+        let stored=await read();
+        const receipt:Receipt=stored?JSON.parse(stored):{batch:signature,state:"待审核",results:batch.items.map(()=>"")};
+        if(receipt.batch!==signature||!Array.isArray(receipt.results)||receipt.results.length!==batch.items.length)
+          throw Error("冲突 · 投递 ID 已有其他内容，请人工核对。");
+        if(receipt.results.every(Boolean)&&!receipt.writing)continue;
+        const active=()=>this.folder===dir;
+        const save=async(next:Receipt)=>{
+          if(this.saving)throw Error("正在保存另一批候选。");
+          this.saving=true;
+          try{
+            if(!active()||await read()!==stored||await this.fs.readFile(path,"utf8")!==raw)throw Error("联动暂停或批次已变化，请重开审核。");
+            const tmp=path+"."+crypto.randomUUID()+".tmp",text=JSON.stringify(next);
+            await this.fs.writeFile(tmp,text,{mode:0o600});
+            await this.fs.rename(tmp,path+".ack");stored=text;
+          }finally{this.saving=false;}
+        };
+        list.push({batch,receipt,save,active});
+      }catch(e){new Notice(name+" · "+String(e),10000);}
+    }
+    return list;
   }
 
   private async complete(file:string,claimed:string){

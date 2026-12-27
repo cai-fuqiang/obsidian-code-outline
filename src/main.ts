@@ -1,3 +1,4 @@
+import {CandidateReview} from "./candidate-review";
 import {hasDispatch} from "./relations";
 import {BatchModal,Favorites,FavoritesModal} from "./organize";
 import {RelationModal} from "./relation-modal";
@@ -122,6 +123,10 @@ export default class CodeOutlinePlugin extends Plugin {
       message.append(copy);new Notice(message,15000);
     });
     this.app.workspace.onLayoutReady?.(()=>this.bridge.restore());
+    this.addCommand({id:"review-candidates",name:"审核编辑器候选",callback:()=>
+      new CandidateReview(this.app,this.bridge,this.index,this.store,
+        (ref,kind,done)=>this.archiveOnly(undefined,{ref,kind},done),
+        (view,source,detail)=>this.writeCandidates(view,source,detail)).open()});
     for(const [id,name,action] of [
       ["enable-vim","启用本机 Vim 联动并复制目录",()=>this.bridge.enable()],
       ["disable-vim","停用本机 Vim 联动并清除索引",()=>this.bridge.disable()],
@@ -419,18 +424,18 @@ export default class CodeOutlinePlugin extends Plugin {
     }).open();
   }
 
-  private overview(view:EditorView,current?:Entry){
+  private overview(view:EditorView,current?:Entry,state?:import("./call-tree").TreeState){
     const reader=this.reader;
-    new ReadingMap(this.app,view,this.index,current,async (node,line)=>{
+    new ReadingMap(this.app,view,this.index,current,async (node,line,restore)=>{
       const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,view);
       if(this.reader!==reader||dest.entry.ref.url!==node.entry.ref.url)
         throw Error("阅读窗口或源码已变化，请重新打开目录。");
-      if(line){
+      if(line||restore){
         const active=reader||this.read(dest.view,dest.entry);
-        active.openAccess(dest,dest.entry,line,()=>this.overview(view,current));
+        active.openAccess(dest,dest.entry,line,()=>this.overview(view,current,restore));
       }else if(reader)reader.openSection(dest);
       else this.read(dest.view,dest.entry);
-    }).open();
+    },this.store,state).open();
   }
 
   private chooseComparison(reader:FunctionReader) {
@@ -748,6 +753,14 @@ export default class CodeOutlinePlugin extends Plugin {
     }catch(e){new Notice(String(e));}
   }
 
+  private writeCandidates(view:EditorView,source:IndexedNode,detail:string){
+    const tree=this.tree(view),e=source.entry,node=tree.byId.get(e.id);
+    if(!node||filePath(view)!==source.path||view.state.readOnly||!view.dom.isConnected||
+       node.entry.kind!=="call"||node.entry.target||node.entry.detail!==e.detail||node.entry.ref.url!==e.ref.url)return false;
+    const parentId=node.parent?.entry.id??"";
+    return this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),e.id,parentId,undefined,true);
+  }
+
   private relations(view:EditorView,entry:Entry){
     const path=filePath(view),tree=this.tree(view),node=tree.byId.get(entry.id);
     if(!path||!node||entry.ref.url!==node.entry.ref.url||node.entry.detail!==entry.detail){new Notice("请重新选择来源。");return;}
@@ -763,6 +776,10 @@ export default class CodeOutlinePlugin extends Plugin {
     const current=this.tree(view).byId.get(entry.id)?.entry;
     if(!current||current.ref.url!==entry.ref.url||current.detail!==entry.detail){new Notice("节点已变化，请重新选择。");return;}
     new FieldAccessModal(this.app,view,this.index,{entry:current,path},{
+      excerpt:n=>{
+        if(!this.basket.status(n).checked&&!this.basket.toggle(n))return;
+        new Notice("已加入来源步骤 · "+n.entry.title+"，在专题注解中选择访问。");
+      },
       create:(ref,done)=>this.archiveOnly(undefined,{ref},done),
       commit:(source,detail)=>{
         const tree=this.tree(view),node=tree.byId.get(entry.id);

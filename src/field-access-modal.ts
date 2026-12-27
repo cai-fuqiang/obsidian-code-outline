@@ -12,6 +12,7 @@ import type {IndexedNode,VaultIndex} from "./vault-index";
 export type {AccessSelection} from "./field-access";
 type Filters={lifecycle?:boolean;query:string;op:string;version:string;scroll:number};
 type Actions={
+  excerpt?:(node:IndexedNode)=>void;
   commit:(entry:IndexedNode,detail:string)=>boolean;
   visit:(target:IndexedNode,line:number|undefined,back:()=>void)=>Promise<void>;
   create:(ref:Ref,done:(n:IndexedNode)=>void)=>void;
@@ -107,6 +108,18 @@ export class FieldAccessModal extends Modal {
       count.textContent="仅统计本库明确记录的访问 · "+matches.length+" / "+all.length+" · "+target.entry.ref.sha.slice(0,8);
       for(const r of matches){
         const a=r.access;
+        if(this.actions.excerpt){
+          const add=list.createEl("label",{text:"加入摘录篮 "}).createEl("input",{type:"checkbox"});
+          add.onchange=async()=>{
+            try{
+              const latest=await this.snapshot();
+              const current=latest.nodes.find(n=>n.path===r.source.path&&n.entry.id===r.source.entry.id);
+              if(!current||current.duplicateId||current.entry.ref.url!==r.source.entry.ref.url||current.entry.detail!==r.source.entry.detail)throw Error("访问已变化，请重新打开。");
+              if(this.live)this.actions.excerpt?.(current);
+              add.disabled=true;
+            }catch(e){add.checked=false;message(e);}
+          };
+        }
         const b=button(list,"",()=>{
           this.filters={lifecycle:lifecycle.checked,query:query.value,op:op.value,version:version.value,scroll:list.scrollTop};
           void this.jump(r.source,a.line);

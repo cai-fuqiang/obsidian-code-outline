@@ -121,3 +121,13 @@
 .co-canvas-extend {margin-top:.75em;font-size:.92em}
 .co-canvas-extend summary {cursor:pointer;color:var(--co-purple)}
 .co-canvas-extend select {min-width:0;max-width:100%;flex:1}
+.co-life-scroll {overflow:auto;max-height:58vh;margin-top:.8em}
+.co-lifetime table {border-collapse:collapse;font-size:var(--font-ui-small);width:100%;overflow-wrap:anywhere}
+.co-lifetime :is(th,td) {min-width:9em;text-align:left;vertical-align:top;border:1px solid var(--background-modifier-border);padding:.6em}
+.co-lifetime thead {position:sticky;top:0;background:var(--background-secondary)}
+.co-lifetime th {color:var(--text-accent)}
+.co-lifetime td:not(:empty) {background:var(--background-secondary)}
+.co-lifetime td button {font-size:inherit;margin:.4em .3em 0 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-life-record {border-left:2px solid var(--interactive-accent);padding:.65em;margin:.5em 0}
+.co-life-record label {flex:1 1 12em;min-width:0}
+.co-life-record :is(select,input) {width:100%;max-width:100%}

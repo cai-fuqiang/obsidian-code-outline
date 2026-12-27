@@ -1,4 +1,7 @@
-import {relationIndex,type Relation} from "./relations";
+import {caller,callEdges,drawTree,TreeState,verifyBranch} from "./call-tree";
+export {callEdges} from "./call-tree";
+import {ProofModal} from "./proof";
+import type {SourceStore} from "./source";
 import {App,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {filePath} from "./definitions";
@@ -6,43 +9,16 @@ import {rowsFor} from "./outline";
 import {blockIdLines,parseScanned,scanNote,type Entry} from "./formats";
 import {label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
-import {searchNodes,type IndexedNode,type IndexSnapshot,type VaultIndex} from "./vault-index";
+import {searchNodes,type IndexedNode,type VaultIndex} from "./vault-index";
 import {sameRevision} from "./field-access";
-
-type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode;record?:Relation};
-export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
-  const incoming=new Map<IndexedNode,Edge[]>(),outgoing=new Map<IndexedNode,Edge[]>();
-  const add=(map:Map<IndexedNode,Edge[]>,node:IndexedNode,edge:Edge)=>{
-    const list=map.get(node)??[];list.push(edge);map.set(node,list);
-  };
-  for(const site of snapshot.nodes){
-    if(site.entry.kind!=="call"||site.linkError||site.duplicateId)continue;
-    const to=catalog.definition(site);
-    if(!to)continue;
-    // A free-standing call has no known caller. Show the actual site.
-    const from=catalog.owner(site)??site;
-    if(from.duplicateId)continue;
-    const edge={from,site,to};
-    add(incoming,to,edge);add(outgoing,from,edge);
-  }
-  const candidates:Edge[]=[];
-  for(const {source:site,target:to,record,error} of relationIndex(snapshot.nodes,catalog)){
-    if(error||!to||site.entry.kind!=="call"||!["待确认","条件实现"].includes(record.kind))continue;
-    const from=catalog.owner(site)??site;
-    if(from.duplicateId)continue;
-    const edge={from,site,to,record};
-    if(record.kind==="待确认"){candidates.push(edge);continue;}
-    add(incoming,to,edge);add(outgoing,from,edge);
-  }
-  return {incoming,outgoing,candidates};
-}
 
 export class ReadingMap extends Modal {
   private live=false;
   private busy=false;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,
-    private current:Entry|undefined,private pick:(node:IndexedNode,line?:number)=>Promise<void>){super(host);}
-  onClose(){this.live=false;this.contentEl.empty();}
+    private current:Entry|undefined,private pick:(node:IndexedNode,line?:number,state?:TreeState)=>Promise<void>,private store:SourceStore,private resume?:TreeState){super(host);}
+  private dispose?:()=>void;
+  onClose(){this.dispose?.();this.live=false;this.contentEl.empty();}
   onOpen(){
     this.live=true;
     const root=this.contentEl,path=filePath(this.view),text=this.view.state.doc.toString();
@@ -54,20 +30,22 @@ export class ReadingMap extends Modal {
     root.createEl("h2",{text:"分析目录 · "+path});
     const tabs=root.createDiv("co-map-tabs");
     const directory=tabs.createEl("button",{text:"本篇目录",type:"button"});
+    const tree=tabs.createEl("button",{text:"调用树",cls:"co-tree-tab"});
     const calls=tabs.createEl("button",{text:"调用关系",type:"button"});
     const search=root.createEl("input",{type:"search",attr:{placeholder:"搜索节点、路径和注释","aria-label":"筛选分析目录"}});
     const status=root.createDiv({cls:"co-parent-help",attr:{"aria-live":"polite"}});
     const result=root.createDiv("co-map-body");
-    const choose=async(n:IndexedNode,line?:number)=>{
+    const choose=async(n:IndexedNode,line?:number,state?:TreeState)=>{
       if(this.busy||!this.live)return;
       this.busy=true;
-      try{await this.pick(n,line);if(this.live)this.close();}
+      try{await this.pick(n,line,state);if(this.live)this.close();}
       catch(e){if(this.live)new Notice(String(e));}
       finally{this.busy=false;}
     };
     let generation=0;
     const toggle=(graph:boolean)=>{
-      generation++;
+      generation++;this.dispose?.();
+      tree.setAttribute("aria-pressed","false");
       directory.setAttribute("aria-pressed",String(!graph));
       calls.setAttribute("aria-pressed",String(graph));
       search.hidden=graph;result.empty();
@@ -99,6 +77,32 @@ export class ReadingMap extends Modal {
       }
     };
     directory.onclick=()=>{render();search.focus();};
+    const state=this.resume??new TreeState();
+    tree.onclick=async()=>{
+      toggle(true);const token=generation;
+      tree.setAttribute("aria-pressed","true");calls.setAttribute("aria-pressed","false");
+      status.textContent="正在核对调用树…";
+      try{
+        const snap=await this.index.refresh(this.view);
+        if(!this.live||generation!==token)return;
+        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
+        if(!state.center&&this.current){
+          try{
+            const selected=catalog.current({path,entry:this.current});
+            state.center=selected.entry.kind==="function"?selected:caller(catalog,selected);
+          }catch(e){new Notice(String(e));}
+        }
+        this.dispose=drawTree(result,status,state,catalog,snap,()=>tree.click(),async(branch,n,l,proof)=>{
+          try{
+            const fresh=await this.index.refresh(this.view);
+            if(!this.live||generation!==token)return;
+            verifyBranch(new ReferenceCatalog(this.host,fresh.nodes,fresh.failed),branch);
+            if(proof)new ProofModal(this.host,this.store,proof,"赋值依据 · "+proof.path).open();
+            else await choose(n,l,state);
+          }catch(e){status.textContent=String(e)+" 请刷新并重新选根。";}
+        });
+      }catch(e){status.textContent=String(e);}
+    };
     calls.onclick=async()=>{
       toggle(true);const token=generation;
       status.textContent="正在核对调用关系…";
@@ -155,6 +159,7 @@ export class ReadingMap extends Modal {
         draw(selected.entry.kind==="function"?selected:catalog.owner(selected)??selected);
       }catch(e){if(this.live&&generation===token)status.textContent=String(e);}
     };
+    if(this.resume){tree.click();return;}
     render();search.focus();
     result.querySelector('[aria-current]')?.scrollIntoView?.({block:"nearest"});
   }

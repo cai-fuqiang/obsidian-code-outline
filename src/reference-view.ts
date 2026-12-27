@@ -1,3 +1,4 @@
+import {LifeView} from "./lifecycle-view";
 import {FlowEditModal} from "./flow-edit";
 import type {ExcerptBasket} from "./excerpt-basket";
 import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,type MarkdownPostProcessorContext} from "obsidian";
@@ -247,12 +248,14 @@ export class ReferenceView {
         view.state.sliceDoc(block.from,block.to)!==m.raw){
         new Notice("摘录已变化或不可编辑，请重新打开。");return;
       }
-      new FlowContextModal(this.app,view,block,index,title).open();
+      new FlowContextModal(this.app,view,block,index,title,this.index,catalog).open();
     };
     const renderer=noteRenderer(this.app,m.path);
     m.disposers.add(renderer.unload);
     const writable=view&&!view.state.readOnly;
+    button(tools,"按对象查看",()=>new LifeView(this.app,block,m.path,this.index,this.store).open());
     if(view&&writable)button(tools,"编辑步骤",()=>{
+      if(block.links.some(l=>l.context?.life?.error)){new Notice("有损坏或未知的对象标记，流程仅可读取。");return;}
       if(this.editor)return;
       if(!this.mounts.has(el)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==m.path||
         view.state.sliceDoc(block.from,block.to)!==m.raw){new Notice("摘录已变化，请重新打开。");return;}
@@ -283,7 +286,8 @@ export class ReferenceView {
         annotate.setAttribute("aria-label","第 "+(i+1)+" 步后"+(link.context?"编辑":"添加")+"本文注解");
       }
       const step=content.createEl("details");
-      if(link.context)renderer.markdown(content.createDiv("co-ref-local"),link.context.markdown);
+      if(link.context?.life?.error)content.createDiv({text:link.context.life.error});
+      if(link.context?.markdown)renderer.markdown(content.createDiv("co-ref-local"),link.context.markdown);
       if(!node){step.open=true;step.createEl("summary",{text:link.alias.slice(1)||link.link});this.card(m,step,link,node,catalog);continue;}
       step.open=!!expanded[i];
       const summary=step.createEl("summary");

@@ -296,3 +296,135 @@ function! CodeOutlineListen(name) abort
 endfunction
 command! -nargs=? CodeOutlineListen call CodeOutlineListen(<q-args>)
 if !empty(get(g:,'code_outline_session','')) | call CodeOutlineListen(g:code_outline_session) | endif
+
+" Candidate collection never switches buffers, rewrites quickfix or jumps.
+let s:helper = expand('<sfile>:p:h') . '/permalink.py'
+let s:start = {}
+let s:staged = []
+function! s:CandidateLink(row) abort
+  let l:path=resolve(fnamemodify(a:row.filename,':p'))
+  let l:first=a:row.lnum
+  let l:last=get(a:row,'end_lnum',0)
+  if !l:last | let l:last=l:first | endif
+  if l:first<1 || l:last<l:first || !filereadable(l:path)
+    throw '无本地文件或范围无效'
+  endif
+  let l:remote=get(g:,'code_outline_remote','')
+  for l:b in getbufinfo({'bufloaded':1})
+    if empty(l:b.name) || resolve(l:b.name)!=#l:path | continue | endif
+    if l:b.changed || getbufvar(l:b.bufnr,'&buftype')!=#'' || getbufline(l:b.bufnr,1,'$')!=#readfile(l:path) ||
+          \ getbufvar(l:b.bufnr,'&endofline')!=(readfile(l:path,'b')[-1]==#'')
+      throw '未保存或已加载缓冲区与磁盘不一致'
+    endif
+    let l:remote=getbufvar(l:b.bufnr,'code_outline_remote',l:remote)
+  endfor
+  if has('nvim')
+    return luaeval('require("code_outline").file_link(unpack(_A))',[l:path,l:first,l:last,l:remote])
+  endif
+  let l:args=['python3',s:helper,l:path,string(l:first),string(l:last),empty(l:remote)?'origin':l:remote]
+  let l:result=systemlist(join(map(l:args,'shellescape(v:val)')))
+  if v:shell_error || len(l:result)!=1 | throw join(l:result,' ') | endif
+  return l:result[0]
+endfunction
+
+function! s:Start(first,last,mode) abort
+  if a:mode==#'clear'
+    let s:start={} | let s:staged=[]
+  elseif index(['','show'],a:mode)<0
+    throw '请使用 show、clear 或直接选择起点'
+  elseif a:mode!=#'show'
+    let l:row={'filename':expand('%:p'),'lnum':a:first,'end_lnum':a:last}
+    let l:row.url=s:CandidateLink(l:row)
+    let s:start=l:row | let s:staged=[]
+  endif
+  echom empty(s:start)?'未设置起点':'待关联 '.s:start.url.' · 已选 '.len(s:staged)
+endfunction
+command! -range -nargs=? CodeOutlineRelationStart call <SID>Start(<line1>,<line2>,<q-args>)
+
+function! s:SendCandidates(dir) abort
+  if empty(s:staged) | echom '没有选择有效候选' | return | endif
+  if empty(a:dir) || !filereadable(a:dir.'/index.json') | throw '请先启用本机 Vim 联动' | endif
+  if s:CandidateLink(s:start)!=#s:start.url | throw '起点已变化，请重新选择' | endif
+  let l:items=[]
+  for l:r in s:staged
+    if s:CandidateLink(l:r)!=#l:r.url | throw '选区已变化，请重新核对' | endif
+    let l:item={'url':l:r.url,'role':l:r.role}
+    if index(l:items,l:item)<0 | call add(l:items,l:item) | endif
+  endfor
+  let l:id=printf('%d-%d-%d',localtime(),getpid(),rand())
+  if empty(filter(copy(l:items),'v:val.role==#"definition"'))
+    echom '依据已暂存，请选取目标定义后合并送审'
+    return
+  endif
+  let l:base=a:dir.'/relation-'.l:id
+  let l:data=json_encode({'version':1,'id':l:id,'source':s:start.url,'items':l:items})
+  if len(l:items)>64 || strlen(l:data)>=65536 | throw '每批最多 64 项、64 KiB，请拆批' | endif
+  if writefile([l:data],l:base.'.tmp') || rename(l:base.'.tmp',l:base.'.json')
+    throw '无法保存候选'
+  endif
+  let s:staged=[]
+  echom '已送审 '.l:id
+endfunction
+
+function! s:Candidates(first,last,args) abort
+  let l:mode=get(a:args,0,"selection")
+  if l:mode==#'status'
+    for l:file in globpath(escape(s:Dir(),','),'relation-*.json',0,1)
+      let l:receipt=filereadable(l:file.'.ack')?json_decode(readfile(l:file.'.ack')[0]):{'state':'待审核','results':[]}
+      echom fnamemodify(l:file,':t').' · '.l:receipt.state
+      let l:items=json_decode(readfile(l:file)[0]).items
+      for l:i in range(len(l:items))
+        let l:result=get(l:receipt.results,l:i,'')
+        echom '  '.(empty(l:result)?'待审核':l:result).' · '.l:items[l:i].role.' '.l:items[l:i].url
+      endfor
+    endfor
+    return
+  endif
+  if empty(s:start) | throw '请先用 CodeOutlineRelationStart 记录调用点' | endif
+  if l:mode==#'send' | return s:SendCandidates(s:Dir()) | endif
+  if l:mode==#'quickfix'
+    let l:rows=getqflist()
+  elseif index(['definition','implementation'],l:mode)>=0 && has('nvim')
+    let l:rows=luaeval('require("code_outline").lsp_locations(_A)',l:mode)
+  elseif l:mode!=#'selection'
+    throw '请选择 selection、quickfix 或 Neovim 的 definition、implementation'
+  else
+    let l:rows=[{'filename':expand('%:p'),'lnum':a:first,'end_lnum':a:last}]
+  endif
+  let l:roles=get(a:args,1,'')
+  let l:selected=[]
+  for l:i in range(len(l:rows))
+    let l:r=l:rows[l:i]
+    if !empty(l:roles) && strpart(l:roles,l:i,1)!~#'^[de]$' | continue | endif
+    try
+      if !get(l:r,'valid',1) | throw '无效结果' | endif
+      if !has_key(l:r,'filename') | let l:r.filename=bufname(l:r.bufnr) | endif
+      if empty(l:r.filename) | throw '无本地路径' | endif
+      let l:r.filename=fnamemodify(l:r.filename,':p')
+      let l:r.url=s:CandidateLink(l:r)
+      if split(l:r.url,'/blob/')[0]!=#split(s:start.url,'/blob/')[0] || matchstr(l:r.url,'/blob/\x\{40}')!=#matchstr(s:start.url,'/blob/\x\{40}')
+        throw '仓库或提交不同'
+      endif
+      let l:role=strpart(l:roles,l:i,1)
+      if empty(l:roles)
+        let l:preview=readfile(l:r.filename,'',l:r.lnum)[-1]
+        let l:n=confirm(l:r.url."\n".l:preview,"目标定义(&D)\n赋值依据(&E)\n跳过(&S)\n取消(&C)",3)
+        if l:n==0 || l:n==4 | return | endif
+        if l:n==3 | continue | endif
+        let l:role=l:n==1?'d':'e'
+      endif
+      let l:r.role=l:role==#'d'?'definition':'evidence'
+      call add(l:selected,l:r)
+    catch
+      echom '跳过第 '.(l:i+1).' 项 · '.v:exception
+    endtry
+  endfor
+  if empty(l:selected) | echom '没有选择有效候选' | return | endif
+  if empty(l:roles)
+    let l:n=confirm('本次选择 '.len(l:selected).' 项，已暂存 '.len(s:staged).' 项',"合并送审(&Y)\n暂存(&A)\n取消(&C)",2)
+    if l:n!=1 && l:n!=2 | return | endif
+  endif
+  call extend(s:staged,l:selected)
+  if !empty(l:roles) || l:n==1 | call s:SendCandidates(s:Dir()) | endif
+endfunction
+command! -range -nargs=* CodeOutlineCandidates call <SID>Candidates(<line1>,<line2>,[<f-args>])

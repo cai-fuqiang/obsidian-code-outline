@@ -9,7 +9,7 @@ import {parseReferences,referenceLink,type ReferenceBlock} from "./reference-for
 import type {VaultIndex} from "./vault-index";
 
 type Step={
-  depth:number; raw:string; title:string; note?:string;
+  depth:number; raw:string; title:string; note?:string; life?:string;
   added?:{index:number;revision:number;signature:string};
 };
 
@@ -24,7 +24,7 @@ export class FlowDraft {
       const raw=text.slice(l.from-indent.length-2,l.context?.to??l.to)
         .split("\n").map(line=>line.slice(indent.length)).join("\n");
       const node=catalog.lookup(l.link,path);
-      return {raw,depth:l.depth,title:node?.entry.title||l.alias.slice(1)||l.link,note:l.context?.markdown};
+      return {raw,depth:l.depth,title:node?.entry.title||l.alias.slice(1)||l.link,life:l.context?.life?.raw,note:l.context?.markdown};
     });
   }
   end(i:number){
@@ -62,7 +62,7 @@ export class FlowDraft {
     const updated=after.find(r=>r.from===block.from);
     if(!updated||updated.kind!=="flow"||updated.to!==block.to+insert.length-(to-from)||
        updated.context?.markdown!==block.context?.markdown||updated.links.length!==rows.length||
-       updated.links.some((l,i)=>l.depth!==rows[i].depth||l.context?.markdown!==rows[i].note||
+       updated.links.some((l,i)=>l.context?.life?.raw!==rows[i].life||l.depth!==rows[i].depth||l.context?.markdown!==rows[i].note||
          "- "+next.slice(l.from,l.to)!==rows[i].raw.split(/\r?\n/,1)[0])||
        before.length!==after.length||before.some((r,i)=>r.from!==block.from&&
          text.slice(r.from,r.to)!==next.slice(after[i].from,after[i].to)))
@@ -99,8 +99,9 @@ export class FlowEditModal extends Modal {
     const version=basket.revision,notes=this.revision();
     try{
       const isInsert=anchor!==undefined;
+      const snap=await index.refresh(view);
+      if(snap.failed.includes(path))throw Error("窗口内容不一致，已保留草稿。");
       if(isInsert||draft.rows.some(r=>r.added)){
-        const snap=await index.refresh(view);
         if(!this.live)return;
         if(basket.revision!==version||notes!==this.revision())throw Error("摘录篮或笔记已变化，请重新核对。");
         const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
@@ -124,6 +125,7 @@ export class FlowEditModal extends Modal {
           draft.rows.splice(at,0,...steps);this.dirty=true;this.render(at);return;
         }
       }
+      if(!this.live)return;
       if(!view.dom.isConnected||view.state.readOnly||filePath(view)!==path||!view.state.doc.eq(doc))
         throw Error("总结笔记已变化或不可编辑，请重新打开。");
       const changes=draft.change();

@@ -1,5 +1,37 @@
 # 阅读与引用验收记录
 
+## 1.2.0 · 源码关系分析
+
+[四阶段计划](superpowers/plans/2026-12-27-code-relationships.md)中的 21 个任务均已勾选。以下把真实桌面、真实编辑器、旧版代码和模拟宿主分开记录。
+
+### 真实 Obsidian 与 Linux 源码
+
+Fedora 45、Obsidian 1.16.2 AppImage、中文界面、可见的 X11 窗口。Playwright 操作独立实例，使用独立配置与临时库，复制四篇 VFS 示例。固定提交 `adc218676eef25575469234709c2d87185ca223a`，用 Git 部分克隆取得所需对象，以 `git show <SHA>:<路径>` 核对。Obsidian 对 torvalds/linux 的映射关闭公开回退。截图来自实际窗口。
+
+1. **[多层调用树](images/call-tree.png)**　从笔记及阅读器 Alt+G 入口，分别用点击、Enter 和方向键展开 L2415、L2418。收起第一处后第二处仍显示 L2049。点 L2049 核对 `dentry = lookup_fast(nd);`，后退恢复四行。L2053 没有关联定义。另用拆为两篇的调用链副本和加长的根标题，深色主题下把内容区设为 420 CSS 像素，列表可用宽和滚动宽均为 398 像素。跨笔记进入定义，后退恢复四行和 `lookup_fast()` 按钮焦点。
+2. **[结构关系图](images/structure-graph.png)**　从 `struct file` 经 `f_path`、`path.dentry`、`d_inode` 和 `i_sb` 到达 `struct super_block`。分别核对 fs.h L1044、path.h L10、dcache.h L89 和 fs.h L645。初测发现双向展开重复计边，修复后为五张卡、六条关系。拖动标题后 SVG 端点跟随，检查适应窗口、复位和 420 像素分层列表。键盘打开 L85、L87，点击 L89 和 fs/dcache.c L2220–2225 核对声明与保护条件。两篇笔记与原文逐字节相同。
+3. **[对象时间线](images/object-timeline.png)**　从序列计数专题对照第 5 至 7 步，按父目录项筛选，打开 fs/namei.c L1678。更改别名、上移第六步分别保存，分别按一次 Ctrl+Z，等待落盘后对比完整原文。候选子项、父目录项、被移动项分列，后者是否就是本次父目录项留待验证。释放时机仍是原专题中的问题。
+4. **[候选审核](images/editor-candidates.png)**　独立副本只移除 L1732 的三条关系，保留定义。Obsidian 关闭期间由 Vim 送审，重启显示六个位置。预览调用点、定义和操作表，预览差异前后文件不变。确认 ext4 和 XFS 后磁盘有两条边，回执显示部分完成，OverlayFS 的定义和依据仍在本机。显式保存为待确认后树中为两条边加一个候选。改成条件实现后显示三条，Ctrl+Z 一次恢复两条和候选，磁盘原文匹配。切换关系类型会丢失目标选择的问题已修复并复测。向含三条原始关系的示例副本审核 Neovim 的另一次投递，三条均显示已存在，保存后文件逐字节相同。审阅后改动来源会阻止保存，输入仍在，恢复来源并重新核对后可继续。已处理的回执不触发重写。
+
+在仅本地映射下给插件的 SourceStore.remote 入口加计数，重投、源码预览和跨笔记返回期间为 0。计数只反映插件源码请求。Obsidian 自身尝试在线检查更新，未做系统断网实验。
+
+### 真实编辑器和兼容性
+
+- Vim 9.2 和 Neovim 0.12.5 在无界面批处理模式使用真实缓冲区和 quickfix。起点 fs/namei.c L1732，核对 ext4/namei.c L1788–1841 与 L4215–4217、xfs/xfs_iops.c L309–332 与 L1150–1152、overlayfs/namei.c L1029–1371 与 overlayfs/dir.c L1400–1401（均在 fs 下）。以 `:CodeOutlineCandidates quickfix dedede` 选择三组角色，核对窗口、光标、跳转历史和列表保持不变。先用小型多文件 Git 仓库验证跳过脏缓冲区。未逐键测试交互式确认菜单。
+- 另用临时安装的 clangd 22.1.1 和 Neovim 验证真实 LSP。小型 C 仓库从 L2 取到 L1 定义，小型 C++ 仓库从虚函数声明取得 L2 实现，均生成内部仓库固定链接并入队。Linux 走读用 quickfix，未建立整个内核的 LSP 索引。
+- 用 `git archive d1293fe` 的 1.1.1 代码加载[第六步兼容性样本](../tests/fixtures/format-1/lifecycle.md)。LF、CRLF 均为七步、七条双链。相邻编辑、上移再移回、撤销及跨笔记移动来源时的双链更新均保留标记。旧版替换同一步注解会删除标记。因此保留 v1 并分开编辑对象与普通注解，所有写入端需先升级。未静默迁移。
+- OverlayFS 中，[dir.c L1201–1209](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/dir.c#L1201-L1209) 按路径取得 olddentry。[util.c L298–301](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/util.c#L298-L301) 经 overlay inode 取出已保存的 upper dentry，[L586](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/util.c#L586) 可见赋值。[ovl_matches_upper](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/dir.c#L749-L752) 比较两者的 inode。比较通过仍无法断定两个 dentry 是同一个对象。未追踪运行中内核的重命名、硬链接或并发释放。
+
+### 自动回归和性能
+
+`npm test` 完成类型检查和构建，321 项 Node 测试通过，0 失败、0 跳过。四个专项文件分别单跑，调用树 5 项、结构关系图 2 项、对象生命周期 6 项、编辑器候选 8 项。模拟宿主使用 jsdom 与 CodeMirror，另覆盖目标删除、版本变化、双窗口冲突、回执中断恢复、内部引用未映射时下载 0 次、重复步骤和释放访问。中断恢复用构造的回执测试，未强制断电。
+
+`python3 -B tests/permalink_test.py` 和 `python3 -B tests/vim_archive_test.py` 各 1 项通过，无跳过。`nvim --headless -u NONE -i NONE -l tests/nvim_permalinks.lua` 通过。将固定提交的 fs/namei.c 输入 `node tests/vfs.cjs`，调用链、选区、批注、撤销和返回均通过。
+
+`node tests/vault-performance.cjs` 在 1,000 篇模拟笔记、10,000 个节点上测得冷启动 99.0 ms、缓存刷新 4.4 ms、修改一篇后 3.8 ms。对应文件读取数为 1,000、0、1。初始可见边 1 行，展开后 2 行，各轮累计读取数分别保持 1,000 → 1,000、1,000 → 1,000、1,001 → 1,001。另一轮冷启动为 102.2 ms。这些数据不代表大库磁盘耗时或桌面帧率。
+
+未验证第三方主题、其他操作系统及不同内核配置的运行时分派。四阶段内无下一项未勾选任务。
+
 ## 1.1.1 · Obsidian 可见窗口端到端验证
 
 在 Fedora 上启动 Obsidian 1.16.2 AppImage 的独立实例，使用默认浅色主题、中文界面、临时配置和空白测试库。用 Playwright 操作桌面窗口，按下述步骤检查界面、编辑器与磁盘文件。先加载本地 `plugin` 分支的 1.1.0，复现长标题误触后换用 1.1.1 构建复测。

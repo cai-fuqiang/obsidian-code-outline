@@ -56,13 +56,7 @@ local function encode(path)
   end))
 end
 
--- Validate against the exact object referenced by the URL, not the working
--- tree or the index. This also handles staged changes and detached HEAD.
-function M.permalink(first, last, remote)
-  local file = vim.api.nvim_buf_get_name(0)
-  if vim.bo.buftype ~= "" or file == "" then fail("请在源码文件中执行。") end
-  if vim.bo.modified then fail("缓冲区有未保存的修改，无法保证行号准确。") end
-  if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
+local function committed_file(file, remote)
   file = vim.uv.fs_realpath(file) or fail("当前文件不存在。")
   local dir = vim.fs.dirname(file)
   local head = git(dir, { "rev-parse", "--show-prefix", "HEAD" }, "当前文件不在已有提交的 Git 仓库中。")
@@ -72,7 +66,7 @@ function M.permalink(first, last, remote)
   local id = vim.system({ "git", "-C", dir, "config", "--local", "--get", "codeoutline.id" }, { text = true }):wait(5000)
   local base
   if id.code == 1 then
-    base = "https://github.com/" .. repository(dir, remote or vim.b.code_outline_remote or options.remote or vim.g.code_outline_remote)
+    base = "https://github.com/" .. repository(dir, remote or options.remote or vim.g.code_outline_remote)
   else
     local name = vim.trim(id.stdout or "")
     if id.code ~= 0 or not name:match("^[%w_.%-]+/[%w_.%-]+$") or not github("https://github.com/" .. name) then
@@ -80,7 +74,25 @@ function M.permalink(first, last, remote)
     end
     base = "co-git://" .. name:lower()
   end
-  local data = git(dir, { "cat-file", "blob", sha .. ":" .. path }, "当前文件未包含在 HEAD 提交中。")
+  local result = vim.system({"git","--no-replace-objects","-C",dir,"cat-file","blob",sha..":"..path},
+    {env={GIT_NO_LAZY_FETCH="1",GIT_ALLOW_PROTOCOL=""}}):wait(5000)
+  if result.code ~= 0 then fail("当前文件未包含在 HEAD 提交中或缺少本地对象。") end
+  return base .. "/blob/" .. sha .. "/" .. encode(path), result.stdout
+end
+
+local function line_link(url, first, last)
+  return url .. "#L" .. first .. (last == first and "" or "-L" .. last)
+end
+
+-- Validate against the exact object referenced by the URL, not the working
+-- tree or the index. This also handles staged changes and detached HEAD.
+function M.permalink(first, last, remote)
+  local file = vim.api.nvim_buf_get_name(0)
+  if vim.bo.buftype ~= "" or file == "" then fail("请在源码文件中执行。") end
+  if vim.bo.modified then fail("缓冲区有未保存的修改，无法保证行号准确。") end
+  if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
+  local url, data = committed_file(file, remote or vim.b.code_outline_remote)
+  data = data:gsub("\r\n","\n")
   first = first or vim.api.nvim_win_get_cursor(0)[1]
   last = last or first
   if first > last then first, last = last, first end
@@ -92,8 +104,53 @@ function M.permalink(first, last, remote)
   if buffer ~= data:gsub("\n$", "") then
     fail("当前文件与 HEAD 不一致，无法保证行号准确。")
   end
-  local range = "#L" .. first .. (last == first and "" or "-L" .. last)
-  return base .. "/blob/" .. sha .. "/" .. encode(path) .. range
+  return line_link(url, first, last)
+end
+
+-- Resolve disk locations without visiting the buffer. Vimscript also checks
+-- every loaded alias of this path before preview and before delivery.
+function M.file_link(file, first, last, remote)
+  local url, committed = committed_file(file,remote ~= "" and remote or nil)
+  local fd = assert(io.open(file, "rb"))
+  local data = fd:read("*a")
+  fd:close()
+  if data ~= committed then fail("磁盘文件与 HEAD 不一致") end
+  local _, lines = data:gsub("\n","")
+  if data ~= "" and data:sub(-1) ~= "\n" then lines = lines + 1 end
+  if first < 1 or last < first or last > lines then fail("范围无效") end
+  return line_link(url, first, last)
+end
+
+function M.locations(results)
+  local rows = {}
+  if results.uri or results.targetUri then results={results} end
+  for _, item in ipairs(results) do
+    local uri, r = item.targetUri or item.uri, item.targetRange or item.targetSelectionRange or item.range
+    if uri and uri:match("^file:///") and r and r.start and r["end"] then
+      local a,b = r.start,r["end"]
+      if type(a.line)=="number" and type(b.line)=="number" and type(a.character)=="number" and type(b.character)=="number" and
+          a.line >= 0 and a.character >= 0 and b.character >= 0 and
+          (b.line > a.line or (b.line == a.line and b.character >= a.character)) then
+        table.insert(rows,{filename=vim.uri_to_fname(uri),lnum=a.line+1,
+          end_lnum=b.line+((b.character==0 and b.line>a.line) and 0 or 1)})
+      else vim.notify("跳过无效 LSP 范围") end
+    else vim.notify("跳过非本地或无效 LSP 位置") end
+  end
+  return rows
+end
+
+function M.lsp_locations(kind)
+  local method="textDocument/"..kind
+  local rows={}
+  for _,client in ipairs(vim.lsp.get_clients({bufnr=0,method=method})) do
+    local params=vim.lsp.util.make_position_params(0,client.offset_encoding)
+    local result
+    if vim.fn.has("nvim-0.11")==1 then result=client:request_sync(method,params,4000,0)
+    else result=client.request_sync(method,params,4000,0) end
+    if result and type(result.result)=="table" then vim.list_extend(rows,M.locations(result.result)) end
+  end
+  if #rows==0 then vim.notify("没有可用的 LSP 结果，可用 quickfix 或手选") end
+  return rows
 end
 
 local function execute(args, open)

@@ -1,4 +1,5 @@
 """Exercise classic Vim's URI bridge without launching the user's Obsidian."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -20,7 +21,8 @@ class VimArchiveTest(unittest.TestCase):
 
             git("init", "-q")
             (root / "demo.c").write_text("one\ntwo\nthree\n")
-            git("add", "demo.c")
+            (root / "other.c").write_text("int f(void);\n.lookup = f,\n")
+            git("add", "demo.c", "other.c")
             git("-c", "user.name=Demo", "-c", "user.email=test@example.org",
                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                 "commit", "-qm", "fixture")
@@ -37,10 +39,24 @@ execute 'source ' . fnameescape($CO_VIM)
 let g:code_outline_vault='笔记 & Test'
 2,3CodeOutlineRecord 为什么 & retry
 sleep 250m
+let g:code_outline_dir=getcwd()
+call writefile(['{}'],'index.json')
+2CodeOutlineRelationStart
+call setqflist([{'filename':'other.c','lnum':1},{'filename':'other.c','lnum':2}])
+let before=[win_getid(),getpos('.'),getqflist(),getjumplist()]
+CodeOutlineCandidates quickfix de
+if before!=#[win_getid(),getpos('.'),getqflist(),getjumplist()] | cquit | endif
+call bufload(bufnr('other.c'))
+call setbufline(bufnr('other.c'),1,'dirty')
+CodeOutlineCandidates quickfix de
 qa!
 """)
             subprocess.run(["vim", "-Nu", "NONE", "-n", "-i", "NONE", "-es",
                             "demo.c", "-S", "test.vim"], cwd=root, env=env, check=True, timeout=10)
+            delivery, = root.glob("relation-*.json")
+            data = json.loads(delivery.read_text())
+            self.assertEqual([i["role"] for i in data["items"]], ["definition", "evidence"])
+            self.assertTrue(data["items"][1]["url"].endswith("other.c#L2"))
             uri = urlsplit((root / "uri").read_text())
             self.assertEqual((uri.scheme, uri.netloc), ("obsidian", "code-outline"))
             self.assertEqual(parse_qs(uri.query), {

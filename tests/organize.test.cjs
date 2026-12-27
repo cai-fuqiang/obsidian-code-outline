@@ -14,7 +14,7 @@ function graph(){
 test("VFS evidence resolves across both topics, lifecycle and three independent dispatch targets",()=>{
   const {nodes,catalog,get}=graph(),source=get("dispatch");
   const rows=api.relationIndex(nodes,catalog);
-  assert.equal(rows.length,6);assert(rows.every(r=>!r.error));
+  assert.equal(rows.length,8);assert(rows.every(r=>!r.error));
   const calls=api.callEdges(catalog,{nodes});
   assert.deepEqual(calls.outgoing.get(get("lookup-slow")).map(edge=>[edge.to.entry.id,edge.record.evidence.start]),
     [["co-ext4",4215],["co-xfs",1150],["co-overlay",1400]]);

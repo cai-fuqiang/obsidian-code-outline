@@ -1,3 +1,6 @@
+import {StructureGraphView} from "./structure-graph-view";
+import {StructureGraph} from "./structure-graph";
+import {declaration} from "./declarations";
 import {App,Modal,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {parseRef,type SourceStore} from "./source";
@@ -32,6 +35,8 @@ export class RelationModal extends Modal{
     const root=this.contentEl,e=source.entry;
     root.createEl("h2",{text:"源码关系 · "+e.title});
     if(failed.length)root.createDiv({text:"部分笔记未能读取，反查可能不完整。"});
+    if(declaration(e))root.createEl("button",{text:"展开关系图",cls:"mod-cta"}).onclick=()=>
+      new StructureGraphView(this.host,new StructureGraph(nodes,catalog),source,this.store,async()=>(await this.snapshot()).catalog,failed.length).open();
     const form=root.createEl("details");
     form.createEl("summary",{text:"添加或修改关系"});
     const bar=form.createDiv("co-access-bar");
@@ -51,7 +56,13 @@ export class RelationModal extends Modal{
       results=searchNodes(nodes,query.value).filter(n=>!n.duplicateId&&!n.shared&&(kind.value!=="条件实现"||n.entry.kind==="function")).slice(0,100);
       results.forEach((n,i)=>choices.createEl("option",{text:n.entry.title+" · "+n.path+" · "+label(n.entry.ref)+" · "+n.entry.ref.sha.slice(0,8)}).value=String(i));
     };
-    query.oninput=kind.onchange=refresh;refresh();
+    query.oninput=refresh;
+    kind.onchange=()=>{
+      const prior=choices.value?results[Number(choices.value)]:undefined;
+      refresh();
+      if(prior&&results.includes(prior))choices.value=String(results.indexOf(prior));
+    };
+    refresh();
     const preview=root.createDiv("co-relation-preview");
     const show=(ref:typeof e.ref)=>{this.dispose?.();preview.empty();this.dispose=renderPreview(preview,ref,this.store);};
     const save=form.createEl("button",{text:"确认保存",cls:"mod-cta"});

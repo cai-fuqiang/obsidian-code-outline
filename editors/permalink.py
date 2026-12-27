@@ -2,6 +2,7 @@
 """Create a line permalink without making network requests."""
 from pathlib import Path
 from urllib.parse import quote
+import os
 import re
 import subprocess
 import sys
@@ -12,7 +13,8 @@ def permalink(file, first, last, remote="origin"):
 
     def git(*args):
         result = subprocess.run(["git", "-C", str(path.parent), *args],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""))
         if result.returncode:
             raise ValueError("无法读取 Git 提交、文件或远端。请检查该文件已提交且远端存在。")
         return result.stdout

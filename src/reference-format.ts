@@ -1,10 +1,11 @@
+import {readLife,encodeLife,type Life} from "./lifecycle";
 import {blockLink} from "./archive";
 import {literalLines} from "./formats";
 import {targetParts} from "./kinds";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
-type FlowContext={markdown:string;to:number};
+type FlowContext={markdown:string;to:number;life?:ReturnType<typeof readLife>};
 export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number;context?:FlowContext};
 export type ReferenceBlock={
   kind:"inline"|"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
@@ -27,7 +28,7 @@ export function flowText(steps:{node:IndexedNode;depth:number;target?:string}[])
 
 // An introduction is a quoted first list item. A step owns the quote immediately
 // beneath its link, so repeated occurrences never share an annotation.
-export function flowContextChange(text:string,block:ReferenceBlock,index:number|null,value:string){
+export function flowContextChange(text:string,block:ReferenceBlock,index:number|null,value:string,records?:Life[]){
   const link=index===null?undefined:block.links[index];
   if(block.kind!=="flow"||(index!==null&&!link))throw Error("无法定位流程步骤。");
   const owner=link??block;
@@ -35,12 +36,16 @@ export function flowContextChange(text:string,block:ReferenceBlock,index:number|
   const eol=text.startsWith("\r\n",from)?"\r\n":"\n";
   const indent="  ".repeat((link?.depth??0)+1);
   const markdown=value.trim()?value.replace(/\r\n?/g,"\n"):"";
-  const insert=markdown?markdown.split("\n").map((line,i)=>
+  const life=link?.context?.life;
+  if(life?.error)throw Error(life.error);
+  const raw=records?encodeLife(records):life?.raw??"";
+  const combined=[raw,markdown].filter(Boolean).join("\n");
+  const insert=combined?combined.split("\n").map((line,i)=>
     eol+(!link&&!i?"- ":indent)+">"+(line?" "+line:"")).join(""):"";
   const next=text.slice(0,from)+insert+text.slice(to);
   const parsed=parseReferences(next).find(r=>r.from===block.from&&r.kind==="flow");
   const saved=index===null?parsed?.context:parsed?.links[index]?.context;
-  if(!parsed||parsed.to!==block.to+insert.length-(to-from)||(saved?.markdown??"")!==markdown||
+  if(!parsed||(saved?.life?.raw??"")!==raw||parsed.to!==block.to+insert.length-(to-from)||(saved?.markdown??"")!==markdown||
     parsed.links.length!==block.links.length||parsed.links.some((l,i)=>l.link!==block.links[i].link))
     throw Error("注解影响了流程结构，请检查代码围栏或 HTML 注释是否闭合。");
   return {from,to,insert};
@@ -90,6 +95,11 @@ export function parseReferences(text:string):ReferenceBlock[]{
         result.push({kind:"inline",from:at,to:link.to+inline.length,lineStart:i,lineEnd:i,links:[{...link,depth:0}]});
       }
     }
+  }
+  for(const block of result)for(const {context} of block.links){
+    if(!context?.markdown.startsWith("<!-- co-life"))continue;
+    const life=readLife(context.markdown);
+    if(life.raw){context.life=life;context.markdown=life.markdown;}
   }
   return result;
 }

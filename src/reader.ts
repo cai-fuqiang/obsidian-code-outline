@@ -168,7 +168,7 @@ export class FunctionReader extends Modal {
       this.renderTree();
     });
     const overview=()=>this.actions.overview?.(this.currentEntry());
-    if(this.actions.overview)control(bar,"network","分析目录与调用关系 · Alt+G",overview);
+    if(this.actions.overview)control(bar,"network","分析目录、调用树与调用关系 · Alt+G",overview);
     if(this.actions.chooseComparison){
       this.compareButton=control(tools,"columns-2","并排源码对照",()=>this.actions.chooseComparison?.());
       this.compareButton.setAttribute("aria-pressed","false");

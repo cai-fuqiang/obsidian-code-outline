@@ -39,6 +39,10 @@
     <!-- co-detail -->
     <!-- co-relation https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Fdcache.h%23L87 https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Fdcache.h%23L82%2DL119 --> L87 指针 [[#^co-dentry|struct dentry]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/dcache.h#L31) · 根目录项的父指针指向自己。
     <!-- /co-detail -->
+  - [d_inode](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/dcache.h#L89) <!-- co-type block --> <!-- co-field dentry.d_inode 89 89 --> ^co-dentry-d-inode
+    <!-- co-detail -->
+    <!-- co-relation https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Fdcache.h%23L89 https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Ffs.h%23L632%2DL747 --> L89 指针 [[#^co-inode|struct inode]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/dcache.h#L89) · 负目录项的 d_inode 可以为空。
+    <!-- /co-detail -->
 
 - [初始化序列计数](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/dcache.c#L1677) 绑定目录项的锁 <!-- co-type block --> ^co-seq-init
   <!-- co-detail -->
@@ -74,3 +78,13 @@
 - [ext4_lookup()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L1788-L1841) [目录操作表选择](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/inode.c#L4962-L4964) · ext4 目录使用 ext4_dir_inode_operations <!-- co-type function --> ^co-ext4
 - [xfs_vn_lookup()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/xfs/xfs_iops.c#L309-L332) [目录操作表选择](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/xfs/xfs_iops.c#L1357-L1361) · XFS 目录未开启 ASCII 大小写不敏感模式时使用 xfs_dir_inode_operations <!-- co-type function --> ^co-xfs
 - [ovl_lookup()](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/namei.c#L1029-L1371) [目录操作表选择](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/inode.c#L920-L922) · OverlayFS 目录使用 ovl_dir_inode_operations <!-- co-type function --> ^co-overlay
+
+## 目录项指向的 inode 与超级块
+
+- [struct inode](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/fs.h#L632-L747) <!-- co-type block --> <!-- co-decl struct inode 632 747 --> ^co-inode
+  - [i_sb](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/fs.h#L645) <!-- co-type block --> <!-- co-field inode.i_sb 645 645 --> ^co-inode-i-sb
+    <!-- co-detail -->
+    <!-- co-relation https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Ffs.h%23L645 https%3A%2F%2Fgithub.com%2Ftorvalds%2Flinux%2Fblob%2Fadc218676eef25575469234709c2d87185ca223a%2Finclude%2Flinux%2Ffs.h%23L1253%2DL1393 --> L645 指针 [[#^co-super-block|struct super_block]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/fs.h#L645) · inode 所在文件系统的超级块。
+    <!-- /co-detail -->
+
+- [struct super_block](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/include/linux/fs.h#L1253-L1393) <!-- co-type block --> <!-- co-decl struct super_block 1253 1393 --> ^co-super-block
