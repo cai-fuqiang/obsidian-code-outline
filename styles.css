@@ -880,7 +880,9 @@
 .co-world svg {position:absolute;width:1px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:var(--interactive-accent);stroke-width:2}
 .co-type-card {width:206px;position:absolute;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--background-primary);padding:.55em;overflow-wrap:anywhere}
 .co-graph-grip {font-weight:600;cursor:move;user-select:none}
-.co-type-card>button {display:block;margin:.3em 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-graph-field {border-top:1px solid var(--background-modifier-border);padding-top:.4em;font-size:var(--font-ui-smaller)}
+.co-graph-field button {font-size:inherit;padding:.3em .45em}
+.co-graph-field button:last-child {flex:1;min-width:0;text-align:left}
 .co-stage.is-list {overflow:auto;touch-action:auto;cursor:auto}
 .is-list .co-type-card {position:static;width:auto;margin-block:.4em}
 .co-graph-links {overflow:auto;max-height:23vh;overflow-wrap:anywhere;font-size:var(--font-ui-small)}
@@ -1246,7 +1248,16 @@
 .co-lifetime thead {position:sticky;top:0;background:var(--background-secondary)}
 .co-lifetime th {color:var(--text-accent)}
 .co-lifetime td:not(:empty) {background:var(--background-secondary)}
-.co-lifetime td button {font-size:inherit;margin:.4em .3em 0 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-lifetime .co-life-scroll button {font-size:inherit;margin:.4em .3em 0 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
 .co-life-record {border-left:2px solid var(--interactive-accent);padding:.65em;margin:.5em 0}
 .co-life-record label {flex:1 1 12em;min-width:0}
 .co-life-record :is(select,input) {width:100%;max-width:100%}
+.co-lifetime {overflow-wrap:anywhere;min-width:0}
+.co-lifetime .co-flex select {min-width:0;flex:1}
+.co-lifetime .co-life-title {color:var(--text-accent);font-weight:600}
+.co-lifetime .co-life-title button {margin-inline-start:.5em;font-weight:400}
+.co-lifetime .co-life-list {list-style:none;margin:0;padding:0}
+.co-life-list li {padding:.7em 0;border-top:1px solid var(--background-modifier-border)}
+.co-life-event + .co-life-event {margin-top:.6em}
+.co-life-list .co-life-event {margin-top:.6em;padding:.7em;border-radius:6px;background:var(--background-secondary)}
+.co-life-list .co-life-event div {margin-top:.25em}
