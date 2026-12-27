@@ -61,12 +61,12 @@ export class FlowContextModal extends Modal {
         const changed=records&&JSON.stringify(records)!==JSON.stringify(life?.records??[]);
         if(input.value!==initial||changed){
           save.disabled=true;
-          const {nodes,failed}=await this.vault.refresh(view);
+          const {nodes,failed,conflicts}=await this.vault.refresh(view);
           if(!root.isConnected)return;
           if(failed.includes(path)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==path||!view.state.doc.eq(doc))
             throw Error("笔记已变化或窗口不一致，已保留草稿。");
           if(changed&&records.length&&link){
-            const c=new ReferenceCatalog(this.host,nodes,failed),current=c.lookup(link.link,path);
+            const c=new ReferenceCatalog(this.host,nodes,failed,conflicts),current=c.lookup(link.link,path);
             if(!node||!current||c.current(node)!==current||records.some(r=>!life?.records.includes(r)&&!matchLife(r,c.accesses(current))))
               throw Error("来源已变化或访问不唯一，请重新核对。");
           }

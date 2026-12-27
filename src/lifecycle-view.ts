@@ -1,5 +1,5 @@
 import {App,Modal,Notice} from "obsidian";
-import {matchLife,categories,pinAccess,type Life} from "./lifecycle";
+import {lifeProblem,matchLife,categories,pinAccess,type Life} from "./lifecycle";
 import type {AccessRow} from "./field-access";
 import type {ReferenceBlock} from "./reference-format";
 import {ReferenceCatalog} from "./reference-catalog";
@@ -32,7 +32,11 @@ export function lifeForm(root:HTMLElement,records:Life[],rows:AccessRow[]){
     for(const text of categories)category.createEl("option",{text}).value=text;
     category.value=record?.category??"待验证";
     const get=()=>{
-      if(!select.value&&record&&!match)return record;
+      if(!select.value&&record&&!match){
+        if(alias.value!==record.alias||before.value!==record.before||after.value!==record.after||
+          trigger.value!==record.trigger||category.value!==record.category)throw Error("访问待复核，请重选访问后保存对象修改。");
+        return record;
+      }
       if(!select.value)throw Error("请选择唯一的访问，或解除对象记录。");
       return {...pinAccess(rows[+select.value]),alias:alias.value.trim(),before:before.value,after:after.value,
         trigger:trigger.value,category:category.value as Life["category"]};
@@ -46,52 +50,69 @@ export function lifeForm(root:HTMLElement,records:Life[],rows:AccessRow[]){
 }
 
 export class LifeView extends Modal{
-  constructor(app:App,private block:ReferenceBlock,private path:string,private index:VaultIndex,private store:SourceStore){super(app);}
-  onClose(){this.contentEl.empty();}
+  private observer?:ResizeObserver;
+  constructor(app:App,private block:ReferenceBlock,private path:string,private index:VaultIndex,
+    private store:SourceStore,private step:(i:number)=>void){super(app);}
+  onClose(){this.observer?.disconnect();this.contentEl.empty();}
   onOpen(){void this.draw().catch(e=>new Notice(String(e)));}
   private async snapshot(){
-    const {nodes,failed}=await this.index.refresh();
-    return {catalog:new ReferenceCatalog(this.app,nodes,failed),failed};
+    const {nodes,failed,conflicts}=await this.index.refresh();
+    return new ReferenceCatalog(this.app,nodes,failed,conflicts);
   }
   private async draw(){
-    const {catalog,failed}=await this.snapshot();
+    let catalog=await this.snapshot();
     const root=this.contentEl;
     if(!root.isConnected)return;
     root.addClass("co-modal","co-lifetime");
     root.createEl("h2",{text:"按对象查看 · "+this.path});
-    root.createDiv({cls:"co-parent-help",text:"按作者编排展示，线程先后未知。空格表示缺少证据。"+(failed.length?"部分笔记读取失败。":"")});
+    const help=root.createDiv("co-parent-help");
     const steps=this.block.links,aliases=[...new Set(steps.flatMap(l=>l.context?.life?.records.map(r=>r.alias)??[]))];
-    const filter=root.createEl("select",{attr:{"aria-label":"筛选对象"}});
+    const tools=root.createDiv("co-flex"),filter=tools.createEl("select",{attr:{"aria-label":"筛选对象"}});
     filter.createEl("option",{text:"全部对象"}).value="";
     for(const text of aliases)filter.createEl("option",{text}).value=text;
-    if(root.clientWidth&&root.clientWidth<500&&aliases.length)filter.value=aliases[0];
     const body=root.createDiv("co-life-scroll");
+    let narrow=false,selected:string|undefined;
     const render=()=>{
+      help.textContent="按作者编排展示，线程先后未知。"+(narrow?"仅列有记录或标记异常的步骤。":"空白表示缺少记录。")+catalog.warning;
       body.empty();
       const names=filter.value?[filter.value]:aliases;
-      const table=body.createEl("table"),head=table.createEl("thead").createEl("tr");
-      for(const text of ["步骤",...names])head.createEl("th",{text});
+      const list=narrow?body.createEl("ol",{cls:"co-life-list"}):undefined;
+      const table=narrow?undefined:body.createEl("table");
+      const head=table?.createEl("thead").createEl("tr"),rows=table?.createEl("tbody");
+      for(const text of ["步骤",...names])head?.createEl("th",{text});
       for(const [i,l] of steps.entries()){
-        const n=catalog.lookup(l.link,this.path),row=table.createEl("tr"),life=l.context?.life;
-        const title=row.createEl("th",{text:(i+1)+" · "+(n?.entry.title||l.link)});
+        const n=catalog.lookup(l.link,this.path),life=l.context?.life;
+        if(narrow&&!life?.error&&!life?.records.some(r=>names.includes(r.alias)))continue;
+        const row=list?list.createEl("li",{attr:{value:String(i+1)}}):rows!.createEl("tr");
+        const title=row.createEl(list?"div":"th",{text:(i+1)+" · "+(n?.entry.title||l.link),cls:"co-life-title"});
+        title.createEl("button",{text:"来源步骤"}).onclick=()=>{
+          try{this.step(i);this.close();}catch(e){new Notice(String(e));}
+        };
         if(life?.error)title.createDiv({text:life.error});
-        if(!n)title.createDiv({text:"来源失效，请修复引用"});
+        if(!n)title.createDiv({text:"来源 · "+catalog.missing(l.link,this.path)+"，请修复引用"});
         if(l.context?.markdown){
           const note=title.createEl("details");note.createEl("summary",{text:"注解"});
           note.createDiv({text:l.context.markdown});
         }
+        const accesses=n?catalog.accesses(n):[];
         for(const alias of names){
-          const td=row.createEl("td");
+          const cell=rows?row.createEl("td"):row;
           for(const r of life?.records.filter(x=>x.alias===alias)??[]){
-            const match=n&&matchLife(r,catalog.accesses(n));
-            td.createEl("strong",{text:r.operation+" · "+r.object+" · "+r.category});
+            const match=n&&matchLife(r,accesses),td=cell.createDiv("co-life-event");
+            td.createEl("strong",{text:(list?r.alias+" · ":"")+r.operation+" · "+r.object+" · "+r.category});
             td.createDiv({text:(r.before||"未知")+" → "+(r.after||"未知")});
             td.createDiv({text:r.trigger});
-            if(!match){td.createDiv({text:"待复核 · 请在本步注解重选访问"});continue;}
+            if(!match){
+              td.createDiv({text:"待复核 · "+(n?lifeProblem(r,n,accesses):"来源失效")+"，请回来源步骤重选访问"});
+              continue;
+            }
             const open=async(field:boolean)=>{
-              const {catalog:c}=await this.snapshot(),source=c.lookup(l.link,this.path);
-              const fresh=source&&matchLife(r,c.accesses(source));
-              if(!fresh)throw Error("来源或声明已变化，请重新核对。");
+              const c=await this.snapshot(),source=c.current(match.source);
+              if(!root.isConnected)return;
+              if(c.lookup(l.link,this.path)!==source)throw Error("步骤引用已变化，请重新检查。");
+              const current=c.accesses(source),fresh=matchLife(r,current);
+              if(!fresh)throw Error(lifeProblem(r,source,current)+"，请重新检查。");
+              if(fresh.target!==c.current(match.target!))throw Error("字段声明已改绑，请重新检查。");
               const ref=field?fresh.target!.entry.ref:fileRange(fresh.source.entry.ref,r.line,r.line);
               new ProofModal(this.app,this.store,ref,r.alias+" · "+r.qualified,fresh.access.note).open();
             };
@@ -100,7 +121,23 @@ export class LifeView extends Modal{
         }
       }
     };
-    filter.onchange=render;render();
+    const resize=()=>{
+      const next=root.clientWidth>0&&root.clientWidth<500;
+      if(next===narrow&&body.childElementCount)return;
+      const focused=body.contains(root.ownerDocument.activeElement);
+      narrow=next;
+      filter.value=selected??(narrow?aliases[0]??"":"");
+      render();
+      if(focused)filter.focus();
+    };
+    filter.onchange=()=>{selected=filter.value;render();body.scrollTop=0;};
+    tools.createEl("button",{text:"重新检查"}).onclick=()=>void this.snapshot().then(c=>{
+      if(root.isConnected){catalog=c;render();}
+    }).catch(e=>new Notice(String(e)));
+    resize();
+    if(typeof ResizeObserver!=="undefined"){
+      this.observer=new ResizeObserver(resize);this.observer.observe(root);
+    }
     if(!aliases.length)root.createDiv({text:"暂无对象。编辑步骤注解，从已记录访问中选择证据。"});
   }
 }

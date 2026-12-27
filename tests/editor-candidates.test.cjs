@@ -73,15 +73,15 @@ test("queue keeps partial receipts and ignores completed IDs even after undo, st
  assert.deepEqual(await p.bridge.candidateBatches(),[]);
  assert.match(require("./host.cjs").warnings.at(-1),/冲突/);
 });
-test("interrupted writes can acknowledge exact records only, with no edit or source fetch",async t=>{
+test("legacy relation hashes alone cannot prove a write, even with the original Markdown",async t=>{
  const {p,open}=setup(t),v=open(path,doc),file=queue(t,p);
  const [delivery]=await p.bridge.candidateBatches();
  await delivery.save({...delivery.receipt,state:"冲突",writing:{key:api.nodeKey(source),records:await Promise.all(existing.map(e=>api.fingerprint(e.raw))),results:batch.items.map(()=>"已处理")}});
  p.commands.find(c=>c.id==="review-candidates").callback();
  const recover=()=>byText(document.querySelector(".co-review"),"仅补回执");
- await until(recover);recover().click();
- await until(()=>document.querySelector(".co-review").textContent.includes("没有待审核"));
- assert.equal(JSON.parse(fs.readFileSync(file+".ack")).state,"已处理");
+ await until(()=>recover()||document.querySelector(".co-review-row"));assert(!recover());
+ assert.match(document.querySelector(".co-review").textContent,/人工/);
+ assert.equal(JSON.parse(fs.readFileSync(file+".ack")).state,"冲突");
  assert(!undo(v));assert.equal(v.state.doc.toString(),doc);
 });
 test("unmapped internal locations cannot fall through to public source requests",async()=>{
@@ -108,4 +108,118 @@ test("target deletion during review blocks the whole transaction without losing 
  const at=raw.indexOf(" ^co-ext4\n");v.dispatch({changes:{from:at,to:at+9,insert:" ^co-gone"}});
  const before=v.state.doc.toString();byText(root,"保存所选").click();await until(()=>!byText(root,"预览差异").disabled);
  assert.equal(v.state.doc.toString(),before);assert.equal(input.value,"ext4");assert.match(root.querySelector(".co-parent-help").textContent,/删除|变化/);
+});
+
+async function audition(t){
+ const {p,open,docs}=setup(t),raw=doc.replace(/^    <!-- co-relation .* --> L1732 .*\n/gm,"");
+ const v=open(path,raw),file=queue(t,p);
+ p.active.save=async()=>docs.set(path,v.state.doc.toString());
+ let evidence=".lookup = fn";
+ p.store.get=async r=>Array(5000).fill(r.start===4215?evidence:"source");
+ const show=async()=>{
+   p.commands.find(c=>c.id==="review-candidates").callback();
+   await until(()=>document.querySelector(".co-review-row")||byText(document.querySelector(".co-review"),"仅补回执"));
+   return document.querySelector(".co-review");
+ };
+ const root=await show(),row=root.querySelector(".co-review-row");
+ for(const [selector,value] of [[".co-decision","确认条件实现"],[".co-evidence","1"]]){
+   const el=row.querySelector(selector);el.value=value;el.dispatchEvent(new window.Event("change",{bubbles:true}));
+ }
+ row.querySelector("input[type=checkbox]").click();
+ const input=row.querySelector("input[type=text]");input.value="ext4";input.dispatchEvent(new window.Event("input",{bubbles:true}));
+ byText(root,"预览差异").click();await until(()=>!byText(root,"保存所选").disabled);
+ const save=async()=>{
+   const b=byText(root,"保存所选");b.click();b.click();
+   await until(()=>!byText(root,"预览差异").disabled);
+ };
+ const change=text=>{v.dispatch({changes:{from:0,to:v.state.doc.length,insert:text}});docs.set(path,text);};
+ const ack=()=>JSON.parse(fs.readFileSync(file+".ack"));
+ const interrupt=async()=>{
+   // Simulate a failed final rename after the genuine transaction and disk save.
+   const rename=p.bridge.fs.rename;
+   t.after(()=>p.bridge.fs.rename=rename);
+   p.bridge.fs.rename=async(a,b)=>{
+     if(b===file+".ack"&&JSON.parse(fs.readFileSync(a)).state==="部分完成")throw Error("中断");
+     return rename(a,b);
+   };
+   await save();p.bridge.fs.rename=rename;
+   assert(ack().writing);assert.equal(docs.get(path),v.state.doc.toString());
+   assert.equal(api.relations(api.parseEntries(docs.get(path)).find(e=>e.id==="co-dispatch").detail).length,1);
+   root.remove();
+ };
+ return {p,v,raw,root,show,ack,change,save,interrupt,alter:()=>evidence=".lookup = other"};
+}
+test("double submit and interrupted partial receipt recover once, undo and redelivery keep the decision",async t=>{
+ const a=await audition(t);await a.interrupt();
+ const modal=await a.show(),b=byText(modal,"仅补回执");assert(b);b.click();b.click();
+ await until(()=>a.ack().state==="部分完成");
+ assert.deepEqual(a.ack().results,["条件实现","已配对","","","",""]);
+ assert(undo(a.v));assert.equal(a.v.state.doc.toString(),a.raw);
+ const [delivery]=await a.p.bridge.candidateBatches();assert.equal(delivery.receipt.results[0],"条件实现");
+});
+for(const [why,mutate] of [
+ ["目标删除",s=>s.replace(" ^co-ext4\n"," ^co-lost\n")],
+ ["目标提交",s=>s.replace(batch.items[0].url,batch.items[0].url.replace(source.entry.ref.sha,"b".repeat(40)))],
+ ["目标改绑",s=>s.replace(batch.items[0].url,batch.items[0].url.replace("1788","1787"))],
+ ["来源角色",s=>s.replace("call --> ^co-dispatch","block --> ^co-dispatch")],
+ ["来源说明",s=>s.replace("按目录 inode","另一个 inode")],
+ ["赋值内容",null],
+ ["重复关系",s=>s.replace(/^    <!-- co-relation .* --> L1732 .*$/m,"$&\n$&")]
+])test("interrupted recovery refuses "+why+" despite original relation hash",async t=>{
+ const a=await audition(t);await a.interrupt();
+ if(mutate)a.change(mutate(a.v.state.doc.toString()));else a.alter();
+ const before=a.v.state.doc.toString(),m=await a.show();
+ assert(!byText(m,"仅补回执"));assert.match(m.textContent,/人工/);assert(a.ack().writing);assert.equal(a.v.state.doc.toString(),before);
+});
+test("receipt click rechecks a deleted target after rendering",async t=>{
+ const a=await audition(t);await a.interrupt();const m=await a.show();
+ a.change(a.v.state.doc.toString().replace(" ^co-ext4\n"," ^co-gone\n"));byText(m,"仅补回执").click();
+ await until(()=>!a.ack().writing||m.textContent.includes("人工"));assert(a.ack().writing);
+});
+test("changed assignment after preview blocks save and preserves decisions",async t=>{
+ const a=await audition(t);a.alter();await a.save();
+ assert.equal(a.v.state.doc.toString(),a.raw);assert.match(a.root.textContent,/依据|证据/);
+ assert.equal(a.root.querySelector(".co-decision").value,"确认条件实现");assert.equal(a.root.querySelector("input[type=text]").value,"ext4");
+});
+test("unflushed editor transaction leaves a recoverable intent and never a final receipt",async t=>{
+ const a=await audition(t);
+ a.p.active.save=async()=>{};
+ await a.save();assert(a.ack().writing);assert.equal(a.ack().state,"冲突");
+});
+test("a stale decision cannot consume a changed or already completed receipt item",async t=>{
+ const {p}=setup(t);queue(t,p);const [a]=await p.bridge.candidateBatches();
+ const partial={...a.receipt,state:"部分完成",results:["忽略","","","","",""]};
+ await a.save(partial);
+ const [b]=await p.bridge.candidateBatches();
+ await assert.rejects(b.save({...partial,results:["条件实现","已配对","","","",""]}),/冲突/);
+ await assert.rejects(b.save({...partial,results:["忽略","条件实现","","","",""]}),/角色/);
+});
+test("candidate omissions distinguish duplicate IDs, wrong role, changed commit and no node",()=>{
+ const n=get("ext4"),ref=n.entry.ref,reason=ns=>api.candidateProblem(ns,ref,"function");
+ assert.match(reason([{...n,duplicateId:true}]),/块 ID 重复/);
+ assert.match(reason([{...n,entry:{...n.entry,kind:"block"}}]),/角色/);
+ assert.match(reason([{...n,entry:{...n.entry,ref:api.parseRef(ref.url.replace(ref.sha,"b".repeat(40)))}}]),/提交/);
+ assert.match(reason([]),/不存在/);
+});
+test("a disk change hidden by an open editor cannot be overwritten before a candidate save",async t=>{
+ const a=await audition(t);
+ const changed=a.raw.replace(" ^co-ext4\n"," ^co-changed\n");
+ a.p.app.vault.read=async()=>changed;
+ await a.save();
+ assert(a.v.state.doc.toString()===a.raw);assert.match(a.root.querySelector(".co-parent-help").textContent,/磁盘|不存在/);
+ assert.equal(a.root.querySelector("input[type=text]").value,"ext4");
+});
+test("separate disk-only target change invalidates review even when the cached stamp is unchanged",async t=>{
+ const {p,open,docs}=setup(t),raw=doc.replace(/^    <!-- co-relation .* --> L1732 .*\n/gm,"");
+ const line=raw.split("\n").find(l=>l.endsWith(" ^co-ext4"));
+ docs.set("Other.md",line);const initial=raw.replace(line,""),v=open(path,initial);
+ queue(t,p);p.store.get=async()=>Array(5000).fill(".lookup = fn");
+ p.commands.find(c=>c.id==="review-candidates").callback();await until(()=>document.querySelector(".co-review-row"));
+ const root=document.querySelector(".co-review"),row=root.querySelector(".co-review-row");
+ const action=row.querySelector(".co-decision");action.value="记录为待确认";action.dispatchEvent(new window.Event("change",{bubbles:true}));
+ const input=row.querySelector("input[type=text]");input.value="待核对";input.dispatchEvent(new window.Event("input",{bubbles:true}));
+ byText(root,"预览差异").click();await until(()=>!byText(root,"保存所选").disabled);
+ docs.set("Other.md",line.replace("co-ext4","co-gone"));
+ byText(root,"保存所选").click();await until(()=>!byText(root,"预览差异").disabled);
+ assert(v.state.doc.toString()===initial);assert.match(root.querySelector(".co-parent-help").textContent,/不存在|磁盘/);
 });

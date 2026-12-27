@@ -14,21 +14,27 @@ const name=(n:IndexedNode)=>declaration(n.entry)!.qualified;
 export class StructureGraphView extends Modal{
   private observer?:ResizeObserver;
   constructor(app:App,private model:StructureGraph,private start:IndexedNode,private store:SourceStore,
-    private check:()=>Promise<ReferenceCatalog>,private failed:number){super(app);}
+    private check:()=>Promise<ReferenceCatalog>,private warning:string,private reload:()=>Promise<void>){super(app);}
   onClose(){this.observer?.disconnect();this.contentEl.empty();}
   onOpen(){
-    const root=this.contentEl,g=this.model,center=g.card(this.start);
+    const root=this.contentEl,g=this.model;
     root.addClass("co-modal","co-reading-map","co-structure");
     root.createEl("h2",{text:"结构关系 · "+name(this.start)});
-    if(this.failed||g.invalid)root.createDiv({text:this.failed+" 篇读取失败 · "+g.invalid+" 条无效关系，请在来源节点修复后重新打开。"});
+    if(this.warning)root.createDiv({text:this.warning});
+    if(g.problems.length){
+      const issues=root.createEl("details");
+      issues.createEl("summary",{text:g.problems.length+" 条无效关系，返回来源的「源码关系」修复"});
+      for(const text of g.problems)issues.createDiv({text});
+    }
     const bar=root.createDiv("co-flex");
+    bar.createEl("button",{text:"重新检查"}).onclick=()=>void this.reload().then(()=>this.close(),e=>new Notice(String(e)));
     const filter=(title:string,options:string[])=>{
       const select=bar.createEl("select",{attr:{"aria-label":title}});
       for(const text of options)select.createEl("option",{text}).value=text;
       select.onchange=()=>draw();return select;
     };
     const dir=filter("方向",["双向","指出","指入"]),kind=filter("关系类型",["全部关系",...structural]);
-    const expanded=new Set([center]),positions=new Map<IndexedNode,Point>();
+    const expanded=new Set([this.start]),excluded=new Set<IndexedNode>(),positions=new Map<IndexedNode,Point>();
     let list=root.clientWidth>0&&root.clientWidth<500,scale=1,x=0,y=0;
     const toggle=bar.createEl("button"),stage=root.createDiv("co-stage"),world=stage.createDiv("co-world");
     const controls:HTMLButtonElement[]=[];
@@ -61,7 +67,7 @@ export class StructureGraphView extends Modal{
       this.observer?.disconnect();cards.clear();world.empty();links.empty();
       toggle.textContent=list?"切换图形":"分层列表";
       stage.classList.toggle("is-list",list);controls.forEach(b=>b.hidden=list);
-      const {cards:visible,edges}=g.visible(center,expanded,["both","out","in"][dir.selectedIndex],kind.selectedIndex?kind.value:"");
+      const {cards:visible,edges}=g.visible(this.start,expanded,["both","out","in"][dir.selectedIndex],kind.selectedIndex?kind.value:"",excluded);
       const svg=root.ownerDocument.createElementNS("http://www.w3.org/2000/svg","svg");
       if(!list)world.append(svg);
       const levels=new Map<number,number>();
@@ -71,8 +77,23 @@ export class StructureGraphView extends Modal{
         title.textContent=(declaration(n.entry)?.field?"独立字段 ":"struct ")+name(n)+" · "+n.entry.ref.sha.slice(0,8);
         title.title=n.path+" · "+n.entry.ref.url;
         const buttons=card.createDiv("co-flex");
-        const b=buttons.createEl("button",{text:expanded.has(n)?"收起":"展开",attr:{"aria-label":(expanded.has(n)?"收起 ":"展开 ")+name(n)}});
-        b.onclick=()=>{if(expanded.has(n))expanded.delete(n);else expanded.add(n);draw();cards.get(n)?.focus({preventScroll:true});};
+        const expand=(el:HTMLElement,m:IndexedNode)=>{
+          const whole=expanded.has(n),open=expanded.has(m)||whole&&!excluded.has(m);
+          const text=open?"收起":"展开";
+          const b=el.createEl("button",{text,attr:{"aria-label":text+" "+name(m),"aria-expanded":String(open)}});
+          b.onclick=()=>{
+            if(m===n){
+              for(const field of g.fields.get(n)??[]){expanded.delete(field);excluded.delete(field);}
+              if(whole)expanded.delete(n);else expanded.add(n);
+            }else if(whole){
+              if(open)excluded.add(m);else excluded.delete(m);
+            }else if(open)expanded.delete(m);else expanded.add(m);
+            draw();
+            cards.get(n)?.querySelectorAll("button")[index]?.focus({preventScroll:true});
+          };
+          const index=[...card.querySelectorAll("button")].indexOf(b);
+        };
+        expand(buttons,n);
         const declarationLink=(container:HTMLElement,m:IndexedNode,text:string)=>{
           const target=container.createEl("button",{text});
           if(m===this.start)target.addClass("mod-cta");
@@ -83,7 +104,10 @@ export class StructureGraphView extends Modal{
           });
         };
         declarationLink(buttons,n,"声明 "+label(n.entry.ref));
-        for(const field of g.fields.get(n)??[])declarationLink(card,field,"成员 · "+name(field));
+        for(const field of g.fields.get(n)??[]){
+          const row=card.createDiv("co-flex co-graph-field");
+          expand(row,field);declarationLink(row,field,"成员 · "+name(field));
+        }
         if(list){card.style.marginLeft=Math.min(6,depth)*.75+"em";continue;}
         const at=positions.get(n)??{x:16+depth*264,y:levels.get(depth)??16};
         positions.set(n,at);levels.set(depth,at.y+card.offsetHeight+30);
@@ -113,7 +137,11 @@ export class StructureGraphView extends Modal{
         item.createDiv({text:title+" · "+r.condition});
         const show=(proof:boolean)=>guard(c=>{
           const a=c.current(source),b=c.current(target);
-          if(!relations(a.entry.detail).some(row=>row.raw===r.raw)||c.lookup(r.link,a.path)!==b)throw Error("关系已变，请重新打开关系图。");
+          if(declaration(a.entry)?.qualified!==name(source)||declaration(b.entry)?.qualified!==name(target))
+            throw Error("声明已改绑，请重新检查。");
+          const count=relations(a.entry.detail).filter(row=>row.raw===r.raw).length;
+          if(count>1)throw Error("关系记录重复，请在来源中修复。");
+          if(!count||c.lookup(r.link,a.path)!==b)throw Error("关系或证据已变化，请重新检查。");
           new ProofModal(this.app,this.store,proof?r.evidence!:fileRange(source.entry.ref,r.line,r.line),title,r.condition).open();
         });
         item.createEl("button",{text:"来源 L"+r.line}).onclick=()=>show(false);

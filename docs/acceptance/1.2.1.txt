@@ -1,0 +1,315 @@
+=== verified ===
+OK fs/dcache.c
+OK fs/ext4/namei.c
+OK fs/namei.c
+OK fs/overlayfs/dir.c
+OK fs/overlayfs/namei.c
+OK fs/overlayfs/util.c
+OK fs/xfs/xfs_iops.c
+OK include/linux/dcache.h
+OK include/linux/fs.h
+OK include/linux/path.h
+	struct super_block	*i_sb;
+	struct path			f_path;
+	struct dentry *dentry;
+	seqcount_spinlock_t d_seq;	/* per dentry seqlock */
+	struct dentry *d_parent;	/* parent directory */
+	struct inode *d_inode;		/* Where the name belongs to - NULL is
+		if (read_seqcount_retry(&parent->d_seq, nd->seq))
+		old = inode->i_op->lookup(inode, dentry, flags);
+static struct dentry *ext4_lookup(struct inode *dir, struct dentry *dentry, unsigned int flags)
+{
+const struct inode_operations ext4_dir_inode_operations = {
+	.create		= ext4_create,
+	.lookup		= ext4_lookup,
+STATIC struct dentry *
+xfs_vn_lookup(
+static const struct inode_operations xfs_dir_inode_operations = {
+	.create			= xfs_vn_create,
+	.lookup			= xfs_vn_lookup,
+struct dentry *ovl_lookup(struct inode *dir, struct dentry *dentry,
+			  unsigned int flags)
+const struct inode_operations ovl_dir_inode_operations = {
+	.lookup		= ovl_lookup,
+=== windows ===
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+[
+  [ 'VFS-Call-Chain.md', 10001, true ],
+  [ 'VFS-Call-Chain.md', 10001, false ]
+]
+popout about:blank
+[
+  [ 'VFS-Call-Chain.md', 10010, true ],
+  [ 'VFS-Call-Chain.md', 10010, false ]
+]
+Error: 审阅后节点已变化，请重新核对 VFS-Call-Chain.md#^co-dispatch
+[ [ 'VFS-Call-Chain.md', 10001, true ] ]
+=== conflict ===
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+deleted Error: 原位置不存在 · VFS-Call-Chain.md#^co-ext4 · 节点已删除、改 ID 或移动，无法判定，请重新定位
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+revision Error: 节点更换源码 · 提交已变化 adc21867 → bbbbbbbb · VFS-Call-Chain.md#^co-ext4，请重新选择。
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+rebound Error: 节点更换源码 · 文件或范围已改绑 · VFS-Call-Chain.md#^co-ext4，请重新选择。
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+conflict tests OK
+=== break ===
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 条件实现 [[#^co-ext4|ext4_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/ext4/namei.c#L4215-L4217) · ext4 目录使用 ext4_dir_inode_operations
+＋ L1732 条件实现 [[#^co-xfs|xfs_vn_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/xfs/xfs_iops.c#L1150-L1152) · XFS 目录未开启 ASCII 大小写不敏感模式时使用 xfs_dir_inode_operations
+{
+  batch: '720ab3bd5926f06f5ac5ac337f91865787ed8cc20a80743a4528fec859530456',
+  state: '部分完成',
+  results: [ '条件实现', '已配对', '条件实现', '已配对', '', '' ]
+} 仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。
+verified disk, waiting for final ack
+stopped at receipt boundary
+=== stale ===
+审核编辑器候选
+冲突 · fs/namei.c L1732 · adc21867 · 1798337192-23250-2383407999
+重新核对
+上次保存中断 · Error: 原位置不存在 · VFS-Call-Chain.md#^co-ext4 · 节点已删除、改 ID 或移动，无法判定，请重新定位 请人工复核，未自动重写。
+=== recover ===
+审核编辑器候选
+冲突 · fs/namei.c L1732 · adc21867 · 1798337192-23250-2383407999
+重新核对
+仅补回执
+已核对磁盘、节点、条件与依据。
+{
+  batch: '720ab3bd5926f06f5ac5ac337f91865787ed8cc20a80743a4528fec859530456',
+  state: '部分完成',
+  results: [ '条件实现', '已配对', '条件实现', '已配对', '', '' ]
+}
+=== overlay ===
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 ＋ L1732 待确认 [[#^co-overlay|ovl_lookup()]] · OverlayFS 目录使用 ovl_dir_inode_operations
+{
+  batch: '720ab3bd5926f06f5ac5ac337f91865787ed8cc20a80743a4528fec859530456',
+  state: '部分完成',
+  results: [ '条件实现', '已配对', '条件实现', '已配对', '待确认', '' ]
+}
+重新选根
+两侧
+调用者
+调用目标
+收起全部
+刷新
+__lookup_slow() · fs/namei.c · adc21867 · VFS-Call-Chain.md#^co-lookup-slow
+调用者 · 0 已确认
+调用目标 · 2 已确认
+·
+ext4_lookup()
+L1732
+条件实现 · fs/namei.c · fs/ext4/namei.c
+条件与依据
+·
+xfs_vn_lookup()
+L1732
+条件实现 · fs/namei.c · fs/xfs/xfs_iops.c
+条件与依据
+待确认 · 1
+·
+ovl_lookup()
+L1732
+待确认 · fs/namei.c · fs/overlayfs/namei.c
+条件与依据
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 已存在 · ext4_lookup() · ext4 目录使用 ext4_dir_inode_operations
+已存在 · xfs_vn_lookup() · XFS 目录未开启 ASCII 大小写不敏感模式时使用 xfs_dir_inode_operations
+待确认 → L1732 条件实现 [[#^co-overlay|ovl_lookup()]] [依据](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/overlayfs/dir.c#L1400-L1401) · OverlayFS 目录使用 ovl_dir_inode_operations
+{"batch":"0a56a760be017d26d47ca12d8afb0ac603d76404a10d64e28df2ada83408640e","state":"已处理","results":["条件实现","已配对","条件实现","已配对","条件实现","已配对"]}
+重新选根
+两侧
+调用者
+调用目标
+收起全部
+刷新
+__lookup_slow() · fs/namei.c · adc21867 · VFS-Call-Chain.md#^co-lookup-slow
+调用者 · 0 已确认
+调用目标 · 3 已确认
+·
+ext4_lookup()
+L1732
+条件实现 · fs/namei.c · fs/ext4/namei.c
+条件与依据
+·
+xfs_vn_lookup()
+L1732
+条件实现 · fs/namei.c · fs/xfs/xfs_iops.c
+条件与依据
+·
+ovl_lookup()
+L1732
+条件实现 · fs/namei.c · fs/overlayfs/namei.c
+条件与依据
+one undo exact match
+redelivery after undo OK
+=== exact ===
+仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。 已存在 · ext4_lookup() · ext4 目录使用 ext4_dir_inode_operations
+已存在 · xfs_vn_lookup() · XFS 目录未开启 ASCII 大小写不敏感模式时使用 xfs_dir_inode_operations
+已存在 · ovl_lookup() · OverlayFS 目录使用 ovl_dir_inode_operations
+three existing edges still exact
+stale life pin blocked; source restored
+=== internal ===
+{ remote: 0, configured: false }
+=== graph ===
+cards 2 edges 1
+cards 5 edges 6
+cards 5 edges 6
+cards 2 edges 2
+cards 2 edges 3
+cards 2 edges 1
+cards 1 edges 0
+cards 2 edges 1
+cards 1 edges 0
+graph navigation, shared collapse and byte comparison OK
+=== last ===
+call tree OK
+individual fields and proof OK
+narrow navigation OK
+=== life ===
+life cancel + save + reopen + undo OK
+light [ [ 420, 420 ], [ 410, 410 ], [ 410, 410 ] ]
+dark [ [ 420, 420 ], [ 410, 410 ], [ 410, 410 ] ]
+restored
+=== regression ===
+...
+1..346
+# tests 346
+# suites 0
+# pass 346
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9561.750196
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.088s
+
+OK
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.645s
+
+OK
+待关联 co-git://team/core/blob/a3fa9b53948956e0ea31d8c0555f8bd4ed114283/Makefile#L1 · 已选 0
+已送审 1798337513-27590-1938184781
+跳过第 1 项 · 未保存或已加载缓冲区与磁盘不一致
+没有选择有效候选
+GitHub and internal permalink tests passed
+call-tree
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 967.109159
+lifecycle
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1283.323602
+structure-graph
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 767.429639
+editor-candidates
+1..23
+# tests 23
+# suites 0
+# pass 23
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2082.104723
+VFS call chain, flow and call capture, undo and return verified
+1656 1702 [ 'lookup_fast()', 'd_revalidate()', 'if (likely(status > 0))' ] 1 request
+2343 2436 [ 'link_path_walk()', 'for (;;)', 'switch (lastword)', 'LAST_DOTDOT' ] 1 request
+2036 2060 [ 'walk_component()' ] 1 request
+{
+  beforeExpand: 1000,
+  afterExpand: 1000,
+  visible: 1,
+  expanded: 2,
+  phase: 'cold',
+  notes: 1000,
+  nodes: 10000,
+  reads: 1000,
+  indexMs: 108.8,
+  searchMs: 10.7
+}
+{
+  beforeExpand: 1000,
+  afterExpand: 1000,
+  visible: 1,
+  expanded: 2,
+  phase: 'cached',
+  notes: 1000,
+  nodes: 10000,
+  reads: 0,
+  indexMs: 4,
+  searchMs: 8.4
+}
+{
+  beforeExpand: 1001,
+  afterExpand: 1001,
+  visible: 1,
+  expanded: 2,
+  phase: 'one change',
+  notes: 1000,
+  nodes: 10000,
+  reads: 1,
+  indexMs: 4.1,
+  searchMs: 8.9
+}
+PASS
+=== candidate queue from visible terminals ===
+PASSED vim
+relation-1798337192-23250-2383407999.json https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1732
+   definition fs/ext4/namei.c#L1788-L1841
+   evidence fs/ext4/namei.c#L4215-L4217
+   definition fs/xfs/xfs_iops.c#L309-L332
+   evidence fs/xfs/xfs_iops.c#L1150-L1152
+   definition fs/overlayfs/namei.c#L1029-L1371
+   evidence fs/overlayfs/dir.c#L1400-L1401
+relation-1798337196-23250-2935452768.json https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1732
+   definition fs/ext4/namei.c#L1788-L1841
+   evidence fs/ext4/namei.c#L4215-L4217
+PASSED nvim
+relation-1798337204-23453-3620172872.json https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1732
+   definition fs/ext4/namei.c#L1788-L1841
+   evidence fs/ext4/namei.c#L4215-L4217
+   definition fs/xfs/xfs_iops.c#L309-L332
+   evidence fs/xfs/xfs_iops.c#L1150-L1152
+   definition fs/overlayfs/namei.c#L1029-L1371
+   evidence fs/overlayfs/dir.c#L1400-L1401
+relation-1798337208-23453-2719779441.json https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1732
+   definition fs/ext4/namei.c#L1788-L1841
+   evidence fs/ext4/namei.c#L4215-L4217
+PASSED lsp
+relation-1798337161-22869-111048353.json co-git://lab/check/blob/87772ad3cfd53a86646719766d40708c16affad8/demo.c#L2
+   definition demo.c#L1
+relation-1798337165-22869-1960022795.json co-git://lab/check/blob/87772ad3cfd53a86646719766d40708c16affad8/demo.cpp#L1
+   definition demo.cpp#L2
+=== SHA-256 and length in bytes ===
+aaec32b5a274925b670058fa8e47ae14e4ba3d7725d870ed93561f2cdcbeab5d 11306 blank.md
+ffcd5fccc8c98390272a20d36fd5dcda64a4afacff48ec0175a958195e7eb47f 12322 partial.md
+14bfd8cc3902dab3b28f5717029afe48edf9488ec6d3d826eaff3dc4b5d520e5 12698 pending.md
+ba419dee8d003c62667ff5194a1f587f9ea989db60411d4374589892f18f6851 12822 original.md
+5cc0d8d81aa44f1fee95c22268e3bf170a6f91bafd13e167289fa3407e949175 3554 CodeOutline-E2E/VFS-Sequence.md
+c6126f15aeb80e6373ef7dbcb6d0c2f24144d29aa2eb7c9373bab16cc5731fe5 723934 CodeOutline-E2E/.obsidian/plugins/code-outline/main.js
+271b8c7706e94129a3ddc43bbb1b9c7f7723c43c1103056795ae52e19f1775f4 326 CodeOutline-E2E/.obsidian/plugins/code-outline/manifest.json
+92e194f8804c1912507f963fb03b94e964360c7336991c5515cfb555d1e83023 88689 CodeOutline-E2E/.obsidian/plugins/code-outline/styles.css

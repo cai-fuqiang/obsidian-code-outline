@@ -1,7 +1,7 @@
 import {contains} from "./ranges";
 import {sameRevision} from "./field-access";
 import {editRelation,relations,type RelationInput} from "./relations";
-import {parseRef,type Ref} from "./source";
+import {parseRef,snippet,type SourceStore,type Ref} from "./source";
 import {nodeKey,type ReferenceCatalog} from "./reference-catalog";
 import type {IndexedNode} from "./vault-index";
 
@@ -55,9 +55,10 @@ export function reviewRelations(source:IndexedNode,choices:Choice[],catalog?:Ref
     const matches=prior.filter(r=>r.destination===encodeURIComponent(target.entry.ref.url).replaceAll("-","%2D")&&
       r.origin===encodeURIComponent(source.entry.ref.url).replaceAll("-","%2D"));
     const exact=matches.find(r=>r.kind===input.kind&&r.condition===input.condition.trim()&&r.evidence?.url===input.evidence?.url);
+    if(exact&&matches.filter(r=>r.raw===exact.raw).length>1)throw Error("关系记录重复，请先人工核对。");
     if(exact){records.push(exact.raw);diff.push("已存在 · "+target.entry.title+" · "+exact.condition);continue;}
     const promote=matches.length===1&&matches[0].kind==="待确认"&&input.kind==="条件实现"?matches[0]:undefined;
-    if(prior.length&&!promote)throw Error("与已有关系冲突，请在源码关系中核对 "+target.entry.title);
+    if(prior.length&&(!promote||prior.length!==1))throw Error("与已有关系冲突，请在源码关系中核对 "+target.entry.title);
     detail=editRelation({...source,entry:{...source.entry,detail}},promote,choice);
     const record=relations(detail).find(r=>r.link===link&&r.line===input.line)!;
     records.push(record.raw);
@@ -66,7 +67,7 @@ export function reviewRelations(source:IndexedNode,choices:Choice[],catalog?:Ref
   return {detail,diff,records};
 }
 
-export type Receipt={batch:string;state:string;results:string[];writing?:{key:string;records:string[];results:string[]}};
+export type Receipt={batch:string;state:string;results:string[];writing?:Writing};
 export function deliveryState(results:string[]){
   if(results.includes("冲突"))return "冲突";
   return results.every(Boolean)?"已处理":results.some(Boolean)?"部分完成":"待审核";
@@ -74,4 +75,87 @@ export function deliveryState(results:string[]){
 export async function fingerprint(text:string){
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+}
+
+// Only locations and digests leave the review window. Inserting a detail moves
+// subsequent Markdown offsets, so pin the block, parent and source range instead.
+const pin=(n:IndexedNode)=>({path:n.path,id:n.entry.id,url:n.entry.ref.url});
+type Pin=ReturnType<typeof pin>;
+export type Decision=Choice&{index:number;proof?:number};
+export type Writing={
+  source:Pin;items:{index:number;proof?:number;target:Pin;record:string}[];
+  results:string[];digest:string;
+};
+
+export async function reviewProof(store:SourceStore,batch:Batch,choices:Decision[]){
+  const seen=new Map<string,string>();
+  for(const {target,index,proof,input} of choices){
+    for(const ref of [batch.source,batch.items[index].ref,target.entry.ref,input.evidence]){
+      if(!ref||seen.has(ref.url))continue;
+      const selected=snippet(await store.get(ref),ref);
+      if(!selected.length)throw Error("范围超界 · "+ref.url);
+      seen.set(ref.url,selected.join("\n"));
+    }
+    if(input.kind==="条件实现"&&(proof===undefined||!input.evidence||
+      !/(?:^|[^=!<>])=(?!=)/m.test(seen.get(input.evidence.url)!)))throw Error("所选依据未包含赋值，请重新核对。");
+  }
+  return fingerprint(JSON.stringify([...seen]));
+}
+
+export async function writingIntent(batch:Batch,source:IndexedNode,choices:Decision[],catalog:ReferenceCatalog,
+  results:string[],proofHash:string):Promise<Writing>{
+  const plan=reviewRelations(source,choices,catalog);
+  const snapshot=(node:IndexedNode,detail=node.entry.detail)=>{
+    const {from,to,implementations,lineNotes,...fields}=node.entry;
+    return [pin(node),catalog.ancestors(node).map(pin),{...fields,detail},[...lineNotes]];
+  };
+  const items=await Promise.all(choices.map(async({target,index,proof},i)=>({
+    index,proof,target:pin(target),record:await fingerprint(plan.records[i])
+  })));
+  const origin=pin(source);
+  const digest=await fingerprint(JSON.stringify([batch,items,results,proofHash,
+    snapshot(source,plan.detail),choices.map(c=>snapshot(c.target))]));
+  return {source:origin,items,results,digest};
+}
+
+export async function verifyWriting(batch:Batch,w:Writing,c:ReferenceCatalog,store:SourceStore){
+  if(!w.source||!w.items?.length||!w.digest)throw Error("旧回执缺少节点和依据快照。");
+  const resolve=(p:Pin,ref:Ref,kind:"call"|"function")=>{
+    const n=c.locate(p.path,p.id);
+    if(n.entry.ref.url!==p.url)throw Error((kind==="call"?"来源":"目标")+"已改绑或提交已变化，请重新选择。");
+    if(!candidateNodes([n],ref,kind).length)throw Error("节点角色或范围已变化。");
+    return n;
+  };
+  const source=resolve(w.source,batch.source,"call"),choices:Decision[]=[];
+  const rows=relations(source.entry.detail);
+  const hashed=await Promise.all(rows.map(r=>fingerprint(r.raw)));
+  for(const {target,index,proof,record} of w.items){
+    const item=batch.items[index],evidence=proof===undefined?undefined:batch.items[proof];
+    if(item?.role!=="definition"||proof!==undefined&&evidence?.role!=="evidence")throw Error("候选角色不匹配。");
+    const node=resolve(target,item.ref,"function");
+    const matching=rows.filter((r,i)=>hashed[i]===record&&c.lookup(r.link,source.path)===node);
+    if(matching.length!==1)throw Error(matching.length?"关系记录不唯一。":"关系或赋值依据已变化，可能已撤销。");
+    const r=matching[0];
+    if(r.line<batch.source.start||r.line>batch.source.end||w.results[index]!==r.kind||
+      r.evidence?.url!==evidence?.ref.url||proof!==undefined&&w.results[proof]!=="已配对")
+      throw Error("行号、角色或依据与投递不一致。");
+    choices.push({index,proof,target:node,input:r,link:r.link});
+  }
+  const checksum=await reviewProof(store,batch,choices);
+  if((await writingIntent(batch,source,choices,c,w.results,checksum)).digest!==w.digest)
+    throw Error("节点、条件或源码证据已变化。");
+  return [source,...choices.map(x=>x.target)];
+}
+
+export function candidateProblem(nodes:IndexedNode[],ref:Ref,kind:"call"|"function"){
+  const samePath=nodes.filter(n=>!n.shared&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
+  const revision=samePath.filter(n=>sameRevision(n.entry.ref,ref));
+  const range=revision.filter(n=>contains(n.entry.ref,ref));
+  const roles=range.filter(n=>n.entry.kind===kind);
+  if(roles.some(n=>n.duplicateId))return "块 ID 重复，请先消除重号";
+  if(roles.some(n=>n.entry.unsafeMetadata))return "元数据损坏，请核对原文";
+  if(range.length&&!roles.length)return "节点角色不符，需要"+(kind==="call"?"调用点":"函数定义");
+  if(revision.length)return "未找到覆盖所选行的节点";
+  if(samePath.length)return "仅找到其他提交，请核对版本";
+  return "索引中不存在匹配节点";
 }

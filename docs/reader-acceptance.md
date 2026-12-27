@@ -1,5 +1,59 @@
 # 阅读与引用验收记录
 
+## 1.2.1 · 审核恢复、字段展开与窄屏时间线
+
+见[逐项审计和实施计划](superpowers/plans/2026-12-28-code-relationships-hardening.md)、[测试输出、投递位置与文件摘要](acceptance/1.2.1.txt)和[截图目录](images/1.2.1/)。历史记录维持原样。
+
+### 实机环境与复现准备
+
+Fedora 45，独立 HOME 和 XDG 目录，Obsidian 1.16.2 AppImage 解包版，中文界面。Playwright 连接专用实例的可见 X11 窗口。临时库只加载 1.2.1 和四篇 VFS 示例副本。Linux 为本机部分克隆的副本，固定在 `adc218676eef25575469234709c2d87185ca223a`。插件映射为仅本地读取。用 `git show <SHA>:<路径>` 与工作文件逐字节比较，10 个文件均通过。
+
+1. 将 `VFS-Call-Chain.md` 中 L1732 的三行 `co-relation` 从副本移除，保留定义，得到 11,306 字节的起点。另保留完整示例用于重投。其余文件为 `VFS-Structures.md`、`VFS-Sequence.md`、`VFS-Summary.md`。
+2. 从 `fs/namei.c` L1732 的 `inode->i_op->lookup` 开始，以下每组依次把定义和赋值放入 quickfix。手动核对赋值行，不由插件推断运行时分派。
+
+| 文件系统 | 定义 | 赋值依据 |
+| --- | --- | --- |
+| ext4 | fs/ext4/namei.c L1788–1841 | 同文件 L4215–4217 |
+| XFS | fs/xfs/xfs_iops.c L309–332 | 同文件 L1150–1152 |
+| OverlayFS | fs/overlayfs/namei.c L1029–1371 | fs/overlayfs/dir.c L1400–1401 |
+
+### 真实编辑器
+
+GTK/VTE 可见终端，Vim 9.2、Neovim 0.12.5，均使用 `-u NONE -i NONE -n` 和临时启动脚本。通过终端逐键输入，每次等候真实确认菜单。使用隔离联动目录，原样复制投递文件到测试实例的队列。
+
+- 执行 `:1732CodeOutlineRelationStart` 和 `:CodeOutlineCandidates quickfix`。先按 S、C 确认取消未生成文件，再次打开，逐项 D、E、D、E、D、E，最后 Y。两份投递各六项，核对角色、范围、窗口 ID、光标、跳转历史和 quickfix 未变。[Vim 定义](images/1.2.1/vim-quickfix0.png) · [Neovim 依据](images/1.2.1/nvim-quickfix1.png) · [合并送审](images/1.2.1/nvim-send.png)
+- 在 ext4/namei.c 用 V 选中定义，执行 `:CodeOutlineCandidates selection`，D 后 A 暂存。再选赋值，E 后 Y，结果与前两项相同。[Vim 选区](images/1.2.1/vim-selection.png) · [Vim 暂存](images/1.2.1/vim-staged.png) · [Neovim 选区](images/1.2.1/nvim-selection.png)。Vim 首次遇到 E15，定位到 `cpoptions` 的 C 位禁止续行。修复后在相同配置复测，脚本加载前后选项一致。
+- Neovim 在独立小型 Git 仓库启动真实 clangd 22.1.1。C 文件 L2 调用 `example`，用 `definition` 取到 [L1 函数](images/1.2.1/lsp-definition0.png)。C++ 文件 L1 声明纯虚函数 `A::run`，用 `implementation` 取到 [L2 重写](images/1.2.1/lsp-implementation0.png)。各按 D、Y，生成两份 `co-git://lab/check` 投递。没有建立整个 Linux 的 LSP 索引。
+
+### 真实 Obsidian 审核
+
+- 在[差异预览](images/1.2.1/preview.png)后分别[删除 ext4 目标](images/1.2.1/deleted.png)、[替换提交](images/1.2.1/revision.png)、[将定义起点改为 L1787](images/1.2.1/rebound.png)。保存均被阻止，外部修改保留，条件和选择仍在。各次还原副本并「重新核对」后可再次预览。
+- 在主窗口审核，另用[原生弹出窗口](images/1.2.1/popout.png)修改同一调用点的简注并保存。两窗口属于不同 document，Obsidian 将内容同步到两边，长度从 10,001 同步变成 10,010 个字符。主窗口[拒绝旧审核](images/1.2.1/conflict.png)，未覆盖新简注。两份缓冲区长期保持不同内容的情形仅由模拟宿主覆盖。
+- **实际中断和重启**。临时实例内在候选批次的 `save` 外包一层等待，仅挂起状态为「部分完成」的最终回执。确认磁盘两条关系、12,322 字节，已有 `writing` 且分项尚空。核对专用进程的用户数据目录后向该进程发 SIGKILL，正常启动同一临时库。第一次[重启](images/1.2.1/restart.png)直接补回执成功。最终构建复测时，在按钮出现后再删 ext4，点击时[转人工复核](images/1.2.1/restart-deleted.png)，刷新后无补回执按钮。恢复原文再重开，点「仅补回执」得到[部分完成](images/1.2.1/partial.png)，内容逐字节未变。这里验证的是应用中断，未模拟整机掉电。
+- 将 OverlayFS 明确存为待确认，看到[两条边和一个候选](images/1.2.1/dispatch2.png)。Neovim 重投，前两项已存在，第三项配对赋值后成为[第三条边](images/1.2.1/dispatch3.png)。一次 Ctrl+Z 恢复 12,698 字节原文，同 ID 重投不重写。对完整示例的另一批次[三条均已存在](images/1.2.1/existing.png)，确认后文件仍为原始 12,822 字节。
+- 从真实 LSP 队列选取内部仓库，确认本机无映射。对调用点、定义分别预览并重试，均提示[内部仓库未绑定](images/1.2.1/internal.png)，无 GitHub 链接。用计数包装该实例的 `SourceStore.remote`，四次操作共进入 0 次，插件 GitHub 源码请求为 0。未阻断 Obsidian 本身的更新检查。
+
+### 真实 Obsidian 阅读与编辑
+
+- [调用树](images/1.2.1/tree.png)从笔记进入。点击展开 L2415，Enter 展开 L2418，共四行。方向键收起第一条后仍有三行。点 L2049 核对 `dentry = lookup_fast(nd);`，Alt+← 返回后三行保留。
+- 从 [dentry.d_seq](images/1.2.1/field.png) 进入只有一条保护关系，点依据核对 fs/dcache.c L2220–2225。分别[展开成员](images/1.2.1/expanded.png)和 [struct file 全路径](images/1.2.1/five.png)，核对 fs.h L1044 的 f_path、path.h L10 的 dentry、dcache.h L85、87、89 的 d_seq、d_parent、d_inode 及 fs.h L645 的 i_sb。整图五卡六边。拖动标题后 SVG 路径改变，缩放、声明返回、列表切换均保留节点。
+- 在独立副本临时加入一条明确标注「仅为共享节点布局测试」的 d_seq 到 inode 的依赖。筛选「指出」，[两字段共享 inode](images/1.2.1/shared.png)，收起 d_seq [仍保留 inode](images/1.2.1/kept.png)，切换保护和指针筛选，再收起 d_inode 后仅余根卡。此依赖无内核语义。浏览前后两篇笔记逐字节相同，夹具未并入示例。
+- [宽屏表格](images/1.2.1/wide.png)动态缩至 [420 像素](images/1.2.1/narrow.png)，实测为有序列表，方向键切换至父目录项，点击 L1678、Enter 打开 d_seq 声明，回来源步骤聚焦第 6 步。加长标题和连续条件后，[浅色](images/1.2.1/long-light.png)和[深色](images/1.2.1/long-dark.png)内容区可见宽及滚动宽均为 420，列表均为 410。放宽后恢复表格。改访问对象时[待复核](images/1.2.1/stale-life.png)且无旧证据跳转。改别名取消后原文不变，保存后重开可见，一次撤销与磁盘原文一致。结束时四篇副本与仓库示例全部逐字节相同。
+
+### 自动回归与性能
+
+`npm test` 类型检查、构建和 346 项 Node 测试通过，0 失败、0 跳过、0 取消。单跑调用树 7、结构图 6、生命周期 9、候选 23 项，均已包含在总数中。两个 Python 测试文件各通过 1 项，Neovim headless Lua 通过。以指定提交 `fs/namei.c` 输入 `node tests/vfs.cjs`，调用、选区、撤销和返回通过。Node、VFS 脚本和性能测试使用模拟宿主。仅模拟覆盖的项目还包括文件读取故障、缓存时间和长度不变的改绑、旧回执、畸形数据、菱形循环、重复关系和访问歧义。
+
+`node tests/vault-performance.cjs` 使用 1,000 篇模拟笔记、10,000 个节点。下表为一次采样。1.2.0 记录的冷启动为 99.0 和 102.2 ms，本次略高。各阶段展开前后均从 1 行增至 2 行，没有额外读取。耗时没有排除本机负载波动，未测真实大库的磁盘延迟和帧率。
+
+| 场景 | 索引 ms | 查询 ms | 读取篇数 | 展开前后累计读取 |
+| --- | ---: | ---: | ---: | --- |
+| 冷启动 | 108.8 | 10.7 | 1,000 | 1,000 → 1,000 |
+| 缓存刷新 | 4.0 | 8.4 | 0 | 1,000 → 1,000 |
+| 修改一篇 | 4.1 | 8.9 | 1 | 1,001 → 1,001 |
+
+未验证第三方主题、其他操作系统、多个独立应用进程并发写入或不同内核配置下的实际分派。示例中的对象身份、释放时机及跨线程先后仍需运行时证据。
+
 ## 1.2.0 · 源码关系分析
 
 [四阶段计划](superpowers/plans/2026-12-27-code-relationships.md)中的 21 个任务均已勾选。以下把真实桌面、真实编辑器、旧版代码和模拟宿主分开记录。

@@ -57,3 +57,26 @@ test("fan-out pages share a snapshot, and stale path identities cannot navigate"
  const cat=new api.ReferenceCatalog({},changed);
  assert.throws(()=>api.verifyBranch(cat,rows[0]),/变化/);api.verifyBranch(cat,rows[1]);
 });
+test("catalog diagnoses duplicate, missing, possible move, ambiguous suffix, IO and divergent windows separately",async t=>{
+ const {nodes,get}=tree(),n=get("ext4"),link="VFS-Call-Chain#^co-ext4";
+ const cat=(ns,failed=[],conflicts=[])=>new api.ReferenceCatalog({},ns,failed,conflicts);
+ assert.match(cat([{...n,duplicateId:true}]).missing(link,path),/块 ID 重复/);
+ assert.match(cat([]).missing(link,path),/不存在/);
+ const moved={...n,path:"new.md"};
+ assert.throws(()=>cat([moved]).current(n),/可能已移动.*new.md/);
+ assert.match(cat(["a","b"].map(x=>({...n,path:x+"/"+path}))).missing(link,"Topic.md"),/不唯一/);
+ assert.match(cat([],[path]).missing(link,path),/读取失败/);
+ const {p,open}=setup(t);open(path,doc);open(path,doc+"\n");
+ const snap=await p.index.refresh();
+ assert.match(cat(snap.nodes,snap.failed,snap.conflicts).missing(link,path),/窗口.*不一致/);
+ assert(!cat([{...n,path:"new.md"}]).lookup(link,path));
+});
+test("a changed role or ambiguous relation cannot navigate even with identical URL and record",()=>{
+ const {tree:t,get,nodes}=tree(),[branch]=t.children(t.root(get("lookup-slow"),"out"));
+ for(const [n,patch,pattern] of [[get("ext4"),{kind:"block"},/角色|函数定义/],
+   [get("dispatch"),{detail:get("dispatch").entry.detail+"\n"+branch.edge.record.raw},/重复|不唯一/],
+   [get("dispatch"),{detail:""},/证据/]]){
+   const changed=nodes.map(x=>x===n?{...x,entry:{...x.entry,...patch}}:x);
+   assert.throws(()=>api.verifyBranch(new api.ReferenceCatalog({},changed),branch),pattern);
+ }
+});

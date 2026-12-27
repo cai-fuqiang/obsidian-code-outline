@@ -253,7 +253,17 @@ export class ReferenceView {
     const renderer=noteRenderer(this.app,m.path);
     m.disposers.add(renderer.unload);
     const writable=view&&!view.state.readOnly;
-    button(tools,"按对象查看",()=>new LifeView(this.app,block,m.path,this.index,this.store).open());
+    button(tools,"按对象查看",()=>new LifeView(this.app,block,m.path,this.index,this.store,i=>{
+      if(!this.mounts.has(el)||!el.isConnected||view&&view.state.sliceDoc(block.from,block.to)!==m.raw)
+        throw Error("流程步骤已变化，请重新打开时间线。");
+      const step=el.querySelectorAll<HTMLDetailsElement>(".co-ref-step-body > details")[i];
+      if(!step)throw Error("来源步骤不存在，请重新定位。");
+      group.open=step.open=true;
+      el.ownerDocument.defaultView?.requestAnimationFrame(()=>{
+        const title=step.querySelector("summary");
+        title?.focus();title?.scrollIntoView?.({block:"center"});
+      });
+    }).open());
     if(view&&writable)button(tools,"编辑步骤",()=>{
       if(block.links.some(l=>l.context?.life?.error)){new Notice("有损坏或未知的对象标记，流程仅可读取。");return;}
       if(this.editor)return;

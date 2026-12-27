@@ -85,7 +85,7 @@ export class ReadingMap extends Modal {
       try{
         const snap=await this.index.refresh(this.view);
         if(!this.live||generation!==token)return;
-        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
+        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed,snap.conflicts);
         if(!state.center&&this.current){
           try{
             const selected=catalog.current({path,entry:this.current});
@@ -96,7 +96,7 @@ export class ReadingMap extends Modal {
           try{
             const fresh=await this.index.refresh(this.view);
             if(!this.live||generation!==token)return;
-            verifyBranch(new ReferenceCatalog(this.host,fresh.nodes,fresh.failed),branch);
+            verifyBranch(new ReferenceCatalog(this.host,fresh.nodes,fresh.failed,fresh.conflicts),branch);
             if(proof)new ProofModal(this.host,this.store,proof,"赋值依据 · "+proof.path).open();
             else await choose(n,l,state);
           }catch(e){status.textContent=String(e)+" 请刷新并重新选根。";}
@@ -110,7 +110,7 @@ export class ReadingMap extends Modal {
         const snap=await this.index.refresh(this.view);
         if(!this.live||generation!==token)return;
         if(!this.current)throw Error("请先打开包含源码节点的笔记。");
-        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed);
+        const catalog=new ReferenceCatalog(this.host,snap.nodes,snap.failed,snap.conflicts);
         const selected=catalog.current({path,entry:this.current});
         const {incoming,outgoing,candidates}=callEdges(catalog,snap);
         const history:IndexedNode[]=[];

@@ -35,7 +35,10 @@ class VimArchiveTest(unittest.TestCase):
                        CO_URI=str(root / "uri"), CO_VIM=str(script))
             (root / "test.vim").write_text("""
 set encoding=utf-8
+set cpoptions+=C
+let saved_cpo=&cpoptions
 execute 'source ' . fnameescape($CO_VIM)
+if &cpoptions!=#saved_cpo | cquit | endif
 let g:code_outline_vault='笔记 & Test'
 2,3CodeOutlineRecord 为什么 & retry
 sleep 250m

@@ -151,16 +151,28 @@ export class EditorBridge {
         const receipt:Receipt=stored?JSON.parse(stored):{batch:signature,state:"待审核",results:batch.items.map(()=>"")};
         if(receipt.batch!==signature||!Array.isArray(receipt.results)||receipt.results.length!==batch.items.length)
           throw Error("冲突 · 投递 ID 已有其他内容，请人工核对。");
+        const validate=(next:Receipt)=>{
+          if(next.batch!==signature||!Array.isArray(next.results)||next.results.length!==batch.items.length||
+            next.results.some((r,i)=>!["","忽略",...(batch.items[i].role==="definition"?["条件实现","待确认"]:["已配对"])].includes(r)))
+            throw Error("回执角色与候选不符，请人工核对。");
+        };
+        validate(receipt);
+        let previous=receipt;
         if(receipt.results.every(Boolean)&&!receipt.writing)continue;
         const active=()=>this.folder===dir;
         const save=async(next:Receipt)=>{
+          validate(next);
+          if(previous.results.some((r,i)=>r&&r!==next.results[i]))throw Error("冲突 · 不可覆盖已处理项目。");
           if(this.saving)throw Error("正在保存另一批候选。");
           this.saving=true;
           try{
             if(!active()||await read()!==stored||await this.fs.readFile(path,"utf8")!==raw)throw Error("联动暂停或批次已变化，请重开审核。");
             const tmp=path+"."+crypto.randomUUID()+".tmp",text=JSON.stringify(next);
             await this.fs.writeFile(tmp,text,{mode:0o600});
-            await this.fs.rename(tmp,path+".ack");stored=text;
+            try{
+              if(!active()||await read()!==stored||await this.fs.readFile(path,"utf8")!==raw)throw Error("联动暂停或批次已变化，请重开审核。");
+              await this.fs.rename(tmp,path+".ack");stored=text;previous=next;
+            }finally{await this.fs.unlink(tmp).catch(()=>{});}
           }finally{this.saving=false;}
         };
         list.push({batch,receipt,save,active});

@@ -12,7 +12,7 @@ export class ReferenceCatalog {
   private parent=new Map<IndexedNode,IndexedNode>();
   private paths=new Map<string,string|undefined>();
   private fields?:ReturnType<typeof accessIndex>;
-  constructor(private app:App,private nodes:IndexedNode[],private failed:readonly string[]=[]){
+  constructor(private app:App,private nodes:IndexedNode[],private failed:readonly string[]=[],private conflicts:readonly string[]=[]){
     const paths=new Set(nodes.filter(n=>!n.shared).map(n=>n.path));
     for(const path of paths){
       this.paths.set(path,path);
@@ -50,17 +50,42 @@ export class ReferenceCatalog {
     const path=part.file?this.resolve(part.file,from):from;
     return path?this.byId.get(path+"#^"+part.id):undefined;
   }
+  get warning(){
+    const io=this.failed.filter(p=>!this.conflicts.includes(p));
+    return [this.failed.length?"索引不完整":"",io.length?"读取失败 · "+io.slice(0,3).join("、"):"",
+      this.conflicts.length?"窗口内容不一致 · "+this.conflicts.slice(0,3).join("、"):""].filter(Boolean).join(" · ");
+  }
+  missing(link:string,from:string){
+    const part=targetParts(link);
+    if(!part)return "块引用格式无效，请重新选择";
+    const file=part.file,full=file.endsWith(".md")?file:file+".md";
+    if(file&&this.paths.has(full)&&!this.paths.get(full))return "笔记路径匹配不唯一，请填写完整路径 · "+file;
+    const path=file?this.resolve(file,from)??this.app.metadataCache?.getFirstLinkpathDest(file,from)?.path??full:from;
+    try{this.locate(path,part.id);}
+    catch(e){return (e as Error).message;}
+    return "笔记路径无法唯一确认，请重新定位 · "+link;
+  }
   locate(path:string,id:string){
-    if(this.failed.includes(path))throw Error("来源读取失败，请重试");
+    if(this.conflicts.includes(path))throw Error("窗口内容不一致，请先核对 · "+path);
+    if(this.failed.includes(path))throw Error("笔记读取失败，请重试 · "+path);
     const key=path+"#^"+id;
-    if(!this.byId.has(key))throw Error("节点已删除或移动");
+    if(!this.byId.has(key)){
+      const similar=this.nodes.filter(n=>!n.shared&&n.entry.id===id);
+      const reason=similar.length>1?"同 ID 匹配不唯一":similar.length?"同 ID 节点可能已移动到 "+similar[0].path:
+        this.failed.length?"索引不完整，无法确认是否移动":"节点已删除、改 ID 或移动，无法判定";
+      throw Error("原位置不存在 · "+key+" · "+reason+"，请重新定位");
+    }
     const found=this.byId.get(key);
     if(!found)throw Error(duplicateMessage(path,id,this.nodes.find(n=>nodeKey(n)===key)?.duplicateLines));
     return found;
   }
   current(node:IndexedNode){
     const found=this.locate(node.path,node.entry.id);
-    if(!found||found.entry.ref.url!==node.entry.ref.url)throw Error("节点已删除、移动或更换源码，请重新选择。");
+    if(found.entry.ref.url!==node.entry.ref.url){
+      const ref=found.entry.ref,old=node.entry.ref;
+      const why=ref.repo!==old.repo?"仓库已改绑":ref.sha!==old.sha?"提交已变化 "+old.sha.slice(0,8)+" → "+ref.sha.slice(0,8):"文件或范围已改绑";
+      throw Error("节点更换源码 · "+why+" · "+nodeKey(node)+"，请重新选择。");
+    }
     return found;
   }
   ancestors(node:IndexedNode){
@@ -78,7 +103,7 @@ export class ReferenceCatalog {
   accesses(node:IndexedNode){
     if(!node.entry.detail)return [];
     this.fields??=accessIndex(this.nodes,this.resolve);
-    return this.fields.from(node).map(row=>row.target&&!this.byId.get(nodeKey(row.target))?
-      {...row,error:"目标块不唯一"}:row).sort((a,b)=>a.access.line-b.access.line);
+    return this.fields.from(node).map(row=>!row.target||!this.byId.get(nodeKey(row.target))?
+      {...row,error:"字段声明 · "+this.missing(row.access.link,node.path)}:row).sort((a,b)=>a.access.line-b.access.line);
   }
 }

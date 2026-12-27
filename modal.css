@@ -207,7 +207,9 @@
 .co-world svg {position:absolute;width:1px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:var(--interactive-accent);stroke-width:2}
 .co-type-card {width:206px;position:absolute;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--background-primary);padding:.55em;overflow-wrap:anywhere}
 .co-graph-grip {font-weight:600;cursor:move;user-select:none}
-.co-type-card>button {display:block;margin:.3em 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-graph-field {border-top:1px solid var(--background-modifier-border);padding-top:.4em;font-size:var(--font-ui-smaller)}
+.co-graph-field button {font-size:inherit;padding:.3em .45em}
+.co-graph-field button:last-child {flex:1;min-width:0;text-align:left}
 .co-stage.is-list {overflow:auto;touch-action:auto;cursor:auto}
 .is-list .co-type-card {position:static;width:auto;margin-block:.4em}
 .co-graph-links {overflow:auto;max-height:23vh;overflow-wrap:anywhere;font-size:var(--font-ui-small)}

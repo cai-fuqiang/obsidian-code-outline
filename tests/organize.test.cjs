@@ -49,7 +49,7 @@ test("relationship editor removes a single implementation, undo restores every s
   p.relations(v,node);await wait();
   const remove=document.querySelectorAll(".co-relation-remove");
   assert.equal(remove.length,3);
-  remove[1].click();
+  remove[1].click();await wait();
   const updated=api.parseEntries(v.state.doc.toString()).find(n=>n.id===node.id);
   assert.equal(api.relations(updated.detail).length,2);
   assert.equal(await count(),2);
@@ -112,4 +112,10 @@ test("editor actions distinguish source range, call line and annotation, and off
   document.querySelector(".co-source-toggle").click();await wait();
   document.querySelector(".co-note-editor").click();
   assert.deepEqual(jumps,[base+"1-L12",base+7,base+4]);
+});
+test("relation removal rechecks conflicting windows before editing",async t=>{
+ const {p,open}=setup(t),v=open(path,doc);
+ p.relations(v,api.parseEntries(doc).find(n=>n.id==="co-dispatch"));await wait();
+ open(path,doc+"\nchanged");document.querySelector(".co-relation-remove").click();await wait();
+ assert.equal(v.state.doc.toString(),doc);assert(document.querySelector(".co-relations"));
 });

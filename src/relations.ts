@@ -28,10 +28,25 @@ export function relations(detail:string){
   return rows;
 }
 
-function problem(source:IndexedNode,r:Relation,target?:IndexedNode){
+function changed(encoded:string,ref:Ref){
+  try{
+    const old=parseRef(decodeURIComponent(encoded));
+    if(old&&old.repo!==ref.repo)return "仓库已改绑";
+    if(old&&old.sha!==ref.sha)return "提交已变化";
+  }catch{return "位置编码损坏";}
+  return "文件或范围已变化";
+}
+
+function problem(source:IndexedNode,r:Relation,target?:IndexedNode,catalog?:ReferenceCatalog){
   const e=source.entry;
-  if(source.shared||source.duplicateId||e.unsafeMetadata||encode(e.ref)!==r.origin||r.line<e.ref.start||r.line>e.ref.end)return "来源已变化，请重新核对";
-  if(!target||target.shared||target.duplicateId||target.entry.unsafeMetadata||encode(target.entry.ref)!==r.destination)return "目标缺失、重号或已变化";
+  if(source.duplicateId)return "来源块 ID 重复";
+  if(source.shared||e.unsafeMetadata)return "来源元数据无效或非原始节点";
+  if(encode(e.ref)!==r.origin)return "来源"+changed(r.origin,e.ref);
+  if(r.line<e.ref.start||r.line>e.ref.end)return "来源行已超出节点范围";
+  if(!target)return "目标 · "+(catalog?.missing(r.link,source.path)??"不存在");
+  if(target.duplicateId)return "目标块 ID 重复";
+  if(target.shared||target.entry.unsafeMetadata)return "目标元数据无效或非原始节点";
+  if(encode(target.entry.ref)!==r.destination)return "目标"+changed(r.destination,target.entry.ref);
   if(r.kind==="条件实现"&&(!r.evidence||target.entry.kind!=="function"||e.kind!=="call"))return "条件实现需要调用点、函数定义和赋值依据";
   if(r.evidence&&(r.evidence.repo.toLowerCase()!==e.ref.repo.toLowerCase()||r.evidence.sha!==e.ref.sha))return "依据须与来源同仓库同提交";
 }
@@ -43,7 +58,7 @@ export function hasDispatch(detail:string){
 export function relationIndex(nodes:IndexedNode[],catalog:ReferenceCatalog){
   return nodes.filter(n=>!n.shared).flatMap(source=>relations(source.entry.detail).map(record=>{
     const target=catalog.lookup(record.link,source.path);
-    return {source,record,target,error:problem(source,record,target)};
+    return {source,record,target,error:problem(source,record,target,catalog)};
   }));
 }
 

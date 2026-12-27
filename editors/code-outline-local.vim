@@ -1,6 +1,8 @@
 " Shared by Vim and Neovim. Only the Obsidian plugin writes Markdown.
 if exists('g:loaded_code_outline_local') | finish | endif
 let g:loaded_code_outline_local = 1
+let s:saved_cpo = &cpoptions
+set cpoptions-=C
 let s:index = {}
 let s:stamp = ''
 let s:colors = {'Done':'#47ac74','Question':'#d79830','Note':'#548ddc','History':'#a575d2'}
@@ -428,3 +430,6 @@ function! s:Candidates(first,last,args) abort
   if !empty(l:roles) || l:n==1 | call s:SendCandidates(s:Dir()) | endif
 endfunction
 command! -range -nargs=* CodeOutlineCandidates call <SID>Candidates(<line1>,<line2>,[<f-args>])
+
+let &cpoptions = s:saved_cpo
+unlet s:saved_cpo

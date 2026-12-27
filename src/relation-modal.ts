@@ -23,9 +23,11 @@ export class RelationModal extends Modal{
     void this.draw().catch(e=>new Notice(String(e)));
   }
   private async snapshot(){
-    const {nodes,failed}=await this.index.refresh(this.view);
-    const catalog=new ReferenceCatalog(this.host,nodes,failed);
+    const {nodes,failed,conflicts}=await this.index.refresh(this.view);
+    const catalog=new ReferenceCatalog(this.host,nodes,failed,conflicts);
     const source=catalog.current(this.node);
+    if(source.entry.unsafeMetadata||declaration(source.entry)?.qualified!==declaration(this.node.entry)?.qualified)
+      throw Error("声明已变化或元数据损坏，请重新选择。");
     if(source.entry.detail!==this.node.entry.detail||source.entry.kind!==this.node.entry.kind)throw Error("来源已变化，请重新打开。");
     return {nodes,catalog,source,failed};
   }
@@ -34,9 +36,15 @@ export class RelationModal extends Modal{
     if(!this.live)return;
     const root=this.contentEl,e=source.entry;
     root.createEl("h2",{text:"源码关系 · "+e.title});
-    if(failed.length)root.createDiv({text:"部分笔记未能读取，反查可能不完整。"});
-    if(declaration(e))root.createEl("button",{text:"展开关系图",cls:"mod-cta"}).onclick=()=>
-      new StructureGraphView(this.host,new StructureGraph(nodes,catalog),source,this.store,async()=>(await this.snapshot()).catalog,failed.length).open();
+    if(failed.length)root.createDiv({text:catalog.warning});
+    const graphView=async()=>{
+      const current=await this.snapshot();
+      if(!this.live)return;
+      if(!declaration(current.source.entry))throw Error("声明已变化，请重新选择。");
+      new StructureGraphView(this.host,new StructureGraph(current.nodes,current.catalog),current.source,this.store,
+        async()=>(await this.snapshot()).catalog,current.catalog.warning,graphView).open();
+    };
+    if(declaration(e))root.createEl("button",{text:"展开关系图",cls:"mod-cta"}).onclick=()=>void graphView().catch(e=>new Notice(String(e)));
     const form=root.createEl("details");
     form.createEl("summary",{text:"添加或修改关系"});
     const bar=form.createDiv("co-access-bar");
@@ -108,7 +116,9 @@ export class RelationModal extends Modal{
         choices.value=i<0?"":String(i);query.focus();
       };
       item.createEl("button",{text:"解除",cls:"co-relation-remove"}).onclick=()=>{
-        if(this.commit(editRelation(source,r)))this.close();
+        void this.snapshot().then(({source:fresh})=>{
+          if(this.live&&this.commit(editRelation(fresh,r)))this.close();
+        }).catch(err=>new Notice(String(err)));
       };
     }
     if(!incoming.querySelector("button")&&!outgoing.querySelector("button"))form.open=true;

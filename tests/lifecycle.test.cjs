@@ -76,3 +76,38 @@ test("a divergent second window cannot remove the only marked step or overwrite 
  assert.equal(editor.querySelectorAll(".co-excerpt-row").length,6);
  byText(editor,"取消").click();
 });
+test("life diagnostics distinguish ambiguous, absent, changed and unreadable evidence",()=>{
+ const nodes=api.parseEntries(source).map(entry=>({entry,path})),cat=new api.ReferenceCatalog({},nodes);
+ const l=parse(doc).links[5],r=l.context.life.records[0],n=cat.lookup(l.link,"T.md"),[a]=cat.accesses(n);
+ assert.match(api.lifeProblem(r,n,[a,a]),/不唯一/);
+ assert.match(api.lifeProblem(r,n,[]),/不存在/);
+ assert.match(api.lifeProblem({...r,object:"new"},n,[a]),/证据.*变化/);
+ assert.match(api.lifeProblem(r,n,[{...a,error:"声明读取失败"}]),/读取失败/);
+});
+test("resize into a real ordered list, filter, return to table and reopen the source step read-only",async t=>{
+ const {open,docs}=setup(t);docs.set(path,source);
+ const raw=fs.readFileSync("examples/VFS-Sequence.md","utf8"),v=open("Topic.md",raw);
+ const previous=global.ResizeObserver;
+ let resize;global.ResizeObserver=class{constructor(f){this.f=f} observe(el){if(el.classList.contains("co-lifetime"))resize=this.f}disconnect(){}};
+ t.after(()=>global.ResizeObserver=previous);
+ await wait();byText(v.dom,"按对象查看").click();await wait();
+ const root=document.querySelector(".co-lifetime"),filter=root.querySelector("select");
+ assert.equal(root.querySelectorAll("thead th").length,4);
+ let width=420;Object.defineProperty(root,"clientWidth",{get:()=>width});resize();
+ assert(!root.querySelector("table"));assert(root.querySelector("ol"));assert.equal(filter.value,"候选子项");
+ filter.value="父目录项";filter.dispatchEvent(new window.Event("change"));
+ const item=root.querySelector("li");assert.match(item.textContent,/6 ·/);assert.match(item.textContent,/父目录项/);
+ for(const name of ["L1678","dentry.d_seq","来源步骤"])assert(byText(item,name),name);
+ filter.value="";filter.dispatchEvent(new window.Event("change"));
+ assert.deepEqual([...root.querySelectorAll("li")].map(x=>x.value),[5,6,7]);
+ width=860;resize();assert.equal(root.querySelectorAll("thead th").length,4);
+ byText(root,"来源步骤").click();await wait();assert(!root.isConnected);assert.equal(v.state.doc.toString(),raw);
+});
+test("stale life pin cannot silently discard alias edits, ordinary annotation preserves the marker",async t=>{
+ const {open,docs}=setup(t);docs.set(path,source.replace("校验 `parent`","校验 `other`"));
+ const v=open("Topic.md",doc);await wait();v.dom.querySelectorAll(".co-ref-annotate")[5].click();
+ const m=document.querySelector(".co-flow-context-modal"),alias=m.querySelector(".co-life-record input");
+ alias.value="未复核的别名";byText(m,"保存").click();await wait();assert(m.isConnected);assert.equal(alias.value,"未复核的别名");
+ alias.value="父目录项";m.querySelector("textarea").value="ordinary";byText(m,"保存").click();await wait();
+ const ctx=parse(v.state.doc.toString()).links[5].context;assert.equal(ctx.markdown,"ordinary");assert.equal(ctx.life.raw,parse(doc).links[5].context.life.raw);
+});

@@ -17,21 +17,26 @@ export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
   };
   for(const site of snapshot.nodes){
     if(site.shared||site.entry.kind!=="call")continue;
-    if(site.linkError||site.duplicateId||site.entry.unsafeMetadata){problems.add(site.linkError||"重号或元数据损坏");continue;}
+    if(site.duplicateId||site.entry.unsafeMetadata){problems.add(nodeKey(site)+(site.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
     const to=catalog.definition(site);
-    if(!to||to.entry.unsafeMetadata){if(site.entry.target)problems.add("目标缺失、重号或已变化");continue;}
+    if(site.linkError||!to||to.entry.unsafeMetadata){
+      const link=site.entry.target;
+      if(link)problems.add(nodeKey(site)+" 的目标 · "+(!catalog.lookup(link,site.path)?catalog.missing(link,site.path):
+        site.linkError||(to?"元数据损坏":"不是函数定义")));
+      continue;
+    }
     // A free-standing call has no known caller. Show the actual site.
     const from=caller(catalog,site);
-    if(from.duplicateId)continue;
+    if(from.duplicateId||from.entry.unsafeMetadata){problems.add(nodeKey(from)+(from.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
     const edge={from,site,to};
     add(incoming,to,edge);add(outgoing,from,edge);
   }
   const candidates:Edge[]=[];
   for(const {source:site,target:to,record,error} of relationIndex(snapshot.nodes,catalog)){
     if(site.entry.kind!=="call"||!["待确认","条件实现"].includes(record.kind))continue;
-    if(error||!to){problems.add(error??"目标缺失");continue;}
+    if(error||!to){problems.add(nodeKey(site)+" · "+(error??"目标缺失"));continue;}
     const from=caller(catalog,site);
-    if(from.duplicateId)continue;
+    if(from.duplicateId||from.entry.unsafeMetadata){problems.add(nodeKey(from)+(from.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
     const edge={from,site,to,record};
     if(record.kind==="待确认"){candidates.push(edge);continue;}
     add(incoming,to,edge);add(outgoing,from,edge);
@@ -78,13 +83,18 @@ export class CallTree {
 
 export function verifyBranch(c:ReferenceCatalog,branch:Branch){
   for(let p:Branch|undefined=branch;p;p=p.parent){
-    c.current(p.node);
+    const fresh=c.current(p.node);
+    if(fresh.entry.kind!==p.node.entry.kind||fresh.entry.unsafeMetadata)throw Error("节点角色或元数据已变化，请重新选择。");
     if(!p.parent)continue;
     const {site,from,to,record}=(p as Child).edge;
     const current=c.current(site),target=c.current(to);
-    if(current.entry.kind!=="call"||caller(c,current)!==c.current(from)||
-      (record?!relations(current.entry.detail).some(r=>r.raw===record.raw)||c.lookup(record.link,current.path)!==target:
-        current.entry.target!==site.entry.target||c.definition(current)!==target))
+    if(current.entry.kind!=="call"||current.entry.unsafeMetadata||target.entry.unsafeMetadata||
+      target.entry.kind!==to.entry.kind||caller(c,current)!==c.current(from))throw Error("调用角色或归属已变化，请刷新并重选。");
+    if(record){
+      const matches=relations(current.entry.detail).filter(r=>r.raw===record.raw);
+      if(matches.length>1)throw Error("关系记录重复，证据不唯一。");
+      if(!matches.length||c.lookup(record.link,current.path)!==target)throw Error("调用关系或证据已变化，请刷新并重选。");
+    }else if(current.entry.target!==site.entry.target||c.definition(current)!==target)
       throw Error("调用关系已变化，请刷新并重选。");
   }
 }
@@ -104,13 +114,13 @@ export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,cata
   let error="";
   try{if(state.center)state.center=catalog.current(state.center);}
   catch(e){error=String(e);state.center=undefined;}
-  const options=snap.nodes.filter(n=>!n.duplicateId&&!n.shared&&(n.entry.kind==="function"||n.entry.kind==="call"&&caller(catalog,n)===n));
+  const options=snap.nodes.filter(n=>!n.duplicateId&&!n.shared&&!n.entry.unsafeMetadata&&(n.entry.kind==="function"||n.entry.kind==="call"&&caller(catalog,n)===n));
   const title=(n:IndexedNode)=>n.entry.title+" · "+n.entry.ref.path+" · "+n.entry.ref.sha.slice(0,8)+" · "+nodeKey(n);
   const draw=()=>{
     dispose();box.empty();
     const focus=new Map<string,HTMLButtonElement>();
     const center=state.center;
-    status.textContent=[snap.failed.length?snap.failed.length+" 篇读取失败，索引不完整":"",error,model.problems,"方向键浏览 · Enter 展开或打开"].filter(Boolean).join(" · ");
+    status.textContent=[catalog.warning,error,model.problems,"方向键浏览 · Enter 展开或打开"].filter(Boolean).join(" · ");
     const bar=box.createDiv("co-flex");
     const select=bar.createEl("select",{attr:{"aria-label":"重新选根"}});
     select.createEl("option",{text:"重新选根"}).value="";

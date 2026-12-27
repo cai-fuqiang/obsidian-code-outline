@@ -10,7 +10,7 @@ import {declaration,hasDeclaration} from "./declarations";
 import type { Ref } from "./source";
 
 export type IndexedNode = { path:string; entry:Entry; linkError?:string; duplicateId?:boolean; duplicateLines?:number[]; version?:string; shared?:{origin:Ref;root:string} };
-function indexedEntries(path:string,text:string):IndexedNode[]{
+export function indexedEntries(path:string,text:string):IndexedNode[]{
   const note=scanNote(text);
   const entries=parseScanned(note);
   if(!entries.length)return [];
@@ -30,7 +30,7 @@ function indexedEntries(path:string,text:string):IndexedNode[]{
     return node;
   });
 }
-export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[]; links?:LinkRecord[] };
+export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
 type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
@@ -87,7 +87,7 @@ export class VaultIndex {
       if(!path||!cm?.dom.isConnected||conflicts.has(path))return;
       const text=cm.state.doc.toString();
       if(live.has(path)&&live.get(path)!==text){
-        conflicts.add(path);live.delete(path);result.failed.push(path);
+        conflicts.add(path);(result.conflicts??=[]).push(path);live.delete(path);result.failed.push(path);
       }else live.set(path,text);
     };
     for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]) {
@@ -127,7 +127,7 @@ export class VaultIndex {
       }
     }
     if(result.nodes.some(n=>n.entry.kind==="call"&&n.entry.detail.includes("<!-- co-relation "))){
-      const catalog=new ReferenceCatalog(this.app,result.nodes,result.failed);
+      const catalog=new ReferenceCatalog(this.app,result.nodes,result.failed,result.conflicts);
       for(const {source,record,error} of relationIndex(result.nodes,catalog)){
         if(!error&&record.kind==="条件实现"){
           // Keep resolution on this snapshot. Cached entries must not retain a count after a target moves.

@@ -50,3 +50,15 @@ export function readLife(text:string){
   try{validate(records);}catch{error="对象记录重复或损坏，仅可读取。";}
   return {raw:lines.slice(0,count).join("\n"),records:error?[]:records,markdown:lines.slice(count).join("\n"),error};
 }
+
+export function lifeProblem(record:Life,node:AccessRow["source"],rows:AccessRow[]){
+  if(node.entry.ref.url!==record.source){
+    return node.entry.ref.sha!==parseRef(record.source)?.sha?"来源提交已变化":"来源位置已改绑";
+  }
+  if(matchLife(record,rows))return "";
+  const matches=rows.filter(row=>matchLife(record,[row]));
+  if(matches.length>1)return "访问匹配不唯一";
+  const related=rows.filter(r=>r.access.line===record.line&&r.access.qualified===record.qualified);
+  if(related.length===1&&related[0].error)return related[0].error;
+  return rows.length?"访问或声明证据已变化":"访问记录不存在";
+}
