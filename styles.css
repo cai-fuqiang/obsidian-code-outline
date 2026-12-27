@@ -868,6 +868,38 @@
 .co-relations summary {cursor:pointer;color:var(--text-accent)}
 .co-access-modal .co-batch-row {display:flex;align-items:center;gap:.6em;cursor:pointer}
 .co-access-modal .co-batch-row input {width:auto;flex:none}
+.co-flex {display:flex;align-items:center;flex-wrap:wrap;gap:.45em;margin-block:.4em}
+.co-flex select {max-width:100%;min-width:0}
+.co-flex button,.co-call-row button {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:2em}
+.co-call-row {padding:.25em .55em;border-left:2px solid var(--interactive-accent);margin-block:.5em;background:var(--background-secondary);overflow-wrap:anywhere}
+.co-call-row .co-tree-name {font-weight:600;color:var(--text-accent)}
+.co-call-row details {font-size:var(--font-ui-small);margin-top:.5em}
+.co-reading-map .co-flex select {width:auto;flex:1 1 6em}
+.co-stage {position:relative;height:38vh;overflow:hidden;touch-action:none;cursor:grab;background:var(--background-secondary);border-radius:8px}
+.co-world {transform-origin:top left}
+.co-world svg {position:absolute;width:1px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:var(--interactive-accent);stroke-width:2}
+.co-type-card {width:206px;position:absolute;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--background-primary);padding:.55em;overflow-wrap:anywhere}
+.co-graph-grip {font-weight:600;cursor:move;user-select:none}
+.co-type-card>button {display:block;margin:.3em 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-stage.is-list {overflow:auto;touch-action:auto;cursor:auto}
+.is-list .co-type-card {position:static;width:auto;margin-block:.4em}
+.co-graph-links {overflow:auto;max-height:23vh;overflow-wrap:anywhere;font-size:var(--font-ui-small)}
+.co-graph-links .co-flex {border-top:1px solid var(--background-modifier-border);padding-top:.45em}
+.co-proof {overflow-wrap:anywhere}
+.co-proof code {display:block;margin:.6em 0}
+.co-proof-body {max-height:55vh;overflow:auto;margin-top:.8em}
+.co-review-row {padding:.5em .8em;margin-block:.55em;border-radius:8px;background:var(--background-secondary);overflow-wrap:anywhere}
+.co-review-row input[type=text] {width:100%;margin-top:.4em}
+.co-review-row label {font-size:var(--font-ui-small)}
+.co-review-row .co-flex select {flex:1 1 10em}
+.co-review .co-map-body {max-height:52vh}
+.co-diff {max-height:14vh;overflow:auto;overflow-wrap:anywhere;color:var(--text-accent);font-size:var(--font-ui-small)}
+.co-review-row label {flex-direction:row;align-items:center;gap:.5em}
+.co-review-row label input[type=checkbox] {order:-1}
+.co-review-row:has(.co-decision option:first-child:checked) :is(label,input[type=text]) {display:none}
+.co-review-row:has(.co-decision option:not(:nth-child(2)):checked) label {display:none}
+.co-review-row .co-flex>button,.co-review .co-map-body>.co-flex>button {font-size:var(--font-ui-small)}
+.co-review .co-diff:not(:empty) {border-top:1px solid var(--background-modifier-border);padding:.4em}
 
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal:has(.co-reader) {
@@ -1208,3 +1240,13 @@
 .co-canvas-extend {margin-top:.75em;font-size:.92em}
 .co-canvas-extend summary {cursor:pointer;color:var(--co-purple)}
 .co-canvas-extend select {min-width:0;max-width:100%;flex:1}
+.co-life-scroll {overflow:auto;max-height:58vh;margin-top:.8em}
+.co-lifetime table {border-collapse:collapse;font-size:var(--font-ui-small);width:100%;overflow-wrap:anywhere}
+.co-lifetime :is(th,td) {min-width:9em;text-align:left;vertical-align:top;border:1px solid var(--background-modifier-border);padding:.6em}
+.co-lifetime thead {position:sticky;top:0;background:var(--background-secondary)}
+.co-lifetime th {color:var(--text-accent)}
+.co-lifetime td:not(:empty) {background:var(--background-secondary)}
+.co-lifetime td button {font-size:inherit;margin:.4em .3em 0 0;max-width:100%;white-space:normal;height:auto;min-height:2em}
+.co-life-record {border-left:2px solid var(--interactive-accent);padding:.65em;margin:.5em 0}
+.co-life-record label {flex:1 1 12em;min-width:0}
+.co-life-record :is(select,input) {width:100%;max-width:100%}
