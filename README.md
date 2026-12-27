@@ -2,6 +2,8 @@
 
 Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永久链接粘进笔记，就能对着固定版本的代码写注释，把函数拆成分支和调用点，再把不同笔记里的步骤串成一篇总结。
 
+[第一次使用](docs/how-to/00-start.md) · [按任务查找](docs/how-to/README.md) · [逐项试用](docs/how-to/checklist.md)
+
 读 Linux 的 `lookup_fast()` 时，怎么知道缓存项通过验证后在哪里返回？下面的示例把 `d_revalidate()` 的调用和紧接着的判断标在源码旁。点击左侧分支，就能看到第 1683 行的 `return dentry;`。
 
 ![Obsidian 双栏阅读器。左侧选中验证成功的分支，右侧高亮 fs/namei.c 的 1682 至 1683 行，旁边显示简注。](docs/images/reader.png)
@@ -359,9 +361,7 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 3. 点工具栏「摘录篮」旁的数字，或运行「打开摘录篮」。检查每一步的来源、范围、提交和关系。可以上移、下移或移除单步。
 4. 点「新建总结笔记」。在新笔记中为第 3 至 5 步添加注解，就能得到类似 [VFS-Summary.md](examples/VFS-Summary.md) 的结果。
 
-下面的旧版截图省略了新增的「校验父目录项」步骤。
-
-![四步摘录篮。每步列出来源笔记、文件、行号和进入定义的调用位置。下方提供插入、复制、新建总结和生成白板操作。](docs/images/basket.png)
+![五步摘录篮已把验证调用移到成功判断之前，下方显示新建总结的目标文件。](docs/images/how-to/10-order.png)
 
 图中「经 VFS-Call-Chain.md · L2049 进入」帮助区分从不同调用点进入的同一个定义。导出只写勾选过的节点。**如果总结里也要展示 L2049，请在进入定义前一并勾选该调用点。**
 
@@ -382,7 +382,7 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 
 打开 [VFS-Summary.md](examples/VFS-Summary.md)，先看第 3 步。标题下的「为什么找到子项后还要校验父目录？」来自原节点，下面关于 L1678 和 `-ECHILD` 的解释只属于这篇总结。**原分析的标题和简注会随来源更新，本文注解只属于这一次引用。**
 
-![Obsidian 左侧的源码知识库按 lookup 检索，右侧的四步总结在验证调用和成功返回两个步骤下分别显示本文注解。](docs/images/summary.png)
+![五步总结，第 3 步解释父目录项校验，第 4 步解释子项验证，第 5 步标出返回值。](docs/images/how-to/11-summary.png)
 
 ### 添加引言与步骤注解
 
