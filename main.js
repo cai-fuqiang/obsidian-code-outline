@@ -12951,6 +12951,130 @@ var TransferModal = class extends CodeOutlineModal {
   }
 };
 
+// src/field-hover.ts
+function fieldHover(host, list, renderer, edit) {
+  const doc = host.ownerDocument, win = doc.defaultView;
+  let timer, release;
+  const close = () => {
+    win.clearTimeout(timer);
+    release?.();
+    release = void 0;
+  };
+  list.addEventListener("scroll", close);
+  const bind = (row, name2, entry, caption, summary) => {
+    row.addClass("co-declaration-row");
+    if (summary) {
+      const text = summary.replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/(`+|\*\*|~~)(.+?)\1/g, "$2");
+      name2.createSpan({ cls: "co-field-summary", text });
+    }
+    const trigger = row.createEl("button", { type: "button", cls: "co-field-trigger", attr: {
+      "aria-label": "查看详情 · " + caption + " · " + statusLabel(entry.status),
+      "aria-expanded": "false",
+      "aria-haspopup": "dialog"
+    } });
+    const dot = trigger.createSpan({ cls: "co-field-status", attr: { "aria-hidden": "true" } });
+    if (entry.status) styleStatus(dot, entry.status);
+    const panel = doc.createElement("div");
+    panel.className = "co-field-card";
+    panel.tabIndex = -1;
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", caption + " 详情");
+    const head = panel.createDiv("co-field-head");
+    head.createEl("strong", { text: caption });
+    if (caption !== entry.title) head.createSpan({ text: entry.title });
+    const meta = panel.createDiv("co-field-meta");
+    meta.createDiv({ text: entry.ref.path + " · " + label(entry.ref) });
+    const notes = panel.createDiv("co-field-notes");
+    const links = panel.createDiv("co-field-links");
+    const tools = panel.createDiv("co-reader-item-tools");
+    const position = () => {
+      const bounds = host.getBoundingClientRect(), rect = row.getBoundingClientRect();
+      const edge = rect.right - bounds.left + 6;
+      panel.style.maxWidth = Math.max(240, bounds.width - edge - 8) + "px";
+      const left = Math.min(edge, bounds.width - panel.offsetWidth - 8);
+      const top = Math.min(rect.top - bounds.top, bounds.height - panel.offsetHeight - 8);
+      panel.style.left = Math.max(8, left) + "px";
+      panel.style.top = Math.max(8, top) + "px";
+    };
+    const outside = (e) => {
+      if (!panel.contains(e.target) && !trigger.contains(e.target)) close();
+    };
+    const escape = (e) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const restore = panel.contains(doc.activeElement);
+      close();
+      if (restore) trigger.focus({ preventScroll: true });
+    };
+    const open = () => {
+      if (!row.isConnected || panel.isConnected) return;
+      close();
+      host.append(panel);
+      panel.scrollTop = 0;
+      trigger.setAttribute("aria-expanded", "true");
+      row.addClass("co-field-open");
+      const render = renderer();
+      if (entry.note || entry.detail || entry.lineNotes.size) annotationContent(notes, entry, render);
+      position();
+      const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : void 0;
+      observer?.observe(panel);
+      observer?.observe(list);
+      doc.addEventListener("keydown", escape, true);
+      doc.addEventListener("pointerdown", outside, true);
+      doc.addEventListener("focusin", outside, true);
+      release = () => {
+        observer?.disconnect();
+        doc.removeEventListener("keydown", escape, true);
+        doc.removeEventListener("pointerdown", outside, true);
+        doc.removeEventListener("focusin", outside, true);
+        render.unload();
+        notes.replaceChildren();
+        panel.remove();
+        trigger.setAttribute("aria-expanded", "false");
+        row.classList.remove("co-field-open");
+      };
+    };
+    const leave = () => {
+      win.clearTimeout(timer);
+      if (release && !panel.contains(doc.activeElement)) timer = win.setTimeout(close, 180);
+    };
+    row.addEventListener("mouseenter", () => {
+      win.clearTimeout(timer);
+      if (!panel.isConnected) timer = win.setTimeout(open, 300);
+    });
+    row.addEventListener("mouseleave", leave);
+    panel.onmouseenter = () => win.clearTimeout(timer);
+    panel.onmouseleave = leave;
+    panel.addEventListener("focusin", () => win.clearTimeout(timer));
+    panel.addEventListener("click", (e) => {
+      if (e.target.closest("button,a")) close();
+    }, true);
+    trigger.onclick = (event) => {
+      if (panel.isConnected) {
+        close();
+        return;
+      }
+      open();
+      if (!event.detail) panel.focus({ preventScroll: true });
+    };
+    row.addEventListener("click", (event) => {
+      if (!trigger.contains(event.target)) close();
+    }, true);
+    notes.ondblclick = (event) => {
+      if (!event.target.closest("a,button,input")) {
+        close();
+        edit(entry);
+      }
+    };
+    return { head, meta, links, tools };
+  };
+  return { bind, dispose: () => {
+    close();
+    list.removeEventListener("scroll", close);
+  } };
+}
+
 // src/comparison.ts
 var import_obsidian38 = require("obsidian");
 var import_commands8 = require("@codemirror/commands");
@@ -13751,7 +13875,11 @@ var FunctionReader = class extends CodeOutlineModal {
       this.numbers.setAttribute("aria-pressed", String(numbered));
       this.unloadNotes();
       const { markdown, unload } = noteRenderer(this.hostApp, this.view);
-      this.unloadNotes = unload;
+      const hover = layout ? fieldHover(this.contentEl, this.list, () => noteRenderer(this.hostApp, this.file), (entry) => this.actions.edit(entry)) : void 0;
+      this.unloadNotes = () => {
+        hover?.dispose();
+        unload();
+      };
       const top = this.restoreListTop ?? this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach((r) => r.classList.remove("co-field-hover"));
       this.checkUpdates = [];
@@ -13860,15 +13988,22 @@ var FunctionReader = class extends CodeOutlineModal {
           arrow.setAttribute("aria-expanded", String(!folded));
         } else line.createSpan({ cls: "co-reader-dot" });
         const body = line.createDiv({ cls: "co-reader-caption" });
-        const headline = layout ? body : body.createDiv({ cls: "co-reader-headline" });
-        const name2 = headline.createEl("button", { type: "button", cls: "co-reader-name" });
+        const decl = declaration(entry);
+        const heading3 = layout ? body : body.createDiv({ cls: "co-reader-headline" });
+        const name2 = heading3.createEl("button", { type: "button", cls: "co-reader-name" });
         const title = name2.createSpan();
         if (icon !== "none" && (layout || entry.kind !== "block" || icon !== "layers")) {
           const symbol = title.createSpan();
           if (icon === "square-function") symbol.addClass("co-reader-symbol");
           (0, import_obsidian39.setIcon)(symbol, icon);
         }
-        title.createSpan({ text: entry.title });
+        const caption = layout && decl?.field || entry.title;
+        title.createSpan({ text: caption });
+        const precise = layout && decl?.field && entry.ref.url !== outline.ref.url && sourceLines.length && contains(root.ref, entry.ref);
+        const description = precise ? fieldDescription(entry, sourceLines) : void 0;
+        const summary = entry.note || (entry.title !== caption ? entry.title : entry.fieldType || description?.type);
+        const card = decl && hover?.bind(line, name2, entry, caption, summary);
+        const headline = card?.head ?? heading3;
         const render = (cls, text, owner = entry) => {
           const brief = cls === "co-reader-note";
           const wrap = brief ? body.createDiv("co-reader-brief") : body;
@@ -13890,25 +14025,19 @@ var FunctionReader = class extends CodeOutlineModal {
           if (this.actions.status) badge.onclick = () => this.actions.status?.(entry);
         }
         if (site?.note) render("co-reader-note", site.note, site);
-        if (entry.note) render("co-reader-note", entry.note);
+        if (!card && entry.note) render("co-reader-note", entry.note);
         name2.title = entry.ref.path + " " + label(entry.ref);
         const parent = row.parent && this.byId.get(row.parent);
         const outside = parent && !contains(parent.ref, entry.ref);
-        if (layout && outside) {
+        if (layout && !card && outside) {
           name2.createSpan({ cls: "co-reader-outside", text: "↗ " + label(entry.ref), attr: { title: name2.title } });
         }
-        const decl = declaration(entry);
         if (!layout && decl?.field) renderFieldType(headline, entry, this.actions.typeJump, void 0, this.actions.relations);
-        if (layout && decl?.field) {
+        if (card && decl?.field) {
           line.addClass("co-field-row");
-          if (entry.title !== decl.field) name2.createSpan({ cls: "co-field-id", text: decl.field });
-          const meta = body.createDiv({ cls: "co-field-meta" });
-          meta.createSpan({ text: label(entry.ref) });
-          const precise = entry.ref.url !== outline.ref.url && sourceLines.length && contains(root.ref, entry.ref);
-          const description = precise ? fieldDescription(entry, sourceLines) : void 0;
-          renderFieldType(meta, entry, this.actions.typeJump, description, this.actions.relations);
+          if (description?.raw && (entry.fieldType || description.type)) card.meta.createEl("code", { text: description.raw });
+          renderFieldType(card.meta, entry, this.actions.typeJump, description, this.actions.relations);
           if (description) {
-            name2.title += "\n" + description.raw;
             const preview = (on) => {
               for (let n = entry.ref.start; n <= entry.ref.end; n++)
                 this.code?.querySelector('.co-preview-row[data-line="' + n + '"]')?.classList.toggle("co-field-hover", on);
@@ -13918,14 +14047,14 @@ var FunctionReader = class extends CodeOutlineModal {
             name2.onfocus = () => preview(true);
             name2.onblur = () => preview(false);
           }
-          name2.after(meta);
           if (this.actions.group) {
-            const b = body.createEl("button", { type: "button", cls: "co-group-assign", text: entry.fieldGroup || "＋ 分组" });
+            const b = card.links.createEl("button", { type: "button", cls: "co-group-assign", text: entry.fieldGroup || "＋ 分组" });
             b.title = "设置分组 " + decl.qualified;
             b.onclick = () => changeGroup([entry]);
           }
         }
-        if (decl) name2.title = "struct " + decl.qualified + " · " + name2.title;
+        if (card) name2.removeAttribute("title");
+        else if (decl) name2.title = "struct " + decl.qualified + " · " + name2.title;
         else if (kind) name2.title = kinds[kind].label + " · " + name2.title;
         if (site) name2.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
         name2.onclick = () => {
@@ -13937,7 +14066,7 @@ var FunctionReader = class extends CodeOutlineModal {
         if (!layout && (outside || kind === "function" || kind === "call")) {
           tail.createSpan({ cls: "co-reader-range", text: label(entry.ref), attr: { title: name2.title } });
         }
-        const buttons = layout ? line : tail.createDiv("co-reader-buttons");
+        const buttons = card?.tools ?? (layout ? line : tail.createDiv("co-reader-buttons"));
         if (call) {
           const action = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
           const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
@@ -13963,7 +14092,7 @@ var FunctionReader = class extends CodeOutlineModal {
           source.setAttribute("aria-expanded", String(!hidden));
           source.disabled = !isRoot && !toggleRange;
         }
-        const actions = line.createDiv({ cls: "co-reader-item-tools" });
+        const actions = card?.tools ?? line.createDiv({ cls: "co-reader-item-tools" });
         if (!layout) {
           const more = control(buttons, "ellipsis", "更多操作 " + entry.title, () => {
             const open = !!actions.hidden;
@@ -13998,7 +14127,7 @@ var FunctionReader = class extends CodeOutlineModal {
           if (decl || records.length) {
             const names = [...new Set(records.map((a) => a.qualified))];
             const short = names[0]?.split(".").at(-1) || "字段";
-            const link = headline.createEl("button", {
+            const link = (card?.links ?? headline).createEl("button", {
               type: "button",
               cls: "co-call-target co-access-open",
               text: decl ? "已记录访问" : short + (names.length > 1 ? " +" + (names.length - 1) : "")
@@ -14017,11 +14146,13 @@ var FunctionReader = class extends CodeOutlineModal {
         if (snippet2) control(actions, "locate", "定位逻辑块 " + label(snippet2.ref), () => show(snippet2));
         if (this.actions.references && (!entry.kind || entry.kind === "function")) control(actions, "git-merge", "查看反向引用 " + entry.title, () => this.actions.references?.(entry));
         const detail = layout ? accessDetail(entry.detail) : proseEditor(entry.detail).prose;
-        if (!entry.note && (detail.trim() || entry.lineNotes.size)) {
+        if (card && (entry.note || detail.trim() || entry.lineNotes.size)) {
+          annotationButton(actions, this.hostApp, this.file, entry);
+        } else if (!entry.note && (detail.trim() || entry.lineNotes.size)) {
           const open = annotationButton(headline, this.hostApp, this.file, entry);
           if (layout) line.insertBefore(open, actions);
         }
-        if (detail.trim()) {
+        if (!card && detail.trim()) {
           const expanded2 = this.details.has(entry.id);
           const toggle2 = control(line, "message-square-text", (expanded2 ? "隐藏详情 " : "显示详情 ") + entry.title, () => {
             if (!this.details.delete(entry.id)) this.details.add(entry.id);
