@@ -4,7 +4,7 @@ import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
 import {blockIdLines,checkBlockId} from "./formats";
 import {bindBasket,basketCheck,type BasketControls} from "./excerpt-basket";
-import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
+import {fieldLayout,fieldDescription,FieldGroupModal,renderFieldType,type TypeJump} from "./field-groups";
 import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
@@ -36,6 +36,7 @@ type Actions = {
   excerpts?:BasketControls;
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
+  typeJump?:TypeJump;
   visited?:(view:EditorView,entry:Entry)=>void;
   favorite?:(entry:Entry)=>void;
   relations?:(entry:Entry)=>void;
@@ -424,6 +425,11 @@ export class FunctionReader extends CodeOutlineModal {
     }
   }
 
+  navigationGuard(){
+    const id=++this.navigationId;
+    return ()=>this.live&&this.navigationId===id;
+  }
+
   isSelecting(){return this.selecting;}
   currentEntry(){return this.byId.get(this.active)??this.root;}
 
@@ -780,6 +786,7 @@ export class FunctionReader extends CodeOutlineModal {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+label(entry.ref),attr:{title:name.title}});
         }
         const decl=declaration(entry);
+        if(!layout&&decl?.field)renderFieldType(headline,entry,this.actions.typeJump);
         if(layout&&decl?.field){
           line.addClass("co-field-row");
           if(entry.title!==decl.field)name.createSpan({cls:"co-field-id",text:decl.field});
@@ -787,8 +794,7 @@ export class FunctionReader extends CodeOutlineModal {
           meta.createSpan({text:label(entry.ref)});
           const precise=entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
           const description=precise?fieldDescription(entry,sourceLines):undefined;
-          const caption=entry.fieldType||description?.caption;
-          if(caption)meta.createEl("code",{text:caption}).title=description?.raw||caption;
+          renderFieldType(meta,entry,this.actions.typeJump,description);
           if(description){
             name.title+="\n"+description.raw;
             const preview=(on:boolean)=>{

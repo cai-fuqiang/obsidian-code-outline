@@ -1,5 +1,5 @@
 import {CodeOutlineModal} from "./modal-base";
-import {App,Notice} from "obsidian";
+import {App,Notice,setIcon} from "obsidian";
 import type {Entry} from "./formats";
 import {declaration} from "./declarations";
 import {label} from "./ranges";
@@ -27,9 +27,27 @@ export function fieldLayout<T extends {entry:Entry;depth:number}>(scope:T[]) {
 export function fieldDescription(entry:Entry,lines:string[]){
   const raw=lines.slice(entry.ref.start-1,entry.ref.end).join("\n").trim();
   const text=raw.replace(/\/\*[\s\S]*?\*\//g," ").replace(/\/\/[^\n]*/g," ").replace(/\s+/g," ").trim();
-  const match=/^((?:[a-zA-Z_]\w*\s+)+(?:\*\s*)*)([a-zA-Z_]\w*)\s*((?:\[[\w ]*\]\s*)*);$/.exec(text);
+  const match=/^([a-zA-Z_][\w\s*]*?[\s*])([a-zA-Z_]\w*)\s*((?:\[[\w ]*\]\s*)*);$/.exec(text);
   const type=match&&match[2]===declaration(entry)?.field?match[1].trim()+match[3].trim():undefined;
-  return {raw,caption:type||raw};
+  return {raw,type};
+}
+
+export type TypeJump=(field:Entry,inferred?:string)=>void;
+export function renderFieldType(host:HTMLElement,entry:Entry,jump?:TypeJump,description?:ReturnType<typeof fieldDescription>){
+  const type=entry.fieldType||description?.type;
+  const caption=type||description?.raw;
+  const builtin=type&&/^(?:(?:const|volatile|unsigned|signed|short|long)\s+)*(?:void|bool|char|short|int|long|float|double|_Bool)(?:\s*[*]|\s*\[\w*\])*$/.test(type);
+  const cls=host.classList.contains("co-left")&&caption?"co-outline-field-type":"";
+  if(!jump||builtin){
+    if(caption)host.createEl("code",{text:caption,cls}).title=description?.raw||caption;
+    return;
+  }
+  const label="跳转到类型定义 · "+(type||declaration(entry)?.qualified);
+  const button=host.createEl("button",{type:"button",cls:"co-type-jump "+cls,
+    attr:{"aria-label":label,title:label+(description?.raw?"\n"+description.raw:"")}});
+  if(caption)button.createEl("code",{text:caption});
+  setIcon(button.createSpan(),"arrow-up-right");
+  button.onclick=event=>{event.stopPropagation();jump(entry,description?.type);};
 }
 
 export class FieldGroupModal extends CodeOutlineModal {

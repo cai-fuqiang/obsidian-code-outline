@@ -1,4 +1,4 @@
-# Code Outline 1.2.11
+# Code Outline 1.2.12
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -90,7 +90,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.11 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.12 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -304,6 +304,13 @@ GitHub 链接必须包含 `github.com`、`/blob/`、**完整的 40 位提交 SHA
 2. 标题可直接写 `dentry`。如果标题写「目录项」，另填结构名 `dentry`。结构名和字段名使用字母、数字或下划线，不能以数字开头。
 3. 点「＋ 添加字段」，填写字段名，例如 `d_seq`。可选填类型 `seqcount_spinlock_t`、声明行号或范围（例如 `85` 或 `85-86`）和说明。嵌套成员可写 `d_u.d_alias`。行号留空时，字段使用整个结构的源码范围。
 4. 重复添加后点「保存」。每个字段都是可搜索、可关联的子节点。编辑结构节点可补充字段，编辑字段节点可修改类型和简注或删除该字段。为保留已有引用，保存后的结构名、字段路径和声明范围固定，修改显示标题不改变限定名。
+
+### 从字段类型跳到定义
+
+在大纲或阅读器中，点字段旁的类型或 ↗。例如，在 `dentry.d_inode` 上点 `const struct inode *`，即可进入 `inode` 的数据结构节点。点阅读器的「后退」可返回原字段。点击字段名仍定位到字段声明。
+
+- 先检查已记录的「指针」「内嵌」关系，再按结构名查找同仓库、同提交的定义。可跨笔记跳转。存在多个同名定义时，根据源码文件和行号选择。已失效的关系需先到「源码关系」修复。
+- 未手填类型时，可从常见 C 字段声明推断类型。当前 C 文件或头文件里有唯一的同名具名结构体且尚未归档时，会打开只读预览。其他文件里的定义需要先归档。遇到类型别名或复杂声明，可以在搜索窗口中改用结构名查找。
 
 ### 从字段展开关系图
 
@@ -730,7 +737,7 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，运行 `npm install --package-lock-only` 同步锁文件，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
 
-- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.11`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.12`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
 - 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
 - 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 

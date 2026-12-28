@@ -495,3 +495,100 @@ test('quick structure selection opens the field form before writing and supports
   assert.equal(saved.nodes[2].entry.fieldType,'Counter');
   assert(undo(v));assert.equal(v.state.doc.toString(),orig);
 });
+
+const inodeDefinition=(id='co-inode',sha='a')=>'- [索引节点]('+ref('1-L2',sha).url+') <!-- co-type struct --> <!-- co-decl struct inode 1 2 --> ^'+id;
+const inodeField=()=>add('',6).text;
+const typedField=type=>inodeField().replace('<!-- co-field ', '<!-- co-datatype '+encodeURIComponent(type)+' --> <!-- co-field ');
+async function jump(selector){
+  const button=document.querySelector(selector);
+  assert(button,selector+' '+warnings.at(-1));
+  button.click();await tick();await tick();
+}
+test('click an inferred pointer type across notes, return to its field, and follow again without writes',async t=>{
+  const {p,files,view}=setup(t);
+  const source=inodeField(),target=inodeDefinition(),other='Definitions.md';
+  files.set(other,{path:other,extension:'md',stat:{mtime:1,size:target.length}});
+  const v=view(source),dest=view(target,other);
+  p.read(v,api.parseEntries(source)[0]);await tick();
+  const type='.co-reader .co-field-meta .co-type-jump';
+  assert.equal(document.querySelector(type).textContent,'const struct inode *');
+  await jump(type);
+  assert.equal(p.reader.view,dest);
+  assert.equal(p.reader.root.id,'co-inode');
+  await jump('.co-reader [title="后退"]');
+  assert.equal(p.reader.view,v);
+  assert.equal(p.reader.currentEntry().id,api.parseEntries(source)[1].id);
+  assert.equal(document.querySelectorAll('.co-reader .co-target').length,2);
+  await jump(type);
+  assert.equal(p.reader.view,dest);
+  assert.equal(v.state.doc.toString(),source);assert.equal(dest.state.doc.toString(),target);
+});
+test('outline type jumps match declaration names at the same revision, ignoring aliases and other commits',async t=>{
+  const {p,view}=setup(t);
+  const source=[typedField('const struct inode **[4]'),inodeDefinition(),inodeDefinition('co-old','b'),
+    inodeDefinition('co-decoy').replace('struct inode','struct different').replace('索引节点','inode')].join('\n\n');
+  const v=view(source);
+  await jump('.co-entry .co-outline-field-type');
+  assert.equal(p.reader.root.id,'co-inode');
+  await jump('.co-reader .co-crumb');
+  assert.equal(p.reader.currentEntry().title,'d_inode');
+  assert.equal(v.state.doc.toString(),source);
+});
+test('ambiguous type jumps require a choice and reject a re-bound declaration while the picker is open',async t=>{
+  const {p,view}=setup(t);
+  const source=[typedField('inode'),inodeDefinition(),inodeDefinition('co-second')].join('\n\n');
+  const v=view(source);
+  await jump('.co-entry .co-type-jump');
+  assert.equal(document.querySelectorAll('.co-index-result').length,2);
+  assert(!p.reader);
+  const at=source.lastIndexOf('struct inode');
+  v.dispatch({changes:{from:at,to:at+12,insert:'struct other'}});
+  await jump('.co-index-result:last-child');
+  assert.match(warnings.at(-1),/变化/);assert(!p.reader);
+});
+test('existing pointer relation disambiguates two definitions and a broken target never silently rebinds',async t=>{
+  const {p,view}=setup(t);
+  const text=[typedField('struct inode *'),inodeDefinition(),inodeDefinition('co-second')].join('\n\n');
+  const tree=new api.OutlineTree(text),field=tree.nodes[1];
+  const [,node,,target]=api.indexedEntries('Sample.md',text);
+  const detail=api.editRelation(node,undefined,{target,link:'#^co-second',input:{kind:'指针',line:5,condition:'指向索引节点'}});
+  const source=api.applyText(text,tree.edit(field,{...node.entry,detail,parentId:field.parent.entry.id}));
+  const v=view(source);
+  await jump('.co-entry .co-type-jump');
+  assert.equal(p.reader.root.id,'co-second');
+  p.reader.close();
+  v.dispatch({changes:{from:source.lastIndexOf('\n\n'),to:source.length,insert:''}});
+  await jump('.co-entry .co-type-jump');
+  assert.match(warnings.at(-1),/指针关系已失效/);assert(!p.reader);
+});
+test('an unarchived definition in the same C file opens a read-only source preview',async t=>{
+  const {p,view}=setup(t);
+  const source=inodeField(),v=view(source);
+  host.requestUrl=async()=>({status:200,text:[...lines,'struct inode {','  int id;','};'].join('\n')});
+  await jump('.co-entry .co-type-jump');
+  assert.match(document.querySelector('.co-proof h3').textContent,/inode/);
+  assert(document.querySelector('.co-proof [data-line="23"]'));
+  assert(!p.reader);assert.equal(v.state.doc.toString(),source);
+});
+test('unknown typedef allows an explicit same-commit choice, self pointers stay in the current reader',async t=>{
+  const {p,view}=setup(t);
+  const source=[typedField('inode_alias_t *'),inodeDefinition(),inodeDefinition('co-old','b')].join('\n\n');
+  const v=view(source);
+  await jump('.co-entry .co-type-jump');
+  assert(!p.reader);
+  const input=modal('.co-index-search');
+  assert.equal(input.value,'inode_alias_t');
+  input.value='inode';input.dispatchEvent(new window.Event('input'));
+  assert.equal(document.querySelectorAll('.co-index-result').length,1);
+  await jump('.co-index-result');
+  assert.equal(p.reader.root.id,'co-inode');
+  p.reader.close();
+  const self=typedField('struct dentry *');
+  v.dispatch({changes:{from:0,to:v.state.doc.length,insert:self}});
+  p.read(v,api.parseEntries(self)[0]);await tick();
+  const reader=p.reader;
+  await jump('.co-reader .co-type-jump');
+  assert.equal(p.reader,reader);
+  assert.equal(reader.currentEntry().title,'struct dentry');
+  assert(!document.querySelector('.co-crumb'));
+});

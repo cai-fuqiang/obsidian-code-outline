@@ -2,6 +2,7 @@ import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
 import {accessDetail,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
+import {renderFieldType} from "./field-groups";
 import {bindings} from "./reuse";
 import {groupId} from "./archive";
 import { styleStatus, statusLabel } from "./analysis-state";
@@ -93,6 +94,7 @@ export function outlineExtension(
   excerpts?:BasketControls,
   relations?:(entry:Entry,view:EditorView)=>void,
   favorite?:(entry:Entry,view:EditorView)=>void,
+  typeJump?:(entry:Entry,view:EditorView)=>void,
 ): Extension {
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
@@ -296,7 +298,7 @@ export function outlineExtension(
       left.dataset.color = color;
       if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
-      if(decl?.field&&entry.fieldType)left.createEl("code",{cls:"co-outline-field-type",text:entry.fieldType});
+      if(decl?.field)renderFieldType(left,entry,typeJump?field=>typeJump(field,view):undefined);
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
       if(entry.status) {

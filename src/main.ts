@@ -14,6 +14,8 @@ import {ReferenceCatalog} from "./reference-catalog";
 import {ReferenceView} from "./reference-view";
 import {basketTarget,copyCard,insertReference} from "./reference-insert";
 import {proseEditor} from "./field-access";
+import {fieldTypeTargets} from "./field-type";
+import {ProofModal} from "./proof";
 import {FieldAccessModal,type AccessSelection} from "./field-access-modal";
 import {FileVersionModal} from "./file-version-modal";
 import {SharedReader} from "./shared-reader";
@@ -164,7 +166,8 @@ export default class CodeOutlinePlugin extends Plugin {
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection),
         {basket:this.basket,open:this.openBasket},(entry,view)=>this.relations(view,entry),
-        (entry,view)=>void this.favorite(view,entry)),
+        (entry,view)=>void this.favorite(view,entry),
+        (entry,view)=>void this.jumpToType(view,entry)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.noteRevision++;this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),
@@ -473,6 +476,7 @@ export default class CodeOutlinePlugin extends Plugin {
       favorite:entry=>void this.favorite(reader.view,entry),
       relations:entry=>this.relations(reader.view,entry),
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
+      typeJump:(entry,type)=>void this.jumpToType(reader.view,entry,reader,type),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
       link:target=>this.linkDefinition(reader.view,target),
       references:target=>this.references(reader.view,target),
@@ -777,6 +781,46 @@ export default class CodeOutlinePlugin extends Plugin {
     new RelationModal(this.app,view,this.index,this.store,{path,entry},detail=>
       filePath(view)===path&&this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true),
       target=>this.openIndexed(target,view,this.reader)).open();
+  }
+
+  private typeJumpId=0;
+  private async jumpToType(view:EditorView,entry:Entry,reader?:FunctionReader,inferred?:string){
+    const path=filePath(view),doc=view.state.doc,id=++this.typeJumpId;
+    const active=reader?.navigationGuard(),originalReader=this.reader;
+    const current=()=>id===this.typeJumpId&&this.reader===originalReader&&(!active||active())&&
+      view.dom.isConnected&&filePath(view)===path&&view.state.doc===doc;
+    try{
+      const snapshot=await this.index.refresh(view);
+      if(!current())return;
+      const result=await fieldTypeTargets(this.app,this.store,snapshot,{path,entry},inferred);
+      if(!current())return;
+      const {nodes,name}=result;
+      const visit=async(target:IndexedNode)=>{
+        if(!current())throw Error("来源已变化，请重新点击字段类型。");
+        const dest=await resolveIndexedNode(this.app,target.path,target.entry.id,view);
+        if(!current())return;
+        if(dest.entry.ref.url!==target.entry.ref.url||dest.entry.unsafeMetadata||
+           declaration(dest.entry)?.qualified!==declaration(target.entry)?.qualified)
+          throw Error("类型定义已变化，请重新查找。");
+        if(reader&&reader.currentEntry().id!==entry.id)reader.focusField(entry);
+        (reader||this.read(view,entry)).openDestination(dest);
+      };
+      if(result.local){
+        new ProofModal(this.app,this.store,result.local,"类型定义 · "+name,"同一源码文件中的声明，尚未归档。").open();
+      }else if(!result.search&&!result.confirm&&nodes.length===1&&!snapshot.failed.length){
+        await visit(nodes[0]);
+      }else if(!nodes.length){
+        new Notice(snapshot.failed.length?"索引不完整，请检查笔记后重试。":"未找到同仓库、同提交的类型定义，请先归档数据结构。");
+      }else{
+        const title=result.search?"查找类型定义 · "+(name||entry.title):"选择类型定义 · "+name;
+        const hint=result.confirm?"已记录的关系与字段类型名称不同，请核对目标。":
+          result.search?"未找到明确的定义。可修改搜索词，或先用「按源码归档」记录该版本的类型定义。":
+          "请核对定义所在的文件和行号。";
+        new IndexModal(this.app,title,async()=>({...snapshot,nodes}),visit,result.search?name:"",false,undefined,undefined,undefined,{
+          header:box=>box.createDiv({cls:"co-parent-help",text:hint})
+        }).open();
+      }
+    }catch(error){if(current())new Notice(error instanceof Error?error.message:"无法打开类型定义。");}
   }
 
   private fieldAccess(view:EditorView,entry:Entry,selection?:AccessSelection) {
