@@ -109,7 +109,7 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     }
     const main=row.createDiv({cls:entry.note?"co-flow-main":"co-flow-main co-flow-title-only"});
     if (entry.kind && entry.kind!=="block") {
-      main.createSpan({cls:"co-flow-kind",text:entry.kind==="flow"?"控制流":entry.kind==="call"?"调用":"定义"});
+      main.createSpan({cls:"co-flow-kind",text:entry.kind==="flow"?"控制流":entry.kind==="call"?"调用":entry.kind==="struct"?"数据结构":"定义"});
     }
     if (entry.note) actions.markdown(main.createDiv({cls:"co-flow-summary"}),entry.note);
     code(entry.note ? row : main,entry);

@@ -122,6 +122,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       let previous="";
       const suggest=()=>{
         if(title.value && title.value!==previous)return;
+        if(type.value==="struct"){
+          previous=/\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start-1])?.[1]||"";
+          title.value=previous;
+          return;
+        }
         const name=type.value==="call" && callName(lines,ref.start,ref.end,ref.path);
         previous=name ? name+"()" : type.value==="flow" ?
           suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
@@ -187,6 +192,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
       button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
       button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
+      button(panel,"数据结构",()=>typed("struct"),"co-struct").title="定义结构和字段";
     } else {
       panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属"});
     }

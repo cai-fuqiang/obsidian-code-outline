@@ -25,7 +25,7 @@ import {localFunctions} from "./structure";
 import {fileRange} from "./ranges";
 import {ArchiveService,archiveNotice,retryLink,type ArchiveContext} from "./archive-service";
 import {archiveEdit,blockLink,enclosing,inspectArchive,type ArchiveChoice} from "./archive";
-import {declaration} from "./declarations";
+import {declaration,declarationMarker,hasDeclaration} from "./declarations";
 import {PromoteFieldModal} from "./declaration-picker";
 import {lastReading,noteScope,readingState} from "./reading-state";
 import { VersionModal } from "./version-modal";
@@ -504,7 +504,7 @@ export default class CodeOutlinePlugin extends Plugin {
   }
 
   private commit(view: EditorView, tree: OutlineTree, build: () => ReturnType<OutlineTree["edit"]>,
-    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>): boolean {
+    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>, form?:FormValue): boolean {
     if (!this.unchanged(view, tree.text)) return false;
     try {
       const edits = view.state.changes(build());
@@ -516,14 +516,23 @@ export default class CodeOutlinePlugin extends Plugin {
         if (deleting && current && (node === current ||
             (deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count))) continue;
         const retained=next.byId.get(node.entry.id)?.entry;
-        if (retained && (retained.unknownMetadata.length!==node.entry.unknownMetadata.length ||
-          retained.unknownMetadata.some((raw,i)=>raw!==node.entry.unknownMetadata[i]))) {
+        const metadata=node.entry.id===id&&form?.kind==="struct"&&form.declaration&&!hasDeclaration(node.entry)
+          ? [...node.entry.unknownMetadata,declarationMarker(form.declaration,form.ref).trim()]
+          : node.entry.unknownMetadata;
+        if (retained && (retained.unknownMetadata.length!==metadata.length ||
+          retained.unknownMetadata.some((raw,i)=>raw!==metadata[i]))) {
           throw Error("操作会改变未知元数据，已取消。");
         }
         const parent = deleting === "only" && node.parent === current ? current?.parent : node.parent;
         expected.set(node.entry.id, parent?.entry.id || "");
       }
       if (!deleting) expected.set(id, parentId);
+      for(const field of form?.fields||[]){
+        const child=next.byId.get(field.id);
+        if(expected.has(field.id)||!child||child.entry.unsafeMetadata||declaration(child.entry)?.field!==field.field)
+          throw Error("字段无法安全写入，请检查字段名和说明。");
+        expected.set(field.id,id);
+      }
       reassigned?.forEach((parent,child) => expected.set(child,parent));
       // Validate the resulting Markdown before touching the editor. In a mixed
       // list, changing one indent must never silently adopt unrelated siblings.
@@ -588,7 +597,7 @@ export default class CodeOutlinePlugin extends Plugin {
         const ref=expanded(n.entry.ref,value.ref);
         const change=tree.edit(n,{...n.entry,ref,parentId:sibling});
         return [...change,...add];
-      },id,value.parentId,undefined,true));
+      },id,value.parentId,undefined,true,undefined,value));
       this.placed(view,value,saved);
       if (saved && this.reader?.view===view && !this.reader.includesNode(value.parentId))
         new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
@@ -598,7 +607,7 @@ export default class CodeOutlinePlugin extends Plugin {
       }
       return saved;
     };
-    if (!more) return save(initial,false);
+    if (!more&&draft.kind!=="struct") return save(initial,false);
     new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).open();
     return true;
   }
@@ -812,9 +821,9 @@ export default class CodeOutlinePlugin extends Plugin {
     const ref=fileRange(entry.ref,line,line);
     const lines=await this.store.get(ref);
     if(!this.unchanged(view,tree.text))return;
-    const analysis=inspectArchive(tree.text,ref,lines);
+    const analysis=inspectArchive(tree.text,ref,lines,undefined,entry.id);
     const root=analysis.tree.byId.get(entry.id);
-    if(!root||root.parent||!contains(entry.ref,ref))throw Error("请在结构体定义范围内选择字段。");
+    if(!root||!contains(entry.ref,ref))throw Error("请在结构体定义范围内选择字段。");
     const name=declaration(entry)!.name;
     analysis.structure={name,root:entry.ref};
     const belongs=(d:typeof analysis.declarations[number])=>!!d.field&&d.root.url===entry.ref.url&&d.name===name;
@@ -826,7 +835,7 @@ export default class CodeOutlinePlugin extends Plugin {
       if(!result.changes.length){new Notice("该字段已记录。");return true;}
       const lineNotes=new Map(entry.lineNotes);
       const changes=lineNotes.delete(line)
-        ? [...analysis.tree.edit(root,{...entry,lineNotes,parentId:""}),...result.changes]
+        ? [...analysis.tree.edit(root,{...entry,lineNotes,parentId:root.parent?.entry.id||""}),...result.changes]
         : result.changes;
       return this.commit(view,tree,()=>changes,result.entry.id,entry.id,undefined,true);
     };
@@ -904,10 +913,12 @@ export default class CodeOutlinePlugin extends Plugin {
     const {ref,title,note,detail,id,lineNotes,style,kind,target,status} = n.entry;
     const d=declaration(n.entry);
     const editor=proseEditor(detail);
-    const identity=d?{name:d.name,field:d.field||undefined,ref,root:n.parent?.entry.ref||ref}:undefined;
-    new OutlineModal(this.app,this.store,{ref,title,note,detail:editor.prose,lineNotes,style,kind,target,status,declaration:identity,placement,parentId:n.parent?.entry.id || ""},
+    const existingFields=d&&!d.field?tree.nodes.filter(child=>child.parent===n)
+      .flatMap(child=>declaration(child.entry)?.field||[]):undefined;
+    const identity=d?{name:d.name,field:d.field||undefined,ref,root:d.field&&n.parent?n.parent.entry.ref:ref}:undefined;
+    new OutlineModal(this.app,this.store,{ref,title,note,detail:editor.prose,lineNotes,style,kind,target,status,declaration:identity,existingFields,fieldType:n.entry.fieldType,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
-      value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId)),
+      value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId,undefined,false,undefined,value)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
     ).open();
@@ -1008,7 +1019,7 @@ export default class CodeOutlinePlugin extends Plugin {
     const block = target?.block ?? previous?.block ?? nextBlock?.block;
     new OutlineModal(this.app,this.store,{ref:ref || undefined,parentId},false,separate || !block ? [] : tree.parents(undefined,block),(value,again)=>{
       const id = freshId(tree.byId);
-      if (!this.placed(view,value,this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId))) return false;
+      if (!this.placed(view,value,this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId,undefined,false,undefined,value))) return false;
       if (again) {
         const next = this.tree(view).byId.get(id);
         window.setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);

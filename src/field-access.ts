@@ -94,7 +94,7 @@ export function fieldChoices(nodes:IndexedNode[],source:IndexedNode,query:string
     if(n.shared||!d?.field||n.entry.unsafeMetadata||!sameRevision(n.entry.ref,source.entry.ref))return false;
     if(part)return n.path===path&&n.entry.id===part.id;
     if(ref)return contains(n.entry.ref,ref);
-    const haystack=["struct",d.qualified,n.entry.title,n.entry.ref.path,n.entry.note,n.path].join(" ").toLowerCase();
+    const haystack=["struct",d.qualified,n.entry.fieldType,n.entry.title,n.entry.ref.path,n.entry.note,n.path].join(" ").toLowerCase();
     return text.toLowerCase().split(/\s+/).every(term=>haystack.includes(term));
   });
   const rank=(n:IndexedNode)=>{

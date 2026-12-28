@@ -5,14 +5,14 @@ import {fileRange,label} from "./ranges";
 import type {Declaration} from "./declarations";
 import type {Ref} from "./source";
 
-function parseRange(ref:Ref,text:string) {
+export function parseRange(ref:Ref,text:string) {
   const match=/^L?(\d+)(?:\s*[-–]\s*L?(\d+))?$/i.exec(text.trim());
   if(!match)throw Error("请输入行号或范围，例如 12 或 12-36。");
   return fileRange(ref,Number(match[1]),Number(match[2]||match[1]));
 }
 
 // Archive and promotion share the same candidate selection and validation.
-export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:string)=>void,promote=false) {
+export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:string,selected?:Declaration)=>void,promote=false) {
   const {declarations,structure,ref,lines}=a;
   const panel=host.createDiv({cls:"co-declaration"});
   const select=panel.createEl("label",{text:"归档对象"}).createEl("select",{cls:"co-archive-member"});
@@ -68,7 +68,7 @@ export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:str
       const {selected:d}=read();
       if(!d){update();return;}
       const {existing}=matchDeclaration(a,d);
-      update(d.field||"struct "+d.name);
+      update(d.field||"struct "+d.name,d);
       summary.textContent="struct "+d.name+" "+label(d.root)+(d.field?"  ›  "+d.field+" "+label(d.ref):"")+
         (existing?"\n已有记录 · "+existing.title+"，新说明将追加到详情":"");
       if(lines){

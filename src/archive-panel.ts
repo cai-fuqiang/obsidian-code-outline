@@ -1,5 +1,5 @@
 import {Notice} from "obsidian";
-import {declaration} from "./declarations";
+import {declaration,type Declaration} from "./declarations";
 import {groupId} from "./archive";
 import {declarationPicker} from "./declaration-picker";
 import type {ArchiveContext,DestinationPlan} from "./archive-service";
@@ -8,7 +8,7 @@ import {label} from "./ranges";
 import type {Ref} from "./source";
 
 export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|null,
-  local:HTMLElement[],canLink:boolean,close:()=>void,suggest:(name?:string)=>void) {
+  local:HTMLElement[],canLink:boolean,close:()=>void,suggest:(name?:string,selected?:Declaration)=>void) {
   const {service,source}=ctx;
   const panel=form.createDiv({cls:"co-archive"});
   const mode=panel.createEl("select",{cls:"co-archive-mode",attr:{"aria-label":"保存位置"}});
@@ -80,10 +80,10 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         option(duplicate,"另存为独立节点","new");
       }
       if(!fn&&!parents.length&&/\.(c|h)$/i.test(r.path)&&(!p.offline||p.analysis.stored.length)){
-        pick=declarationPicker(options,p.analysis,name=>{
+        pick=declarationPicker(options,p.analysis,(name,selected)=>{
           typeRow.hidden=!!name;
           if(duplicateRow)duplicateRow.hidden=!!name;
-          suggest(name);
+          suggest(name,selected);
         });
       }
       if(parents.length){
@@ -117,8 +117,8 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
     form.inert=true;
     try{
       const other=choice("other");
-      if(other && (value.note||value.detail||value.lineNotes.size))
-        throw Error("仅复用不会写入新注释。请改选继续归档，或清空注释再复用。");
+      if(other && (value.note||value.detail||value.lineNotes.size||value.fields?.length))
+        throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,
         {parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice});
       const reopen=!link&&!again&&!!declaration(node.entry)&&plan.analysis.tree.byId.has(node.entry.id);

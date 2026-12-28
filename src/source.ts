@@ -30,6 +30,8 @@ export function suggestTitle(lines: string[], ref: Ref): string {
   const selected = snippet(lines, ref);
   for (const raw of selected) {
     const s = raw.trim();
+    const structure = /^(?:typedef\s+|pub\s+)?(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)\s*(?:[<{:]|$)/.exec(s);
+    if (structure) return structure[1];
     const branch = /^(if|else\s+if|switch|match|while|for)\s*(\([^\n]*\)|.+?)(?:\s*\{|$)/.exec(s);
     if (branch) return (branch[1] + " " + branch[2]).trim();
     const rust = /\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(s);

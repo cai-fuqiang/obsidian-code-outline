@@ -72,6 +72,7 @@
   line-height:1.35; text-align:left; padding:.26em .24em; word-break:break-word;
   justify-content:flex-start; white-space:normal;
 }
+.co-entry .co-outline-field-type {font: .85em var(--co-mono);color:var(--co-mut);overflow-wrap:anywhere;min-width:0}
 .co-entry .co-note {
   cursor:text; text-align:left; overflow-wrap:anywhere; min-width:0;
   font-size:.95em; padding:.28em .3em; white-space:normal; line-height:1.45;

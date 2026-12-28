@@ -22,7 +22,6 @@ export class IndexModal extends CodeOutlineModal {
     if(filter){
       filter.createEl("option",{text:"全部节点类型"}).value="";
       filter.createEl("option",{text:"普通节点"}).value="plain";
-      filter.createEl("option",{text:"结构体"}).value="struct";
       filter.createEl("option",{text:"字段"}).value="field";
       for(const [kind,item] of Object.entries(kinds))filter.createEl("option",{text:item.label}).value=kind;
     }

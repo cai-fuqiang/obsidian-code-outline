@@ -24,7 +24,7 @@ function parts(body:string) {
 
 export function parseMetadata(body:string) {
   const {rawNote,tokens}=parts(body);
-  let fieldGroup:string|undefined;
+  let fieldGroup:string|undefined, fieldType:string|undefined;
   let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
   const unknownMetadata:string[]=[];
   let unsafeMetadata=/<!--\s*co-/.test(rawNote);
@@ -33,11 +33,12 @@ export function parseMetadata(body:string) {
     if(key==="type") {
       if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
       else {kind=value as Kind;target=link;}
-    } else if(key==="fieldset") {
+    } else if(key==="fieldset"||key==="datatype") {
       try {
         const name=decodeURIComponent(value);
-        if(fieldGroup || link || !name.trim() || /[\r\n]/.test(name)||name.includes("\0"))unsafeMetadata=true;
-        else fieldGroup=name;
+        if((key==="fieldset"?fieldGroup:fieldType) || link || !name.trim() || /[\r\n]/.test(name)||name.includes("\0"))unsafeMetadata=true;
+        else if(key==="fieldset")fieldGroup=name;
+        else fieldType=name;
       }catch{unsafeMetadata=true;}
     } else if(key==="status") {
       if(status || link || !isAnalysisStatus(value))unsafeMetadata=true;
@@ -51,7 +52,7 @@ export function parseMetadata(body:string) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  return {kind,target,status,fieldGroup,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+  return {kind,target,status,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
 export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
@@ -63,9 +64,14 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const type=typeMarker(value);
   const status=statusMarker(value.status);
   const note=value.note ? " "+value.note : "";
+  const fieldType=value.fieldType?.trim();
+  const changeType=fieldType!==undefined && fieldType!==(current?.fieldType||"");
+  if(changeType&&(!(current?declaration(current)?.field:value.declaration?.field)||/[\r\n\0]/.test(fieldType)))
+    throw Error("字段类型无效。");
+  const datatype=changeType&&fieldType?" <!-- co-datatype "+encodeURIComponent(fieldType).replaceAll("-","%2D")+" -->":"";
   if (!current || !original) {
     const decl=value.declaration?declarationMarker(value.declaration,value.selection||value.ref):"";
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+" ^"+id;
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+" ^"+id;
   }
   if(hasDeclaration(current)&&(current.ref.url!==value.ref.url||current.kind!==value.kind))
     throw Error("结构体与字段的声明范围和类型固定。请另行归档新声明，或添加普通子节点。");
@@ -86,13 +92,17 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   for(const [raw,key] of tokens) {
     if(key==="type" && !keepType) body+=type;
     else if(key==="style" && !keepStyle) body+=custom;
+    else if(key==="datatype" && changeType) body+=datatype;
     else if(key==="fieldset" && changeGroup) body+=marker;
     else if(key==="status" && !keepStatus) body+=status;
     else body+=raw;
   }
+  if(changeType&&!current.fieldType)body+=datatype;
   if(changeGroup&&!current.fieldGroup)body+=marker;
   if (!keepType && !tokens.some(t=>t[1]==="type")) body+=type;
   if (!keepStatus && !tokens.some(t=>t[1]==="status")) body+=status;
+  if(value.kind==="struct"&&value.declaration&&!hasDeclaration(current))
+    body+=declarationMarker(value.declaration,value.ref);
   const url=current.ref.url===value.ref.url ? old.url : value.ref.url;
   return old.start+(value.title===current.title ? old.title : title)+"]("+url+")"+body+old.end;
 }

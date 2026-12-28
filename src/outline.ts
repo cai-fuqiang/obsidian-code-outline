@@ -142,14 +142,14 @@ export function outlineExtension(
         const prior = other.children[i];
         return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
           entry.definitionTitle===prior.definitionTitle && entry.path === prior.path && entry.rangePath===prior.rangePath && entry.ancestors.every((id,k)=>id===prior.ancestors[k]) &&
-          entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
+          entry.fieldType===prior.fieldType && entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
         this.row.entry.kind===other.row.entry.kind && this.row.entry.target===other.row.entry.target && this.row.entry.status===other.row.entry.status &&
         this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color &&
         this.row.first === other.row.first && this.row.entry.id === other.row.entry.id &&
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
-        this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note &&
+        this.row.entry.fieldType===other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note &&
         sameNotes(this.row.entry.lineNotes,other.row.entry.lineNotes) &&
         this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url &&
         this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren &&
@@ -296,6 +296,7 @@ export function outlineExtension(
       const icon=entry.kind==="call"&&entry.style.icon==="arrow-up-right"?"square-function":entry.style.icon;
       if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
+      if(decl?.field&&entry.fieldType)left.createEl("code",{cls:"co-outline-field-type",text:entry.fieldType});
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
       if(entry.status) {

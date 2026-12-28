@@ -785,10 +785,11 @@ export class FunctionReader extends CodeOutlineModal {
           if(entry.title!==decl.field)name.createSpan({cls:"co-field-id",text:decl.field});
           const meta=body.createDiv({cls:"co-field-meta"});
           meta.createSpan({text:label(entry.ref)});
-          if(sourceLines.length&&contains(root.ref,entry.ref)){
-            const description=fieldDescription(entry,sourceLines);
-            const type=meta.createEl("code",{text:description.caption});
-            type.title=description.raw;
+          const precise=entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
+          const description=precise?fieldDescription(entry,sourceLines):undefined;
+          const caption=entry.fieldType||description?.caption;
+          if(caption)meta.createEl("code",{text:caption}).title=description?.raw||caption;
+          if(description){
             name.title+="\n"+description.raw;
             const preview=(on:boolean)=>{
               for(let n=entry.ref.start;n<=entry.ref.end;n++)

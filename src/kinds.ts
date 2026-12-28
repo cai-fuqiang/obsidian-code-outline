@@ -2,6 +2,7 @@ import { plain, Style } from "./style";
 
 export const kinds={
   function:{label:"函数定义",color:"purple",icon:"square-function"},
+  struct:{label:"数据结构",color:"blue",icon:"boxes"},
   block:{label:"逻辑块",color:"blue",icon:"layers"},
   flow:{label:"控制流",color:"orange",icon:"git-branch"},
   call:{label:"函数调用",color:"green",icon:"arrow-up-right"},

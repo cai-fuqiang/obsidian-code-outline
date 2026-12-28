@@ -118,7 +118,7 @@ export class OutlineTree {
         this.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
       const d=declaration(entry);
       if(!d)throw Error("声明标记与源码范围不符，请检查 "+entry.title+" 的永久链接。");
-      if(d.field?(!parent||declaration(parent.entry)?.qualified!==d.name||!contains(parent.entry.ref,entry.ref)):!!parent)
+      if(d.field?(!parent||declaration(parent.entry)?.qualified!==d.name||!contains(parent.entry.ref,entry.ref)):!!parent&&entry.kind!=="struct")
         throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
     }
     if(before.length!==after.length || before.some((text,i)=>text!==after[i]))
@@ -366,7 +366,7 @@ export class OutlineTree {
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
       throw Error("不能将节点移到自身或其子节点下。");
-    const updated = nodeText(value,e.id,e.indent,this.text.slice(e.from,e.to),e);
+    const updated = nodeText(value,e.id,e.indent,this.text.slice(e.from,e.to),e,this.childIndent(n));
     if (parent===n.parent && !value.placement) return [{from:e.from,to:e.to,insert:updated}];
     const gap=!parent && !value.placement ? this.root(n).end+1 : this.gap(n.block,parent,value,n);
     return this.relocate(n,parent,gap,updated+this.text.slice(e.to,n.end));

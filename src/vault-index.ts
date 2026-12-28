@@ -43,7 +43,7 @@ export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) 
   return nodes.filter(({path,entry,version})=>{
     if(definitions && !definitionNode(entry))return false;
     const decl=declaration(entry);
-    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
     return terms.every(term=>corpus.includes(term));
   });
 }
@@ -159,7 +159,13 @@ export function sourceMatches(nodes:IndexedNode[],ref:Ref,mode:string,symbol?:st
   const samePath=nodes.filter(n=>n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
   const matches=samePath.filter(({entry:e})=>e.ref.sha===ref.sha&&(mode==="file"||
     (e.ref.start<=ref.start&&e.ref.end>=ref.end&&(mode!=="function"||e.kind==="function"))));
-  const rank=(e:Entry)=>e.lineNotes.has(ref.start)?0:e.kind==="function"||declaration(e)?.field===""?2:1;
+  const structures=new Set(matches.filter(({entry})=>declaration(entry)?.field==="").map(n=>n.entry.ref.url));
+  const rank=(e:Entry)=>{
+    if(e.lineNotes.has(ref.start))return 0;
+    const decl=declaration(e);
+    if(decl?.field&&e.ref.start!==e.ref.end&&structures.has(e.ref.url))return 3;
+    return e.kind==="function"||decl?.field===""?2:1;
+  };
   if(mode!=="file")matches.sort(({entry:a},{entry:b})=>rank(a)-rank(b)||(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   const name=matches.find(n=>n.entry.kind==="function")?.entry.title||symbol;
   const historical=samePath.filter(({entry:e})=>e.ref.sha!==ref.sha&&e.kind==="function"&&(mode==="file"||name===e.title));

@@ -400,7 +400,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       ?scanC(snippet(lines,ref)).clean:undefined;
     const recorded=new Set<number>();
     if(fieldLines)for(const child of tools!.children){
-      if(!declaration(child)?.field)continue;
+      if(!declaration(child)?.field||child.ref.url===ref.url)continue;
       for(let n=child.ref.start;n<=child.ref.end;n++)recorded.add(n);
     }
     for (let n = first; n <= last; n++) {

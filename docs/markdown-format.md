@@ -35,7 +35,7 @@
 | 节点标题和源码 | 列表项开头的 Markdown 链接，目标是包含完整 40 位提交 SHA 和单行或区间锚点的 GitHub 或内部 Git 永久链接 |
 | 简注 | 链接之后、元数据之前的单行 Markdown |
 | 样式 | 可选的 `<!-- co-style red star -->`，颜色和图标以空格分开 |
-| 类型 | 可选的 `<!-- co-type function -->`，可用值为 `function`、`block`、`flow`、`call` |
+| 类型 | 可选的 `<!-- co-type function -->`，可用值为 `function`、`struct`、`block`、`flow`、`call` |
 | 分析状态 | 可选的 `<!-- co-status question -->`，v0.5 起支持 `todo`（待分析）、`doing`（分析中）、`question`（有疑问）、`done`（已理解）。v0.6.9 增加 `review`（待复审）。无字段表示未标记 |
 | 调用目标 | 紧随 `co-type call` 的原生双链，如 `[[#^co-lookup\|函数定义]]`，可包含笔记路径 |
 | 块 ID | 节点首行末尾的 `^co-…`，后缀使用字母、数字和连字符。整篇笔记中唯一，移动或改名时保持稳定 |
@@ -88,12 +88,13 @@ Format 1 的函数根可附加多个扩展标记，每个目标提交最多一�
 
 ## 结构体与字段（v0.6.10）
 
-具名 C 结构体及成员沿用 Format 1 的 `co-type block`。以下为同一组节点元数据的示例，数字为从 1 开始的闭区间。
+1.2.10 起，数据结构节点使用 `co-type struct` 和 `co-decl struct`，可以嵌在其他节点下。旧版的 `co-type block` 结构体仍按声明识别。字段沿用 `co-type block` 和 `co-field`。以下为同一组节点元数据的示例，数字为从 1 开始的闭区间。
 
 | 扩展 | 语义 |
 | --- | --- |
-| `<!-- co-decl struct dentry 84 121 -->` | 顶层结构体定义，源码链接指向第 84 至 121 行 |
+| `<!-- co-decl struct dentry 84 121 -->` | 数据结构定义，源码链接指向第 84 至 121 行 |
 | `<!-- co-field dentry.d_seq 87 87 -->` | 结构体的直接子节点，限定名与标题独立，嵌套成员用点分隔 |
+| `<!-- co-datatype struct%20inode%20* -->` | 手填字段类型 `struct inode *`，编码规则与分组名相同。留空时省略，阅读器优先展示手填类型 |
 | `<!-- co-fieldset RCU%20%26%20VFS -->` | v0.6.13 起，字段的主分组为 `RCU & VFS`。使用 `encodeURIComponent` 并将连字符写成 `%2D`，防止组名结束 HTML 注释。未分组时省略，重复或损坏的标记禁止写回 |
 | `<!-- co-selected 84 84 -->` | 首次归档时选中第 84 行，声明扩展到完整范围后保留原选区。两者相同时省略 |
 

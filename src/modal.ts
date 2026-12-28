@@ -1,4 +1,5 @@
 import {CodeOutlineModal} from "./modal-base";
+import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
 import type {Declaration} from "./declarations";
 import type {ArchiveContext} from "./archive-service";
@@ -12,7 +13,8 @@ import { Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
-export type FormValue = Semantics & { fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FieldDraft = {id:string; field:string; fieldType:string; note:string; ref:Ref};
+export type FormValue = Semantics & { existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends CodeOutlineModal {
@@ -63,8 +65,11 @@ export class OutlineModal extends CodeOutlineModal {
     if(this.editing&&this.initial.declaration){
       url.readOnly=true;
       const d=this.initial.declaration;
-      typeRow.textContent="struct "+d.name+(d.field?"."+d.field:"")+" · 声明范围固定";
+      typeRow.textContent=(d.field?"字段 · "+d.name+"."+d.field:"数据结构 · "+d.name)+" · 声明范围固定";
     }
+    const structure=structureEditor(form,this.initial);
+    let archiveDeclaration:Declaration|undefined;
+    const updateStructure=()=>structure.update(archiveDeclaration?!archiveDeclaration.field:kind==="struct"||!!this.initial.declaration,archiveDeclaration);
     const linked=typeRow.createSpan({cls:"co-link-status"});
     const duplicates=this.findDuplicates && !this.editing?form.createDiv({cls:"co-parent-help co-duplicate-hint"}):undefined;
     let duplicateToken=0;
@@ -85,6 +90,7 @@ export class OutlineModal extends CodeOutlineModal {
       if(style.color===old.color)style.color=fresh.color;
       if(style.icon===old.icon)style.icon=fresh.icon;
       kind=next;type.value=kind||"";
+      updateStructure();
       for(const button of controls.querySelectorAll<HTMLElement>("button[data-choice]"))
         button.setAttribute("aria-pressed",String(button.dataset.choice===style[button.dataset.group as keyof Style]));
       linked.textContent=this.initial.target ? (kind==="call"?"已关联 "+this.initial.target:"保存后将解除关联，定义节点保留") :
@@ -180,7 +186,7 @@ export class OutlineModal extends CodeOutlineModal {
       updatePlacement();
       placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
     }
-    form.append(typeRow,controls);
+    form.append(typeRow,structure.panel,controls);
     const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
     fillStatusSelect(analysis,this.initial.status);
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -214,7 +220,9 @@ export class OutlineModal extends CodeOutlineModal {
         const row=input?.closest<HTMLElement>(".co-form-field");
         if(row)local.push(row);
       }
-      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close(),name=>{
+      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close(),(name,selected)=>{
+        archiveDeclaration=selected;
+        updateStructure();
         declarationTitle=name;
         if(!this.manualTitle)title.value=name||sourceTitle;
       });
@@ -305,11 +313,15 @@ export class OutlineModal extends CodeOutlineModal {
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
+      let structureValue:Partial<FormValue>;
+      try{structureValue=structure.read(ref,title.value.trim());}
+      catch(e){new Notice(e instanceof Error?e.message:String(e));return;}
+      if(!title.value.trim()&&structureValue.declaration)title.value=structureValue.declaration.name;
       if (!this.routing?.active() && !title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }
       if (/<!-- co-(?:style|type|status) /.test(note.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
         new Notice("注释中包含插件保留的格式标记。"); return;
       }
-      const value: FormValue = { ref, style, kind, status:(analysis.value || undefined) as AnalysisStatus|undefined, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
+      const value: FormValue = { ...structureValue, ref, style, kind, status:(analysis.value || undefined) as AnalysisStatus|undefined, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if(this.routing?.active()){void this.routing.save(value,again);return;}

@@ -370,3 +370,128 @@ test('expanded outline offers field actions only on structure lines, preserves s
   assert.equal(cm.state.doc.toString(),'修改\n'+saved);
   assert.match(warnings.at(-1),/已变化/);
 });
+
+const modal=sel=>document.querySelector('.co-modal '+sel);
+function addField(name,type='',range='',note=''){
+  modal('.co-add-field').click();
+  const row=modal('.co-field-draft:last-child');
+  for(const [i,value] of [name,type,range,note].entries())row.querySelectorAll('input')[i].value=value;
+  return row;
+}
+function chooseStructure(){
+  const type=modal('.co-type');
+  type.value='struct';type.dispatchEvent(new window.Event('change'));
+  assert.equal(type.selectedOptions[0].textContent,'数据结构');
+  assert(!modal('.co-structure-editor').hidden);
+}
+test('data structure form creates linked fields in one undo, and edits their types without changing IDs',async t=>{
+  const {p,view}=setup(t),v=view('');
+  const tree=()=>new api.OutlineTree(v.state.doc.toString());
+  p.add(v,undefined,ref('3-L18').url);await tick();
+  chooseStructure();
+  assert.equal(document.querySelectorAll('.co-modal input')[1].value,'dentry');
+  addField('d_seq','seqcount_t','4','保护目录项');
+  addField('inner.hidden','Map<K, V> -- 数据','9','手动字段');
+  addField('name');
+  addField('discard').querySelector('button').click();
+  modal('.mod-cta').click();await tick();
+  const [root,seq,inner,name]=tree().nodes;
+  assert.equal(tree().nodes.length,4,String(warnings.at(-1)));
+  assert.equal(root.entry.kind,'struct');
+  assert.equal(root.entry.style.icon,'boxes');
+  assert.equal(seq.parent,root);
+  assert.equal(seq.entry.note,'保护目录项');
+  assert.equal(inner.entry.fieldType,'Map<K, V> -- 数据');
+  assert.equal(name.entry.ref.url,root.entry.ref.url);
+  assert.equal(document.querySelector('.co-outline-field-type').textContent,'seqcount_t');
+  const indexed=api.indexedEntries('Sample.md',tree().text);
+  assert.equal(api.sourceMatches(indexed,ref(14),'find').matches[0].entry.id,root.entry.id);
+  assert.equal(api.inspectArchive(tree().text,ref(14)).stored.length,0);
+  assert.equal(api.searchNodes(indexed,'dentry.inner.hidden Map<K,')[0].entry.id,inner.entry.id);
+  assert.equal(api.fieldChoices(indexed,indexed[0],'dentry.d_seq',()=>undefined)[0].entry.id,seq.entry.id);
+  const text=tree().text;
+  assert(undo(v));assert.equal(tree().text,'');
+  v.dispatch({changes:{from:0,insert:text}});await tick();
+  p.edit(v,tree().byId.get(seq.entry.id).entry);
+  assert.equal(modal('.co-field-type').value,'seqcount_t');
+  modal('.co-field-type').value='custom_t';modal('.mod-cta').click();await tick();
+  assert.equal(tree().byId.get(seq.entry.id).entry.fieldType,'custom_t');
+  assert.equal(document.querySelector('.co-outline-field-type').textContent,'custom_t');
+  p.edit(v,tree().byId.get(root.entry.id).entry);
+  const row=addField('d_seq');
+  modal('.mod-cta').click();assert.match(warnings.at(-1),/重复/);
+  row.querySelector('.co-field-name').value='d_inode';
+  row.querySelector('.co-field-range').value='5-6';
+  modal('.mod-cta').click();await tick();
+  assert.equal(tree().nodes.length,5,String(warnings.at(-1)));
+  assert.equal(tree().byId.get(seq.entry.id).entry.note,'保护目录项');
+  assert.match(tree().text,/co-field dentry.d_inode 5 6/);
+});
+test('convert a nested node, validate fields before writing, promote another line and preserve metadata',async t=>{
+  const orig='- [root]('+ref('1-L21').url+') ^co-root\n  - [目录项]('+ref('3-L18').url+') <!-- co-future x --> ^co-child';
+  const {p,view}=setup(t),v=view(orig);
+  const tree=()=>new api.OutlineTree(v.state.doc.toString());
+  p.edit(v,tree().nodes[1].entry);chooseStructure();
+  modal('.co-struct-name').value='dentry';
+  const first=addField('a','','7'),second=addField('a','','7');
+  const save=()=>modal('.mod-cta').click();
+  save();assert.match(warnings.at(-1),/重复/);
+  second.querySelector('.co-field-name').value='b';
+  first.querySelector('.co-field-range').value='99';
+  save();assert.match(warnings.at(-1),/范围/);
+  first.querySelector('.co-field-range').value='7';
+  assert.equal(tree().text,orig);
+  save();await tick();
+  assert.match(tree().text,/co-future x/);
+  assert.equal(tree().nodes.length,4,String(warnings.at(-1)));
+  p.order(v,tree().nodes[1].entry,{type:'field',line:4});await tick();
+  assert.equal(tree().nodes[2].entry.title,'d_seq',String(warnings.at(-1)));
+  assert.equal(tree().nodes[2].parent.entry.id,'co-child');
+  p.edit(v,tree().nodes[1].entry);save();await tick();
+  assert(!modal('.co-type-row'),String(warnings.at(-1)));
+  assert.equal(tree().nodes.length,5);
+});
+test('archive a structure and add fields to both new and legacy declarations',async t=>{
+  const {p,texts}=setup(t);
+  const path='Code/linux/include/linux/dcache.h.md';
+  const open=async()=>{p.archiveOnly(undefined,{ref:ref(3)});await tick()};
+  const save=async()=>{modal('.mod-cta').click();await tick()};
+  await open();
+  assert(!modal('.co-structure-editor').hidden);
+  addField('d_seq','seqcount_t','4');await save();
+  const saved=texts.get(path);
+  assert.match(saved,/co-type struct/);
+  assert.match(saved,/co-field dentry.d_seq 4 4/);
+  const legacy=saved.replace('co-type struct','co-type block');
+  texts.set(path,legacy);
+  await open();addField('d_seq');await save();
+  assert.match(warnings.at(-1),/重复/);assert.equal(texts.get(path),legacy);
+  modal('.co-field-name').value='d_inode';
+  modal('.co-field-range').value='5-6';await save();
+  assert.match(texts.get(path),/co-field dentry.d_inode 5 6/);
+  assert.equal(api.parseEntries(texts.get(path)).length,3);
+});
+test('quick structure selection opens the field form before writing and supports cancel and undo',async t=>{
+  const orig='- [header]('+ref('1-L21').url+') ^co-header';
+  const {view}=setup(t),v=view(orig);
+  const click=sel=>v.dom.querySelector(sel).click();
+  click('.co-title');await tick();
+  const start=()=>{
+    click('[data-line="3"] .co-preview-number');
+    v.dom.querySelector('[data-line="18"] .co-preview-number')
+      .dispatchEvent(new window.MouseEvent('click',{bubbles:true,shiftKey:true}));
+    click('.co-struct');
+    assert.equal(v.dom.querySelector('.co-quick-title').value,'dentry');
+    click('.co-quick-save');
+    assert.equal(modal('.co-type').value,'struct');
+    addField('d_seq','Counter','4');
+    assert.equal(v.state.doc.toString(),orig);
+  };
+  start();modal('.co-form-actions button').click();await tick();
+  start();modal('.mod-cta').click();await tick();
+  const saved=new api.OutlineTree(v.state.doc.toString());
+  assert.equal(saved.nodes.length,3,String(warnings.at(-1)));
+  assert.equal(saved.nodes[1].entry.ref.url,ref('3-L18').url);
+  assert.equal(saved.nodes[2].entry.fieldType,'Counter');
+  assert(undo(v));assert.equal(v.state.doc.toString(),orig);
+});
