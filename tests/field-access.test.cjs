@@ -134,6 +134,7 @@ test("select line with two operands, navigate both ways, restore filters and und
   await click(".co-access-list .co-index-result");
   assert.equal(p.reader.root.title,"struct dentry");
   assert.equal(+q(".co-reader .co-target").dataset.line,2);
+  await click('.co-reader .co-field-row .co-field-trigger');
   await click('.co-reader [title="已记录访问 d_seq"]');
   type('.co-access-bar input[type="search"]',"lookup_fast");
   const op=q('.co-access-bar select[aria-label="筛选操作"]');op.value="校验";op.onchange();

@@ -1,3 +1,4 @@
+import {fieldHover} from "./field-hover";
 import {annotationButton} from "./annotation-window";
 import {CodeOutlineModal} from "./modal-base";
 import {externalTitles,localTitles} from "./annotation-titles";
@@ -655,7 +656,8 @@ export class FunctionReader extends CodeOutlineModal {
       this.numbers.setAttribute("aria-pressed",String(numbered));
       this.unloadNotes();
       const {markdown,unload}=noteRenderer(this.hostApp,this.view);
-      this.unloadNotes=unload;
+      const hover=layout?fieldHover(this.contentEl,this.list,()=>noteRenderer(this.hostApp,this.file),entry=>this.actions.edit(entry)):undefined;
+      this.unloadNotes=()=>{hover?.dispose();unload();};
       const top=this.restoreListTop??this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach(r=>r.classList.remove("co-field-hover"));
       this.checkUpdates=[];
@@ -753,15 +755,22 @@ export class FunctionReader extends CodeOutlineModal {
           arrow.setAttribute("aria-expanded",String(!folded));
         } else line.createSpan({cls:"co-reader-dot"});
         const body=line.createDiv({cls:"co-reader-caption"});
-        const headline=layout?body:body.createDiv({cls:"co-reader-headline"});
-        const name=headline.createEl("button",{type:"button",cls:"co-reader-name"});
+        const decl=declaration(entry);
+        const heading=layout?body:body.createDiv({cls:"co-reader-headline"});
+        const name=heading.createEl("button",{type:"button",cls:"co-reader-name"});
         const title=name.createSpan();
         if(icon!=="none"&&(layout||entry.kind!=="block"||icon!=="layers")){
           const symbol=title.createSpan();
           if(icon==="square-function")symbol.addClass("co-reader-symbol");
           setIcon(symbol,icon);
         }
-        title.createSpan({text:entry.title});
+        const caption=layout&&decl?.field||entry.title;
+        title.createSpan({text:caption});
+        const precise=layout&&decl?.field&&entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
+        const description=precise?fieldDescription(entry,sourceLines):undefined;
+        const summary=entry.note||(entry.title!==caption?entry.title:entry.fieldType||description?.type);
+        const card=decl&&hover?.bind(line,name,entry,caption,summary);
+        const headline=card?.head??heading;
         const render=(cls:string,text:string,owner=entry)=>{
           const brief=cls==="co-reader-note";
           const wrap=brief?body.createDiv("co-reader-brief"):body;
@@ -782,25 +791,19 @@ export class FunctionReader extends CodeOutlineModal {
           if(this.actions.status)badge.onclick=()=>this.actions.status?.(entry);
         }
         if(site?.note)render("co-reader-note",site.note,site);
-        if (entry.note) render("co-reader-note",entry.note);
+        if (!card&&entry.note) render("co-reader-note",entry.note);
         name.title=entry.ref.path+" "+label(entry.ref);
         const parent=row.parent && this.byId.get(row.parent);
         const outside=parent&&!contains(parent.ref,entry.ref);
-        if(layout&&outside) {
+        if(layout&&!card&&outside) {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+label(entry.ref),attr:{title:name.title}});
         }
-        const decl=declaration(entry);
         if(!layout&&decl?.field)renderFieldType(headline,entry,this.actions.typeJump,undefined,this.actions.relations);
-        if(layout&&decl?.field){
+        if(card&&decl?.field){
           line.addClass("co-field-row");
-          if(entry.title!==decl.field)name.createSpan({cls:"co-field-id",text:decl.field});
-          const meta=body.createDiv({cls:"co-field-meta"});
-          meta.createSpan({text:label(entry.ref)});
-          const precise=entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
-          const description=precise?fieldDescription(entry,sourceLines):undefined;
-          renderFieldType(meta,entry,this.actions.typeJump,description,this.actions.relations);
+          if(description?.raw&&(entry.fieldType||description.type))card.meta.createEl("code",{text:description.raw});
+          renderFieldType(card.meta,entry,this.actions.typeJump,description,this.actions.relations);
           if(description){
-            name.title+="\n"+description.raw;
             const preview=(on:boolean)=>{
               for(let n=entry.ref.start;n<=entry.ref.end;n++)
                 this.code?.querySelector('.co-preview-row[data-line="'+n+'"]')?.classList.toggle("co-field-hover",on);
@@ -810,13 +813,13 @@ export class FunctionReader extends CodeOutlineModal {
             name.onfocus=()=>preview(true);
             name.onblur=()=>preview(false);
           }
-          name.after(meta);
           if(this.actions.group){
-            const b=body.createEl("button",{type:"button",cls:"co-group-assign",text:entry.fieldGroup||"＋ 分组"});
+            const b=card.links.createEl("button",{type:"button",cls:"co-group-assign",text:entry.fieldGroup||"＋ 分组"});
             b.title="设置分组 "+decl.qualified;b.onclick=()=>changeGroup([entry]);
           }
         }
-        if(decl)name.title="struct "+decl.qualified+" · "+name.title;
+        if(card)name.removeAttribute("title");
+        else if(decl)name.title="struct "+decl.qualified+" · "+name.title;
         else if(kind)name.title=kinds[kind].label+" · "+name.title;
         if(site)name.title+="\n调用点 · "+site.ref.path+" "+label(site.ref);
         name.onclick=()=>{
@@ -828,7 +831,7 @@ export class FunctionReader extends CodeOutlineModal {
         if(!layout&&(outside||kind==="function"||kind==="call")){
           tail.createSpan({cls:"co-reader-range",text:label(entry.ref),attr:{title:name.title}});
         }
-        const buttons=layout?line:tail.createDiv("co-reader-buttons");
+        const buttons=card?.tools??(layout?line:tail.createDiv("co-reader-buttons"));
         if(call) {
           const action=call.target?"进入定义":hasDispatch(call.detail)?"源码关系":"关联定义";
           const go=(layout?headline:buttons).createEl("button",{type:"button",cls:"co-call-target",attr:{title:action,"aria-label":action}});
@@ -848,7 +851,7 @@ export class FunctionReader extends CodeOutlineModal {
           source.setAttribute("aria-expanded",String(!hidden));
           source.disabled=!isRoot && !toggleRange;
         }
-        const actions=line.createDiv({cls:"co-reader-item-tools"});
+        const actions=card?.tools??line.createDiv({cls:"co-reader-item-tools"});
         if(!layout){
           const more=control(buttons,"ellipsis","更多操作 "+entry.title,()=>{
             const open=!!actions.hidden;
@@ -877,7 +880,7 @@ export class FunctionReader extends CodeOutlineModal {
           if(decl||records.length){
             const names=[...new Set(records.map(a=>a.qualified))];
             const short=names[0]?.split(".").at(-1)||"字段";
-            const link=headline.createEl("button",{type:"button",cls:"co-call-target co-access-open",
+            const link=(card?.links??headline).createEl("button",{type:"button",cls:"co-call-target co-access-open",
               text:decl?"已记录访问":short+(names.length>1?" +"+(names.length-1):"")});
             link.setAttribute("aria-description",records.map(a=>"L"+a.line+" "+a.operation+" "+a.qualified).join("\n"));
             link.title=(decl?"已记录访问 ":"关联字段 ")+entry.title;
@@ -893,11 +896,13 @@ export class FunctionReader extends CodeOutlineModal {
         if(snippet)control(actions,"locate","定位逻辑块 "+label(snippet.ref),()=>show(snippet));
         if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;
-        if(!entry.note&&(detail.trim()||entry.lineNotes.size)){
+        if(card&&(entry.note||detail.trim()||entry.lineNotes.size)){
+          annotationButton(actions,this.hostApp,this.file,entry);
+        }else if(!entry.note&&(detail.trim()||entry.lineNotes.size)){
           const open=annotationButton(headline,this.hostApp,this.file,entry);
           if(layout)line.insertBefore(open,actions);
         }
-        if(detail.trim()) {
+        if(!card&&detail.trim()) {
           const expanded=this.details.has(entry.id);
           const toggle=control(line,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{
             if(!this.details.delete(entry.id))this.details.add(entry.id);
