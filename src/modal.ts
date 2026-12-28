@@ -1,3 +1,4 @@
+import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
 import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
@@ -28,7 +29,7 @@ export class OutlineModal extends CodeOutlineModal {
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
     private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false,
-    private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext) {
+    private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext, private split?:SplitContext) {
     super(app);
   }
 
@@ -329,6 +330,7 @@ export class OutlineModal extends CodeOutlineModal {
     };
     form.addEventListener("submit", event => { event.preventDefault(); submit(false); });
     updatePreview();
+    if (this.split) outlineSourcePicker(root,form,this.split,()=>this.close());
     if (url.value) note.focus(); else url.focus();
 
   }

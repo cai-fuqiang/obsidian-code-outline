@@ -38,6 +38,7 @@ import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
 import { sourceMatches,VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
 import { IndexModal } from "./index-modal";
 import { TransferService } from "./transfer-service";
+import { SplitOutlineModal, type SplitContext } from "./split-outline";
 import { TransferModal } from "./transfer-modal";
 import { FunctionReader } from "./reader";
 import { editorLivePreviewField, MarkdownView, Notice, Plugin } from "obsidian";
@@ -686,6 +687,14 @@ export default class CodeOutlinePlugin extends Plugin {
     return saved;
   }
 
+  private splitContext(view:EditorView,tree:OutlineTree):SplitContext {
+    const path=filePath(view);
+    return {tree,save:(id,title)=>{
+      if(filePath(view)!==path){new Notice("笔记已切换，请重新打开。");return false;}
+      return this.commit(view,tree,()=>tree.splitOutline(id,title),id,"");
+    }};
+  }
+
   private transfer(view:EditorView,entry:Entry) {
     if(this.transfers.running||this.transfers.needsRecovery){new Notice("请先完成正在执行的操作或恢复上次转移。");return;}
     new TransferModal(this.app,view,entry,this.transfers,"copy",()=>this.index.clear()).open();
@@ -898,6 +907,11 @@ export default class CodeOutlinePlugin extends Plugin {
       switch(request.type) {
         case "edit":return this.edit(view,entry);
         case "transfer":return this.transfer(view,entry);
+        case "splitOutline":{
+          const issue=tree.splitOutlineIssue(n);
+          if(issue)throw Error(issue);
+          return new SplitOutlineModal(this.app,this.splitContext(view,tree),entry.id).open();
+        }
         case "group":return new GroupModal(this.app,view,tree,n.entry).open();
         case "copyCard":return void copyCard({path:filePath(view),entry:n.entry});
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
@@ -1050,11 +1064,13 @@ export default class CodeOutlinePlugin extends Plugin {
     const tree = this.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
-    if (!after && tree.blocked(line.from)) {
+    const marker=!after && tree.blocked(line.from);
+    const first=separate && marker && marker.supported ? marker.first : undefined;
+    if (marker && first===undefined) {
       new Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");return;
     }
     const target = after ? tree.byId.get(after.id) :
-      (!pastedUrl ? tree.nodes.find(n=>n.entry.from <= line.from && n.entry.to >= line.from) : undefined);
+      (!pastedUrl ? tree.nodes.find(n=>n.entry.from===first || (n.entry.from <= line.from && n.entry.to >= line.from)) : undefined);
     if (after && target?.entry.from !== after.from) { new Notice("节点已变化，请重新添加"); return; }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
     const parentId = preferredParent ?? target?.entry.id ?? "";
@@ -1072,6 +1088,7 @@ export default class CodeOutlinePlugin extends Plugin {
       }
       return true;
     },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref),
-      !after && preferredParent===undefined?this.archiveContext(view):undefined).open();
+      !after && preferredParent===undefined?this.archiveContext(view):undefined,
+      separate && preferredParent==="" && tree.nodes.length ? this.splitContext(view,tree) : undefined).open();
   }
 }

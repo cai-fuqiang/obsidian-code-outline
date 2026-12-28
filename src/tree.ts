@@ -292,6 +292,27 @@ export class OutlineTree {
     return [{from,to:from,insert:(marker?"":FORMAT_MARKER+"\n")+line+"\n"}];
   }
 
+  splitOutlineIssue(n:Node) {
+    if (declaration(n.entry)?.field) return "字段须保留在所属结构体下，请选择整个结构体。";
+    if (n.block===n.entry.id && this.nodes[n.index+n.count+1]?.block!==n.block)
+      return "这个节点已经是独立大纲的唯一根节点。";
+  }
+
+  splitOutline(id:string,title:string):Change[] {
+    const {root,text,remove}=this.exportSubtree(id);
+    const issue=this.splitOutlineIssue(root);
+    if (issue) throw Error(issue);
+    const last=this.siblings(root.block).at(-1)!;
+    this.checkBoundary(last);
+    const moved=retab(text,root.entry.indent,"");
+    const right=this.text[last.end+1] && this.text[last.end+1]!=="\n" ? "\n" : "";
+    const outline=FORMAT_MARKER+"\n"+heading(title.trim() || root.entry.title)+"\n"+moved+right;
+    // A trailing subtree already occupies the destination, including at EOF.
+    if (root.end===last.end)
+      return [{from:root.entry.from,to:last.end,insert:"\n"+outline}];
+    return [remove,{from:last.end,to:last.end,insert:"\n\n"+outline}];
+  }
+
   add(value: FormValue, id: string, line: Line, anchor?: Node, separate = false): Change[] {
     if (anchor) this.writable(anchor);
     else if(this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");

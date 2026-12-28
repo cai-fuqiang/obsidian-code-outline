@@ -592,3 +592,19 @@ test('unknown typedef allows an explicit same-commit choice, self pointers stay 
   assert.equal(reader.currentEntry().title,'struct dentry');
   assert(!document.querySelector('.co-crumb'));
 });
+
+test("split a struct with its fields, status and block references intact",()=>{
+  const snapshot=add("",6);
+  const [entry,field]=api.parseEntries(snapshot.text);
+  const raw=snapshot.text.slice(entry.from).trimEnd().replace(" ^"+entry.id," <!-- co-status todo --> ^"+entry.id);
+  const link="[[#^"+field.id+"|字段]]";
+  const text=["<!-- code-outline format=1 -->","## caller","- [caller]("+ref("1-L20").url+") ^co-caller",
+    raw.replace(/^/gm,"  "),"",link].join("\n");
+  const tree=new api.OutlineTree(text);
+  assert.throws(()=>tree.splitOutline(field.id,""),/字段/);
+  const result=new api.OutlineTree(api.applyText(text,tree.splitOutline(entry.id,"")));
+  tree.verifyProtected(result);
+  assert.equal(result.byId.get(field.id).parent.entry.id,entry.id);
+  assert.equal(result.byId.get(entry.id).entry.status,"todo");
+  assert(result.text.endsWith("## struct dentry\n"+raw+"\n\n"+link));
+});

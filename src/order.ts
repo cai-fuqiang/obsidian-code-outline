@@ -9,7 +9,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"};
+export type OrderRequest=Move|{type:"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -115,6 +115,7 @@ export class OrderControls {
       for(const [line,note] of entry.lineNotes)
         item((declaration(entry)?.field===""?"提升行批注为字段":"提升行批注为节点")+" · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
       popup.addSeparator();
+      if(!projected&&!decl?.field)item("拆分为独立大纲…",()=>run({type:"splitOutline"}));
       item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
       if(projected){popup.showAtMouseEvent(event);return;}
       if(row.hasChildren) item("按源码行号整理子节点",()=>run({type:"sort"}));

@@ -224,3 +224,23 @@ test("format report locates duplicate IDs and protects their entire outline with
   assert.throws(()=>edit(tree,tree.byId.get("co-child"),{note:"changed"}),/重复块 ID/);
   assert.equal(edit(tree,tree.byId.get("co-other"),{note:"changed"}),doc.replace("note ^co-other","changed ^co-other"));
 });
+
+test("new-outline command on a supported heading allows choosing a node, cancellation and stale edits are safe",t=>{
+  const text=[marker,"## 测试",item("one"),item("two")].join("\n");
+  const {v,command}=setup(t,text);
+  const open=()=>{
+    command("new-outline");
+    document.querySelector(".co-use-existing").click();
+    const panel=document.querySelector(".co-split-outline");
+    const select=panel.querySelector("select");select.value="co-two";
+    select.dispatchEvent(new window.Event("change"));
+    return panel;
+  };
+  open().querySelector('button[type="button"]').click();
+  assert.equal(v.state.doc.toString(),text);
+  const panel=open();
+  v.dispatch({changes:{from:text.length,insert:"\n\n正文"}});
+  panel.querySelector(".mod-cta").click();
+  assert.match(warnings.at(-1),/笔记已变化/);
+  assert.equal(v.state.doc.toString(),text+"\n\n正文");
+});

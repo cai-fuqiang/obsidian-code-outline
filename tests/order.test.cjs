@@ -213,3 +213,59 @@ test("new entries respect the saved parent policy after reopening the note",t=>{
   open(tree().text);
   assert.deepEqual(add(7),[2,7,10,30,90]);
 });
+
+test("split from the node menu moves raw Markdown after its own outline in one undo step",t=>{
+  const {view,menu,tree}=setup(t);
+  grip("branch").click();
+  menu.get("拆分为独立大纲…")();
+  const panel=q(".co-split-outline");
+  assert.match(panel.textContent,/其下的 1 个节点/);
+  assert.equal(q(".co-outline-input",panel).placeholder,"branch");
+  assert.equal(tree().text,doc);
+  q(".mod-cta",panel).click();
+  const moved=branch.replace(/^  /gm,"");
+  const expected=doc.replace(branch+"\n","").replace("\n\n普通笔记","\n\n<!-- code-outline format=1 -->\n## branch\n"+moved+"\n\n普通笔记");
+  assert.equal(tree().text,expected);
+  assert.equal(view.dom.querySelectorAll(".co-toolbar").length,3);
+  assert.equal(get(tree(),"branch").entry.lineNotes.get(31),"keep");
+  assert.equal(get(tree(),"child").block,"co-branch");
+  assert(undo(view));assert.equal(tree().text,doc);
+  assert(redo(view));assert.equal(tree().text,expected);
+});
+
+test("new outline can search another group for an existing node and preserves the source draft",t=>{
+  const {view,tree}=setup(t);
+  q('[data-co-id="co-other"] .co-new-outline').click();
+  const draft=q(".co-modal input");
+  draft.value=base+"1";
+  q(".co-use-existing").click();
+  const panel=q(".co-split-outline"),search=q(".co-split-search",panel),select=q(".co-split-select",panel);
+  assert(q('option[value="co-other"]',select).disabled);
+  search.value="CO-BRANCH";search.dispatchEvent(new window.Event("input"));
+  assert.equal(select.value,"co-branch");
+  q(".co-outline-input",panel).value="单独分析";
+  q(".co-outline-modes button").click();
+  assert.equal(draft.value,base+"1");assert(panel.hidden);
+  q(".co-use-existing").click();
+  q(".mod-cta",panel).click();
+  assert.equal(tree().markers[1].heading.title,"单独分析");
+  assert.equal(get(tree(),"branch").entry.title,"branch");
+  assert.equal(get(tree(),"branch").parent,undefined);
+  assert(tree().text.endsWith("普通笔记\n\n"+group+"\n"+item("other",4,0)));
+  assert(undo(view));assert.equal(tree().text,doc);
+});
+
+test("first root leaves the heading with its siblings, and a trailing nested node splits at EOF",()=>{
+  const text=[group,root,branch,item("outside",1,0)].join("\n");
+  const tree=new api.OutlineTree(text);
+  const first=apply(tree,tree.splitOutline("co-root","Top"));
+  assert(first.text.startsWith(group+"\n"+item("outside",1,0)+"\n\n"));
+  assert(first.text.endsWith("## Top\n"+root+"\n"+branch));
+  assert.throws(()=>first.splitOutline("co-root",""),/唯一根/);
+  const tail=apply(first,first.splitOutline("co-branch",""));
+  assert.equal(tail.markers.length,3);
+  assert.equal(get(tail,"child").parent.entry.id,"co-branch");
+  assert(tail.text.endsWith(branch.replace(/^  /gm,"")));
+  assert.throws(()=>new api.OutlineTree(text+"\n  - [ ] 普通任务").splitOutline("co-branch",""),/混排/);
+  assert.throws(()=>new api.OutlineTree(text+"\n\n重复 ^co-child").splitOutline("co-branch",""),/重复块/);
+});

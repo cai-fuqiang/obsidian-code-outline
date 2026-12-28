@@ -235,3 +235,5 @@
 .co-review-row .co-flex>button,.co-review .co-map-body>.co-flex>button {font-size:var(--font-ui-small)}
 .co-review .co-diff:not(:empty) {border-top:1px solid var(--background-modifier-border);padding:.4em}
 .modal.co-dialog .co-modal [hidden] {display:none}
+.co-modal .co-outline-modes {display:flex;gap:.4em;flex-wrap:wrap}
+.co-modal .co-outline-modes button[aria-pressed=true] {background:var(--interactive-accent);color:var(--text-on-accent)}
