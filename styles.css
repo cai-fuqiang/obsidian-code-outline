@@ -72,6 +72,7 @@
   line-height:1.35; text-align:left; padding:.26em .24em; word-break:break-word;
   justify-content:flex-start; white-space:normal;
 }
+.co-entry .co-outline-field-type {font: .85em var(--co-mono);color:var(--co-mut);overflow-wrap:anywhere;min-width:0}
 .co-entry .co-note {
   cursor:text; text-align:left; overflow-wrap:anywhere; min-width:0;
   font-size:.95em; padding:.28em .3em; white-space:normal; line-height:1.45;
@@ -734,6 +735,15 @@
 .co-modal .co-swatch {border-radius:50%;height:1em;width:1em;background:var(--co-accent,var(--co-fg))}
 .co-modal .co-type-row {display:flex;align-items:center;flex-wrap:wrap;gap:.6em;font-size:.9em;margin-block:.75em}
 .co-modal .co-type-row .co-type {width:auto}
+.co-structure-editor {padding:.6em .8em;background:var(--co-sub);border-radius:8px;container-type:inline-size}
+.co-structure-editor label {margin-top:0}
+.co-structure-editor .co-field-draft {display:grid;grid-template-columns:1.15fr 1fr .9fr 1.4fr auto;gap:.45em;align-items:center;margin:.55em 0;font-size:.9em}
+.co-structure-editor .co-add-field {margin-block:.4em}
+@container (max-width:520px) {
+  .co-structure-editor .co-field-draft {grid-template-columns:1fr 1fr auto}
+  .co-field-draft .co-field-range {grid-column:1}
+  .co-field-draft button {grid-column:3;grid-row:1 / 3}
+}
 .co-modal .co-link-status {font-size:.9em;overflow-wrap:anywhere;color:var(--co-soft)}
 .co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
 .modal.co-dialog-title {width:min(430px,94vw)}

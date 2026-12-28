@@ -402,6 +402,8 @@ function suggestTitle(lines, ref) {
   const selected = snippet(lines, ref);
   for (const raw of selected) {
     const s = raw.trim();
+    const structure = /^(?:typedef\s+|pub\s+)?(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)\s*(?:[<{:]|$)/.exec(s);
+    if (structure) return structure[1];
     const branch2 = /^(if|else\s+if|switch|match|while|for)\s*(\([^\n]*\)|.+?)(?:\s*\{|$)/.exec(s);
     if (branch2) return (branch2[1] + " " + branch2[2]).trim();
     const rust = /\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(s);
@@ -598,6 +600,7 @@ var colors = {
   red: "红色"
 };
 var icons = {
+  boxes: "数据结构图标",
   "square-function": "函数符号",
   layers: "层叠",
   "arrow-up-right": "调用箭头",
@@ -624,6 +627,7 @@ function parseStyle(body) {
 // src/kinds.ts
 var kinds = {
   function: { label: "函数定义", color: "purple", icon: "square-function" },
+  struct: { label: "数据结构", color: "blue", icon: "boxes" },
   block: { label: "逻辑块", color: "blue", icon: "layers" },
   flow: { label: "控制流", color: "orange", icon: "git-branch" },
   call: { label: "函数调用", color: "green", icon: "arrow-up-right" }
@@ -1232,7 +1236,7 @@ function parts(body) {
 }
 function parseMetadata(body) {
   const { rawNote, tokens } = parts(body);
-  let fieldGroup;
+  let fieldGroup, fieldType;
   let kind, target, style, status;
   const unknownMetadata = [];
   let unsafeMetadata = /<!--\s*co-/.test(rawNote);
@@ -1244,11 +1248,12 @@ function parseMetadata(body) {
         kind = value;
         target = link;
       }
-    } else if (key3 === "fieldset") {
+    } else if (key3 === "fieldset" || key3 === "datatype") {
       try {
         const name2 = decodeURIComponent(value);
-        if (fieldGroup || link || !name2.trim() || /[\r\n]/.test(name2) || name2.includes("\0")) unsafeMetadata = true;
-        else fieldGroup = name2;
+        if ((key3 === "fieldset" ? fieldGroup : fieldType) || link || !name2.trim() || /[\r\n]/.test(name2) || name2.includes("\0")) unsafeMetadata = true;
+        else if (key3 === "fieldset") fieldGroup = name2;
+        else fieldType = name2;
       } catch {
         unsafeMetadata = true;
       }
@@ -1264,7 +1269,7 @@ function parseMetadata(body) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  return { kind, target, status, fieldGroup, style: style || kindStyle(kind), note: rawNote.trim(), unknownMetadata, unsafeMetadata };
+  return { kind, target, status, fieldGroup, fieldType, style: style || kindStyle(kind), note: rawNote.trim(), unknownMetadata, unsafeMetadata };
 }
 function writeHeader(value, id, indent, original, current) {
   if (current?.unsafeMetadata || /<!--\s*co-/.test(value.note))
@@ -1275,9 +1280,14 @@ function writeHeader(value, id, indent, original, current) {
   const type = typeMarker(value);
   const status = statusMarker(value.status);
   const note2 = value.note ? " " + value.note : "";
+  const fieldType = value.fieldType?.trim();
+  const changeType = fieldType !== void 0 && fieldType !== (current?.fieldType || "");
+  if (changeType && (!(current ? declaration(current)?.field : value.declaration?.field) || /[\r\n\0]/.test(fieldType)))
+    throw Error("字段类型无效。");
+  const datatype = changeType && fieldType ? " <!-- co-datatype " + encodeURIComponent(fieldType).replaceAll("-", "%2D") + " -->" : "";
   if (!current || !original) {
     const decl = value.declaration ? declarationMarker(value.declaration, value.selection || value.ref) : "";
-    return indent + "- [" + title + "](" + value.ref.url + ")" + note2 + custom + type + status + decl + " ^" + id;
+    return indent + "- [" + title + "](" + value.ref.url + ")" + note2 + custom + type + status + decl + datatype + " ^" + id;
   }
   if (hasDeclaration(current) && (current.ref.url !== value.ref.url || current.kind !== value.kind))
     throw Error("结构体与字段的声明范围和类型固定。请另行归档新声明，或添加普通子节点。");
@@ -1296,13 +1306,17 @@ function writeHeader(value, id, indent, original, current) {
   for (const [raw, key3] of tokens) {
     if (key3 === "type" && !keepType) body += type;
     else if (key3 === "style" && !keepStyle) body += custom;
+    else if (key3 === "datatype" && changeType) body += datatype;
     else if (key3 === "fieldset" && changeGroup) body += marker;
     else if (key3 === "status" && !keepStatus) body += status;
     else body += raw;
   }
+  if (changeType && !current.fieldType) body += datatype;
   if (changeGroup && !current.fieldGroup) body += marker;
   if (!keepType && !tokens.some((t) => t[1] === "type")) body += type;
   if (!keepStatus && !tokens.some((t) => t[1] === "status")) body += status;
+  if (value.kind === "struct" && value.declaration && !hasDeclaration(current))
+    body += declarationMarker(value.declaration, value.ref);
   const url = current.ref.url === value.ref.url ? old.url : value.ref.url;
   return old.start + (value.title === current.title ? old.title : title) + "](" + url + ")" + body + old.end;
 }
@@ -1369,7 +1383,26 @@ function parseV1({ lines, skip }) {
 }
 
 // src/formats/v1/serializer.ts
-function nodeText(value, id, indent, original, current) {
+function nodeText(value, id, indent, original, current, fieldIndent) {
+  const text = singleNode(value, id, indent, original, current);
+  if (!value.fields?.length) return text;
+  const owner = current && declaration(current) || value.declaration;
+  if (!owner || owner.field) throw Error("请选择数据结构作为字段的父节点。");
+  const nested = fieldIndent ?? indent + (indent.includes("	") ? "	" : "  ");
+  const children = value.fields.map(({ id: childId, field, fieldType, note: note2, ref }) => singleNode({
+    title: field,
+    kind: "block",
+    fieldType,
+    note: note2,
+    ref,
+    detail: "",
+    lineNotes: /* @__PURE__ */ new Map(),
+    parentId: id,
+    declaration: { name: owner.name, root: value.ref, field, ref }
+  }, childId, nested));
+  return [text, ...children].join("\n");
+}
+function singleNode(value, id, indent, original, current) {
   const [oldHeader, ...oldDetails] = original?.split("\n") || [];
   const header = writeHeader(value, id, indent, oldHeader, current);
   const notes = value.lineNotes;
@@ -1589,7 +1622,7 @@ function searchNodes(nodes, query, definitions2 = false) {
   return nodes.filter(({ path, entry, version }) => {
     if (definitions2 && !definitionNode(entry)) return false;
     const decl = declaration(entry);
-    const corpus = norm([path, version, decl && "struct " + decl.qualified, entry.fieldGroup, entry.title, entry.note, entry.detail, entry.ref.repo, entry.ref.path, entry.ref.sha, entry.ref.url, entry.id, entry.kind || "", ...entry.lineNotes.values()].join("\n"));
+    const corpus = norm([path, version, decl && "struct " + decl.qualified, entry.fieldGroup, entry.fieldType, entry.title, entry.note, entry.detail, entry.ref.repo, entry.ref.path, entry.ref.sha, entry.ref.url, entry.id, entry.kind || "", ...entry.lineNotes.values()].join("\n"));
     return terms.every((term) => corpus.includes(term));
   });
 }
@@ -1721,7 +1754,13 @@ var VaultIndex = class {
 function sourceMatches(nodes, ref, mode, symbol) {
   const samePath = nodes.filter((n) => n.entry.ref.repo.toLowerCase() === ref.repo.toLowerCase() && n.entry.ref.path === ref.path);
   const matches = samePath.filter(({ entry: e }) => e.ref.sha === ref.sha && (mode === "file" || e.ref.start <= ref.start && e.ref.end >= ref.end && (mode !== "function" || e.kind === "function")));
-  const rank = (e) => e.lineNotes.has(ref.start) ? 0 : e.kind === "function" || declaration(e)?.field === "" ? 2 : 1;
+  const structures = new Set(matches.filter(({ entry }) => declaration(entry)?.field === "").map((n) => n.entry.ref.url));
+  const rank = (e) => {
+    if (e.lineNotes.has(ref.start)) return 0;
+    const decl = declaration(e);
+    if (decl?.field && e.ref.start !== e.ref.end && structures.has(e.ref.url)) return 3;
+    return e.kind === "function" || decl?.field === "" ? 2 : 1;
+  };
   if (mode !== "file") matches.sort(({ entry: a }, { entry: b }) => rank(a) - rank(b) || a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
   const name2 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
   const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name2 === e.title));
@@ -1863,7 +1902,7 @@ function enclosing(lines, ref, parsed) {
     unique: scan.pairs.filter((p) => p.functionBody && nameOf(p) === name2).length === 1
   };
 }
-function inspectArchive(text, ref, lines, manual) {
+function inspectArchive(text, ref, lines, manual, ownerId) {
   if (lines && ref.end > lines.length) throw Error("选区超出文件行数。");
   for (const lines2 of blockIdLines(text).values()) {
     if (lines2.length > 1) throw Error("归档笔记包含重复块 ID，请先修复。");
@@ -1873,7 +1912,7 @@ function inspectArchive(text, ref, lines, manual) {
     throw Error("目标含受保护格式、重复 ID 或异常元数据。");
   const roots = tree.nodes.filter((n) => !n.parent).map((n) => n.entry);
   const content = text.trimEnd();
-  if (content && content !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
+  if (!ownerId && content && content !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan = lines && /\.(c|h)$/i.test(ref.path) ? scanC(lines) : void 0;
   const fn = lines && enclosing(lines, ref, scan);
@@ -1883,8 +1922,10 @@ function inspectArchive(text, ref, lines, manual) {
     for (const { entry, parent } of tree.nodes) {
       const d = declaration(entry);
       if (!d || !contains(entry.ref, ref)) continue;
-      const root = parent?.entry.ref || entry.ref;
+      if (ownerId && (d.field ? parent?.entry.id : entry.id) !== ownerId) continue;
+      const root = d.field && parent ? parent.entry.ref : entry.ref;
       if (d.field && (!parent || declaration(parent.entry)?.qualified !== d.name)) continue;
+      if (d.field && root.start !== root.end && identicalRange(entry.ref, root)) continue;
       if (!d.field && !identicalRange(entry.ref, ref) && ref.start !== root.start) continue;
       stored.push({ name: d.name, root, field: d.field || void 0, ref: entry.ref });
     }
@@ -1903,11 +1944,11 @@ function inspectArchive(text, ref, lines, manual) {
   const inbox = roots.find((e) => sameFile(e.ref, ref) && pending(e));
   const title = lines ? suggestTitle(lines, ref) : label(ref);
   const kind = fn && fn.ref.start === ref.start ? "block" : /^(if|else|match|for|while|switch|case)\b/.test(title) ? "flow" : /^[a-zA-Z_]\w*\(\)$/.test(title) ? "call" : "block";
-  return { tree, ref, fn, parents, ambiguous, exact, groups, group, inbox, title, kind, ...result, stored, lines };
+  return { tree, ref, ownerId, fn, parents, ambiguous, exact, groups, group, inbox, title, kind, ...result, stored, lines };
 }
 function matchDeclaration(a, d) {
   validateDeclaration(d, a.ref, a.lines?.length);
-  const roots = a.tree.nodes.filter((n) => !n.parent && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
+  const roots = a.tree.nodes.filter((n) => (a.ownerId ? n.entry.id === a.ownerId : !n.parent) && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
   if (roots.length > 1) throw Error("存在多个相同的结构体定义，请先整理重复记录。");
   const root = roots[0];
   if (!d.field || !root) return { root, existing: d.field ? void 0 : root?.entry };
@@ -1919,7 +1960,8 @@ function matchDeclaration(a, d) {
 function archiveEdit(a, value, choice2) {
   const { tree, fn, parents, exact, inbox, declarations } = a;
   if (a.ref.url !== value.ref.url) throw Error("选区已变化，请重新预览。");
-  const d = choice2.inbox ? void 0 : choice2.manual ?? (choice2.member !== void 0 ? declarations.find((c) => (c.field || "") === choice2.member) : declarations.length === 1 ? declarations[0] : void 0);
+  if (choice2.inbox && value.declaration) throw Error("请切换归档对象，待归类节点不能保存数据结构。");
+  const d = choice2.inbox ? void 0 : choice2.manual ?? value.declaration ?? (choice2.member !== void 0 ? declarations.find((c) => (c.field || "") === choice2.member) : declarations.length === 1 ? declarations[0] : void 0);
   if (!choice2.inbox && declarations.length && !d) throw Error("请先选择要记录的成员。");
   const match = d && matchDeclaration(a, d);
   const ref = d?.ref || a.ref;
@@ -1932,9 +1974,17 @@ function archiveEdit(a, value, choice2) {
   };
   let id = existing?.id || fresh(), changes = [], added = 0;
   const parent = parents.find((p) => p.id === choice2.parent);
-  let expected = parent?.id || "";
+  let expected = d ? "" : parent?.id || "";
+  if (value.fields?.length) {
+    if (!d || d.field) throw Error("请先选择数据结构。");
+    const names = new Set(match?.root ? tree.nodes.filter((n) => n.parent === match.root).map((n) => declaration(n.entry)?.field) : []);
+    for (const field of value.fields) {
+      if (names.has(field.field)) throw Error("字段名重复：" + field.field);
+      names.add(field.field);
+    }
+  }
   if (existing) {
-    if (value.note || value.detail || value.lineNotes.size || value.status) {
+    if (value.note || value.detail || value.lineNotes.size || value.status || value.fields?.length) {
       const n = tree.byId.get(id);
       const lineNotes = new Map(existing.lineNotes);
       for (const [line, note2] of value.lineNotes) {
@@ -1942,17 +1992,18 @@ function archiveEdit(a, value, choice2) {
         lineNotes.set(line, note2);
       }
       const detail = [existing.detail, value.note, value.detail].filter(Boolean).join("\n\n");
-      changes = tree.edit(n, { ...existing, detail, lineNotes, status: value.status ?? existing.status, parentId: n.parent?.entry.id || "" });
+      changes = tree.edit(n, { ...existing, detail, lineNotes, fields: value.fields, status: value.status ?? existing.status, parentId: n.parent?.entry.id || "" });
     }
   } else if (d) {
     const title = "struct " + d.name;
     const selected = {
       ...value,
-      kind: "block",
+      kind: d.field ? "block" : "struct",
       target: void 0,
       ref,
       selection: a.ref,
       declaration: d,
+      style: !d.field && !value.kind && value.style?.icon === "none" && value.style.color === "default" ? kindStyle("struct") : value.style,
       title: value.title || d.field || title,
       parentId: "",
       placement: void 0
@@ -1972,7 +2023,7 @@ function archiveEdit(a, value, choice2) {
       const root = d.field ? {
         ref: d.root,
         title,
-        kind: "block",
+        kind: "struct",
         note: "",
         detail: "",
         lineNotes: /* @__PURE__ */ new Map(),
@@ -2028,7 +2079,10 @@ function archiveEdit(a, value, choice2) {
   if (tree.text.includes("\r\n")) changes = changes.map((c) => ({ ...c, insert: c.insert.replace(/\r?\n/g, "\r\n") }));
   const text = applyText(tree.text, changes), next = new OutlineTree(text), result = next.byId.get(id);
   tree.verifyProtected(next);
-  if (!result || result.entry.unsafeMetadata || !identicalRange(result.entry.ref, ref) || d && declaration(result.entry)?.qualified !== (d.field ? d.name + "." + d.field : d.name) || !existing && (result.parent?.entry.id || "") !== expected || next.nodes.length !== tree.nodes.length + added || tree.nodes.some((n) => {
+  if (!result || result.entry.unsafeMetadata || !identicalRange(result.entry.ref, ref) || d && declaration(result.entry)?.qualified !== (d.field ? d.name + "." + d.field : d.name) || !existing && (result.parent?.entry.id || "") !== expected || value.fields?.some((f) => {
+    const child = next.byId.get(f.id);
+    return child?.parent?.entry.id !== id || child.entry.unsafeMetadata || declaration(child.entry)?.field !== f.field;
+  }) || next.nodes.length !== tree.nodes.length + added + (value.fields?.length || 0) || tree.nodes.some((n) => {
     const retained = next.byId.get(n.entry.id);
     return !retained || retained.parent?.entry.id !== n.parent?.entry.id || retained.entry.ref.url !== n.entry.ref.url;
   })) throw Error("保存结果无法安全解析，请检查标题、注释和列表缩进。");
@@ -2701,7 +2755,7 @@ function renderFlow(body, view, actions) {
     }
     const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
     if (entry.kind && entry.kind !== "block") {
-      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "flow" ? "控制流" : entry.kind === "call" ? "调用" : "定义" });
+      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "flow" ? "控制流" : entry.kind === "call" ? "调用" : entry.kind === "struct" ? "数据结构" : "定义" });
     }
     if (entry.note) actions.markdown(main.createDiv({ cls: "co-flow-summary" }), entry.note);
     code(entry.note ? row : main, entry);
@@ -3355,6 +3409,11 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
       let previous = "";
       const suggest = () => {
         if (title.value && title.value !== previous) return;
+        if (type.value === "struct") {
+          previous = /\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start - 1])?.[1] || "";
+          title.value = previous;
+          return;
+        }
         const name2 = type.value === "call" && callName(lines, ref.start, ref.end, ref.path);
         previous = name2 ? name2 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
         title.value = previous;
@@ -3432,6 +3491,7 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
       button(panel, "＋ 逻辑块", () => typed("block"), "co-extract").title = "B / Enter · 新建子节点";
       button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
       button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
+      button(panel, "数据结构", () => typed("struct"), "co-struct").title = "定义结构和字段";
     } else {
       panel.createSpan({ cls: "co-context-hint", text: kind === "outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属" });
     }
@@ -4131,7 +4191,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const fieldLines = tools?.addField && !annotations?.readOnly && declaration(tools.entry)?.field === "" ? scanC(snippet(lines, ref)).clean : void 0;
     const recorded = /* @__PURE__ */ new Set();
     if (fieldLines) for (const child of tools.children) {
-      if (!declaration(child)?.field) continue;
+      if (!declaration(child)?.field || child.ref.url === ref.url) continue;
       for (let n = child.ref.start; n <= child.ref.end; n++) recorded.add(n);
     }
     for (let n = first; n <= last; n++) {
@@ -4567,8 +4627,8 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t, i) => t.entry !== other.tabs?.[i].entry)) return false;
       return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.definitionTitle === prior.definitionTitle && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
-      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.definitionTitle === prior.definitionTitle && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.fieldType === other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
       const { entry, depth, hasChildren, site, snippet: snippet2 } = this.row;
@@ -4737,6 +4797,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       const icon = entry.kind === "call" && entry.style.icon === "arrow-up-right" ? "square-function" : entry.style.icon;
       if (icon !== "none") (0, import_obsidian11.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
       const title = button4(left, "co-title", entry.title, "切换源码预览", () => change("source"));
+      if (decl?.field && entry.fieldType) left.createEl("code", { cls: "co-outline-field-type", text: entry.fieldType });
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
       if (entry.status) {
@@ -5393,7 +5454,7 @@ var OutlineTree = class {
       if (old && old.parent?.entry.id === parent?.entry.id && old.entry.ref.url === entry.ref.url && old.parent?.entry.ref.url === parent?.entry.ref.url && this.text.slice(old.entry.from, old.entry.to) === next.text.slice(entry.from, entry.to)) continue;
       const d = declaration(entry);
       if (!d) throw Error("声明标记与源码范围不符，请检查 " + entry.title + " 的永久链接。");
-      if (d.field ? !parent || declaration(parent.entry)?.qualified !== d.name || !contains(parent.entry.ref, entry.ref) : !!parent)
+      if (d.field ? !parent || declaration(parent.entry)?.qualified !== d.name || !contains(parent.entry.ref, entry.ref) : !!parent && entry.kind !== "struct")
         throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
     }
     if (before.length !== after.length || before.some((text, i) => text !== after[i]))
@@ -5629,7 +5690,7 @@ var OutlineTree = class {
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
       throw Error("不能将节点移到自身或其子节点下。");
-    const updated = nodeText(value, e.id, e.indent, this.text.slice(e.from, e.to), e);
+    const updated = nodeText(value, e.id, e.indent, this.text.slice(e.from, e.to), e, this.childIndent(n));
     if (parent === n.parent && !value.placement) return [{ from: e.from, to: e.to, insert: updated }];
     const gap = !parent && !value.placement ? this.root(n).end + 1 : this.gap(n.block, parent, value, n);
     return this.relocate(n, parent, gap, updated + this.text.slice(e.to, n.end));
@@ -6090,7 +6151,7 @@ function fieldChoices(nodes, source, query, resolve2, recent = []) {
     if (n.shared || !d?.field || n.entry.unsafeMetadata || !sameRevision(n.entry.ref, source.entry.ref)) return false;
     if (part) return n.path === path && n.entry.id === part.id;
     if (ref) return contains(n.entry.ref, ref);
-    const haystack = ["struct", d.qualified, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
+    const haystack = ["struct", d.qualified, n.entry.fieldType, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
     return text.toLowerCase().split(/\s+/).every((term) => haystack.includes(term));
   });
   const rank = (n) => {
@@ -6341,7 +6402,6 @@ var IndexModal = class extends CodeOutlineModal {
     if (filter) {
       filter.createEl("option", { text: "全部节点类型" }).value = "";
       filter.createEl("option", { text: "普通节点" }).value = "plain";
-      filter.createEl("option", { text: "结构体" }).value = "struct";
       filter.createEl("option", { text: "字段" }).value = "field";
       for (const [kind, item] of Object.entries(kinds)) filter.createEl("option", { text: item.label }).value = kind;
     }
@@ -11780,7 +11840,7 @@ function declarationPicker(host, a, update, promote = false) {
         return;
       }
       const { existing } = matchDeclaration(a, d);
-      update(d.field || "struct " + d.name);
+      update(d.field || "struct " + d.name, d);
       summary.textContent = "struct " + d.name + " " + label(d.root) + (d.field ? "  ›  " + d.field + " " + label(d.ref) : "") + (existing ? "\n已有记录 · " + existing.title + "，新说明将追加到详情" : "");
       if (lines) {
         preview.hidden = false;
@@ -13385,10 +13445,11 @@ var FunctionReader = class extends CodeOutlineModal {
           if (entry.title !== decl.field) name2.createSpan({ cls: "co-field-id", text: decl.field });
           const meta = body.createDiv({ cls: "co-field-meta" });
           meta.createSpan({ text: label(entry.ref) });
-          if (sourceLines.length && contains(root.ref, entry.ref)) {
-            const description = fieldDescription(entry, sourceLines);
-            const type = meta.createEl("code", { text: description.caption });
-            type.title = description.raw;
+          const precise = entry.ref.url !== outline.ref.url && sourceLines.length && contains(root.ref, entry.ref);
+          const description = precise ? fieldDescription(entry, sourceLines) : void 0;
+          const caption = entry.fieldType || description?.caption;
+          if (caption) meta.createEl("code", { text: caption }).title = description?.raw || caption;
+          if (description) {
             name2.title += "\n" + description.raw;
             const preview = (on) => {
               for (let n = entry.ref.start; n <= entry.ref.end; n++)
@@ -13620,6 +13681,81 @@ var import_view3 = require("@codemirror/view");
 var import_state5 = require("@codemirror/state");
 var import_commands10 = require("@codemirror/commands");
 
+// src/structure-editor.ts
+function structureEditor(form, initial) {
+  const panel = form.createDiv("co-structure-editor");
+  const existing = initial.declaration;
+  const input = (parent, cls, label2, placeholder) => {
+    const el = parent.createEl("input", { type: "text", cls, attr: { "aria-label": label2 } });
+    el.placeholder = placeholder;
+    return el;
+  };
+  if (existing?.field) {
+    const type = input(panel.createEl("label", { text: "字段类型" }), "co-field-type", "字段类型", "留空时从源码推断");
+    type.value = initial.fieldType || "";
+    return { panel, update: () => {
+    }, read: () => ({ fieldType: type.value.trim() }) };
+  }
+  const name2 = input(panel.createEl("label", { text: "结构名" }), "co-struct-name", "结构名", "留空使用标题中的标识符，如 dentry");
+  const prior = initial.existingFields || [];
+  if (prior.length) panel.createDiv({ cls: "co-parent-help", text: "已定义 " + prior.join("、") + "。编辑或删除请打开对应字段节点。" });
+  const rows = panel.createDiv("co-field-drafts");
+  const add = panel.createEl("button", { type: "button", cls: "co-add-field", text: "＋ 添加字段" });
+  panel.createDiv({ cls: "co-parent-help", text: "字段名支持点分路径，如 d_u.d_alias。行号留空时沿用整个结构的范围。" });
+  const drafts2 = /* @__PURE__ */ new Map();
+  add.onclick = () => {
+    const row = rows.createDiv("co-field-draft");
+    const field = input(row, "co-field-name", "字段名", "字段名");
+    const type = input(row, "co-field-type", "字段类型", "类型（选填）");
+    const range = input(row, "co-field-range", "字段行号", "行号或范围");
+    const note2 = input(row, "co-field-note", "字段说明", "说明（选填）");
+    const remove = row.createEl("button", { type: "button", text: "移除", attr: { "aria-label": "移除字段" } });
+    drafts2.set(row, { field, type, range, note: note2 });
+    remove.onclick = () => {
+      drafts2.delete(row);
+      row.remove();
+      add.focus();
+    };
+    field.focus();
+  };
+  let owner = existing;
+  let manualName = "";
+  const update = (enabled, selected) => {
+    owner = existing || selected;
+    panel.hidden = !enabled || !!owner?.field;
+    if (!name2.readOnly) manualName = name2.value;
+    name2.value = owner?.name ?? manualName;
+    name2.readOnly = !!owner;
+  };
+  const read2 = (ref, title) => {
+    if (panel.hidden) return {};
+    const identifier = name2.value.trim() || /^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(title)?.[1];
+    if (!identifier) {
+      name2.focus();
+      throw Error("请填写结构名，例如 dentry。标题可以使用中文。");
+    }
+    const declaration2 = owner || { name: identifier, root: ref, ref };
+    validateDeclaration(declaration2, ref);
+    const fields = [], used = new Set(prior), ids2 = /* @__PURE__ */ new Set();
+    for (const row of drafts2.values()) {
+      const field = row.field.value.trim();
+      if (!field || used.has(field)) {
+        row.field.focus();
+        throw Error(field ? "字段名重复：" + field : "请填写字段名或移除空行。");
+      }
+      const range = row.range.value.trim();
+      const target = range ? parseRange2(declaration2.root, range) : declaration2.root;
+      validateDeclaration({ ...declaration2, field, ref: target }, target);
+      const id = allocateId(ids2);
+      ids2.add(id);
+      used.add(field);
+      fields.push({ id, field, fieldType: row.type.value.trim(), note: row.note.value.trim(), ref: target });
+    }
+    return { declaration: declaration2, fields };
+  };
+  return { panel, update, read: read2 };
+}
+
 // src/archive-panel.ts
 var import_obsidian38 = require("obsidian");
 function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
@@ -13702,10 +13838,10 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
         option2(duplicate, "另存为独立节点", "new");
       }
       if (!fn && !parents.length && /\.(c|h)$/i.test(r.path) && (!p.offline || p.analysis.stored.length)) {
-        pick = declarationPicker(options, p.analysis, (name2) => {
+        pick = declarationPicker(options, p.analysis, (name2, selected2) => {
           typeRow.hidden = !!name2;
           if (duplicateRow) duplicateRow.hidden = !!name2;
-          suggest(name2);
+          suggest(name2, selected2);
         });
       }
       if (parents.length) {
@@ -13753,8 +13889,8 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
     form.inert = true;
     try {
       const other = choice2("other");
-      if (other && (value.note || value.detail || value.lineNotes.size))
-        throw Error("仅复用不会写入新注释。请改选继续归档，或清空注释再复用。");
+      if (other && (value.note || value.detail || value.lineNotes.size || value.fields?.length))
+        throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const node = other ? await service.reuse(plan.other[Number(other)]) : await service.save(
         plan,
         value,
@@ -13825,8 +13961,11 @@ var OutlineModal = class extends CodeOutlineModal {
     if (this.editing && this.initial.declaration) {
       url.readOnly = true;
       const d = this.initial.declaration;
-      typeRow.textContent = "struct " + d.name + (d.field ? "." + d.field : "") + " · 声明范围固定";
+      typeRow.textContent = (d.field ? "字段 · " + d.name + "." + d.field : "数据结构 · " + d.name) + " · 声明范围固定";
     }
+    const structure = structureEditor(form, this.initial);
+    let archiveDeclaration;
+    const updateStructure = () => structure.update(archiveDeclaration ? !archiveDeclaration.field : kind === "struct" || !!this.initial.declaration, archiveDeclaration);
     const linked = typeRow.createSpan({ cls: "co-link-status" });
     const duplicates = this.findDuplicates && !this.editing ? form.createDiv({ cls: "co-parent-help co-duplicate-hint" }) : void 0;
     let duplicateToken = 0;
@@ -13850,6 +13989,7 @@ var OutlineModal = class extends CodeOutlineModal {
       if (style.icon === old.icon) style.icon = fresh.icon;
       kind = next;
       type.value = kind || "";
+      updateStructure();
       for (const button4 of controls.querySelectorAll("button[data-choice]"))
         button4.setAttribute("aria-pressed", String(button4.dataset.choice === style[button4.dataset.group]));
       linked.textContent = this.initial.target ? kind === "call" ? "已关联 " + this.initial.target : "保存后将解除关联，定义节点保留" : kind === "call" ? "保存调用点后可关联定义" : "";
@@ -13945,7 +14085,7 @@ var OutlineModal = class extends CodeOutlineModal {
       updatePlacement();
       placement = () => position.value ? { at: position.value, ref: reference.value } : void 0;
     }
-    form.append(typeRow, controls);
+    form.append(typeRow, structure.panel, controls);
     const analysis = field("分析状态").createEl("select", { cls: "co-status-select" });
     fillStatusSelect(analysis, this.initial.status);
     if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -13979,7 +14119,9 @@ var OutlineModal = class extends CodeOutlineModal {
         const row = input?.closest(".co-form-field");
         if (row) local.push(row);
       }
-      this.routing = archivePanel(form, this.archive, () => parseRef(url.value.trim()), local, !!this.archive.source, () => this.close(), (name2) => {
+      this.routing = archivePanel(form, this.archive, () => parseRef(url.value.trim()), local, !!this.archive.source, () => this.close(), (name2, selected) => {
+        archiveDeclaration = selected;
+        updateStructure();
         declarationTitle = name2;
         if (!this.manualTitle) title.value = name2 || sourceTitle;
       });
@@ -14093,6 +14235,14 @@ var OutlineModal = class extends CodeOutlineModal {
         new import_obsidian39.Notice("请确认范围外的子节点。");
         return;
       }
+      let structureValue;
+      try {
+        structureValue = structure.read(ref, title.value.trim());
+      } catch (e) {
+        new import_obsidian39.Notice(e instanceof Error ? e.message : String(e));
+        return;
+      }
+      if (!title.value.trim() && structureValue.declaration) title.value = structureValue.declaration.name;
       if (!this.routing?.active() && !title.value.trim()) {
         new import_obsidian39.Notice("请填写标题");
         title.focus();
@@ -14103,6 +14253,7 @@ var OutlineModal = class extends CodeOutlineModal {
         return;
       }
       const value = {
+        ...structureValue,
         ref,
         style,
         kind,
@@ -14829,7 +14980,7 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
     new import_obsidian40.Notice("笔记已变化，请重新打开后再保存");
     return false;
   }
-  commit(view, tree, build, id, parentId, deleting, keepPosition = false, reassigned) {
+  commit(view, tree, build, id, parentId, deleting, keepPosition = false, reassigned, form) {
     if (!this.unchanged(view, tree.text)) return false;
     try {
       const edits = view.state.changes(build());
@@ -14840,13 +14991,20 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
       for (const node of tree.nodes) {
         if (deleting && current && (node === current || deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count)) continue;
         const retained = next.byId.get(node.entry.id)?.entry;
-        if (retained && (retained.unknownMetadata.length !== node.entry.unknownMetadata.length || retained.unknownMetadata.some((raw, i) => raw !== node.entry.unknownMetadata[i]))) {
+        const metadata2 = node.entry.id === id && form?.kind === "struct" && form.declaration && !hasDeclaration(node.entry) ? [...node.entry.unknownMetadata, declarationMarker(form.declaration, form.ref).trim()] : node.entry.unknownMetadata;
+        if (retained && (retained.unknownMetadata.length !== metadata2.length || retained.unknownMetadata.some((raw, i) => raw !== metadata2[i]))) {
           throw Error("操作会改变未知元数据，已取消。");
         }
         const parent = deleting === "only" && node.parent === current ? current?.parent : node.parent;
         expected.set(node.entry.id, parent?.entry.id || "");
       }
       if (!deleting) expected.set(id, parentId);
+      for (const field of form?.fields || []) {
+        const child = next.byId.get(field.id);
+        if (expected.has(field.id) || !child || child.entry.unsafeMetadata || declaration(child.entry)?.field !== field.field)
+          throw Error("字段无法安全写入，请检查字段名和说明。");
+        expected.set(field.id, id);
+      }
       reassigned?.forEach((parent, child) => expected.set(child, parent));
       if (expected.size !== next.nodes.length || next.nodes.some((n) => expected.get(n.entry.id) !== (n.parent?.entry.id || "")))
         throw Error("操作会改变其他节点的归属，请检查列表缩进或重复的块 ID。");
@@ -14912,7 +15070,7 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
         const ref = expanded(n.entry.ref, value.ref);
         const change = tree.edit(n, { ...n.entry, ref, parentId: sibling });
         return [...change, ...add];
-      }, id, value.parentId, void 0, true));
+      }, id, value.parentId, void 0, true, void 0, value));
       this.placed(view, value, saved);
       if (saved && this.reader?.view === view && !this.reader.includesNode(value.parentId))
         new import_obsidian40.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
@@ -14924,7 +15082,7 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
       }
       return saved;
     };
-    if (!more) return save(initial, false);
+    if (!more && draft.kind !== "struct") return save(initial, false);
     new OutlineModal(this.app, this.store, initial, false, tree.parents(void 0, n.block), save).open();
     return true;
   }
@@ -15161,9 +15319,9 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
     const ref = fileRange(entry.ref, line, line);
     const lines = await this.store.get(ref);
     if (!this.unchanged(view, tree.text)) return;
-    const analysis = inspectArchive(tree.text, ref, lines);
+    const analysis = inspectArchive(tree.text, ref, lines, void 0, entry.id);
     const root = analysis.tree.byId.get(entry.id);
-    if (!root || root.parent || !contains(entry.ref, ref)) throw Error("请在结构体定义范围内选择字段。");
+    if (!root || !contains(entry.ref, ref)) throw Error("请在结构体定义范围内选择字段。");
     const name2 = declaration(entry).name;
     analysis.structure = { name: name2, root: entry.ref };
     const belongs = (d) => !!d.field && d.root.url === entry.ref.url && d.name === name2;
@@ -15177,7 +15335,7 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
         return true;
       }
       const lineNotes = new Map(entry.lineNotes);
-      const changes = lineNotes.delete(line) ? [...analysis.tree.edit(root, { ...entry, lineNotes, parentId: "" }), ...result.changes] : result.changes;
+      const changes = lineNotes.delete(line) ? [...analysis.tree.edit(root, { ...entry, lineNotes, parentId: root.parent?.entry.id || "" }), ...result.changes] : result.changes;
       return this.commit(view, tree, () => changes, result.entry.id, entry.id, void 0, true);
     };
     if (analysis.declarations.length === 1) save({});
@@ -15267,14 +15425,15 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
     const { ref, title, note: note2, detail, id, lineNotes, style, kind, target, status } = n.entry;
     const d = declaration(n.entry);
     const editor = proseEditor(detail);
-    const identity3 = d ? { name: d.name, field: d.field || void 0, ref, root: n.parent?.entry.ref || ref } : void 0;
+    const existingFields = d && !d.field ? tree.nodes.filter((child) => child.parent === n).flatMap((child) => declaration(child.entry)?.field || []) : void 0;
+    const identity3 = d ? { name: d.name, field: d.field || void 0, ref, root: d.field && n.parent ? n.parent.entry.ref : ref } : void 0;
     new OutlineModal(
       this.app,
       this.store,
-      { ref, title, note: note2, detail: editor.prose, lineNotes, style, kind, target, status, declaration: identity3, placement, parentId: n.parent?.entry.id || "" },
+      { ref, title, note: note2, detail: editor.prose, lineNotes, style, kind, target, status, declaration: identity3, existingFields, fieldType: n.entry.fieldType, placement, parentId: n.parent?.entry.id || "" },
       true,
       tree.parents(n),
-      (value) => this.placed(view, value, this.commit(view, tree, () => tree.edit(n, { ...value, detail: editor.merge(value.detail) }), id, value.parentId)),
+      (value) => this.placed(view, value, this.commit(view, tree, () => tree.edit(n, { ...value, detail: editor.merge(value.detail) }), id, value.parentId, void 0, false, void 0, value)),
       () => {
         if (this.unchanged(view, tree.text)) this.remove(view, entry);
       },
@@ -15392,7 +15551,7 @@ var CodeOutlinePlugin = class extends import_obsidian40.Plugin {
       separate || !block ? [] : tree.parents(void 0, block),
       (value, again) => {
         const id = freshId(tree.byId);
-        if (!this.placed(view, value, this.commit(view, tree, () => tree.add(value, id, line, target, separate), id, value.parentId))) return false;
+        if (!this.placed(view, value, this.commit(view, tree, () => tree.add(value, id, line, target, separate), id, value.parentId, void 0, false, void 0, value))) return false;
         if (again) {
           const next = this.tree(view).byId.get(id);
           window.setTimeout(() => {
