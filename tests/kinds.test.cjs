@@ -68,7 +68,8 @@ test("same-file definition is a real editable child, linking is atomic, breadcru
   assert.equal(linked.nodes[1].entry.ref.url,url+"5");assert.equal(linked.nodes[1].entry.note,"验证");
   assert(undo(view));await tick();assert.equal(tree().text,orig);assert(redo(view));await tick();
   q(".co-reader .co-preview-code").scrollTop=56;
-  reader(site);await tick();
+  assert.equal(q('[data-site="co-site"] .co-reader-note').textContent,"验证");
+  reader('[data-site="co-site"] .co-call-target');await tick();
   assert(q('.co-reader [data-line="13"]'));assert.equal(q(".co-crumb").textContent,"lookup_fast()");
   reader(num(13));key(".co-reader .co-selection","c");reader(".co-quick-save");await tick();
   assert.equal(tree().nodes.at(-1).parent.entry.id,def.entry.id);

@@ -7,6 +7,7 @@ import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
+import {compactReaderRows,type ReaderRow} from "./reader-rows";
 import { kinds } from "./kinds";
 import {accesses,accessDetail,proseEditor,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
@@ -71,6 +72,9 @@ export class FunctionReader extends Modal {
   private compareHost?:HTMLElement;
   private compareDivider?:HTMLElement;
   private compareButton?:HTMLButtonElement;
+  private compact=true;
+  private compactButton!:HTMLButtonElement;
+  private itemById=new Map<string,HTMLElement>();
   private numbers!:HTMLButtonElement;
   private trail:Frame[]=[];
   private ahead:Frame[]=[];
@@ -163,6 +167,11 @@ export class FunctionReader extends Modal {
       }
     };
     host.addEventListener("pointerdown",event=>{if(!more.contains(event.target as Node))more.open=false;});
+    this.compactButton=control(tools,"list-tree","显示完整大纲",()=>{
+      this.compact=!this.compact;
+      this.renderTree();
+      this.itemById.get(this.active)?.scrollIntoView?.({block:"nearest"});
+    });
     this.numbers=control(tools,"list-ordered","显示编号",()=>{
       this.actions.orders.toggleNumbers(this.view);
       this.renderTree();
@@ -500,7 +509,7 @@ export class FunctionReader extends Modal {
     const old=this.active;
     this.active=entry.id;
     this.sourceHidden=false;
-    this.collapsed.delete(owner.id);
+    const wasClosed=this.collapsed.delete(owner.id);
     if(this.grouped)for(let e:Entry|undefined=entry;e;e=this.byId.get(this.parents.get(e.id)||"")){
       if(declaration(e)?.field)this.closedGroups.delete(e.fieldGroup||"");
     }
@@ -518,10 +527,10 @@ export class FunctionReader extends Modal {
       else this.renderTree();
       return;
     }
-    if(!this.list.querySelector('[data-node="'+entry.id+'"]')) this.renderTree();
+    if(wasClosed||!this.itemById.has(entry.id)) this.renderTree();
     else {
-      this.list.querySelector('[data-node="'+old+'"]')?.classList.remove("is-active");
-      this.list.querySelector('[data-node="'+entry.id+'"]')?.classList.add("is-active");
+      this.itemById.get(old)?.classList.remove("is-active");
+      this.itemById.get(entry.id)?.classList.add("is-active");
     }
     this.list.querySelector<HTMLElement>(".co-reader-item.is-active")?.scrollIntoView?.({block:"nearest"});
     this.jump(this.nav,entry,owner);
@@ -598,6 +607,7 @@ export class FunctionReader extends Modal {
     const rootClosed=()=>this.sourceHidden || ancestry.some(id=>this.collapsed.has(id));
     const initiallyClosed=rootClosed();
     const layout=declaration(outline)?.field===""?fieldLayout(scope):undefined;
+    const compactRows=layout?scope:compactReaderRows(scope,this.snapshot);
     let sourceLines:string[]=[];
     let expandAll:(()=>void)|undefined;
     const changeGroup=(fields:Entry[],rename=false)=>{
@@ -640,9 +650,14 @@ export class FunctionReader extends Modal {
       const top=this.restoreListTop??this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach(r=>r.classList.remove("co-field-hover"));
       this.checkUpdates=[];
+      this.itemById.clear();
       this.list.replaceChildren();
       this.list.classList.toggle("co-structure-list",!!layout);
-      const display:Array<typeof scope[number]|(()=>void)>=layout?[...layout.flat]:scope;
+      this.compactButton.hidden=compactRows===scope||this.selecting||numbered;
+      this.compactButton.title=this.compact?"显示完整大纲":"合并重复节点";
+      this.compactButton.setAttribute("aria-label",this.compactButton.title);
+      const display:Array<ReaderRow|(()=>void)>=layout?[...layout.flat]:
+        this.compact&&!this.selecting&&!numbered?compactRows:scope;
       if(layout){
         const summary=this.list.createDiv({cls:"co-struct-summary"});
         summary.createEl("strong",{text:"已记录 "+layout.fields.length+" 个字段"});
@@ -696,8 +711,10 @@ export class FunctionReader extends Modal {
       for (const row of display) {
         if(typeof row==="function"){row();continue;}
         if (row.depth>skip) continue;
-        const entry=row.entry;
-        const folded=this.collapsed.has(entry.id);
+        const {entry,site,snippet}=row;
+        const nested=site&&row.parent===site.id;
+        const branch=nested?site:entry;
+        const folded=this.collapsed.has(entry.id)||this.collapsed.has(branch.id);
         skip=folded ? row.depth : Infinity;
         const line=this.list.createDiv({cls:"co-reader-item"});
         if(entry.kind)line.dataset.kind=entry.kind;
@@ -705,14 +722,22 @@ export class FunctionReader extends Modal {
         const level=row.depth-rows[at].depth;
         line.style.setProperty("--level",String(level));
         if(level>0)line.addClass("co-nested");
-        line.classList.toggle("is-active",this.active===entry.id);
-        orders.bind(this.view,row,line,line,numbered,outline.id,!!layout);
+        if(site)line.dataset.site=site.id;
+        for(const node of [entry,site,snippet]){
+          if(!node)continue;
+          this.itemById.set(node.id,line);
+          if(node.id===this.active)line.addClass("is-active");
+        }
+        orders.bind(this.view,row,line,line,numbered,outline.id,!!layout||!!site||!!snippet);
         if(this.selecting&&this.actions.excerpts){
           this.checkUpdates.push(basketCheck(line,this.actions.excerpts,{path:this.file,entry},this.via));
         }
-        if (row.hasChildren) {
+        if (row.hasChildren||folded) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
-            if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
+            if(folded){
+              this.collapsed.delete(branch.id);
+              this.collapsed.delete(entry.id);
+            }else this.collapsed.add(branch.id);
             updateFolds();
           });
           arrow.setAttribute("aria-expanded",String(!folded));
@@ -721,15 +746,18 @@ export class FunctionReader extends Modal {
         const headline=layout?body:body.createDiv({cls:"co-reader-headline"});
         const name=headline.createEl("button",{type:"button",cls:"co-reader-name"});
         const title=name.createSpan();
-        const redundantIcon=!layout&&((entry.kind==="block"&&entry.style.icon==="layers")||
-          (entry.kind==="call"&&entry.target&&entry.style.icon==="arrow-up-right"));
-        if (entry.style.icon!=="none"&&!redundantIcon) setIcon(title.createSpan(),entry.style.icon);
+        const icon=!layout&&entry.kind==="call"&&entry.style.icon==="arrow-up-right"?"square-function":entry.style.icon;
+        if(icon!=="none"&&(layout||entry.kind!=="block"||icon!=="layers")){
+          const symbol=title.createSpan();
+          if(icon==="square-function")symbol.addClass("co-reader-symbol");
+          setIcon(symbol,icon);
+        }
         title.createSpan({text:entry.title});
-        const render=(cls:string,text:string)=>{
+        const render=(cls:string,text:string,owner=entry)=>{
           const el=body.createDiv({cls});
           markdown(el,text);
           el.ondblclick=e=>{
-            if(!(e.target as HTMLElement).closest("a,button,input"))this.actions.edit(entry);
+            if(!(e.target as HTMLElement).closest("a,button,input"))this.actions.edit(owner);
           };
         };
         if(entry.status){
@@ -741,10 +769,12 @@ export class FunctionReader extends Modal {
           }
           if(this.actions.status)badge.onclick=()=>this.actions.status?.(entry);
         }
+        if(site?.note)render("co-reader-note",site.note,site);
         if (entry.note) render("co-reader-note",entry.note);
         name.title=entry.ref.path+" "+label(entry.ref);
         const parent=row.parent && this.byId.get(row.parent);
-        if(parent && !contains(parent.ref,entry.ref)) {
+        const outside=parent&&!contains(parent.ref,entry.ref);
+        if(layout&&outside) {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+label(entry.ref),attr:{title:name.title}});
         }
         const decl=declaration(entry);
@@ -775,21 +805,28 @@ export class FunctionReader extends Modal {
         }
         if(decl)name.title="struct "+decl.qualified+" · "+name.title;
         else if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
+        if(site)name.title+="\n调用点 · "+site.ref.path+" "+label(site.ref);
         name.onclick=()=>{
-          if(entry.kind==="call")void this.follow(entry);
+          if(entry.kind==="call"&&(layout||entry.target))void this.follow(entry);
           else show(entry);
         };
-        if(entry.kind==="call") {
-          const action=entry.target?"进入定义":hasDispatch(entry.detail)?"源码关系":"关联定义";
-          const go=headline.createEl("button",{type:"button",cls:"co-call-target",attr:{title:action,"aria-label":action}});
-          if(layout||!entry.target)go.textContent=action;
-          else setIcon(go,"arrow-up-right");
-          go.onclick=()=>void this.follow(entry);
+        const call=site??(entry.kind==="call"?entry:undefined);
+        const tail=layout?line:line.createDiv("co-reader-tail");
+        if(!layout&&(outside||entry.kind==="function"||entry.kind==="call")){
+          tail.createSpan({cls:"co-reader-range",text:label(entry.ref),attr:{title:name.title}});
+        }
+        const buttons=layout?line:tail.createDiv("co-reader-buttons");
+        if(call) {
+          const action=call.target?"进入定义":hasDispatch(call.detail)?"源码关系":"关联定义";
+          const go=(layout?headline:buttons).createEl("button",{type:"button",cls:"co-call-target",attr:{title:action,"aria-label":action}});
+          if(layout)go.textContent=action;
+          else setIcon(go,call.target?"arrow-up-right":hasDispatch(call.detail)?"network":"link");
+          go.onclick=()=>void this.follow(call);
         }
         const isRoot=entry.id===root.id;
         if (isRoot || (childrenById.has(entry.id) && !rootClosed())) {
           const hidden=isRoot ? rootClosed() : folded || hiddenRanges.has(entry.id);
-          const source=control(line,"code-xml",hidden?"展开本节点源码":"收起本节点源码",()=>{
+          const source=control(buttons,"code-xml",hidden?"展开本节点源码":"收起本节点源码",()=>{
             if (!isRoot) {toggleRange?.(entry.id);return;}
             if (hidden) revealRoot();
             else {this.sourceHidden=true;updateFolds();}
@@ -800,7 +837,7 @@ export class FunctionReader extends Modal {
         }
         const actions=line.createDiv({cls:"co-reader-item-tools"});
         if(!layout){
-          const more=control(line,"ellipsis","更多操作 "+entry.title,()=>{
+          const more=control(buttons,"ellipsis","更多操作 "+entry.title,()=>{
             const open=actions.hidden;
             for(const other of this.list.querySelectorAll<HTMLElement>(".co-reader-item-tools:not([hidden])")){
               other.hidden=true;
@@ -833,10 +870,12 @@ export class FunctionReader extends Modal {
           }else control(actions,"list-plus","关联字段 "+entry.title,()=>this.actions.access?.(entry));
         }
         if(this.actions.status&&!entry.status)control(actions,"list-checks","设置分析状态 "+entry.title,()=>this.actions.status?.(entry));
-        if(entry.kind==="call"){
-          control(actions,"crosshair","定位调用点 "+entry.title,()=>show(entry));
-          if(entry.target||hasDispatch(entry.detail))control(actions,"link","更改定义关联 "+entry.title,()=>this.actions.link(entry));
+        if(call){
+          control(actions,"crosshair","定位调用点 "+call.title,()=>show(call));
+          if(call.target||hasDispatch(call.detail))control(actions,"link","更改定义关联 "+call.title,()=>this.actions.link(call));
         }
+        if(site)control(actions,"pencil-line","编辑调用点 "+site.title,()=>this.actions.edit(site));
+        if(snippet)control(actions,"locate","定位逻辑块 "+label(snippet.ref),()=>show(snippet));
         if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;
         if(detail.trim()) {

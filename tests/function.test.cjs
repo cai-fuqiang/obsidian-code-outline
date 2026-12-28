@@ -230,7 +230,7 @@ test("d_move branch selects its enclosing definition, preserves outline, history
   assert(q('.co-reader [data-line="3254"]'));assert(q('.co-reader [data-line="3337"]'));
   assert(!document.querySelector('.co-reader [data-line="3339"]'));
   assert.equal(q(".co-reader .is-active").dataset.node,"co-same");
-  assert.equal(document.querySelectorAll(".co-reader-item").length,6);
+  assert.equal(document.querySelectorAll(".co-reader-item").length,5);
   assert(!document.querySelector('.co-reader-item[data-node="co-same"] .co-reader-outside'));
   const code=q(".co-reader .co-preview-code");
   selectNode("warn");
@@ -281,9 +281,9 @@ test("collapsing a caller hides nested source, expanding a definition keeps it o
   const {v}=setup(t,moveDoc);
   host.requestUrl=async()=>({status:200,text:sourceText});
   click(".co-read");await tick();selectNode("same");await tick();
-  act('[data-node="co-call"] [title="收起分支"]');
+  act('[data-site="co-call"] [title="收起分支"]');
   assert(!document.querySelector(".co-reader .co-preview"));
-  act('[data-node="co-call"] [title="展开分支"]');await tick();
+  act('[data-site="co-call"] [title="展开分支"]');await tick();
   assert.deepEqual(selectedLines(),[3262,3263]);
   const update=text=>v.dispatch({changes:{from:0,to:v.state.doc.length,insert:text}});
   update(moveDoc.replace("3254-L3337","3251-L3337"));await tick();
@@ -292,4 +292,57 @@ test("collapsing a caller hides nested source, expanding a definition keeps it o
   assert(q('.co-reader [data-line="3351"]'));
   assert.equal(q(".co-reader .is-active").dataset.node,"co-move");
   assert(!document.querySelector(".co-reader .co-crumb"));
+});
+
+const factoryDoc=[
+  dcache("handle","handle_factory()","1-L60",0,"function"),
+  dcache("init-site","init_factory_command()","12",1,"call").replace(" ^co-init-site"," [[#^co-init|函数定义]] ^co-init-site"),
+  dcache("init","init_factory_command()","123-L133",1,"function"),
+  dcache("init-block","init_factory_command()","123",2),
+  dcache("new-site","new_factory()","126",2,"call").replace(" ^co-new-site"," [[#^co-new|函数定义]] ^co-new-site"),
+  dcache("new","new_factory()","158-L177",3,"function"),
+  dcache("create","Template::create()","166",4,"call").replace(" ^co-create"," [[#^co-external|函数定义]] ^co-create")
+].join("\n");
+test("reader merges sibling and nested links, retaining source locations, disclosure and original selection",async t=>{
+  const {v}=setup(t,factoryDoc);
+  host.requestUrl=async()=>({status:200,text:sourceText});
+  click(".co-read");await tick();
+  const rows=()=>[...document.querySelectorAll(".co-reader-item")];
+  const active=()=>q(".co-reader-item.is-active").dataset.node;
+  assert.deepEqual(rows().map(r=>r.dataset.node),["co-handle","co-init","co-new","co-create"]);
+  assert.deepEqual(rows().map(r=>r.style.getPropertyValue("--level")),["0","1","2","3"]);
+  assert.deepEqual(rows().map(r=>q(".co-reader-range",r).textContent),["L1–60","L123–133","L158–177","L166"]);
+  selectNode("init");await tick();
+  assert.equal(active(),"co-init");assert.deepEqual(selectedLines(),[123]);
+  act('[data-node="co-init"] .co-reader-more');
+  act('[title="定位逻辑块 L123"]');await tick();
+  assert.equal(active(),"co-init");
+  act('[title="显示完整大纲"]');
+  assert.equal(rows().length,7);assert.equal(active(),"co-init-block");
+  act('[title="合并重复节点"]');
+  act('[data-node="co-init"] .co-reader-more');
+  act('[title="定位调用点 init_factory_command()"]');await tick();
+  assert.deepEqual(selectedLines(),[12]);assert.equal(active(),"co-init");
+  act('[title="后退"]');await tick();
+  assert.equal(active(),"co-init");assert.deepEqual(selectedLines(),[123]);
+  act('[data-node="co-init"] [title="收起分支"]');
+  assert.equal(rows().length,2);
+  act('[data-node="co-init"] [title="展开分支"]');await tick();
+  selectNode("new");await tick();
+  assert.equal(active(),"co-new");assert.deepEqual(selectedLines(),[158]);
+  act(".co-excerpt-toggle");assert.equal(rows().length,7);
+  act(".co-excerpt-toggle");assert.equal(rows().length,4);
+  assert.equal(v.state.doc.toString(),factoryDoc);
+});
+
+test("reader keeps distinct call sites, annotated blocks and links to other notes separate",async t=>{
+  const second=dcache("again","init_factory_command()","22",1,"call").replace(" ^co-again"," [[#^co-init|函数定义]] ^co-again");
+  const text=factoryDoc.replace("<!-- co-type block -->","重要步骤 <!-- co-type block -->")
+    .replace("#^co-new|","Other#^co-new|")+"\n"+second;
+  setup(t,text);
+  host.requestUrl=async()=>({status:200,text:sourceText});
+  click(".co-read");await tick();
+  assert.equal(document.querySelectorAll(".co-reader-item").length,8);
+  assert.equal(q('[data-node="co-init-block"] .co-reader-note').textContent,"重要步骤");
+  assert(q('.co-reader [title="显示完整大纲"]').hidden);
 });

@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.2.3
+
+- 函数阅读器合并显示已关联的同名调用点、定义和简单逻辑块。可在「更多」里切回完整大纲。
+- 统一函数名颜色，行号靠右。悬停或键盘聚焦时显示跳转和更多操作。
+
 ## 1.2.2
 
 - 新增 [OverlayFS 示例库](examples/obsidian-my-note/README.md)，可对照笔记中的字段引用和 Canvas 中的调用关系。
