@@ -155,7 +155,14 @@
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item:is([data-kind=function],[data-kind=call]) {
   --co-accent:var(--co-fg);
 }
-.co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {--co-accent:var(--co-purple)}
+/* Follow the current selection across the call chain, independent of node type. */
+.co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {
+  --co-accent:#08704b;
+  --co-tint:color-mix(in srgb,var(--co-accent) 9%,var(--co-sub));
+}
+.theme-dark .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {--co-accent:#75dbac}
+.co-reader .co-reader-item.is-active .co-reader-symbol svg {color:var(--co-accent)}
+.co-reader .co-reader-item.is-active .co-reader-range {color:var(--co-soft)}
 .co-reader .co-reader-headline .co-reader-name svg {color:var(--co-mut);width:1em;height:1em}
 .co-reader .co-reader-list:not(.co-structure-list) :is([data-kind=function],[data-kind=call]) .co-reader-dot::before {display:none}
 .co-reader .co-reader-headline .co-reader-name:hover {background:transparent;text-decoration:underline}
