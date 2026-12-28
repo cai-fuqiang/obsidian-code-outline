@@ -8,7 +8,7 @@ import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
-import {editorRange, expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
+import {editorRange, label, expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/view";
@@ -19,15 +19,17 @@ import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRender
 import { SourceStore } from "./source";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
-import { Entry, Marker, scanNote, parseScanned, width } from "./formats";
+import {compactRows,type DisplayRow} from "./compact-rows";
+import { Entry, Marker, blockIdLines, scanNote, parseScanned, width } from "./formats";
 export { Entry, literalLines, parseEntries, width } from "./formats";
 
-type Toggle = { kind: "group" | "source" | "tree" | "detail" | "inline"; id: string };
+type Toggle = { kind: "group" | "source" | "tree" | "detail" | "inline" | "full"; id: string; unfold?:string };
 type ViewState = {
   scope: string;
   group: Set<string>;
   inline: Set<string>;
   raw: Set<string>;
+  full: Set<string>;
   flow: Map<string,FlowState>;
   versions: Map<string,string>;
   lastSource: Set<string>;
@@ -98,7 +100,7 @@ export function outlineExtension(
   class OutlineWidget extends WidgetType {
     constructor(
       readonly scope: string,
-      readonly row: Row,
+      readonly row: DisplayRow,
       readonly sourceOpen: boolean,
       readonly treeClosed: boolean,
       readonly detailOpen: boolean,
@@ -132,7 +134,8 @@ export function outlineExtension(
         if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
       }
       if(this.reading!==other.reading||this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
-      return this.row.ordinal===other.row.ordinal &&
+      return this.row.site===other.row.site && this.row.snippet===other.row.snippet &&
+        this.row.ordinal===other.row.ordinal &&
         this.row.parent===other.row.parent && this.row.block===other.row.block &&
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
@@ -153,11 +156,13 @@ export function outlineExtension(
         this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view: EditorView): HTMLElement {
-      const { entry, depth, hasChildren } = this.row;
+      const { entry, depth, hasChildren, site, snippet } = this.row;
       const host = createDiv();
       host.className = "co-entry";
       host.style.setProperty("--co-depth", String(depth));
       host.dataset.coId = entry.id;
+      if(site)host.dataset.coSite=site.id;
+      if(snippet)host.dataset.coSnippet=snippet.id;
       const body = host.createDiv({cls: "co-body"});
       const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
       const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
@@ -167,7 +172,10 @@ export function outlineExtension(
         b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); action(); });
         return b;
       };
-      const change = (kind: Toggle["kind"]) => view.dispatch({ effects: toggle.of({ kind, id: entry.id }) });
+      const change = (kind: Toggle["kind"]) => {
+        const unfold=site&&site.id===this.row.parent&&this.collapsed.has(site.id)?site.id:undefined;
+        view.dispatch({effects:toggle.of({kind,id:entry.id,unfold})});
+      };
       const navigate=(state:FlowState)=>{
         const effects:StateEffect<unknown>[]=[showFlow.of({block:this.row.block,state})];
         if (!this.row.first || this.flow) {
@@ -224,7 +232,7 @@ export function outlineExtension(
             heading.createSpan({cls:"co-version-fallback",text:"其他版本 · "+entry.ref.sha.slice(0,8)});
         }
         if (this.groupClosed) {body.remove();return host;}
-        const [hasSource, folded, canRestore] = this.toolbarState.split(",");
+        const [hasSource, folded, canRestore, layout] = this.toolbarState.split(",");
         const raw = this.markdown !== null;
         const tool = (label: string, icon: string, action: () => void, cls = "") => {
           const b = button(toolbar, "co-tool " + cls, "", label, action);
@@ -244,6 +252,7 @@ export function outlineExtension(
         }
         toolbar.createSpan({cls:"co-spacer"});
         if (!raw && !this.flow) {
+          if(layout)tool(layout==="full"?"合并重复节点":"显示完整大纲","list-tree",()=>change("full"),"co-icon co-layout-toggle");
           if(orders) numberTool=tool("显示编号","list-ordered",()=>orders.toggleNumbers(view),"co-icon");
           detailTool=tool("显示详情", "message-square-text",
             ()=>select(detailTool?.getAttribute("aria-pressed")==="true" ? "hideDetails" : "details")(), "co-icon");
@@ -274,8 +283,8 @@ export function outlineExtension(
         guide.style.setProperty("--co-i", String(i));
         guide.setAttribute("aria-hidden", "true");
       }
-      const showNumber=orders?.bind(view,this.row,row,left,this.numbered);
-      if (hasChildren) {
+      const showNumber=orders?.bind(view,this.row,row,left,this.numbered,undefined,!!site||!!snippet);
+      if (hasChildren||this.treeClosed) {
         const arrow = button(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
@@ -284,7 +293,8 @@ export function outlineExtension(
       if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
       else if(entry.kind) {left.dataset.kind=entry.kind;row.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
       left.dataset.color = entry.style.color;
-      if (entry.style.icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),entry.style.icon);
+      const icon=entry.kind==="call"&&entry.style.icon==="arrow-up-right"?"square-function":entry.style.icon;
+      if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
@@ -298,10 +308,19 @@ export function outlineExtension(
         e.preventDefault(); e.stopPropagation(); edit(entry,view);
       });
       const note = row.createDiv({cls:"co-note",attr:{tabindex:"0",title:"双击编辑注释"}});
-      if (entry.note) markdown(note,entry.note); else {note.addClass("co-note-empty"); note.textContent = "添加注释";}
+      if(site?.note){
+        const callNote=note.createDiv({cls:"co-site-note",attr:{title:"双击编辑调用点注释"}});
+        markdown(callNote,site.note);
+        callNote.ondblclick=e=>{
+          e.stopPropagation();
+          if(!(e.target as Element).closest("a,button,input"))edit(site,view);
+        };
+      }
+      if (entry.note) markdown(site?.note?note.createDiv():note,entry.note);
+      else if(!site?.note){note.addClass("co-note-empty");note.textContent = "添加注释";}
       editOnDoubleClick(note);
       note.onkeydown = e => {
-        if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(entry,view);}
+        if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(site?.note&&!entry.note?site:entry,view);}
       };
       const actions = row.createDiv({ cls: "co-actions" });
       const detailButton=entry.detail ? button(actions,"co-action co-detail-toggle","","显示详情",()=>change("detail")) : undefined;
@@ -325,13 +344,21 @@ export function outlineExtension(
         link.onclick=e=>{e.preventDefault();store.openEditor?.(editorRange(entry));};
       }
       link.addEventListener("click", e => e.stopPropagation());
-      if (entry.kind==="call" && definition) {
-        const dispatch=!entry.target&&relations&&hasDispatch(entry.detail);
-        const action=entry.target?"进入定义":dispatch?"源码关系":"关联定义";
-        const go=button(left,"co-call-target",action,action,()=>dispatch?relations(entry,view):definition(entry,view,entry,false));
-        go.title=entry.target?"进入定义 · "+entry.target:dispatch?"查看条件实现与候选":"关联已有节点或粘贴函数定义";
-        if(entry.target||dispatch)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
+      const call=site??(entry.kind==="call"?entry:undefined);
+      if(call&&definition){
+        const dispatch=!call.target&&relations&&hasDispatch(call.detail);
+        const action=call.target?"进入定义":dispatch?"源码关系":"关联定义";
+        const go=button(left,"co-call-target","",action,()=>dispatch?relations(call,view):definition(call,view,call,false));
+        setIcon(go,call.target?"arrow-up-right":dispatch?"network":"link");
+        go.title=call.target?"进入定义 · "+call.target:dispatch?"查看条件实现与候选":"关联已有节点或粘贴函数定义";
+        if(call.target||dispatch)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(call,view,call,true)),"link");
       }
+      if(site){
+        title.title+="\n调用点 · "+site.ref.path+" "+label(site.ref);
+        if(read)button(left,"co-site-location",label(site.ref),"查看调用点 "+label(site.ref),()=>read(site,view));
+        setIcon(button(extras,"co-action","","编辑调用点",()=>edit(site,view)),"pencil-line");
+      }
+      if(snippet&&read)setIcon(button(extras,"co-action","","查看逻辑块 "+label(snippet.ref),()=>read(snippet,view)),"locate");
       if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
@@ -380,7 +407,7 @@ export function outlineExtension(
             locate:child=>{
               view.dispatch({effects:[revealParents.of([child.id,...this.children.find(e=>e.id===child.id)?.ancestors || [entry.id]]),
                 EditorView.scrollIntoView(child.from,{y:"center"})]});
-              view.requestMeasure({read:() => view.dom.querySelector<HTMLElement>('[data-co-id="' + child.id + '"]'),
+              view.requestMeasure({read:() => view.dom.querySelector<HTMLElement>('[data-co-id="'+child.id+'"],[data-co-site="'+child.id+'"],[data-co-snippet="'+child.id+'"]'),
                 write:target=>target?.querySelector<HTMLElement>(".co-title")?.focus({preventScroll:true})});
             },
             apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit,
@@ -492,7 +519,7 @@ export function outlineExtension(
       return span;
     }
   }
-  const parsed = new WeakMap<EditorState["doc"], {entries:Entry[];markers:Marker[]}>();
+  const parsed = new WeakMap<EditorState["doc"], {entries:Entry[];markers:Marker[];ids?:ReturnType<typeof blockIdLines>}>();
   function snapshot(state: EditorState) {
     let result=parsed.get(state.doc);
     if (!result) {
@@ -508,7 +535,9 @@ export function outlineExtension(
   function decorate(state: EditorState, ui: Omit<ViewState, "decorations">): DecorationSet {
     const numbered=orders?.settings(ui.scope).numbered ?? false;
     if (!state.field(editorLivePreviewField, false)) return Decoration.none;
-    const {entries,markers}=snapshot(state);
+    const note=snapshot(state);
+    const {entries,markers}=note;
+    const ids=()=>note.ids??=blockIdLines(state.doc.toString());
     const rows = rowsFor(entries, ui.tree);
     const ranges: Range<Decoration>[] = [];
     const starts=new Map<number,Marker>();
@@ -578,16 +607,29 @@ export function outlineExtension(
         }
       }
       const title=marker?.heading?.title || root.title;
-      const toolbar = [source ? "open" : "",folded ? "folded" : "",restore ? "restore" : ""].join(",");
+
       const flowState=ui.flow.get(block);
       const flow=flowState && !groupClosed ? {state:flowState,rows:rows.slice(start,end)} : undefined;
+      // Keep the physical tree for source ownership and CodeMirror ranges.
+      // Only the rows used to draw this block are compacted.
+      const scope=rows.slice(start,end);
+      const compact=raw||flow||groupClosed||numbered?scope:compactRows(scope,ids,e=>ui.source.has(e.id));
+      const layout=compact===scope?"":ui.full.has(block)?"full":"compact";
+      const projected=layout==="compact"?new Map(compact.map(r=>[r.entry.id,r])):undefined;
+      const display=(i:number):DisplayRow|undefined=>projected?projected.get(rows[i].entry.id):rows[i];
+      const toolbar=[source?"open":"",folded?"folded":"",restore?"restore":"",layout].join(",");
       const items: OutlineWidget[] = [];
       for (let i = start; i < end; i++) {
-        const row = rows[i], entry = row.entry;
+        const row = display(i)!, entry = row.entry;
         if (groupClosed || flow) i=end-1;
-        else if (!raw) while (i+1 < end && (rows[i+1].hidden || embedded.has(rows[i+1].entry.id))) i++;
+        else if (!raw) while(i+1<end){
+          const next=display(i+1);
+          if(next&&!next.hidden&&!embedded.has(next.entry.id))break;
+          i++;
+        }
         const from=row.first && marker ? marker.from : entry.from;
-        const widget = new OutlineWidget(ui.scope, row, showSource(row), closed(row), ui.detail.has(entry.id),
+        const folded=ui.tree.has(entry.id)||!!(row.site&&row.site.id===row.parent&&ui.tree.has(row.site.id));
+        const widget = new OutlineWidget(ui.scope, row, !folded&&showSource(row), folded, ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
           row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined,reading);
         if (callout) items.push(widget);
@@ -604,7 +646,7 @@ export function outlineExtension(
 
   const scopeFor = (state:EditorState) => noteScope(app,state.field(editorInfoField,false)?.file?.path);
   function initial(state:EditorState,scope:string) {
-    const ui = {scope,versions:new Map<string,string>(),flow:new Map<string,FlowState>(),group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
+    const ui = {scope,full:new Set<string>(),versions:new Map<string,string>(),flow:new Map<string,FlowState>(),group:new Set<string>(),inline:new Set<string>(),raw:new Set<string>(),lastSource:new Set<string>(),
       source:new Set<string>(),tree:new Set<string>(),detail:new Set<string>()};
     loadFolds(scope,entriesFor(state),ui);
     return ui;
@@ -622,7 +664,7 @@ export function outlineExtension(
       const focus=tr.selection && entriesFor(tr.state).find(e=>e.from<=tr.selection!.main.head&&e.to>=tr.selection!.main.head);
       if(focus)changed=true;
       if (!changed && !tr.effects.some(e => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state,scope) : {scope, versions:new Map(value.versions),flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = loading ? initial(tr.state,scope) : {scope, full:new Set(value.full), versions:new Map(value.versions),flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       const activate=(id:string)=>{
         const rows=rowsFor(entriesFor(tr.state));
         const block=rows.find(r=>r.entry.id===id)?.block;
@@ -685,10 +727,13 @@ export function outlineExtension(
           }
         }
         if (!effect.is(toggle)) continue;
-        const {kind,id} = effect.value;
+        const {kind,id,unfold} = effect.value;
         // A folded node can have a remembered open panel. Explicitly opening it
         // should reveal the panel in one click, whatever the remembered state.
-        if (kind === "source" && ui.tree.delete(id)) ui.source.add(id);
+        if(unfold&&(kind==="source"||kind==="tree")){
+          ui.tree.delete(unfold);ui.tree.delete(id);
+          if(kind==="source")ui.source.add(id);
+        }else if (kind === "source" && ui.tree.delete(id)) ui.source.add(id);
         else if (!ui[kind].delete(id)) ui[kind].add(id);
         changed = true;
       }

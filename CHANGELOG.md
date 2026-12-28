@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.2.9
+
+- 笔记「大纲」沿用阅读器的合并规则，已关联的同名调用点和定义可以共用一行。悬停或聚焦可查看调用行，工具栏可切换完整大纲。
+- 函数行打开源码后使用绿色高亮。Markdown 源文和流程视图保留原始节点。
+
 ## 1.2.8
 
 - Added an English quick start with installation steps, a Linux source example, and a summary of data access.

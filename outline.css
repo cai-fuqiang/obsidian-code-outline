@@ -3,7 +3,7 @@
   --co-bg:#fff; --co-rail:#f3f4f9; --co-fg:#201f27; --co-soft:#565663;
   --co-mut:#72727f; --co-line:#dcdce5; --co-sub:#f8f8fb; --co-hover:#ececf3;
   --co-tint:#f0e9ff; --co-purple:#6f31c8; --co-cta:#7736d2;
-  --co-blue:#294ac6; --co-green:#00827b;
+  --co-current:#08704b; --co-blue:#294ac6; --co-green:#00827b;
   --co-mono:"SFMono-Regular",Menlo,Consolas,monospace;
   color:var(--co-fg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;
   line-height:1.45; white-space:normal;
@@ -11,7 +11,7 @@
 .theme-dark .co-entry, .theme-dark .co-modal {
   --co-bg:#1e1e23; --co-rail:#19191e; --co-fg:#eceaf3; --co-soft:#c5c5d0;
   --co-mut:#a4a3b3; --co-line:#3d3d49; --co-sub:#24242c; --co-hover:#2c2c36;
-  --co-tint:#372b4d; --co-purple:#c19aff; --co-blue:#93b5ff; --co-green:#74cebd;
+  --co-tint:#372b4d; --co-purple:#c19aff; --co-current:#75dbac; --co-blue:#93b5ff; --co-green:#74cebd;
 }
 .co-entry { container-type:inline-size; width:100%; font-size:inherit; }
 .co-entry *, .co-modal * { box-sizing:border-box; }
@@ -189,8 +189,32 @@
 .co-entry .co-row:not(:hover,:focus-within) :is(.co-grip,.co-note-empty,.co-source-toggle[aria-expanded="false"]) {opacity:0}
 .co-entry .co-note-empty,.co-entry .co-row:not(:hover,:focus-within) .co-ref {color:var(--co-mut)}
 .co-entry .co-row:not(:hover,:focus-within) .co-ref span {visibility:hidden}
-.co-entry .co-row[data-kind=function]:not(:hover,.co-open) {background:var(--co-sub)}
-.co-entry .co-row[data-kind=function] {min-height:2.55em}
+/* Keep definition and call rows quiet until their source is open. */
+.co-entry .co-row:is([data-kind=function],[data-kind=call]) {min-height:2.32em}
+.co-entry .co-row :is([data-kind=function][data-color=purple],[data-kind=call][data-color=green]) {
+  --co-accent:var(--co-fg);
+}
+.co-entry .co-row:not(.co-open) :is([data-kind=function][data-color=purple],[data-kind=call][data-color=green]) .co-node-icon {
+  color:var(--co-mut);
+}
+.co-entry .co-row:is([data-kind=function],[data-kind=call]) .co-dot:after {display:none}
+.co-entry .co-row.co-open:is([data-kind=function],[data-kind=call]) {
+  --co-tint:color-mix(in srgb,var(--co-current) 9%,var(--co-sub));
+  box-shadow:inset 3px 0 var(--co-current);
+}
+.co-entry .co-row.co-open:is([data-kind=function],[data-kind=call]) :is(.co-title,.co-node-icon,.co-source-toggle) {
+  color:var(--co-current);
+}
+.co-entry .co-left :is(button.co-call-target,button.co-site-location) {
+  flex:none;white-space:nowrap;padding:.22em .32em;color:var(--co-soft);background:transparent;font-size:.82em;
+}
+.co-entry .co-left :is(button.co-call-target,button.co-site-location):hover {color:var(--co-current);background:var(--co-hover)}
+@media (hover:hover) {
+  .co-entry .co-row:not(:hover,:focus-within) .co-left :is(.co-call-target,.co-site-location) {opacity:0;pointer-events:none}
+}
+@container (min-width:621px) {
+  .co-entry .co-row:has(.co-note-empty) {grid-template-columns:minmax(0,1fr) 7em 12em}
+}
 
 /* A flow shows one level. Keep notes, source anchors and drill-down controls aligned. */
 .co-entry .co-flow-view {padding-block:.2em .55em;line-height:1.5}

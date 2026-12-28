@@ -2,14 +2,14 @@ import {CodeOutlineModal} from "./modal-base";
 import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
-import {checkBlockId} from "./formats";
+import {blockIdLines,checkBlockId} from "./formats";
 import {bindBasket,basketCheck,type BasketControls} from "./excerpt-basket";
 import {fieldLayout,fieldDescription,FieldGroupModal} from "./field-groups";
 import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
-import {compactReaderRows,type ReaderRow} from "./reader-rows";
+import {compactRows as projectRows,type DisplayRow} from "./compact-rows";
 import { kinds } from "./kinds";
 import {accesses,accessDetail,proseEditor,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
@@ -609,7 +609,7 @@ export class FunctionReader extends CodeOutlineModal {
     const rootClosed=()=>this.sourceHidden || ancestry.some(id=>this.collapsed.has(id));
     const initiallyClosed=rootClosed();
     const layout=declaration(outline)?.field===""?fieldLayout(scope):undefined;
-    const compactRows=layout?scope:compactReaderRows(scope,this.snapshot);
+    const compactRows=layout?scope:projectRows(scope,()=>blockIdLines(this.snapshot));
     let sourceLines:string[]=[];
     let expandAll:(()=>void)|undefined;
     const changeGroup=(fields:Entry[],rename=false)=>{
@@ -658,7 +658,7 @@ export class FunctionReader extends CodeOutlineModal {
       this.compactButton.hidden=compactRows===scope||this.selecting||numbered;
       this.compactButton.title=this.compact?"显示完整大纲":"合并重复节点";
       this.compactButton.setAttribute("aria-label",this.compactButton.title);
-      const display:Array<ReaderRow|(()=>void)>=layout?[...layout.flat]:
+      const display:Array<DisplayRow|(()=>void)>=layout?[...layout.flat]:
         this.compact&&!this.selecting&&!numbered?compactRows:scope;
       if(layout){
         const summary=this.list.createDiv({cls:"co-struct-summary"});

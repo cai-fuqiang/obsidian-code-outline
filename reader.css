@@ -157,10 +157,9 @@
 }
 /* Follow the current selection across the call chain, independent of node type. */
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {
-  --co-accent:#08704b;
+  --co-accent:var(--co-current);
   --co-tint:color-mix(in srgb,var(--co-accent) 9%,var(--co-sub));
 }
-.theme-dark .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {--co-accent:#75dbac}
 .co-reader .co-reader-item.is-active .co-reader-symbol svg {color:var(--co-accent)}
 .co-reader .co-reader-item.is-active .co-reader-range {color:var(--co-soft)}
 .co-reader .co-reader-headline .co-reader-name svg {color:var(--co-mut);width:1em;height:1em}
