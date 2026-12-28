@@ -574,18 +574,38 @@
   white-space:normal;overflow-wrap:anywhere;user-select:text;
 }
 .co-preview .co-annotation-card[popover] {position:fixed}
-.co-preview .co-annotation-meta {display:flex;flex-wrap:wrap;align-items:center;gap:.65em;color:var(--co-accent,var(--co-purple));font-weight:600;font-size:.9em}
+.co-preview .co-annotation-meta {
+  position:sticky;top:-.75rem;z-index:1;background:var(--co-bg);padding-block:.18rem;
+  display:flex;flex-wrap:wrap;align-items:center;gap:.65em;color:var(--co-accent,var(--co-purple));font-weight:600;font-size:.9em;
+}
 .co-preview .co-annotation-meta > span:nth-child(2) {color:var(--co-mut);font:normal .96em var(--co-mono)}
-.co-preview .co-annotation-meta .co-analysis-status {margin-left:auto;font-size:.9em}
+.co-preview .co-annotation-meta .co-analysis-status {font-size:.9em}
 .co-preview .co-annotation-card :is(p,ol,ul,pre,blockquote) {margin-block:.3em}
 .co-preview .co-annotation-card :is(pre,table) {max-width:100%;overflow:auto}
 .co-preview .co-annotation-card img {max-width:100%}
-.co-preview .co-annotation-brief {margin-top:.4em}
-.co-preview .co-annotation-detail,.co-preview .co-annotation-lines {margin-top:.5em;padding-top:.45em;border-top:1px solid var(--co-line)}
-.co-preview .co-annotation-lines > div {display:flex;gap:.7em;padding-block:.12em}
-.co-preview .co-annotation-lines > div > span:first-child {flex:none;color:var(--co-accent,var(--co-purple));font-family:var(--co-mono)}
-.co-preview .co-annotation-lines .is-current {background:var(--co-tint)}
-.co-preview .co-annotation-link {font-size:.88em;margin-top:.55em;color:var(--co-soft)}
+.co-preview .co-annotation-meta button.co-annotation-popout {margin-left:auto;width:auto;gap:.3em;white-space:nowrap}
+:is(.co-reader,.co-entry,.co-modal .co-preview) button.co-annotation-popout {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:1.55rem;height:1.55rem;
+  padding:.22rem;background:transparent;box-shadow:none;border:none;border-radius:5px;color:var(--co-purple);cursor:pointer;
+}
+:is(.co-reader,.co-entry,.co-modal .co-preview) button.co-annotation-popout:hover {background:var(--co-tint)}
+button.co-annotation-popout svg {width:1rem;height:1rem}
+.co-annotation-window {
+  --co-line:var(--background-modifier-border);--co-soft:var(--text-muted);--co-purple:var(--interactive-accent);
+  --co-mono:var(--font-monospace);--co-tint:var(--background-secondary);
+  box-sizing:border-box;height:100%;overflow:auto;user-select:text;overflow-wrap:anywhere;
+  padding:clamp(12px,3vw,40px);font:var(--font-text-size,16px)/1.7 var(--font-text,system-ui);
+}
+.co-annotation-window h2 {margin:0 0 .25em}
+.co-annotation-origin {display:flex;align-items:center;flex-wrap:wrap;gap:.65em;color:var(--text-muted);font-size:.88em}
+.co-annotation-window :is(pre,.math-block) {max-width:100%;overflow:auto}
+.co-annotation-window img {max-width:100%;height:auto}
+:is(.co-preview,.co-annotation-window) .co-annotation-brief {margin-top:.4em}
+:is(.co-preview,.co-annotation-window) :is(.co-annotation-detail,.co-annotation-lines) {margin-top:.5em;padding-top:.45em;border-top:1px solid var(--co-line)}
+:is(.co-preview,.co-annotation-window) .co-annotation-lines > div {display:flex;gap:.7em;padding-block:.12em}
+:is(.co-preview,.co-annotation-window) .co-annotation-lines > div > span:first-child {flex:none;color:var(--co-accent,var(--co-purple));font-family:var(--co-mono)}
+:is(.co-preview,.co-annotation-window) .co-annotation-lines .is-current {background:var(--co-tint)}
+:is(.co-preview,.co-annotation-window) .co-annotation-link {font-size:.88em;margin-top:.55em;color:var(--co-soft)}
 
 /* A shared rail keeps every annotation at the same x, even on folded rows.
    Reserve it on intervening lines too, so a connector never crosses source text. */
@@ -990,6 +1010,8 @@
 
 .co-reader .co-reader-detail {padding:.1em .45em;border-left:2px solid var(--co-purple);font-size:.9em;user-select:text;overflow:auto}
 .co-reader .co-reader-note {user-select:text}
+.co-reader .co-reader-brief {display:flow-root;min-width:0}
+.co-reader .co-reader-brief .co-annotation-popout {float:right;margin-left:.25em}
 .co-reader :is(.co-reader-detail,.co-reader-note) :is(p,ul,ol,pre,blockquote) {margin-block:.25em}
 .co-reader .co-reader-bar button:disabled {opacity:.35;cursor:default}
 .co-reader .co-reader-item-tools {flex-wrap:wrap;max-width:4.5em}
@@ -1042,7 +1064,7 @@
 .co-reader .co-group-heading [aria-expanded=true]::before {transform:rotate(90deg)}
 .co-reader .co-field-row {flex-wrap:wrap;padding:.48em .3em;border-bottom:1px solid var(--co-line);align-items:start}
 .co-reader .co-field-row .co-reader-caption {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.18em .5em;flex:1 0 calc(100% - 6em)}
-.co-reader .co-field-row .co-reader-note {grid-column:2;grid-row:1 / span 2}
+.co-reader .co-field-row .co-reader-brief {grid-column:2;grid-row:1 / span 2}
 .co-reader .co-field-row .co-reader-name,.co-reader .co-field-meta {grid-column:1}
 .co-reader .co-field-meta,.co-reader .co-field-id {color:var(--co-soft);font-size:.8em;overflow-wrap:anywhere}
 .co-reader button.co-type-jump,.co-entry button.co-type-jump {
@@ -1063,7 +1085,7 @@
 .co-reader .co-preview-row.co-field-hover {background:var(--co-tint);box-shadow:inset 3px 0 var(--co-purple)}
 @container co-fields (max-width:420px) {
   .co-reader .co-field-row .co-reader-caption {display:flex;flex-wrap:wrap;align-items:center;flex-basis:calc(100% - 4em)}
-  .co-reader .co-field-row :is(.co-field-meta,.co-reader-note,.co-reader-detail) {flex-basis:100%}
+  .co-reader .co-field-row :is(.co-field-meta,.co-reader-brief,.co-reader-detail) {flex-basis:100%}
   .co-reader .co-field-row .co-reader-name {flex:1 0 100%}
   .co-reader .co-field-row .co-reader-item-tools {margin-left:0}
   .co-reader .co-field-row .co-source-toggle {margin-left:auto}
@@ -1117,8 +1139,8 @@
 .co-reader .co-reader-headline button.co-access-open {
   font:500 .8em/1.45 var(--co-mono);padding:.05em .36em;max-width:100%;overflow:hidden;text-overflow:ellipsis;
 }
-.co-reader .co-reader-headline ~ .co-reader-note {color:var(--co-soft);line-height:1.52;margin-top:.1em}
-.co-reader .co-reader-headline ~ .co-reader-note p {margin:0}
+.co-reader .co-reader-headline ~ .co-reader-brief .co-reader-note {color:var(--co-soft);line-height:1.52;margin-top:.1em}
+.co-reader .co-reader-headline ~ .co-reader-brief .co-reader-note p {margin:0}
 .co-reader .co-reader-item .co-reader-more {color:var(--co-mut)}
 .co-reader .co-reader-item .co-reader-more[aria-expanded="true"] {color:var(--co-purple);background:var(--co-tint)}
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item-tools {
