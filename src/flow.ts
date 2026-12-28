@@ -101,7 +101,7 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     const row=list.createEl("li",{cls:"co-flow-step"});
     row.dataset.step=entry.id;
     const number=row.createSpan({cls:"co-flow-number",text:selecting?"":String(i+1)});
-    if(selecting)checkbox(number,entry);
+    if(selecting){number.addClass("co-selecting");checkbox(number,entry);}
     else number.setAttribute("aria-hidden","true");
     if (entry.kind) {
       row.dataset.kind=entry.kind;

@@ -6,7 +6,7 @@ import type { Entry } from "../model";
 import {declaration,declarationMarker,hasDeclaration} from "../../declarations";
 
 export const heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>(?:https|co-git):\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
-const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^\[\]|]+)\|函数定义\]\])?/g;
+const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^[\]|]+)\|函数定义\]\])?/g;
 
 // Keep the exact suffix (including separators) around a changed note. Only
 // complete trailing metadata tokens belong to the plugin.
@@ -15,7 +15,7 @@ function parts(body:string) {
   let start=body.length, first=tokens.length;
   while(first>0) {
     const t=tokens[first-1];
-    if(t.index!+t[0].length!==start) break;
+    if(t.index+t[0].length!==start) break;
     start=t.index!;
     first--;
   }
@@ -36,7 +36,7 @@ export function parseMetadata(body:string) {
     } else if(key==="fieldset") {
       try {
         const name=decodeURIComponent(value);
-        if(fieldGroup || link || !name.trim() || /[\r\n\x00]/.test(name))unsafeMetadata=true;
+        if(fieldGroup || link || !name.trim() || /[\r\n]/.test(name)||name.includes("\0"))unsafeMetadata=true;
         else fieldGroup=name;
       }catch{unsafeMetadata=true;}
     } else if(key==="status") {
@@ -76,7 +76,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   // Omitting the property in a normal edit preserves the original token verbatim.
   const group=value.fieldGroup?.trim();
   const changeGroup=group!==undefined && group!==(current.fieldGroup||"");
-  if(changeGroup&&(!declaration(current)?.field||/[\r\n\x00]/.test(group)))throw Error("字段分组无效。");
+  if(changeGroup&&(!declaration(current)?.field||/[\r\n]/.test(group)||group.includes("\0")))throw Error("字段分组无效。");
   const marker=changeGroup&&group?" <!-- co-fieldset "+encodeURIComponent(group).replaceAll("-","%2D")+" -->":"";
   const keepType=value.kind===current.kind && value.target===current.target;
   const keepStatus=value.status===current.status;

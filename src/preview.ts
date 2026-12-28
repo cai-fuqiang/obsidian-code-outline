@@ -24,13 +24,12 @@ function language(path: string): string {
 function appendTokens(parent: HTMLElement, tokens: unknown[]): void {
   for (const token of tokens) {
     if (typeof token === "string") {
-      parent.appendChild(document.createTextNode(token));
+      parent.append(token);
     } else if (token && typeof token === "object") {
       const t = token as { type?: string; alias?: string | string[]; content?: unknown };
-      const span = document.createElement("span");
+      const span = parent.createSpan();
       span.className = ["token", t.type || "", ...(Array.isArray(t.alias) ? t.alias : t.alias ? [t.alias] : [])].join(" ");
       appendTokens(span, Array.isArray(t.content) ? t.content : [t.content]);
-      parent.appendChild(span);
     }
   }
 }
@@ -60,9 +59,7 @@ type LineEditor = {
 };
 
 export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
-  const root = document.createElement("div");
-  root.className = "co-preview";
-  host.appendChild(root);
+  const root = host.createDiv("co-preview");
   let alive = true;
   let lines: string[] = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
@@ -85,10 +82,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     banner.createSpan({text:"上次编辑中断，请核对笔记后复制需要的内容。"});
     const field=banner.createEl("textarea");
     field.readOnly=true;field.value=text;field.setAttribute("aria-label","未保存的草稿");
-    button(banner,"复制草稿",async()=>{
-      try {await navigator.clipboard.writeText(text);new obsidian.Notice("已复制草稿");}
-      catch {field.select();}
-    });
+    button(banner,"复制草稿",()=>void navigator.clipboard.writeText(text)
+      .then(()=>new obsidian.Notice("已复制草稿"),()=>field.select()));
     button(banner,"丢弃",()=>{pending?.delete(draftKey);banner.remove();});
   }
   let picker: ReturnType<typeof selectionPanel> | undefined;
@@ -111,7 +106,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let editing: { line: number; owner?:Entry; draft: string; confirm: boolean; error?: string } | null = null;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
-    const el = document.createElement("button");
+    const el = createEl("button");
     el.type = "button";
     el.className = "co-preview-button";
     el.textContent = label;
@@ -164,13 +159,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const note = noteAt(line,owner);
     const active = editing?.line === line && editing.owner === owner;
     if (!note && !active) return;
-    const panel = document.createElement("div");
+    const panel = createDiv();
     panel.className = "co-line-note";
     panel.dataset.line = String(line);
     panel.addEventListener("click", e => e.stopPropagation());
     panel.addEventListener("keydown", e => {
       e.stopPropagation();
-      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && editing?.line === line) {
+      if (e.key === "Escape" && !e.isComposing && editing?.line === line) {
         e.preventDefault();
         editing = null;
         render();
@@ -184,7 +179,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     if (ranges && (count>1 || active && owner))
       panel.createSpan({cls:"co-note-origin",text:active?(owner || ranges.entry).title:label((owner || ranges.entry).ref)});
     if (!active || !editing) {
-      const view = document.createElement("button");
+      const view = createEl("button");
       view.type = "button";
       view.className = "co-line-note-text";
       view.textContent = note || "";
@@ -201,7 +196,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       return;
     }
     const state = editing;
-    const controls = document.createElement("div");
+    const controls = createDiv();
     controls.className = "co-line-controls";
     panel.appendChild(controls);
     const control = (label: string, action: () => void) => {
@@ -211,13 +206,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     };
     const cancel = () => { editing = null; render(); };
     if (state.confirm) {
-      const prompt = document.createElement("span");
+      const prompt = createSpan();
       prompt.textContent = "删除此批注？";
       controls.appendChild(prompt);
       control("确认删除", () => finishNote(""));
       control("取消", () => { state.confirm = false; state.error = undefined; render(); });
     } else {
-      const input = document.createElement("input");
+      const input = createEl("input");
       input.type = "text";
       input.className = "co-line-input";
       input.placeholder = "输入行批注";
@@ -239,7 +234,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       input.addEventListener("input", () => { state.draft = input.value; });
       input.addEventListener("keydown", e => {
         e.stopPropagation();
-        if (e.isComposing || e.keyCode === 229) return;
+        if (e.isComposing || e.key === "Process") return;
         if (e.key === "Enter") { e.preventDefault(); if (input.value.trim()) finishNote(input.value.trim()); }
         if (e.key === "Escape") { e.preventDefault(); cancel(); }
       });
@@ -251,7 +246,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       control("取消", cancel);
     }
     if (state.error) {
-      const error = document.createElement("span");
+      const error = createSpan();
       error.className = "co-line-error";
       error.textContent = state.error;
       panel.appendChild(error);
@@ -284,10 +279,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
     disposeHover?.();disposeHover=undefined;
     root.replaceChildren();
-    const bar = document.createElement("div");
+    const bar = createDiv();
     bar.className = "co-preview-toolbar";
     root.appendChild(bar);
-    const name = document.createElement("a");
+    const name = createEl("a");
     name.className = "co-file";
     name.href = ref.url;
     name.textContent = ref.path;
@@ -299,15 +294,15 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     name.target = "_blank";
     name.rel = "noopener noreferrer";
     bar.appendChild(name);
-    const sha = document.createElement("span");
+    const sha = createSpan();
     sha.className = "co-sha";
     sha.textContent = ref.sha.slice(0, 8);
     sha.title = ref.sha;
     bar.appendChild(sha);
-    const actions = document.createElement("div");
+    const actions = createDiv();
     actions.className = "co-preview-actions";
     bar.appendChild(actions);
-    const status = document.createElement("span");
+    const status = createSpan();
     status.className = "co-preview-status";
     status.setAttribute("aria-live", "polite");
     const iconButton = (icon: string, label: string, action: () => void) => {
@@ -331,7 +326,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       more.setAttribute("aria-expanded", String(contextOpen));
     });
     more.setAttribute("aria-expanded", String(contextOpen));
-    const context = document.createElement("div");
+    const context = createDiv();
     context.className = "co-context";
     context.hidden = !contextOpen;
     root.appendChild(context);
@@ -361,7 +356,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
     showDraft();
     root.appendChild(status);
-    const code = document.createElement("div");
+    const code = createDiv();
     code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
     root.appendChild(code);
     const tools:RangeActions | undefined = ranges && {
@@ -393,7 +388,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const visible=(before || after) ? new Map<number,HTMLElement>() : rows;
     picker = tools ? selectionPanel(root,code,lines,tools,beginNote,visible) : undefined;
     if (picker) {
-      const tip = document.createElement("span");
+      const tip = createSpan();
       tip.className = "co-pick-tip";
       tip.textContent = "拖选行号创建节点";
       bar.insertBefore(tip,actions);
@@ -417,17 +412,17 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const fragments: HTMLElement[] = [];
     if (prism && grammar) {
       try {
-        const tokenRoot = document.createElement("span");
+        const tokenRoot = createSpan();
         appendTokens(tokenRoot, prism.tokenize(lines.slice(first-1,last).join("\n"), grammar));
-        let cell = document.createElement("code");
+        let cell = createEl("code");
         fragments.push(cell);
         const visit = (node: Node, classes: string[]) => {
           if (node.nodeType === 3) {
             (node.nodeValue || "").split("\n").forEach((part,i) => {
-              if (i) {cell = document.createElement("code"); fragments.push(cell);}
+              if (i) {cell = createEl("code"); fragments.push(cell);}
               if (!part) return;
               if (!classes.length) {cell.append(part); return;}
-              const span = document.createElement("span");
+              const span = createSpan();
               span.className = classes.join(" ");
               span.textContent = part;
               cell.append(span);
@@ -486,14 +481,14 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       };
     }
     for (let n = first; n <= last; n++) {
-      const row = document.createElement("div");
+      const row = createDiv();
       row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
       row.dataset.line = String(n);
       const selected = n >= ref.start && n <= ref.end;
       if (selected) rows.set(n,row);
       if (visible!==rows) visible.set(n,row);
       if (annotations) {
-        const gutter = document.createElement("span");
+        const gutter = createSpan();
         gutter.className = "co-line-gutter";
         if (selected && !annotations.readOnly) {
           const line = n;
@@ -507,7 +502,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         }
         row.appendChild(gutter);
       }
-      const number = document.createElement("a");
+      const number = createEl("a");
       number.className = "co-preview-number";
       number.textContent = String(n);
       number.href = ref.url.split("#")[0] + "#L" + n;
@@ -552,7 +547,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           }
         };
       }
-      const text = fragments[n - first] || document.createElement("code");
+      const text = fragments[n - first] || createEl("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
       row.appendChild(number);
@@ -617,7 +612,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   async function load(): Promise<void> {
     const current = ++revision;
     root.replaceChildren();
-    const message = document.createElement("div");
+    const message = createDiv();
     message.className = "co-preview-message";
     message.textContent = "正在加载源码…";
     root.appendChild(message);
@@ -647,7 +642,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       button(root, "重试", () => { void load(); });
       if(store.openEditor)button(root,"在编辑器中打开",()=>store.openEditor!(ref));
       if(ref.repo.startsWith("local:"))return;
-      const link = document.createElement("a");
+      const link = createEl("a");
       link.className = "co-preview-link";
       link.href = ref.url;
       link.textContent = "在 GitHub 查看";

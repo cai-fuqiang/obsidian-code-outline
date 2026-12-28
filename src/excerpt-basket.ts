@@ -13,13 +13,14 @@ function validPin(p:Pin){
     (p.target===undefined||typeof p.target==="string"&&!!targetParts(p.target))&&
     (p.qualified===undefined||typeof p.qualified==="string");
 }
-function validChoice(item:Choice){
+function validChoice(value:unknown):value is Choice{
+  const item=value as Choice;
   return item&&validPin(item.node)&&(item.lastTitle===undefined||typeof item.lastTitle==="string")&&
     (item.via===undefined||item.via&&validPin(item.via.call)&&validPin(item.via.definition));
 }
 function parseDraft(raw:string):Choice[]|undefined{
   try{
-    const data=JSON.parse(raw);
+    const data=JSON.parse(raw) as {version?:unknown;items?:unknown[]};
     if(data.version===1&&Array.isArray(data.items)&&data.items.every(validChoice))return data.items;
   }catch{/* Preserve the original bytes until an explicit reset. */}
 }
@@ -132,6 +133,7 @@ export function basketCheck(parent:HTMLElement,{basket,open}:BasketControls,node
   const update=()=>{
     const {checked,count,stale}=basket.status(node,via);
     box.checked=checked;
+    parent.closest(".co-flow-step")?.classList.toggle("co-in-basket",checked);
     box.indeterminate=stale;
     const others=count-Number(checked);
     box.title="摘录 "+node.entry.title+" · L"+node.entry.ref.start+

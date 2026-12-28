@@ -33,7 +33,7 @@ export class OrderControls {
     if(!prefs) {
       prefs={numbered:false,manual:new Set()};
       if(scope) try {
-        const raw=JSON.parse(readState(window.localStorage,"order:"+scope)||"{}");
+        const raw=JSON.parse(readState(window.localStorage,"order:"+scope)||"{}") as {numbered?:unknown;manual?:unknown[]};
         prefs.numbered=raw.numbered===true;
         if(Array.isArray(raw.manual)) for(const id of raw.manual)
           if(typeof id==="string")prefs.manual.add(id);
@@ -179,7 +179,7 @@ export class OrderControls {
     };
     line.ondragover=drop;
     line.ondrop=drop;
-    line.ondragleave=e=>{if(!(e.relatedTarget instanceof Node) || !line.contains(e.relatedTarget))delete line.dataset.coDrop;};
+    line.ondragleave=e=>{if(!(e.relatedTarget instanceof line.ownerDocument.defaultView!.Node) || !line.contains(e.relatedTarget))delete line.dataset.coDrop;};
     return showNumber;
   }
 }

@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {fillStatusSelect,isAnalysisStatus,matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
 import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
@@ -14,8 +15,9 @@ export class Favorites {
   private key:string;
   constructor(app:App){this.key="favorites:"+noteScope(app,"nodes");}
   read():Favorite[]{
-    const list=JSON.parse(readState(window.localStorage,this.key)||"[]");
-    if(!Array.isArray(list))throw Error("收藏数据异常。");
+    const list:unknown=JSON.parse(readState(window.localStorage,this.key)||"[]");
+    if(!Array.isArray(list)||!list.every((f:unknown):f is Favorite=>!!f&&typeof f==="object"&&
+      "path" in f&&typeof f.path==="string"&&"id" in f&&typeof f.id==="string"&&"url" in f&&typeof f.url==="string"))throw Error("收藏数据异常。");
     return list;
   }
   replace(old?:Favorite,node?:IndexedNode){
@@ -34,7 +36,7 @@ export class Favorites {
   }
 }
 
-export class FavoritesModal extends Modal {
+export class FavoritesModal extends CodeOutlineModal {
   private live=false;
   constructor(private host:App,private favorites:Favorites,private load:()=>Promise<IndexSnapshot>,
     private visit:(n:IndexedNode)=>Promise<void>){super(host);}
@@ -121,7 +123,7 @@ export function batchEdit(tree:OutlineTree,ids:Set<string>,status:string,parent:
   return {changes:[{from,to,insert:updated.text.slice(from,updated.text.length-(tree.text.length-to))}],parents};
 }
 
-export class BatchModal extends Modal{
+export class BatchModal extends CodeOutlineModal{
   constructor(app:App,private tree:OutlineTree,private apply:(plan:ReturnType<typeof batchEdit>)=>boolean){super(app);}
   onClose(){this.contentEl.empty();}
   onOpen(){

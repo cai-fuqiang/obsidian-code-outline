@@ -189,8 +189,8 @@
 .co-entry .co-row:not(:hover,:focus-within) :is(.co-grip,.co-note-empty,.co-source-toggle[aria-expanded="false"]) {opacity:0}
 .co-entry .co-note-empty,.co-entry .co-row:not(:hover,:focus-within) .co-ref {color:var(--co-mut)}
 .co-entry .co-row:not(:hover,:focus-within) .co-ref span {visibility:hidden}
-.co-entry .co-row:has(.co-left[data-kind=function]):not(:hover,.co-open) {background:var(--co-sub)}
-.co-entry .co-row:has(.co-left[data-kind=function]) {min-height:2.55em}
+.co-entry .co-row[data-kind=function]:not(:hover,.co-open) {background:var(--co-sub)}
+.co-entry .co-row[data-kind=function] {min-height:2.55em}
 
 /* A flow shows one level. Keep notes, source anchors and drill-down controls aligned. */
 .co-entry .co-flow-view {padding-block:.2em .55em;line-height:1.5}
@@ -215,7 +215,7 @@
 .co-entry :is(.co-flow-summary,.co-flow-intro) p {margin:0}
 .co-entry ol.co-flow-list {margin:0;padding:0;list-style:none}
 .co-entry li.co-flow-step {
-  display:grid;position:relative;align-items:center;column-gap:.7em;
+  display:grid;position:relative;align-items:center;gap:0 .7em;
   grid-template-columns:2.25em minmax(0,1.2fr) minmax(0,1fr) 5em 7em;
   min-height:3.15em;padding:.52em .65em;margin:0;border-radius:6px;
 }
@@ -253,7 +253,7 @@
 }
 .co-entry .co-flow-view :is(a.co-flow-ref,button):hover {color:var(--co-purple);text-decoration:underline}
 @container (max-width: 800px) {
-  .co-entry li.co-flow-step {grid-template-columns:2.25em minmax(0,1fr) 4.4em 6.4em;column-gap:.45em}
+  .co-entry li.co-flow-step {grid-template-columns:2.25em minmax(0,1fr) 4.4em 6.4em;gap:0 .45em}
   .co-entry .co-flow-step > .co-flow-code {grid-column:2;grid-row:2;padding-left:0;font-size:.84em}
   .co-entry .co-flow-title-only {grid-column:2;grid-row:1 / 3}
   .co-entry .co-flow-number {grid-row:1 / 3}
@@ -281,6 +281,6 @@
 
 .co-entry button.co-flow-select {color:var(--co-purple);white-space:nowrap}
 .co-entry button.co-flow-select[aria-pressed=true],
-.co-entry .co-flow-step:has(> .co-flow-number input:checked) {background:var(--co-tint)}
+.co-entry .co-flow-step.co-in-basket {background:var(--co-tint)}
 .co-entry .co-flow-view .co-excerpt-check {margin:0;flex:none;cursor:pointer}
-.co-entry .co-flow-number:has(input) {background:none}
+.co-entry .co-flow-number.co-selecting {background:none}

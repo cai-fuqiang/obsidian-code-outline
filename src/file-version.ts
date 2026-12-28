@@ -1,3 +1,4 @@
+import {hasControlCharacter} from "./text-validation";
 import {groupId} from "./archive";
 import type {Entry} from "./formats";
 import {contains,fileRange,sameFile} from "./ranges";
@@ -129,7 +130,7 @@ export function planFile(tree:OutlineTree,source:Ref,target:Ref,old:string[],nex
 
 export function applyFile(tree:OutlineTree,picks:FilePick[],alias:string){
   alias=alias.trim();
-  if(alias.length>80||/[\x00-\x1f<>#\[\]]/.test(alias))throw Error("版本别名需为不含标记的单行文本，最多 80 个字符。");
+  if(alias.length>80||hasControlCharacter(alias)||/[<>#[\]]/.test(alias))throw Error("版本别名需为不含标记的单行文本，最多 80 个字符。");
   const changes:TextChange[]=[],copies:{id:string;choices:MigrationChoice[]}[]=[];
   const selected=new Set<string>();
   for(const {row,action} of picks){

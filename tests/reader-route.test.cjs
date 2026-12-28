@@ -75,7 +75,9 @@ test("Alt+G opens the current note directory without reading the vault, graph na
   assert.equal(scans,1);
   assert.match(document.querySelector(".co-map-in .co-map-node").textContent,/Caller.md/);
   assert.match(document.querySelector(".co-map-out .co-map-node").textContent,/End.md/);
+  assert(document.querySelector(".co-map-graph.co-has-in.co-has-out"));
   click(".co-map-out .co-map-node");assert.match(document.querySelector(".co-map-center").textContent,/finish/);
+  assert(document.querySelector(".co-map-graph.co-has-in:not(.co-has-out)"));
   click(".co-map-center .co-map-node");await wait();assert.ok(r.view===c);
   assert.equal(c.state.doc.toString(),end);
 });

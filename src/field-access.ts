@@ -37,7 +37,7 @@ export function accesses(detail:string):Access[]{
   for(const [row,raw] of detail.split("\n").entries()){
     const start=offset;offset+=raw.length+1;
     if(links.get(start)!=="co-access")continue;
-    const m=/^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^\[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
+    const m=/^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
     if(!m)continue;
     const link=links.get(start+raw.length-m[6].length-(m[7]===undefined?0:m[7].length+3))||"";
     found.push({row,raw,origin:m[1],qualified:m[2],line:Number(m[3]),operation:m[4] as Operation,

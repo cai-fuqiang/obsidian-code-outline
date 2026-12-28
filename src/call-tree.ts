@@ -108,7 +108,7 @@ export class TreeState {
 }
 
 export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,catalog:ReferenceCatalog,
-  snap:IndexSnapshot,refresh:()=>void,visit:(branch:Branch,node:IndexedNode,line?:number,proof?:Ref)=>void){
+  snap:IndexSnapshot,refresh:()=>void,visit:(branch:Branch,node:IndexedNode,line?:number,proof?:Ref)=>Promise<void>){
   const model=new CallTree(catalog,snap),page=40;
   const dispose=()=>{box.onkeydown=null;};
   let error="";
@@ -138,7 +138,7 @@ export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,cata
     if(!center)return;
     const save=(key:string)=>{state.focus=key;state.scroll=box.scrollTop;};
     const head=box.createEl("button",{cls:"co-map-node",text:title(center)});
-    head.onclick=()=>{save("root");visit(model.root(center,"out"),center);};focus.set("root",head);
+    head.onclick=()=>{save("root");void visit(model.root(center,"out"),center);};focus.set("root",head);
     const branch=(p:Branch,depth:number)=>{
       const group=model.group(p),limit=state.limits.get(p.key)??page;
       if(!depth){
@@ -162,10 +162,10 @@ export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,cata
           toggle.onclick=()=>{save(key);if(expanded)state.open.delete(key);else state.open.add(key);draw();};
         }
         const name=top.createEl("button",{text:node.entry.title,cls:"co-tree-name"});
-        name.title=title(node);name.onclick=()=>{save(key+"n");visit(r,node);};
+        name.title=title(node);name.onclick=()=>{save(key+"n");void visit(r,node);};
         focus.set(key,can?toggle:name);focus.set(key+"n",name);
         const call=top.createEl("button",{text:"L"+line});
-        call.onclick=()=>{save(key+"l");visit(r,site,line);};focus.set(key+"l",call);
+        call.onclick=()=>{save(key+"l");void visit(r,site,line);};focus.set(key+"l",call);
         const version=sameRevision(site.entry.ref,to.entry.ref)?"":" · 跨版本 "+site.entry.ref.sha.slice(0,8)+" / "+to.entry.ref.sha.slice(0,8);
         row.createDiv({cls:"co-parent-help",text:(record?.kind??"直接调用")+" · "+site.entry.ref.path+(site.entry.ref.path===node.entry.ref.path?"":" · "+node.entry.ref.path)+version+(can?" · 下层 "+children.confirmed.length:"")});
         if(r.back&&!r.pending)top.createEl("button",{text:"回到祖先"}).onclick=()=>focus.get(r.back!)?.focus();
@@ -174,7 +174,7 @@ export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,cata
           info.createEl("summary",{text:"条件与依据"});
           info.createDiv({text:record.condition});
           const proof=record.evidence;
-          if(proof)info.createEl("button",{text:proof.path+" "+label(proof)}).onclick=()=>visit(r,site,line,proof);
+          if(proof)info.createEl("button",{text:proof.path+" "+label(proof)}).onclick=()=>void visit(r,site,line,proof);
         }
         if(can&&expanded)branch(r,depth+1);
       }
@@ -184,7 +184,7 @@ export function drawTree(box:HTMLElement,status:HTMLElement,state:TreeState,cata
     };
     for(const dir of ["in","out"] as const)if(state.dir==="both"||state.dir===dir)branch(model.root(center,dir),0);
     box.onkeydown=e=>{
-      if(!(e.target instanceof HTMLElement)||!e.target.closest(".co-call-row"))return;
+      if(!(e.target instanceof box.ownerDocument.defaultView!.HTMLElement)||!e.target.closest(".co-call-row"))return;
       const b=e.target,buttons=[...box.querySelectorAll<HTMLButtonElement>(".co-call-row > .co-flex button:enabled")];
       const i=buttons.findIndex(x=>x===b);
       if(i<0||!e.key.startsWith("Arrow"))return;

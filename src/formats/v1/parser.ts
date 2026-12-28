@@ -19,7 +19,7 @@ export function parseV1({lines,skip}:ScannedNote): Entry[] {
     if (!ref) continue;
     ids.add(id);
     const entry: Entry = {
-      id, title: title.replace(/\\([\[\]\\])/g, "$1"), ...parseMetadata(body),
+      id, title: title.replace(/\\([[\]\\])/g, "$1"), ...parseMetadata(body),
       detail:"", ref, lineNotes:new Map(), indent, from:line.from, to:line.to,
     };
     const details: string[] = [];

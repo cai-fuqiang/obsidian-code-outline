@@ -17,7 +17,7 @@ export function relations(detail:string){
   let offset=0;
   for(const [row,raw] of detail.split("\n").entries()){
     const start=offset;offset+=raw.length+1;
-    const m=/^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^\[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
+    const m=/^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
     if(!m||!relationKinds.includes(m[4] as Kind))continue;
     const link=links.get(start+raw.indexOf("[["));
     if(!link)continue;
@@ -72,7 +72,7 @@ export function editRelation(source:IndexedNode,prior?:Relation,next?:{input:Rel
   }
   const {target,link,input}=next,{kind,line,evidence}=input,condition=input.condition.trim();
   if(!condition||/[\r\n]|<!--|\[\[/.test(condition)||targetParts(link)?.id!==target.entry.id)throw Error("请填写单行条件或说明并选择有效目标。");
-  const title=target.entry.title.replace(/[\[\]|\r\n]/g," ");
+  const title=target.entry.title.replace(/[[\]|\r\n]/g," ");
   const row=prior?.row??lines.length;
   const raw="<!-- co-relation "+encode(e.ref)+" "+encode(target.entry.ref)+" --> L"+line+" "+kind+" [["+link+"|"+title+"]]"+
     (evidence?" [依据]("+evidence.url+")":"")+" · "+condition;

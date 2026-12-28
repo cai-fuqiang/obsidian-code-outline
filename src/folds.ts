@@ -11,7 +11,8 @@ function read(key:string, entries:Entry[]):Saved[] {
     const saved:unknown = JSON.parse(readState(window.localStorage,key) || "[]");
     if (!Array.isArray(saved)) return [];
     const urls = new Map(entries.map(e => [e.id, e.ref.url]));
-    return saved.filter(row => Array.isArray(row) && typeof row[1] === "string" && urls.get(row[0]) === row[1]);
+    return saved.filter((row:unknown):row is Saved => Array.isArray(row) && typeof row[0] === "string" &&
+      typeof row[1] === "string" && urls.get(row[0]) === row[1] && row.every(value=>typeof value==="string"));
   } catch { return []; }
 }
 function write(key:string, rows:Saved[]) {

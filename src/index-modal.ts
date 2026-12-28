@@ -1,11 +1,12 @@
+import {CodeOutlineModal} from "./modal-base";
 import { analysisStatuses, matchesWork, styleStatus, type WorkFilter } from "./analysis-state";
-import { App, Modal, Notice } from "obsidian";
+import { App, Notice } from "obsidian";
 import {declaration} from "./declarations";
 import { kinds } from "./kinds";
 import { label } from "./ranges";
 import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index";
 
-export class IndexModal extends Modal {
+export class IndexModal extends CodeOutlineModal {
   private live=false;
   private busy=false;
   constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined,

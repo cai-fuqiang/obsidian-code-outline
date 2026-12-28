@@ -1,8 +1,9 @@
+import {CodeOutlineModal} from "./modal-base";
 import {caller,callEdges,drawTree,TreeState,verifyBranch} from "./call-tree";
 export {callEdges} from "./call-tree";
 import {ProofModal} from "./proof";
 import type {SourceStore} from "./source";
-import {App,Modal,Notice} from "obsidian";
+import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {filePath} from "./definitions";
 import {rowsFor} from "./outline";
@@ -12,7 +13,7 @@ import {ReferenceCatalog} from "./reference-catalog";
 import {searchNodes,type IndexedNode,type VaultIndex} from "./vault-index";
 import {sameRevision} from "./field-access";
 
-export class ReadingMap extends Modal {
+export class ReadingMap extends CodeOutlineModal {
   private live=false;
   private busy=false;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,
@@ -131,7 +132,8 @@ export class ReadingMap extends Modal {
             const edges=(left?incoming:outgoing).get(center)??[];
             const col=graph.createDiv(left?"co-map-in":"co-map-out");
             col.createEl("h3",{text:(left?"调用者":"调用目标")+" · "+edges.length});
-            if(!edges.length)col.createDiv({cls:"co-parent-help",text:"暂无已关联调用"});
+            if(edges.length)graph.addClass(left?"co-has-in":"co-has-out");
+            else col.createDiv({cls:"co-parent-help",text:"暂无已关联调用"});
             for(const {from,site,to,record} of edges){
               const n=left?from:to;
               const item=col.createDiv("co-map-edge");

@@ -1,3 +1,4 @@
+import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
 import {kindStyle, type Kind} from "./kinds";
 import type {FormValue} from "./modal";
@@ -13,12 +14,12 @@ const archiveHeading=(ref:Ref)=>"# "+ref.path;
 export function archivePath(ref:Ref,folder:string) {
   const path=folder+"/"+ref.path+".md";
   if(path.split("/").some(s=>!s || s.startsWith(".") || s.trim()!==s || s.endsWith(".") ||
-     /[\\:*?"<>|#^\[\]\x00-\x1f\x7f]/.test(s))) throw Error("归档路径包含空目录、隐藏目录或不支持的字符。");
+     hasControlCharacter(s)||/[\\:*?"<>|#^[\]\x7f]/.test(s))) throw Error("归档路径包含空目录、隐藏目录或不支持的字符。");
   return path;
 }
 export function blockLink(path:string,e:Entry) {
-  if(!path||/[#|\[\]\r\n]/.test(path))throw Error("笔记路径无法表示为块引用。");
-  const title=e.title.replace(/[\[\]|\r\n]/g," ").trim() || label(e.ref);
+  if(!path||/[#|[\]\r\n]/.test(path))throw Error("笔记路径无法表示为块引用。");
+  const title=e.title.replace(/[[\]|\r\n]/g," ").trim() || label(e.ref);
   return "[["+path.replace(/\.md$/,"")+"#^"+e.id+"|"+title+"]]";
 }
 export function groupId(e:Entry) {

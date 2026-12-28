@@ -22,8 +22,11 @@ type Files={
 };
 declare function require(name:"fs"): {promises:Files};
 declare function require(name:"os"): {homedir():string};
+function missing(error:unknown){
+  return !!error&&typeof error==="object"&&"code" in error&&error.code==="ENOENT";
+}
 export function editorSnapshot(snapshot:IndexSnapshot) {
-  const files:Record<string,unknown[]>=Object.create(null);
+  const files=Object.create(null) as Record<string,unknown[]>;
   for(const {path,entry:e} of withReuse(snapshot).nodes){
     const key=e.ref.repo.toLowerCase()+"/"+e.ref.url.split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
     (files[key]??=[]).push({path,id:e.id,sha:e.ref.sha,start:e.ref.start,end:e.ref.end,
@@ -35,7 +38,7 @@ export function editorSnapshot(snapshot:IndexSnapshot) {
 
 export type Draft={ref:Ref;note:string};
 export function decodeDraft(raw:string):Draft {
-  const data=JSON.parse(raw);
+  const data=JSON.parse(raw) as {url?:unknown;note?:unknown}|null;
   const ref=typeof data?.url==="string"&&parseRef(data.url);
   const note=typeof data?.note==="string"&&data.note.trim();
   if(!ref||!note||note.length>4096||/[\r\n\0]|<!--\s*co-/.test(note))throw Error("无效的 Vim 草稿");
@@ -105,7 +108,7 @@ export class EditorBridge {
     const id=readState(window.localStorage,this.key);
     if(id)writeState(window.localStorage,this.key+"-previous",id);
     writeState(window.localStorage,this.key,"");
-    if(dir)await this.fs.unlink(dir+"/index.json").catch(e=>{if(e.code!=="ENOENT")throw e;});
+    if(dir)await this.fs.unlink(dir+"/index.json").catch((e:unknown)=>{if(!missing(e))throw e;});
     new Notice("已停止 Vim 联动。未处理的草稿保留在 "+dir);
   }
   async jump(local:LocalGit,ref:Ref){
@@ -121,8 +124,8 @@ export class EditorBridge {
       await this.fs.writeFile(base+".tmp",JSON.stringify({...location,expires:Date.now()+4500}),{mode:0o600});
       await this.fs.rename(base+".tmp",request);
       for(let i=0;i<45&&dir===this.folder;i++){
-        await new Promise(resolve=>setTimeout(resolve,100));
-        const reply=await this.fs.readFile(ack,"utf8").catch(e=>{if(e.code!=="ENOENT")throw e;});
+        await new Promise(resolve=>window.setTimeout(resolve,100));
+        const reply=await this.fs.readFile(ack,"utf8").catch((e:unknown)=>{if(!missing(e))throw e;});
         if(reply){
           if(!reply.startsWith("OK "))throw Error(reply);
           return reply.slice(3).trim();
@@ -146,9 +149,9 @@ export class EditorBridge {
         if((await this.fs.stat(path)).size>65536)throw Error("候选超过 64 KiB，请拆批。");
         const raw=await this.fs.readFile(path,"utf8"),batch=decodeCandidates(name,raw);
         const signature=await fingerprint(JSON.stringify(batch));
-        const read=()=>this.fs.readFile(path+".ack","utf8").catch(e=>{if(e.code==="ENOENT")return "";throw e;});
+        const read=()=>this.fs.readFile(path+".ack","utf8").catch((e:unknown)=>{if(missing(e))return "";throw e;});
         let stored=await read();
-        const receipt:Receipt=stored?JSON.parse(stored):{batch:signature,state:"待审核",results:batch.items.map(()=>"")};
+        const receipt:Receipt=stored?JSON.parse(stored) as Receipt:{batch:signature,state:"待审核",results:batch.items.map(()=>"")};
         if(receipt.batch!==signature||!Array.isArray(receipt.results)||receipt.results.length!==batch.items.length)
           throw Error("冲突 · 投递 ID 已有其他内容，请人工核对。");
         const validate=(next:Receipt)=>{
@@ -184,8 +187,8 @@ export class EditorBridge {
   private async complete(file:string,claimed:string){
     // New clients include a stable delivery ID. Keep the original payload as a
     // receipt so an editor can show the result even while Obsidian is closed.
-    const data=JSON.parse(await this.fs.readFile(claimed,"utf8"));
-    if(data.id&&file.endsWith("/note-"+data.id+".json"))await this.fs.rename(claimed,file+".done");
+    const data=JSON.parse(await this.fs.readFile(claimed,"utf8")) as {id?:unknown}|null;
+    if(typeof data?.id==="string"&&data.id&&file.endsWith("/note-"+data.id+".json"))await this.fs.rename(claimed,file+".done");
     else await this.fs.unlink(claimed);
     this.dirty=true;
   }

@@ -1,4 +1,5 @@
-import {App,Modal,Notice,type MarkdownView} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice,type MarkdownView} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {candidateProblem,candidateNodes,reviewedNode,reviewRelations,deliveryState,reviewProof,writingIntent,verifyWriting,type Decision,type Writing} from "./editor-candidates";
 import type {EditorBridge} from "./editor-bridge";
@@ -13,7 +14,7 @@ type Draft={action:string;target:string;evidence:string;condition:string;checked
 const location=(ref:Ref)=>ref.path+" "+label(ref)+" · "+ref.sha.slice(0,8);
 const note=(n:IndexedNode)=>n.entry.title+" · "+nodeKey(n)+" · "+label(n.entry.ref);
 
-export class CandidateReview extends Modal{
+export class CandidateReview extends CodeOutlineModal{
   private generation=0;
   private busy=false;
   private drafts=new Map<string,Draft>();
@@ -134,7 +135,7 @@ export class CandidateReview extends Modal{
       });
       const action=controls.createEl("select",{cls:"co-decision",attr:{"aria-label":"处理方式"}});
       for(const text of ["留待下次","确认条件实现","记录为待确认","忽略"])action.createEl("option",{text}).value=text;
-      action.value=draft.action;action.onchange=()=>draft.action=action.value;
+      action.value=draft.action;
       const evidence=controls.createEl("select",{cls:"co-evidence",attr:{"aria-label":"赋值依据"}});
       evidence.createEl("option",{text:"配对赋值依据"}).value="";
       for(const p of proof)if(receipt.results[p.i]!=="忽略")evidence.createEl("option",{text:location(p.ref)}).value=String(p.i);
@@ -148,6 +149,13 @@ export class CandidateReview extends Modal{
       };
       const condition=box.createEl("input",{type:"text",value:draft.condition,attr:{placeholder:"适用条件或待核对的问题","aria-label":"适用条件或疑问"}});
       condition.oninput=()=>draft.condition=condition.value;
+      const updateDecision=()=>{
+        draft.action=action.value;
+        check.parentElement!.hidden=action.value!=="确认条件实现";
+        condition.hidden=action.value==="留待下次";
+      };
+      action.onchange=updateDecision;
+      updateDecision();
       definitions.push({i,draft,target});
     }
     const unpaired=body.createEl("details");

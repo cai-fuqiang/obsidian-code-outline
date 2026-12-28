@@ -1,4 +1,5 @@
-import { App, Modal, Notice } from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import { App, Notice } from "obsidian";
 import type { Entry } from "./formats";
 import { SourceStore, type Ref, snippet } from "./source";
 import { contains, label } from "./ranges";
@@ -8,10 +9,10 @@ export type MigrationChoice={entry:Entry;ref:Ref;notes:Map<number,string>;change
 type Row={entry:Entry;depth:number};
 type NodeInput={row:Row;range:HTMLInputElement;notes:Map<number,HTMLInputElement>};
 /** Compare first, explicitly review each unresolved child and annotation, then create a copy. */
-export class VersionModal extends Modal {
+export class VersionModal extends CodeOutlineModal {
   private live=false;
   private generation=0;
-  constructor(app:App,private store:SourceStore,private nodes:Row[],private save:(choices:MigrationChoice[])=>boolean,private batch?:(input:string)=>void,private initial=""){super(app);}
+  constructor(app:App,private store:SourceStore,private nodes:Row[],private save:(choices:MigrationChoice[])=>boolean,private batch?:(input:string)=>void,private initial=""){super(app,"version");}
   onOpen(){
     this.live=true;
     const root=this.contentEl,original=this.nodes[0].entry;

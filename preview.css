@@ -111,8 +111,8 @@
   background:linear-gradient(to right,var(--co-accent,var(--co-purple)) 2px,transparent 2px);opacity:.55;
 }
 .co-preview button.co-track:hover {opacity:1;background:var(--co-accent,var(--co-purple))}
-.co-preview .co-preview-row:has(.co-annotations) {min-width:0;align-items:flex-start}
-.co-preview .co-preview-row:has(.co-annotations) > .co-preview-text {flex:none}
+.co-preview .co-preview-row.co-annotated {min-width:0;align-items:flex-start}
+.co-preview .co-preview-row.co-annotated > .co-preview-text {flex:none}
 .co-preview .co-annotations {
   flex:0 1 var(--co-note-width);min-width:16em;margin-inline-start:auto;padding-inline-start:1.4em;
   display:flex;flex-direction:column;align-self:flex-start;white-space:normal;user-select:none;
@@ -149,12 +149,12 @@
 .co-preview .co-folded-code :is(.co-preview-text,.co-line-add),
 .co-preview .co-preview-row[hidden],.co-preview .co-line-note[hidden],
 .co-preview .co-hide-annotations .co-preview-row:not(.co-folded-code) .co-annotations,
-.co-preview .co-hide-annotations .co-embedded:has([aria-expanded=true]),
+.co-preview .co-hide-annotations .co-embedded.co-expanded,
 .co-preview .co-hide-annotations .co-embedded-note {display:none}
 .co-preview .co-folded-code .co-annotations {margin:0;padding:0;flex:1;min-width:0}
 .co-preview .co-toggle-annotations[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint)}
 @container co-source (max-width:740px) {
-  .co-preview .co-preview-row:has(.co-annotations):not(.co-folded-code) {
+  .co-preview .co-preview-row.co-annotated:not(.co-folded-code) {
     display:grid;grid-template-columns:1.7em max-content minmax(0,1fr);
   }
   .co-preview .co-preview-row:not(.co-folded-code) .co-annotations {
@@ -226,7 +226,6 @@
 .co-selection button.co-expand-child {color:var(--co-purple);background:var(--co-tint)}
 
 /* Local annotation density. Keep folding, editing and source text independent. */
-.co-preview .co-track-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .co-preview .co-annotation-mode[hidden] {display:none}
 .co-preview .co-annotation-mode:not([hidden]) {
   display:inline-flex;flex:none;align-items:center;gap:2px;padding:2px;margin-inline:4px;
@@ -291,8 +290,8 @@
   grid-column:4;min-width:0;margin:0;padding-inline-start:var(--co-space);
 }
 .co-preview .co-branching .co-embedded {position:relative}
-.co-preview .co-branching[data-annotation-mode=detailed] .co-embedded:not(:has(.co-embedded-icon))::before,
-.co-preview .co-branching[data-annotation-mode=simple]:has(.co-embedded-icon:not(.co-kind-icon)) .co-embedded:not(:has(.co-embedded-icon:not(.co-kind-icon)))::before {
+.co-preview .co-branching[data-annotation-mode=detailed] .co-embedded:not(.co-has-icon)::before,
+.co-preview .co-branching[data-annotation-mode=simple].co-custom-icons .co-embedded:not(.co-custom-icon)::before {
   content:"";flex:0 0 1em;
 }
 .co-preview .co-branching .co-embedded-icon {flex-basis:1em}
@@ -300,7 +299,7 @@
   flex:0 0 var(--co-note-prefix,.85em);text-align:right;font-size:1em;
 }
 .co-preview .co-branching[data-annotation-mode=detailed],
-.co-preview .co-branching:has(.co-embedded-icon:not(.co-kind-icon)) {
+.co-preview .co-branching.co-custom-icons {
   --co-note-prefix:2.2em;
 }
 .co-preview .co-branch {

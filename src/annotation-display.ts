@@ -49,7 +49,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     return el.closest<HTMLElement>(".co-embedded,.co-line-note-text,.co-track");
   };
   let card:HTMLElement|undefined,anchor:HTMLElement|undefined;
-  let timer:ReturnType<typeof setTimeout>|undefined;
+  let timer:number|undefined;
   let release:(()=>void)|undefined,observer:ResizeObserver|undefined;
   // Keep this transient layer independent of search, navigation and line selection.
   const highlighted:HTMLElement[]=[];
@@ -73,7 +73,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     return expanded?"点击折叠":"点击展开";
   };
   const close=()=>{
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     for(const row of highlighted){
       row.classList.remove("co-fold-preview","co-fold-start","co-fold-end");
       delete row.dataset.color;
@@ -91,7 +91,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   }
   const leave=()=>{
     if(!card)return close();
-    clearTimeout(timer);timer=setTimeout(close,180);
+    window.clearTimeout(timer);timer=window.setTimeout(close,180);
   };
   const show=(target:HTMLElement,entry:Entry,action?:string)=>{
     if(!target.isConnected||target.closest("[hidden]"))return close();
@@ -126,9 +126,9 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     if(entry.target)panel.createDiv({cls:"co-annotation-link",text:"关联定义 · "+entry.target});
     if(!entry.note&&!entry.detail&&!entry.lineNotes.size&&!entry.target)
       panel.createDiv({cls:"co-annotation-link",text:entry.ref.path+" · "+entry.ref.sha.slice(0,8)});
-    panel.onmouseenter=()=>clearTimeout(timer);
+    panel.onmouseenter=()=>window.clearTimeout(timer);
     panel.onmouseleave=leave;
-    panel.addEventListener("focusin",()=>clearTimeout(timer));
+    panel.addEventListener("focusin",()=>window.clearTimeout(timer));
     panel.addEventListener("focusout",leave);
     panel.tabIndex=0;
     let topLayer=false;
@@ -156,7 +156,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     const target=trigger(event.target);
     if(!target)return;
     if(anchor===target){
-      if(card)clearTimeout(timer);
+      if(card)window.clearTimeout(timer);
       if(card||event.type!=="focusin")return;
     }
     close();
@@ -168,7 +168,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     const action=previewFold(target,entry);
     doc.addEventListener("keydown",escape,true);
     if(event.type==="focusin")show(target,entry,action);
-    else timer=setTimeout(()=>show(target,entry,action),240);
+    else timer=window.setTimeout(()=>show(target,entry,action),240);
   };
   const exit=(event:Event)=>{
     const target=trigger(event.target);

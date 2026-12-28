@@ -1,6 +1,7 @@
 {
   "name": "code-outline",
-  "version": "1.2.6",
+  "version": "1.2.7",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "check": "node node_modules/typescript/bin/tsc -p tsconfig.json",

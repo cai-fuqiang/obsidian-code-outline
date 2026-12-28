@@ -178,7 +178,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
           for(const e of [...matches,source])owner.createEl("option",{text:e.title+" · "+label(e.ref)}).value=e.id;
         }
         const link=button(panel,"关联字段",()=>{
-          const entry=owner?[...matches,source].find(e=>e.id===owner!.value):target;
+          const entry=owner?[...matches,source].find(e=>e.id===owner.value):target;
           if(!entry){new Notice("选区对应多个节点，请先选择访问归属。");return;}
           tools.access!(entry,{line:ref.start,text:expression||lines.slice(ref.start-1,ref.end).join("\n")});
         },"co-link-field");
@@ -199,10 +199,8 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       split.title = "S · 将原区间分成连续的同级节点";
       button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
     }
-    button(panel,"复制链接",async () => {
-      try { await navigator.clipboard.writeText(ref.url); new Notice("已复制 " + label(ref) + " 的永久链接"); }
-      catch { new Notice("无法访问剪贴板"); }
-    },"co-copy-link");
+    button(panel,"复制链接",()=>void navigator.clipboard.writeText(ref.url)
+      .then(()=>new Notice("已复制 " + label(ref) + " 的永久链接"),()=>new Notice("无法访问剪贴板")),"co-copy-link");
     button(panel,"取消",reset).title = "Esc";
     const end = rows.get(ref.end);
     if (end) {
@@ -213,7 +211,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     showPanel();
   }
   code.oncontextmenu=e=>{
-    if(!selection||editing||!(e.target instanceof Element)||!e.target.closest(".co-picked .co-preview-text"))return;
+    if(!selection||editing||!(e.target instanceof code.ownerDocument.defaultView!.Element)||!e.target.closest(".co-picked .co-preview-text"))return;
     const link=panel.querySelector<HTMLButtonElement>(".co-link-field");
     if(!link)return;
     e.preventDefault();e.stopPropagation();
@@ -226,9 +224,9 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   };
   panel.onkeydown = e => {
     e.stopPropagation();
-    if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {e.preventDefault();reset();return;}
-    if (e.target instanceof Element && e.target.closest("button,select")) return;
+    if (e.target instanceof code.ownerDocument.defaultView!.Element && e.target.closest("button,select")) return;
     if(!editing&&e.key.toLowerCase()==="l"){
       e.preventDefault();panel.querySelector<HTMLButtonElement>(".co-link-field")?.click();return;
     }
@@ -267,6 +265,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
 
 // Use a single, line-aligned annotation column, even when ranges overlap.
 export function annotationColumn(row:HTMLElement) {
+  row.addClass("co-annotated");
   return row.querySelector<HTMLElement>(".co-annotations") || row.createDiv({cls:"co-annotations"});
 }
 
@@ -315,6 +314,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
         return outer && outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end;
       });
       toggle.parentElement!.hidden = nested;
+      toggle.parentElement!.classList.toggle("co-expanded",!closed);
       if (!nested) starts.add(child.ref.start);
       toggle.setAttribute("aria-expanded",String(!closed));
       const caption=toggle.querySelector<HTMLElement>(".co-embedded-label")!;
@@ -359,7 +359,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       mark.dataset.color = style.color;
       mark.dataset.owner=child.id;
       mark.tabIndex = -1;
-      mark.createSpan({cls:"co-track-label",text:"定位 "+label(ref)});
+      mark.setAttribute("aria-label","定位 "+label(ref));
       mark.ondblclick = () => tools.edit(child);
     }
   }
@@ -372,8 +372,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     if(child.kind)chip.dataset.kind=child.kind;
     chip.dataset.node = child.id;
     if (style.icon !== "none"){
+      chip.addClass("co-has-icon");
       const icon=chip.createSpan({cls:"co-embedded-icon"});
       if(style.icon===kindStyle(child.kind).icon)icon.classList.add("co-kind-icon");
+      else {chip.addClass("co-custom-icon");code.addClass("co-custom-icons");}
       setIcon(icon,style.icon);
     }
     const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");

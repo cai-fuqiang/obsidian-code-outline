@@ -44,7 +44,7 @@ export function readLife(text:string){
       if(!m)throw Error();
       const json=decodeURIComponent(m[1]);
       if(encodeURIComponent(json).replaceAll("-","%2D")!==m[1])throw Error();
-      records.push(JSON.parse(json));
+      records.push(JSON.parse(json) as Life);
     }catch{error="对象标记损坏或版本未知，仅可读取。";}
   }
   try{validate(records);}catch{error="对象记录重复或损坏，仅可读取。";}

@@ -1,9 +1,9 @@
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
-.modal:has(.co-reader) {
+.modal.co-dialog-reader {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;
   padding:0;border:1px solid var(--background-modifier-border);overflow:hidden;border-radius:12px;
 }
-.modal:has(.co-reader) > :is(.modal-header,.modal-close-button) {display:none}
+.modal.co-dialog-reader > :is(.modal-header,.modal-close-button) {display:none}
 .modal-content.co-reader,.co-reader {
   display:flex;flex-direction:column;overflow:hidden;min-height:0;height:100%;margin:0;padding:0;
   background:var(--co-bg);color:var(--co-fg);font-size:var(--font-text-size,16px);
@@ -184,10 +184,10 @@
 .co-reader .co-reader-item-tools[hidden] {display:none}
 .co-reader .co-reader-item-tools .co-reader-control {height:2em;width:2em}
 @media (hover:hover) {
-  .co-reader .co-reader-item:not(:hover,:focus-within,:has(.co-reader-more[aria-expanded=true])) .co-reader-buttons {
+  .co-reader .co-reader-item:not(:hover,:focus-within,.co-tools-open) .co-reader-buttons {
     opacity:0;pointer-events:none;
   }
-  .co-reader .co-reader-item:is(:hover,:focus-within,:has(.co-reader-more[aria-expanded=true])) .co-reader-range {visibility:hidden}
+  .co-reader .co-reader-item:is(:hover,:focus-within,.co-tools-open) .co-reader-range {visibility:hidden}
 }
 @media (hover:none) {
   .co-reader .co-reader-buttons {grid-row:2}

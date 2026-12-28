@@ -1,4 +1,4 @@
-.modal:has(.co-modal) {width:min(690px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
+.modal.co-dialog {width:min(800px,94vw);max-height:92vh;border:1px solid var(--co-line,var(--background-modifier-border));border-radius:14px;box-shadow:0 20px 80px #12102129}
 .co-modal {font-size:clamp(14px,1.12vw,17px);padding:.2em .35em}
 .co-modal h2 {font-size:1.36em;margin:0 0 .65em;color:var(--co-fg)}
 .co-modal label {display:flex;flex-direction:column;gap:.32em;font-size:.9em;font-weight:550;margin:.88em 0 .32em}
@@ -19,7 +19,7 @@
 .co-modal .co-delete-choice {display:flex;flex-direction:row;gap:.65em;align-items:center;cursor:pointer}
 .co-delete-modal p {overflow-wrap:anywhere}
 .co-modal .co-parent-path,.co-modal .co-parent-help {color:var(--co-mut)}
-.modal:has(.co-modal:not(.co-delete-modal)) {width:min(800px,94vw)}
+.modal.co-dialog-delete {width:min(690px,94vw)}
 .co-modal .co-preview-code {max-height:29vh}
 .co-modal .co-picker,.co-modal .co-style-controls,.co-modal .co-choice {display:flex;align-items:center;flex-wrap:wrap;gap:.35em}
 .co-modal .co-picker {background:var(--co-bg);padding:.4em .85em;color:var(--co-soft);font-size:.86em;border-bottom:1px solid var(--co-line)}
@@ -40,7 +40,7 @@
 .co-modal .co-type-row .co-type {width:auto}
 .co-modal .co-link-status {font-size:.9em;overflow-wrap:anywhere;color:var(--co-soft)}
 .co-modal.co-definition-modal .co-unlink {margin-right:auto;color:var(--text-error)}
-.modal:has(.co-title-modal) {width:min(430px,94vw)}
+.modal.co-dialog-title {width:min(430px,94vw)}
 
 /* Vault index: bounded, keyboard navigable list. */
 .co-index-modal .co-index-search { width:100%; margin-bottom:8px; }
@@ -59,7 +59,7 @@
 .co-status-choices {display:flex;flex-wrap:wrap;gap:8px;}
 .co-status-choices .co-status-choice {height:auto;padding:.5em .8em;font-size:1em;}
 .co-status-choice[aria-pressed=true] {outline:2px solid var(--interactive-accent);outline-offset:1px;}
-.modal:has(.co-status-modal) {width:min(440px,94vw);}
+.modal.co-dialog-status {width:min(440px,94vw);}
 .co-index-modal .co-index-work-filter {width:100%;margin-bottom:8px;}
 .co-index-heading {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
 .co-index-unlinked {font-size:.76em;color:var(--text-muted);}
@@ -68,7 +68,7 @@
 .co-index-result-row .co-index-mark {align-self:center;flex:none;font-size:.82em;}
 
 /* v0.6 version preview: a single scrollable diff with immutable line numbers. */
-.modal:has(.co-version-modal) {width:min(94vw,1050px);max-width:none;max-height:90vh;overflow:auto;}
+.modal.co-dialog-version {width:min(94vw,1050px);max-width:none;max-height:90vh;overflow:auto;}
 .co-version-modal {display:flex;flex-direction:column;gap:.6em;}
 .co-version-modal :is(.co-version-result,.co-version-body,.co-version-nodes) {display:flex;flex-direction:column;gap:.55em;}
 .co-version-modal :is(.co-version-target,.co-version-candidates,.co-version-range) {width:100%;}
@@ -96,7 +96,6 @@
 .co-declaration label {display:block; margin:8px 0; font-size:var(--font-ui-small);}
 .co-decl-manual {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12em),1fr)); gap:0 10px;}
 .co-declaration pre {max-height:16em; overflow:auto; font-size:var(--font-ui-small); white-space:pre;}
-.co-modal [hidden] {display:none !important;}
 .co-link-reader .co-link-item {padding:10px 0; border-bottom:1px solid var(--background-modifier-border);}
 .co-link-reader summary {cursor:pointer; font-weight:500; overflow-wrap:anywhere;}
 .co-link-reader details details {border-inline-start:2px solid var(--background-modifier-border); margin:6px 0 0 6px; padding-inline-start:12px;}
@@ -153,7 +152,6 @@
 .co-modal .co-link-location {height:auto;white-space:normal;overflow-wrap:anywhere;text-align:start;justify-content:flex-start;flex:1;min-height:2.4em}
 .co-broken-links .co-index-result-row {align-items:center;gap:.6em}
 .co-definition-match {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
-.co-index-modal > [hidden] {display:none!important}
 
 /* Reading map: compact local index and direct call neighbourhood. */
 .co-reading-map {container-type:inline-size}
@@ -184,8 +182,8 @@
   .co-map-center::after {top:100%}
   .co-reading-map .co-map-item {flex-wrap:wrap;justify-content:flex-start}
 }
-.co-map-graph:not(:has(.co-map-in .co-map-edge)) .co-map-center::before,
-.co-map-graph:not(:has(.co-map-out .co-map-edge)) .co-map-center::after {display:none}
+.co-map-graph:not(.co-has-in) .co-map-center::before,
+.co-map-graph:not(.co-has-out) .co-map-center::after {display:none}
 
 .co-git-row,.co-relations .co-map-graph {margin-block:1em;overflow-wrap:anywhere}
 .co-git-row button,.co-relations button {margin:.2em}
@@ -225,7 +223,6 @@
 .co-diff {max-height:14vh;overflow:auto;overflow-wrap:anywhere;color:var(--text-accent);font-size:var(--font-ui-small)}
 .co-review-row label {flex-direction:row;align-items:center;gap:.5em}
 .co-review-row label input[type=checkbox] {order:-1}
-.co-review-row:has(.co-decision option:first-child:checked) :is(label,input[type=text]) {display:none}
-.co-review-row:has(.co-decision option:not(:nth-child(2)):checked) label {display:none}
 .co-review-row .co-flex>button,.co-review .co-map-body>.co-flex>button {font-size:var(--font-ui-small)}
 .co-review .co-diff:not(:empty) {border-top:1px solid var(--background-modifier-border);padding:.4em}
+.modal.co-dialog .co-modal [hidden] {display:none}

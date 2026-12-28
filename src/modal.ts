@@ -1,3 +1,4 @@
+import {CodeOutlineModal} from "./modal-base";
 import {archivePanel} from "./archive-panel";
 import type {Declaration} from "./declarations";
 import type {ArchiveContext} from "./archive-service";
@@ -7,16 +8,16 @@ import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
 import { colors, icons, Style } from "./style";
-import { Modal, Notice, App, setIcon } from "obsidian";
+import { Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
 export type FormValue = Semantics & { fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
-export class OutlineModal extends Modal {
+export class OutlineModal extends CodeOutlineModal {
   private disposePreview?: () => void;
-  private timer?: ReturnType<typeof setTimeout>;
+  private timer?: number;
   private routing?:ReturnType<typeof archivePanel>;
   private alive = false;
   private manualTitle = false;
@@ -272,10 +273,10 @@ export class OutlineModal extends Modal {
     };
     url.addEventListener("input", () => {
       if (!this.manualTitle) title.value = "";
-      if (this.timer) clearTimeout(this.timer);
-      this.timer = setTimeout(updatePreview, 300);
+      if (this.timer) window.clearTimeout(this.timer);
+      this.timer = window.setTimeout(updatePreview, 300);
     });
-    url.addEventListener("paste", () => setTimeout(() => {
+    url.addEventListener("paste", () => window.setTimeout(() => {
       if (this.alive && parseRef(url.value.trim())) note.focus();
     }, 0));
     title.addEventListener("input", () => { this.manualTitle = true; });
@@ -323,16 +324,16 @@ export class OutlineModal extends Modal {
   onClose(): void {
     this.routing?.dispose();
     this.alive = false;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) window.clearTimeout(this.timer);
     this.disposePreview?.();
     this.contentEl.empty();
   }
 }
 
-export class DeleteModal extends Modal {
+export class DeleteModal extends CodeOutlineModal {
   constructor(app: App, private title: string, private descendants: number,
     private confirmed: (subtree: boolean) => boolean, private ownNotes=0, private totalNotes=0,
-    private preview?:()=>Promise<(subtree:boolean)=>string[]>,private revision?:()=>number) { super(app); }
+    private preview?:()=>Promise<(subtree:boolean)=>string[]>,private revision?:()=>number) { super(app,"delete"); }
 
   onOpen(): void {
     const root = this.contentEl;
@@ -363,7 +364,7 @@ export class DeleteModal extends Modal {
     load();
     if (this.descendants) {
       hint.textContent = "保留全部 " + this.descendants + " 个后代节点，直接子节点提升一级。";
-      const choice = document.createElement("label");
+      const choice = createEl("label");
       choice.className = "co-delete-choice";
       const box = choice.createEl("input",{type:"checkbox"});
       choice.createSpan({text:"同时删除全部 " + this.descendants + " 个后代节点"});
@@ -388,9 +389,9 @@ export class DeleteModal extends Modal {
   onClose(): void { this.contentEl.empty(); }
 }
 
-export class OutlineTitleModal extends Modal {
+export class OutlineTitleModal extends CodeOutlineModal {
   constructor(app:App,private initialTitle:string,private saveTitle:(title:string)=>boolean) {
-    super(app);
+    super(app,"title");
   }
   onOpen() {
     const root=this.contentEl;
@@ -413,8 +414,8 @@ export class OutlineTitleModal extends Modal {
 }
 
 
-export class StatusModal extends Modal {
-  constructor(app:App,private title:string,private current:AnalysisStatus|undefined,private apply:(next?:AnalysisStatus)=>boolean){super(app);}
+export class StatusModal extends CodeOutlineModal {
+  constructor(app:App,private title:string,private current:AnalysisStatus|undefined,private apply:(next?:AnalysisStatus)=>boolean){super(app,"status");}
   onOpen(){
     const root=this.contentEl;root.addClass("co-modal","co-status-modal");
     root.createEl("h2",{text:"分析状态 · "+this.title});

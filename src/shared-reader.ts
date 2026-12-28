@@ -1,14 +1,15 @@
-import {App,Modal} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App} from "obsidian";
 import {renderPreview} from "./preview";
 import {label} from "./ranges";
 import type {SourceStore} from "./source";
 import type {IndexedNode} from "./vault-index";
 
 /** Target coordinates are for reading only. Every edit goes through the canonical reader. */
-export class SharedReader extends Modal {
+export class SharedReader extends CodeOutlineModal {
   private dispose?:()=>void;
   constructor(app:App,private store:SourceStore,private nodes:IndexedNode[],private selected:string,
-    private edit:(node:IndexedNode,copy?:boolean)=>void){super(app);}
+    private edit:(node:IndexedNode,copy?:boolean)=>void){super(app,"version");}
   onClose(){this.dispose?.();this.contentEl.empty();}
   onOpen(){
     const root=this.contentEl;

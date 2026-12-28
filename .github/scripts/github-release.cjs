@@ -1,6 +1,5 @@
 const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
-const path = require('node:path');
 const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim();
 const files = ['main.js', 'manifest.json', 'styles.css'];
 
@@ -30,7 +29,7 @@ function notesFor(changelog, version) {
 }
 
 function publish() {
-  const {RELEASE_VERSION: version, GITHUB_SHA, RUNNER_TEMP} = process.env;
+  const {RELEASE_VERSION: version, GITHUB_SHA} = process.env;
   if (git('rev-parse', 'HEAD') !== GITHUB_SHA || version !== require('../../manifest.json').version)
     throw Error('Release does not match the tested checkout');
   const gh = (...args) => execFileSync('gh', args, {stdio:'inherit'});
@@ -39,14 +38,9 @@ function publish() {
   if (existing === 'true') throw Error('Review the existing release draft before retrying');
   if (existing === 'false') return console.log(`Release ${version} already published.`);
 
-  const dir = fs.mkdtempSync(path.join(RUNNER_TEMP, 'release-'));
-  fs.mkdirSync(path.join(dir, 'code-outline'));
-  for (const file of files) fs.copyFileSync(file, path.join(dir, 'code-outline', file));
-  const zip = path.join(dir, `Code-Outline-${version}.zip`);
-  execFileSync('zip', ['-q', zip, ...files.map(f => 'code-outline/' + f)], {cwd:dir});
   const notes = notesFor(fs.readFileSync('CHANGELOG.md', 'utf8'), version);
   gh('release', 'create', version, '--target', GITHUB_SHA, '--title', 'Code Outline ' + version,
-    ...(notes ? ['--notes', notes] : ['--generate-notes']), ...files, zip);
+    ...(notes ? ['--notes', notes] : ['--generate-notes']), ...files);
 }
 
 if (require.main === module) {

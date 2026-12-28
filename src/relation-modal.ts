@@ -1,7 +1,8 @@
+import {CodeOutlineModal} from "./modal-base";
 import {StructureGraphView} from "./structure-graph-view";
 import {StructureGraph} from "./structure-graph";
 import {declaration} from "./declarations";
-import {App,Modal,Notice} from "obsidian";
+import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {parseRef,type SourceStore} from "./source";
 import {renderPreview} from "./preview";
@@ -11,7 +12,7 @@ import {ReferenceCatalog,nodeKey} from "./reference-catalog";
 import {editRelation,relationIndex,relationKinds,type Relation} from "./relations";
 import {searchNodes,type IndexedNode,type VaultIndex} from "./vault-index";
 
-export class RelationModal extends Modal{
+export class RelationModal extends CodeOutlineModal{
   private live=false;
   private dispose?:()=>void;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,private store:SourceStore,
@@ -101,7 +102,9 @@ export class RelationModal extends Modal{
       const own=from===source;
       if(!own&&(error||target!==source))continue;
       const dest=own?target:from;
-      const item=(own?outgoing:incoming).createDiv(!error&&r.kind!=="待确认"?"co-map-edge":"co-unconfirmed");
+      const confirmed=!error&&r.kind!=="待确认";
+      if(confirmed)graph.addClass(own?"co-has-out":"co-has-in");
+      const item=(own?outgoing:incoming).createDiv(confirmed?"co-map-edge":"co-unconfirmed");
       const b=item.createEl("button",{cls:"co-map-node",text:r.kind+" · "+(dest?.entry.title||r.link)});
       b.disabled=!!error;
       b.onclick=()=>void this.visit(dest!).then(()=>this.close(),e=>new Notice(String(e)));

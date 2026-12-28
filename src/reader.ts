@@ -1,3 +1,4 @@
+import {CodeOutlineModal} from "./modal-base";
 import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
@@ -13,7 +14,7 @@ import { kinds } from "./kinds";
 import {accesses,accessDetail,proseEditor,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
 import { readingState, bookmark, restorePosition, Bookmark, PanelKey } from "./reading-state";
-import { App, Modal, Notice, setIcon } from "obsidian";
+import { App, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { Entry, rowsFor, parseEntries, noteRenderer } from "./outline";
@@ -62,7 +63,7 @@ function control(host:HTMLElement,icon:string,title:string,run:()=>void) {
   return b;
 }
 
-export class FunctionReader extends Modal {
+export class FunctionReader extends CodeOutlineModal {
   private live=false;
   private selecting=false;
   private treePreference?:boolean;
@@ -121,7 +122,7 @@ export class FunctionReader extends Modal {
   private parents=new Map<string,string|undefined>();
   private hostApp:App;
   constructor(app:App,public view:EditorView,private store:SourceStore,private root:Entry,private actions:Actions) {
-    super(app);
+    super(app,"reader");
     this.origin=view;this.file=filePath(view);
     this.hostApp=app;
     this.storage=readingState(app,view);
@@ -839,12 +840,14 @@ export class FunctionReader extends Modal {
         const actions=line.createDiv({cls:"co-reader-item-tools"});
         if(!layout){
           const more=control(buttons,"ellipsis","更多操作 "+entry.title,()=>{
-            const open=actions.hidden;
+            const open=!!actions.hidden;
             for(const other of this.list.querySelectorAll<HTMLElement>(".co-reader-item-tools:not([hidden])")){
               other.hidden=true;
+              other.parentElement?.classList.remove("co-tools-open");
               other.parentElement?.querySelector(".co-reader-more")?.setAttribute("aria-expanded","false");
             }
             actions.hidden=!open;
+            line.classList.toggle("co-tools-open",open);
             more.setAttribute("aria-expanded",String(open));
           });
           more.addClass("co-reader-more");
@@ -852,7 +855,7 @@ export class FunctionReader extends Modal {
           actions.hidden=true;
           line.appendChild(actions);
           actions.onkeydown=event=>{
-            if(event.key==="Escape"){event.stopPropagation();actions.hidden=true;more.setAttribute("aria-expanded","false");more.focus();}
+            if(event.key==="Escape"){event.stopPropagation();actions.hidden=true;line.classList.remove("co-tools-open");more.setAttribute("aria-expanded","false");more.focus();}
           };
         }
         if(this.actions.favorite)control(actions,"bookmark","收藏或取消收藏 "+entry.title,()=>this.actions.favorite!(entry));

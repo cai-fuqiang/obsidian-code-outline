@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {StructureGraph,structural} from "./structure-graph";
 import {declaration} from "./declarations";
 import {ProofModal} from "./proof";
@@ -11,7 +12,7 @@ import type {ReferenceCatalog} from "./reference-catalog";
 
 type Point={x:number;y:number};
 const name=(n:IndexedNode)=>declaration(n.entry)!.qualified;
-export class StructureGraphView extends Modal{
+export class StructureGraphView extends CodeOutlineModal{
   private observer?:ResizeObserver;
   constructor(app:App,private model:StructureGraph,private start:IndexedNode,private store:SourceStore,
     private check:()=>Promise<ReferenceCatalog>,private warning:string,private reload:()=>Promise<void>){super(app);}
@@ -68,7 +69,7 @@ export class StructureGraphView extends Modal{
       toggle.textContent=list?"切换图形":"分层列表";
       stage.classList.toggle("is-list",list);controls.forEach(b=>b.hidden=list);
       const {cards:visible,edges}=g.visible(this.start,expanded,["both","out","in"][dir.selectedIndex],kind.selectedIndex?kind.value:"",excluded);
-      const svg=root.ownerDocument.createElementNS("http://www.w3.org/2000/svg","svg");
+      const svg=createSvg("svg");
       if(!list)world.append(svg);
       const levels=new Map<number,number>();
       for(const [n,depth] of visible){
@@ -122,11 +123,10 @@ export class StructureGraphView extends Modal{
           const sign=a.offsetLeft<=b.offsetLeft?1:-1;
           const ax=a.offsetLeft+(sign>0?a.offsetWidth:0),ay=a.offsetTop+a.offsetHeight/2;
           const bx=b.offsetLeft+(sign>0?0:b.offsetWidth),by=b.offsetTop+b.offsetHeight/2;
-          const path=root.ownerDocument.createElementNS(svg.namespaceURI,"path");
+          const path=svg.createSvg("path");
           path.setAttribute("d",a===b?
             'M'+ax+' '+(ay-22)+' c54 -24 54 42 0 22 l9 -7 m-9 7 l10 2':
             'M'+ax+' '+ay+' C'+(ax+40*sign)+' '+ay+' '+(bx-40*sign)+' '+by+' '+bx+' '+by+' l'+(-8*sign)+' -5 m'+(8*sign)+' 5 l'+(-8*sign)+' 5');
-          svg.append(path);
         }
       };
       links.createEl("h3",{text:"关系与依据 · "+edges.length});

@@ -23,7 +23,7 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
   let syntax:ReturnType<typeof scanSource>|undefined;
   const scan=()=>syntax ??= scanSource(lines,ref.path);
   const isC=supportsStructure(ref.path);
-  const tools=doc.createElement("div");
+  const tools=createDiv();
   tools.className="co-search";tools.hidden=true;
   code.before(tools);
   const icon=(parent:HTMLElement,name:string,title:string,act:()=>void)=>{
@@ -56,13 +56,13 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
       let offset=0;
       for (const node of texts) {
         const text=node.data;
-        const fragment=doc.createDocumentFragment();
+        const fragment=createFragment();
         let last=0;
         for(const {hit,i} of group) {
           const a=Math.max(0,hit.col-offset), b=Math.min(text.length,hit.col+hit.size-offset);
           if (b<=a) continue;
           fragment.append(text.slice(last,a));
-          const mark=doc.createElement("mark");mark.className="co-match";
+          const mark=createEl("mark");mark.className="co-match";
           mark.dataset.match=String(i);mark.textContent=text.slice(a,b);
           fragment.append(mark);last=b;
         }
@@ -152,9 +152,9 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
     if (!cell) return;
     const line=Number(cell.closest<HTMLElement>(".co-preview-row")?.dataset.line);
     if (!rows.has(line)) return;
-    const range=doc.caretRangeFromPoint?.(e.clientX,e.clientY);
+    const caret=doc.caretPositionFromPoint?.(e.clientX,e.clientY);
     const prefix=doc.createRange();prefix.selectNodeContents(cell);
-    if (range && cell.contains(range.startContainer)) prefix.setEnd(range.startContainer,range.startOffset);
+    if (caret && cell.contains(caret.offsetNode)) prefix.setEnd(caret.offsetNode,caret.offset);
     else prefix.collapse(true);
     return {line,col:prefix.toString().length};
   }
@@ -170,10 +170,10 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
   };
   code.ondblclick=e=>{
     const at=point(e);if(!at)return;
-    const word=Array.from(lines[at.line-1].matchAll(/[A-Za-z_]\w*/g)).find(m=>m.index!<=at.col && m.index!+m[0].length>=at.col);
+    const word=Array.from(lines[at.line-1].matchAll(/[A-Za-z_]\w*/g)).find(m=>m.index<=at.col && m.index+m[0].length>=at.col);
     if (!word) return;
     input.value=word[0];tools.hidden=false;
-    find(true,{line:at.line,col:word.index!,size:word[0].length});
+    find(true,{line:at.line,col:word.index,size:word[0].length});
   };
   if (isC) icon(actions,"braces","选择代码块，再点扩大",()=>{
     const range=selected(),first=range?.start??focus,last=range?.end??focus;

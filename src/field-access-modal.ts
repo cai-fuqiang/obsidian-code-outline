@@ -1,7 +1,8 @@
+import {CodeOutlineModal} from "./modal-base";
 import {undo} from "@codemirror/commands";
 import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
-import {App,Modal,Notice} from "obsidian";
+import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {accessIndex,editAccess,expressions,fieldChoices,fieldKey,operations,sameRevision,type Access,type AccessSelection,type AccessRow,type Operation} from "./field-access";
 import {declaration} from "./declarations";
@@ -23,7 +24,7 @@ function button(el:HTMLElement,text:string,run:()=>void,cls=""){
   const b=el.createEl("button",{type:"button",text,cls});b.onclick=run;return b;
 }
 
-export class FieldAccessModal extends Modal {
+export class FieldAccessModal extends CodeOutlineModal {
   private live=false;
   private request=0;
   private filters:Filters={query:"",op:"",version:"",scroll:0};
@@ -137,10 +138,10 @@ export class FieldAccessModal extends Modal {
 
   private saved(before:EditorView["state"]["doc"],target:IndexedNode,operation:Operation,line:number){
     const view=this.view,after=view.state.doc;
-    const fragment=view.dom.ownerDocument.createDocumentFragment();
+    const fragment=createFragment();
     fragment.append((before===after?"已有关联":"已关联")+" · L"+line+" "+operation+" "+declaration(target.entry)!.qualified+" ");
     if(before!==after){
-      const revert=view.dom.ownerDocument.createElement("button");
+      const revert=createEl("button");
       revert.textContent="撤销";
       revert.onclick=()=>{
         if(!view.dom.isConnected||view.state.doc!==after||view.state.readOnly||!undo(view)){
@@ -158,9 +159,9 @@ export class FieldAccessModal extends Modal {
     const scope=(key:string)=>"access:"+noteScope(this.app,key);
     const recentKey=scope("recent");
     const pendingKey=scope(JSON.stringify([path,entry.id,entry.ref.url]));
-    const read=(key:string)=>{
+    const read=(key:string):unknown[]=>{
       try{
-        const data=JSON.parse(readState(this.view.dom.ownerDocument.defaultView?.localStorage,key)||"[]");
+        const data:unknown=JSON.parse(readState(this.view.dom.ownerDocument.defaultView?.localStorage,key)||"[]");
         return Array.isArray(data)?data:[];
       }catch{return [];}
     };
@@ -172,7 +173,8 @@ export class FieldAccessModal extends Modal {
       }catch{return false;}
     };
     const recent:string[]=read(recentKey).filter(k=>typeof k==="string");
-    const pending=()=>read(pendingKey).filter((p):p is AccessSelection=>typeof p?.text==="string"&&
+    const pending=()=>read(pendingKey).filter((p):p is AccessSelection=>!!p&&typeof p==="object"&&
+      "text" in p&&typeof p.text==="string"&&"line" in p&&typeof p.line==="number"&&
       Number.isSafeInteger(p.line)&&p.line>=entry.ref.start&&p.line<=entry.ref.end);
     const other=(s:AccessSelection)=>pending().filter(p=>p.line!==s.line||p.text!==s.text);
     const queue=root.createDiv({cls:"co-pending-fields"});
@@ -267,7 +269,8 @@ export class FieldAccessModal extends Modal {
       },"co-keep-access");
       render(prior&&rows.find(r=>r.access===prior&&!r.error)?.target,!!initial);
       if(prior)button(controls,"取消修改",()=>edit());
-      const save=button(controls,prior?"更新关联":"保存关联",async()=>{
+      const save=button(controls,prior?"更新关联":"保存关联",()=>void saveAccess(),"mod-cta co-access-save");
+      const saveAccess=async()=>{
         if(!candidates.value){new Notice("请选择字段。");return;}
         const chosen=choices[Number(candidates.value)];
         const input={line:Number(line.value),object:object.value,operation:op.value as Operation,note:note.value};
@@ -290,7 +293,7 @@ export class FieldAccessModal extends Modal {
           }
         }catch(err){message(err);}
         finally{save.disabled=false;editor.inert=false;}
-      },"mod-cta co-access-save");
+      };
     };
     const showPending=()=>{
       queue.empty();

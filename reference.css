@@ -19,7 +19,6 @@
 .co-reference .co-ref-panel {border-top:1px solid var(--co-line); margin-top:.5em; padding-block:.35em}
 .co-reference .co-ref-prose {white-space:pre-wrap}
 .co-reference .co-preview {margin-left:0;background:var(--co-bg)}
-.co-reference [hidden] {display:none!important}
 
 .co-reader .co-excerpt-toggle {font-size:.92em;white-space:nowrap}
 .co-reader .co-excerpt-toggle[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint)}
@@ -56,12 +55,12 @@
   background:none; color:inherit; white-space:inherit; overflow-wrap:anywhere;
 }
 .co-ref-compact button.co-ref-trigger {
-  cursor:pointer; text-decoration:underline dotted var(--text-faint); text-underline-offset:.19em;
+  cursor:pointer; border-bottom:1px dotted var(--text-faint);
 }
 .co-ref-compact button.co-ref-trigger:is(:hover,:focus-visible,[aria-expanded=true]) {
   color:var(--text-accent); background:none; box-shadow:none;
 }
-.co-ref-compact button.co-ref-trigger.is-unresolved {text-decoration-color:var(--text-error)}
+.co-ref-compact button.co-ref-trigger.is-unresolved {border-bottom-color:var(--text-error)}
 .co-ref-compact .co-ref-expanded {
   display:flow-root; box-sizing:border-box; padding:.45em .8em; margin-block:.35em;
   border-inline-start:2px solid var(--co-purple); background:var(--co-sub); overflow-wrap:anywhere;
@@ -93,7 +92,7 @@
 .co-reference :is(.co-ref-intro,.co-ref-local) > :first-child {margin-top:0}
 .co-reference :is(.co-ref-intro,.co-ref-local) > :last-child {margin-bottom:0}
 .co-reference :is(.co-ref-intro,.co-ref-local) pre {overflow:auto}
-.co-flow-context-modal [hidden] {display:none!important}
+.co-reference.co-ref-compact [hidden], .co-reference.co-entry [hidden] {display:none}
 .co-flow-context-modal h2 {overflow-wrap:anywhere}
 .co-flow-context-modal textarea {font-family:var(--co-mono);tab-size:4}
 .co-flow-context-preview {min-height:9em;max-height:48vh;overflow:auto;overflow-wrap:anywhere}

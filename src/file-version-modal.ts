@@ -1,4 +1,5 @@
-import {App,Modal} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App} from "obsidian";
 import type {Entry} from "./formats";
 import {applyFile,planFile,sourceGroups,type FilePick} from "./file-version";
 import {label} from "./ranges";
@@ -12,10 +13,10 @@ type Hooks={
   commit:(changes:TextChange[])=>boolean;
   manual:(entry:Entry,sha:string)=>void;
 };
-export class FileVersionModal extends Modal {
+export class FileVersionModal extends CodeOutlineModal {
   private generation=0;
   constructor(app:App,private store:SourceStore,private tree:OutlineTree,private initial:Entry|undefined,
-    private hooks:Hooks,private input=""){super(app);}
+    private hooks:Hooks,private input=""){super(app,"version");}
   onClose(){this.generation++;this.contentEl.empty();}
   onOpen(){
     const root=this.contentEl,groups=sourceGroups(this.tree);

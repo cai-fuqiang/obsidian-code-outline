@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import type {Entry} from "./formats";
 import {declaration} from "./declarations";
 import {label} from "./ranges";
@@ -31,7 +32,7 @@ export function fieldDescription(entry:Entry,lines:string[]){
   return {raw,caption:type||raw};
 }
 
-export class FieldGroupModal extends Modal {
+export class FieldGroupModal extends CodeOutlineModal {
   constructor(app:App,private all:Entry[],private affected:Entry[],private rename:boolean,
     private save:(name:string)=>boolean){super(app);}
   onOpen(){

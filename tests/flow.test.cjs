@@ -192,6 +192,7 @@ test("selections span multiple flows and a changed source requires review before
     byText(get(),"选择步骤").click();
     assert.equal(get().querySelector(".co-basket-count").textContent,get===first?"0":"1");
     get().querySelector(".co-flow-step input").click();
+    assert.ok(get().querySelector(".co-flow-step.co-in-basket .co-flow-number.co-selecting input:checked"));
   }
   byText(first(),"收起选择").click();
   assert.ok(checkStep(v,"second").checked);

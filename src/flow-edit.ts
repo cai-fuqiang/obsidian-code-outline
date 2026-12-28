@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
 import {filePath} from "./definitions";
@@ -72,7 +73,7 @@ export class FlowDraft {
   }
 }
 
-export class FlowEditModal extends Modal {
+export class FlowEditModal extends CodeOutlineModal {
   private live=false;
   private busy=false;
   private dirty=false;

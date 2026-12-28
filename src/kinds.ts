@@ -24,7 +24,7 @@ export function kindSelector(parent:HTMLElement,kind:Kind|undefined,cls:string) 
 
 // Keep native wiki links outside comments so Obsidian can update them on a rename.
 export function targetParts(link:string) {
-  const match=/^([^#|\[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);
+  const match=/^([^#|[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);
   if(match)return {file:match[1],id:match[2]};
 }
 export function typeMarker({kind,target}:Semantics) {

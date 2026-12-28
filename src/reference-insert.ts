@@ -1,6 +1,7 @@
+import {CodeOutlineModal} from "./modal-base";
 import {inProse,verifyLinkInsert,verifyOutlines} from "./reference-boundary";
 import {OutlineTree} from "./tree";
-import {App,MarkdownView,Modal,Notice} from "obsidian";
+import {App,MarkdownView,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
 import {filePath} from "./definitions";
@@ -16,7 +17,7 @@ export async function copyCard(node:IndexedNode){
   catch(e){new Notice(e instanceof Error?e.message:"无法访问剪贴板");}
 }
 
-class InsertPreview extends Modal {
+class InsertPreview extends CodeOutlineModal {
   private live=false;
   constructor(app:App,private node:IndexedNode,private insert:(card:boolean,live:()=>boolean)=>Promise<void>){
     super(app);this.shouldRestoreSelection=false;

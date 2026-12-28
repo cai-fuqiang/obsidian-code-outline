@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {matchDeclaration,type Analysis,type ArchiveChoice} from "./archive";
 import {fileRange,label} from "./ranges";
 import type {Declaration} from "./declarations";
@@ -82,7 +83,7 @@ export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:str
   return read;
 }
 
-export class PromoteFieldModal extends Modal {
+export class PromoteFieldModal extends CodeOutlineModal {
   constructor(app:App,private analysis:Analysis,private save:(choice:ArchiveChoice)=>boolean,private hasNote:boolean){super(app);}
   onOpen(){
     const root=this.contentEl;

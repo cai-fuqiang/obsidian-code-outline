@@ -49,9 +49,9 @@ test("search reveals folded matches temporarily; identifier, line, brace and gro
   click('[title="关闭搜索"]');assert(row(6).hidden);
   click(".co-compact");
   const at=(n,col,type)=>{
-    const cell=q(".co-preview-text",row(n));document.caretRangeFromPoint=()=>{
-      const range=document.createRange();range.setStart(cell.firstChild.firstChild||cell.firstChild,col);return range;};
-    cell.dispatchEvent(new window.MouseEvent(type,{bubbles:true}));delete document.caretRangeFromPoint;
+    const cell=q(".co-preview-text",row(n));document.caretPositionFromPoint=()=>{
+      return {offsetNode:cell.firstChild.firstChild||cell.firstChild,offset:col};};
+    cell.dispatchEvent(new window.MouseEvent(type,{bubbles:true}));delete document.caretPositionFromPoint;
   };
   at(6,8,"dblclick");assert.equal(v.dom.querySelectorAll(".co-match").length,4);
   click('[title="关闭搜索"]');at(4,7,"click");
@@ -314,7 +314,9 @@ test("reader merges sibling and nested links, retaining source locations, disclo
   assert.deepEqual(rows().map(r=>q(".co-reader-range",r).textContent),["L1–60","L123–133","L158–177","L166"]);
   selectNode("init");await tick();
   assert.equal(active(),"co-init");assert.deepEqual(selectedLines(),[123]);
+  assert(q(".co-reader").closest(".modal.co-dialog-reader"));
   act('[data-node="co-init"] .co-reader-more');
+  assert(q('[data-node="co-init"].co-tools-open .co-reader-more[aria-expanded=true]'));
   act('[title="定位逻辑块 L123"]');await tick();
   assert.equal(active(),"co-init");
   act('[title="显示完整大纲"]');

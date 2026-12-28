@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {Excerpt,type Choice} from "./excerpt";
 import {label} from "./ranges";
 import type {ReferenceCatalog} from "./reference-catalog";
@@ -31,7 +32,7 @@ async function saveExcerptFile(app:App,path:string,content:string){
   };
 }
 
-export class ExcerptModal extends Modal {
+export class ExcerptModal extends CodeOutlineModal {
   private live=false;
   private busy=false;
   private generation=0;

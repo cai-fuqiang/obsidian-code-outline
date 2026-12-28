@@ -54,10 +54,14 @@ test("reverse drag extracts a child without reloading; source, position, embedde
   assert.equal(el(".co-preview-code").scrollLeft,9);
   assert.equal(calls(),1);
   assert.equal(v.dom.querySelectorAll(".co-track").length,6);
+  assert.match(el(".co-track").getAttribute("aria-label"),/^定位 /);
+  assert(el(".co-preview-row.co-annotated .co-embedded.co-expanded"));
   assert.equal(el(".co-embedded-note").textContent,"**note**");
   assert(!el(".co-embedded").textContent.includes("branch"));
   click(".co-compact");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,5);
+  assert(!el(".co-embedded").classList.contains("co-expanded"));
   click(".co-embedded-title");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,0);
+  assert(el(".co-embedded").classList.contains("co-expanded"));
   choose(14,19);assert.match(el(".co-existing").textContent,/branch/);
   key(el(".co-selection"),"Escape");assert(!v.dom.querySelector(".co-picked"));
   choose(21);click(".co-extract");click(".co-quick-save");await tick();

@@ -101,7 +101,13 @@ test("target deletion during review blocks the whole transaction without losing 
  const change=(selector,value)=>{
    const el=row.querySelector(selector);el.value=value;el.dispatchEvent(new window.Event("change",{bubbles:true}));
  };
+ const checkLabel=row.querySelector("input[type=checkbox]").parentElement;
+ const condition=row.querySelector("input[type=text]");
+ assert(checkLabel.hidden&&condition.hidden);
+ change(".co-decision","记录为待确认");
+ assert(checkLabel.hidden&&!condition.hidden);
  change(".co-decision","确认条件实现");change(".co-evidence","1");
+ assert(!checkLabel.hidden&&!condition.hidden);
  row.querySelector("input[type=checkbox]").click();
  const input=row.querySelector("input[type=text]");input.value="ext4";input.dispatchEvent(new window.Event("input",{bubbles:true}));
  byText(root,"预览差异").click();await until(()=>!byText(root,"保存所选").disabled);

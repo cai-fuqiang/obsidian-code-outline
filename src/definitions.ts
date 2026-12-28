@@ -1,5 +1,6 @@
+import {CodeOutlineModal} from "./modal-base";
 import {checkBlockId,duplicateMessage} from "./formats";
-import { App, editorInfoField, MarkdownView, Modal, Notice, TFile } from "obsidian";
+import { App, editorInfoField, MarkdownView, Notice, TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { targetParts } from "./kinds";
 import { Entry, parseEntries } from "./outline";
@@ -63,7 +64,7 @@ export async function resolveTarget(app:App,source:EditorView,target:string):Pro
 }
 
 type LinkAction={type:"existing";target:string}|{type:"new";ref:Ref}|{type:"clear"};
-export class DefinitionModal extends Modal {
+export class DefinitionModal extends CodeOutlineModal {
   private live=false;
   constructor(private host:App,private store:SourceStore,private call:Entry,private entries:Entry[],
     private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView,private navigate?:()=>void) {super(host);}
@@ -141,9 +142,9 @@ export class DefinitionModal extends Modal {
       if(!call.target)root.createDiv({cls:"co-parent-help",text:"独立归档优先查找同版本已有分析。粘贴永久链接后点「继续」可在当前调用点下新建定义。"});
     }
     const actions=root.createDiv({cls:"co-form-actions"});
-    const button=(text:string,cls:string,run:()=>void)=>{
+    const button=(text:string,cls:string,run:()=>void|Promise<void>)=>{
       const b=actions.createEl("button",{type:"button",cls,text});
-      b.onclick=run;return b;
+      b.onclick=()=>void run();return b;
     };
     const submit=(action:LinkAction)=>{if(this.apply(action))this.close();};
     if(call.target)button("解除关联","co-unlink",()=>submit({type:"clear"}));

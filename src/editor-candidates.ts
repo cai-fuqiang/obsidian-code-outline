@@ -10,7 +10,7 @@ export type Batch={id:string;source:Ref;items:Candidate[]};
 export type Choice={target:IndexedNode;link:string;input:RelationInput};
 export function decodeCandidates(file:string,raw:string):Batch{
   if(new TextEncoder().encode(raw).length>65536)throw Error("候选超过 64 KiB，请拆批。");
-  const data=JSON.parse(raw);
+  const data=JSON.parse(raw) as Record<string,unknown>|null;
   if(!data||data.version!==1||typeof data.id!=="string"||!/^[a-zA-Z0-9-]{1,96}$/.test(data.id)||
     file!=="relation-"+data.id+".json"||Object.keys(data).length!==4||!Array.isArray(data.items)||!data.items.length)
     throw Error("候选版本、文件名或投递 ID 无效。");
@@ -21,8 +21,9 @@ export function decodeCandidates(file:string,raw:string):Batch{
     return ref;
   };
   const source=location(data.source),seen=new Set<string>();
-  const items=data.items.map((item:Candidate&{url:string})=>{
-    if(!item||!["definition","evidence"].includes(item.role)||Object.keys(item).length!==2)throw Error("候选角色或字段无效。");
+  const items=data.items.map((item:unknown):Candidate=>{
+    if(!item||typeof item!=="object"||!("role" in item)||!("url" in item)||
+       (item.role!=="definition"&&item.role!=="evidence")||Object.keys(item).length!==2)throw Error("候选角色或字段无效。");
     const ref=location(item.url),key=item.role+ref.url;
     if(!sameRevision(source,ref))throw Error("仓库或提交与起点不同，请重新投递。");
     if(seen.has(key))throw Error("批内候选重复。");

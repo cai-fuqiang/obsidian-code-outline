@@ -1,15 +1,16 @@
+import {CodeOutlineModal} from "./modal-base";
 import {lifeForm} from "./lifecycle-view";
 import {matchLife} from "./lifecycle";
 import {ReferenceCatalog} from "./reference-catalog";
 import type {VaultIndex} from "./vault-index";
 import {isolateHistory} from "@codemirror/commands";
 import type {EditorView} from "@codemirror/view";
-import {App,Modal,Notice} from "obsidian";
+import {App,Notice} from "obsidian";
 import {filePath} from "./definitions";
 import {noteRenderer} from "./outline";
 import {flowContextChange,type ReferenceBlock} from "./reference-format";
 
-export class FlowContextModal extends Modal {
+export class FlowContextModal extends CodeOutlineModal {
   private unloadPreview?:()=>void;
   constructor(private host:App,private view:EditorView,private block:ReferenceBlock,
     private index:number|null,private title:string,private vault:VaultIndex,private catalog:ReferenceCatalog){

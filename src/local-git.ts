@@ -1,4 +1,6 @@
-import {App,Modal,Notice} from "obsidian";
+import {hasControlCharacter} from "./text-validation";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
 import type {Ref} from "./source";
@@ -46,7 +48,7 @@ export async function verifyRepo(repo:string,root:string){
 
 export async function gitSource(ref:Ref,map:Mapping){
   const root=await verifyRepo(ref.repo,map.root);
-  if(!/^[a-f0-9]{40}$/.test(ref.sha)||ref.path.split("/").some(p=>!p||p==="."||p===".."||/[\\\x00-\x1f]/.test(p)))throw Error("提交或源码路径无效。");
+  if(!/^[a-f0-9]{40}$/.test(ref.sha)||ref.path.split("/").some(p=>!p||p==="."||p===".."||hasControlCharacter(p)||/[\\]/.test(p)))throw Error("提交或源码路径无效。");
   if((await git(root,["cat-file","-t",ref.sha],"本地缺少提交 "+ref.sha)).trim()!=="commit")throw Error("指定对象不是提交。");
   const data=await git(root,["cat-file","blob",ref.sha+":"+ref.path],"该提交缺少文件或对象过大："+ref.path);
   if(data.includes("\0"))throw Error("不支持二进制源码。");
@@ -59,7 +61,11 @@ export class LocalGit {
   config():Config{
     let storage:Storage;
     try{storage=window.localStorage;}catch{return {session:"",repos:{}};}
-    return JSON.parse(readState(storage,this.key)||'{"session":"","repos":{}}');
+    const config=JSON.parse(readState(storage,this.key)||'{"session":"","repos":{}}') as Config;
+    if(typeof config?.session!=="string"||!config.repos||typeof config.repos!=="object"||Array.isArray(config.repos)||
+       Object.values(config.repos).some(map=>typeof map?.root!=="string"||typeof map.fallback!=="boolean"))
+      throw Error("本机 Git 映射格式无效。");
+    return config;
   }
   save(config:Config){writeState(window.localStorage,this.key,JSON.stringify(config));}
   mapping(repo:string){return this.config().repos[repo.toLowerCase()];}
@@ -80,7 +86,7 @@ export class LocalGit {
   }
 }
 
-export class GitSettings extends Modal {
+export class GitSettings extends CodeOutlineModal {
   constructor(app:App,private local:LocalGit){super(app);}
   onClose(){this.contentEl.empty();}
   onOpen(){

@@ -113,9 +113,9 @@ export default class CodeOutlinePlugin extends Plugin {
     const local=this.store.local=new LocalGit(this.app);
     this.addCommand({id:"local-git",name:"配置本机 Git 仓库与编辑器",callback:()=>new GitSettings(this.app,local).open()});
     this.store.openEditor=ref=>void this.bridge.jump(local,ref).then(result=>new Notice(result),error=>{
-      const message=document.createDocumentFragment();
+      const message=createFragment();
       message.append(String(error)+" ");
-      const copy=document.createElement("button");copy.textContent="复制源码位置";
+      const copy=createEl("button");copy.textContent="复制源码位置";
       copy.onclick=async()=>{
         try{await navigator.clipboard.writeText(ref.url);new Notice("已复制永久链接。");}
         catch{new Notice(ref.url,15000);}
@@ -164,7 +164,7 @@ export default class CodeOutlinePlugin extends Plugin {
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection),
         {basket:this.basket,open:this.openBasket},(entry,view)=>this.relations(view,entry),
-        (entry,view)=>this.favorite(view,entry)),
+        (entry,view)=>void this.favorite(view,entry)),
       EditorView.updateListener.of(update=>{
         if (update.docChanged) {this.noteRevision++;this.refs.changed();this.reader?.editorChanged(update.view);this.library.changed();}
       }),
@@ -470,7 +470,7 @@ export default class CodeOutlinePlugin extends Plugin {
           return tree.edit(n,{...n.entry,fieldGroup:name,parentId});
         }),fields[0].id,parentId,undefined,true);
       },
-      favorite:entry=>this.favorite(reader.view,entry),
+      favorite:entry=>void this.favorite(reader.view,entry),
       relations:entry=>this.relations(reader.view,entry),
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
@@ -594,7 +594,7 @@ export default class CodeOutlinePlugin extends Plugin {
         new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = this.tree(view).byId.get(id);
-        setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
+        window.setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return saved;
     };
@@ -891,7 +891,7 @@ export default class CodeOutlinePlugin extends Plugin {
       this.orders.manual(view,plan.parentId);
       reader?.revealOrder(entry.id,plan.parentId);
       const host=reader?.contentEl || view.dom;
-      setTimeout(()=>host.querySelector<HTMLElement>('.co-grip[data-order-id="'+entry.id+'"]')?.focus({preventScroll:true}),0);
+      window.setTimeout(()=>host.querySelector<HTMLElement>('.co-grip[data-order-id="'+entry.id+'"]')?.focus({preventScroll:true}),0);
     } catch(err) {
       new Notice(err instanceof Error ? err.message : "调整顺序失败");
     }
@@ -978,14 +978,14 @@ export default class CodeOutlinePlugin extends Plugin {
           const resolved=this.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);
           if(!resolved||resolved.path!==node.path)throw Error("尚无法确认引用目标");
           const insert=blockLink(node.path,node.entry)+(again?"\n":"");
-          verifyLinkInsert(doc!.toString(),pos,insert);
+          verifyLinkInsert(doc.toString(),pos,insert);
           source.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
         }catch{failed=true;}
       }
       archiveNotice(node,open,failed?()=>void retryLink(this.app,node).catch(e=>new Notice(String(e))):undefined);
       if(reopen&&!after)open();
       after?.(node);
-      if(again&&!failed)setTimeout(()=>this.archiveOnly(source),0);
+      if(again&&!failed)window.setTimeout(()=>this.archiveOnly(source),0);
     }};
   }
 
@@ -1011,7 +1011,7 @@ export default class CodeOutlinePlugin extends Plugin {
       if (!this.placed(view,value,this.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId))) return false;
       if (again) {
         const next = this.tree(view).byId.get(id);
-        setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
+        window.setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
     },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref),

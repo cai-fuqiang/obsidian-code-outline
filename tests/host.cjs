@@ -10,6 +10,12 @@ for(const k of ['window','document','MutationObserver','HTMLElement','Node','Win
 }
 window.Range.prototype.getClientRects=()=>[];
 window.Range.prototype.getBoundingClientRect=()=>new window.DOMRect();
+globalThis.createEl=tag=>document.createElement(tag);
+globalThis.createDiv=()=>createEl("div");
+globalThis.createSpan=()=>createEl("span");
+globalThis.createFragment=()=>document.createDocumentFragment();
+globalThis.createSvg=tag=>document.createElementNS("http://www.w3.org/2000/svg",tag);
+window.SVGElement.prototype.createSvg=function(tag){const el=createSvg(tag);this.append(el);return el;};
 const proto=window.HTMLElement.prototype;
 proto.createEl=function(tag,opts={}) {
   const e=document.createElement(tag);
@@ -40,13 +46,14 @@ const host={
   Modal:class{
     constructor(app){this.app=app}
     get doc(){return this.contentEl.ownerDocument}
-    contentEl=document.createElement('div');
+    modalEl=document.createElement('div');
+    contentEl=this.modalEl.createDiv('modal-content');
     open(){
       // Obsidian reserves Modal.selection for restoring the host selection on close.
       this.selection=window.getSelection();
-      document.body.append(this.contentEl);this.onOpen();
+      this.modalEl.addClass('modal');document.body.append(this.modalEl);this.onOpen();
     }
-    close(){this.onClose();this.contentEl.remove()}
+    close(){this.onClose();this.modalEl.remove()}
   },
   Plugin:class{
     commands=[]; events={};

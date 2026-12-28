@@ -13,18 +13,17 @@ const pixel=(v:number)=>Number.isFinite(v)?v:0;
 // Store coordinates only. A vault rename or note move invalidates the old key.
 export function noteScope(app:App|undefined,path?:string) {
   if (!app || !path) return "";
-  const adapter=app.vault?.adapter;
-  const vault=adapter && "getBasePath" in adapter && typeof adapter.getBasePath==="function"
-    ? adapter.getBasePath() : app.vault?.getName?.();
+  const adapter=app.vault?.adapter as {getBasePath?:()=>string}|undefined;
+  const vault=adapter?.getBasePath?.() ?? app.vault?.getName?.();
   return JSON.stringify([vault,path]);
 }
 
 const lastKey=(app:App)=>"reader-vault:"+noteScope(app,"last");
 export function lastReading(app:App):{path:string;id:string;url:string}|undefined {
   try{
-    const saved=JSON.parse(readState(window.localStorage,lastKey(app))||"null");
+    const saved=JSON.parse(readState(window.localStorage,lastKey(app))||"null") as Record<string,unknown>|null;
     if(typeof saved?.path==="string"&&saved.path.endsWith(".md")&&
-       typeof saved.id==="string"&&/^co-[a-zA-Z0-9-]+$/.test(saved.id)&&typeof saved.url==="string")return saved;
+       typeof saved.id==="string"&&/^co-[a-zA-Z0-9-]+$/.test(saved.id)&&typeof saved.url==="string")return {path:saved.path,id:saved.id,url:saved.url};
   }catch{/* No usable local history. */}
 }
 
@@ -38,7 +37,7 @@ export function readingState(app:App,view:EditorView) {
     },
     load(entry:Entry,entries:()=>Entry[]):Session|undefined {
       try {
-        const s:Session=JSON.parse(readState(storage(),key+entry.id)||"null");
+        const s=JSON.parse(readState(storage(),key+entry.id)||"null") as Session|null;
         if (s?.id!==entry.id || s.url!==entry.ref.url) return;
         const p=s.position;
         const urls=s.refs && new Map(entries().map(e=>[e.id,e.ref.url]));

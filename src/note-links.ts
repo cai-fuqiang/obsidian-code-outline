@@ -1,7 +1,8 @@
+import {CodeOutlineModal} from "./modal-base";
 import {scanLinks} from "./vault-links";
 import {blockIdLines,duplicateMessage,parseEntries} from "./formats";
 import {ReferenceCatalog} from "./reference-catalog";
-import {App,Modal,Notice} from "obsidian";
+import {App,Notice} from "obsidian";
 import {EditorView} from "@codemirror/view";
 import {isolateHistory} from "@codemirror/commands";
 import {groupId} from "./archive";
@@ -15,7 +16,7 @@ import type {TransferService} from "./transfer-service";
 import {OutlineTree} from "./tree";
 import {definitionNode,type IndexedNode,type VaultIndex} from "./vault-index";
 
-export class GroupModal extends Modal {
+export class GroupModal extends CodeOutlineModal {
   constructor(app:App,private view:EditorView,private tree:OutlineTree,private entry:Entry){super(app);}
   onOpen(){
     const {contentEl:root,tree,entry,view}=this;
@@ -62,7 +63,7 @@ export function linksIn(text:string,path:string,resolve:ResolveLink){
   }));
 }
 
-export class LinkReader extends Modal {
+export class LinkReader extends CodeOutlineModal {
   private live=false;
   constructor(private host:App,private service:TransferService,private index:VaultIndex,
     private openNode:(node:IndexedNode)=>Promise<void>,private source?:EditorView,private incoming?:IndexedNode){super(host);}

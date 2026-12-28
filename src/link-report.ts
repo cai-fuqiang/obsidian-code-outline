@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {editorForFile} from "./definitions";
 import type {LinkRecord} from "./vault-links";
 import type {VaultIndex} from "./vault-index";
@@ -16,7 +17,7 @@ export function linkLocation(app:App,root:HTMLElement,l:LinkRecord){
 }
 
 /** Each repair acts on one exact occurrence, never a global search/replace. */
-export class BrokenLinksModal extends Modal {
+export class BrokenLinksModal extends CodeOutlineModal {
   private token=0;
   constructor(private host:App,private index:VaultIndex,private refresh:()=>void,private file?:string){super(host);}
   onOpen(){

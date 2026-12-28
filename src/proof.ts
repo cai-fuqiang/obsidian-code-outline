@@ -1,8 +1,9 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {renderPreview} from "./preview";
 import type {SourceStore,Ref} from "./source";
 
-export class ProofModal extends Modal {
+export class ProofModal extends CodeOutlineModal {
   private dispose?:()=>void;
   constructor(app:App,private store:SourceStore,private ref:Ref,private heading:string,private note=""){super(app);}
   onOpen(){

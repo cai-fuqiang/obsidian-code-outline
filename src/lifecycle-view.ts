@@ -1,4 +1,5 @@
-import {App,Modal,Notice} from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import {App,Notice} from "obsidian";
 import {lifeProblem,matchLife,categories,pinAccess,type Life} from "./lifecycle";
 import type {AccessRow} from "./field-access";
 import type {ReferenceBlock} from "./reference-format";
@@ -49,7 +50,7 @@ export function lifeForm(root:HTMLElement,records:Life[],rows:AccessRow[]){
   return ()=>forms.map(get=>get());
 }
 
-export class LifeView extends Modal{
+export class LifeView extends CodeOutlineModal{
   private observer?:ResizeObserver;
   constructor(app:App,private block:ReferenceBlock,private path:string,private index:VaultIndex,
     private store:SourceStore,private step:(i:number)=>void){super(app);}
@@ -113,7 +114,7 @@ export class LifeView extends Modal{
               const current=c.accesses(source),fresh=matchLife(r,current);
               if(!fresh)throw Error(lifeProblem(r,source,current)+"，请重新检查。");
               if(fresh.target!==c.current(match.target!))throw Error("字段声明已改绑，请重新检查。");
-              const ref=field?fresh.target!.entry.ref:fileRange(fresh.source.entry.ref,r.line,r.line);
+              const ref=field?fresh.target.entry.ref:fileRange(fresh.source.entry.ref,r.line,r.line);
               new ProofModal(this.app,this.store,ref,r.alias+" · "+r.qualified,fresh.access.note).open();
             };
             for(const field of [false,true])td.createEl("button",{text:field?r.qualified:"L"+r.line}).onclick=()=>void open(field).catch(e=>new Notice(String(e)));

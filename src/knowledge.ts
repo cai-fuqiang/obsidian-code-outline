@@ -297,7 +297,7 @@ export class KnowledgeLibrary {
     this.key="recent:"+noteScope(app,"library");
     try{
       this.version=readState(window.localStorage,"version:"+this.key)||"";
-      const ids=JSON.parse(readState(window.localStorage,this.key)||"[]");
+      const ids:unknown=JSON.parse(readState(window.localStorage,this.key)||"[]");
       if(Array.isArray(ids))this.recent=ids.filter(id=>typeof id==="string").slice(0,30);
     }catch{/* keep this session in memory */}
   }
@@ -315,18 +315,18 @@ export class KnowledgeLibrary {
   }
   changed(){this.panels.forEach(panel=>panel.schedule());}
   create(leaf:WorkspaceLeaf){
-    const library=this;
     return new class extends ItemView {
+      constructor(leaf:WorkspaceLeaf,private library:KnowledgeLibrary){super(leaf);}
       private panel?:KnowledgePanel;
       getViewType(){return KNOWLEDGE_VIEW;}
       getDisplayText(){return "源码知识库";}
       getIcon(){return "library";}
       async onOpen(){
-        this.panel=new KnowledgePanel(this.contentEl,library);
+        this.panel=new KnowledgePanel(this.contentEl,this.library);
         this.panel.mount();
       }
       async onClose(){this.panel?.dispose();}
-    }(leaf);
+    }(leaf,this);
   }
   async show(){
     const workspace=this.app.workspace;

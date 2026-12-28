@@ -76,7 +76,7 @@ export class ArchiveService {
     if(path===fallback&&snapshot.nodes.some(n=>managed(n.entry)&&n.path.startsWith(base+"/")&&
       n.entry.ref.repo.toLowerCase()!==ref.repo.toLowerCase()))throw Error("目录已用于另一个仓库，可改为 Code/"+ref.repo);
 
-    if(path.split("/").some(s=>s.startsWith(".")||/[#|\[\]]/.test(s)))throw Error("该笔记路径无法安全引用。");
+    if(path.split("/").some(s=>s.startsWith(".")||/[#|[\]]/.test(s)))throw Error("该笔记路径无法安全引用。");
     await this.folders(path);
     const file=this.app.vault.getFileByPath(path);
     const content=this.open(path)?.editor.state.doc.toString()??(file?await this.app.vault.read(file):"");
@@ -125,10 +125,10 @@ export class ArchiveService {
 }
 
 export function archiveNotice(node:IndexedNode,open:()=>void,retry?:()=>void) {
-  const message=document.createDocumentFragment();
+  const message=createFragment();
   message.append((retry?"已归档，引用未插入。":"已归档 · ")+node.path+" ");
   const action=(label:string,run:()=>void)=>{
-    const b=document.createElement("button");b.textContent=label;b.onclick=run;message.append(b);
+    const b=createEl("button");b.textContent=label;b.onclick=run;message.append(b);
   };
   action("打开归档",open);
   action("复制引用",()=>void navigator.clipboard.writeText(blockLink(node.path,node.entry)).catch(()=>new Notice("复制失败")));

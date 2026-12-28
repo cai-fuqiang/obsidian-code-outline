@@ -154,7 +154,7 @@ export function outlineExtension(
     }
     toDOM(view: EditorView): HTMLElement {
       const { entry, depth, hasChildren } = this.row;
-      const host = document.createElement("div");
+      const host = createDiv();
       host.className = "co-entry";
       host.style.setProperty("--co-depth", String(depth));
       host.dataset.coId = entry.id;
@@ -174,8 +174,8 @@ export function outlineExtension(
           const root=entriesFor(view.state).find(e=>e.id===this.row.block);
           if (root) effects.push(EditorView.scrollIntoView(root.from,{y:"nearest"}));
         }
-        const focused=host.contains(document.activeElement);
-        const active=document.activeElement;
+        const focused=host.contains(host.ownerDocument.activeElement);
+        const active=host.ownerDocument.activeElement;
         const nextFocus=active?.classList.contains("co-flow-order")?".co-flow-order":
           active?.classList.contains("co-flow-select")?".co-flow-select":".co-flow-path button:last-child";
         view.dispatch({effects});
@@ -282,7 +282,7 @@ export function outlineExtension(
       } else left.createSpan({ cls: "co-dot" });
       const decl=declaration(entry);
       if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
-      else if(entry.kind) {left.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
+      else if(entry.kind) {left.dataset.kind=entry.kind;row.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
       left.dataset.color = entry.style.color;
       if (entry.style.icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),entry.style.icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
@@ -328,7 +328,7 @@ export function outlineExtension(
       if (entry.kind==="call" && definition) {
         const dispatch=!entry.target&&relations&&hasDispatch(entry.detail);
         const action=entry.target?"进入定义":dispatch?"源码关系":"关联定义";
-        const go=button(left,"co-call-target",action,action,()=>dispatch?relations!(entry,view):definition(entry,view,entry,false));
+        const go=button(left,"co-call-target",action,action,()=>dispatch?relations(entry,view):definition(entry,view,entry,false));
         go.title=entry.target?"进入定义 · "+entry.target:dispatch?"查看条件实现与候选":"关联已有节点或粘贴函数定义";
         if(entry.target||dispatch)setIcon(button(extras,"co-action co-relink","","更改定义关联",()=>definition(entry,view,entry,true)),"link");
       }
@@ -452,7 +452,7 @@ export function outlineExtension(
         this.items.every((item,i) => item.eq(other.items[i]));
     }
     toDOM(view: EditorView): HTMLElement {
-      const root = document.createElement("div");
+      const root = createDiv();
       root.className = "co-callout-outline";
       for (const item of this.items) root.appendChild(item.toDOM(view));
       return root;
@@ -486,7 +486,7 @@ export function outlineExtension(
     constructor(readonly version?:string) {super();}
     eq(other:FormatWarning) {return other.version===this.version;}
     toDOM() {
-      const span=document.createElement("span");
+      const span=createSpan();
       span.className="co-format-warning";
       span.textContent="Code Outline · "+(this.version ? "不支持格式 "+this.version : "格式标记异常")+"，插件只读";
       return span;
@@ -570,7 +570,7 @@ export function outlineExtension(
       const reading=selected.startsWith(prefix)?selected.slice(prefix.length):"";
       const key=groupId(root),tabs=key&&groups.get(key);
       if(tabs && tabs.some(t=>t.entry===root)){
-        const active=tabs.find(t=>t.entry.id===ui.versions.get(key!))??
+        const active=tabs.find(t=>t.entry.id===ui.versions.get(key))??
           tabs.find(t=>t.entry.ref.sha===reading)??tabs.find(t=>bindings(t.entry).some(b=>b.ref.sha===reading))??tabs[0];
         if(active.entry!==root){
           ranges.push(Decoration.replace({block:true}).range(marker?.from??root.from,rows[end-1].entry.to));

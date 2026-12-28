@@ -81,7 +81,7 @@ export function parseReferences(text:string):ReferenceBlock[]{
           continue;
         }
       }
-      const prefix=open.kind==="flow"?/^(?:  )*- /.exec(line)?.[0]:"";
+      const prefix=open.kind==="flow"?/^(?: {2})*- /.exec(line)?.[0]:"";
       if(prefix===undefined){open=undefined;continue;}
       const depth=prefix?prefix.length/2-1:0;
       if(depth>(open.links.at(-1)?.depth??-1)+1){open=undefined;continue;}
@@ -90,7 +90,7 @@ export function parseReferences(text:string):ReferenceBlock[]{
       else open.links.push({...link,depth});
     }else if(!nested&&line.includes(inline)){
       for(const match of line.matchAll(/\[\[/g)){
-        const at=from+match.index!,link=visible.get(at);
+        const at=from+match.index,link=visible.get(at);
         if(!link||text[at-1]==="!"||!targetParts(link.link)||!text.startsWith(inline,link.to))continue;
         result.push({kind:"inline",from:at,to:link.to+inline.length,lineStart:i,lineEnd:i,links:[{...link,depth:0}]});
       }

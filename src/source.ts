@@ -1,3 +1,4 @@
+import {hasControlCharacter} from "./text-validation";
 import {gitSource,type LocalGit} from "./local-git";
 import { requestUrl } from "obsidian";
 
@@ -10,7 +11,7 @@ export function parseRef(url: string): Ref | null {
   if ([owner, name].some(s => s === "." || s === "..")) return null;
   let parts: string[];
   try { parts = encoded.split("/").map(s => decodeURIComponent(s)); } catch { return null; }
-  if (parts.some(s => !s || s === "." || s === ".." || /[\/\\\x00-\x1f\x7f]/.test(s))) return null;
+  if (parts.some(s => !s || s === "." || s === ".." || hasControlCharacter(s)||/[/\\\x7f]/.test(s))) return null;
   const start = Number(first), end = Number(last || first);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
   const internal=url.startsWith("co-git://");
@@ -118,7 +119,7 @@ export class SourceStore {
     await new Promise<void>(resolve => {
       try {
         const tx = db.transaction("files", "readwrite"), store = tx.objectStore("files");
-        store.put({ key, content, used: Date.now() } as Entry);
+        store.put({ key, content, used: Date.now() });
         const req = store.getAll();
         req.onsuccess = () => {
           const entries = (req.result as Entry[]).sort((a, b) => b.used - a.used);
@@ -201,7 +202,7 @@ export class SourceStore {
         tx.objectStore("files").clear();
         tx.oncomplete = () => resolve();
         tx.onerror = tx.onabort = () => reject(new Error("缓存清除失败"));
-      } catch (error) { reject(error); }
+      } catch (error) { reject(error instanceof Error?error:Error(String(error))); }
     });
   }
 }

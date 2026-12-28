@@ -64,7 +64,7 @@ export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):Canv
 // Match occurrences in file order. A card with a changed or missing anchor
 // is user content and must never be rewritten.
 export function extendCanvas(raw:string,flow:CanvasData){
-  const data:CanvasData=JSON.parse(raw);
+  const data=JSON.parse(raw) as CanvasData;
   if(!Array.isArray(data?.nodes)||!Array.isArray(data.edges))throw Error("白板格式无法识别。");
   const used=new Set<string>(),mapping=new Map<string,string>(),added=new Set<string>();
   const available=new Map<string,string[]>();

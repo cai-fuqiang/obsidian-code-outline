@@ -1,4 +1,5 @@
-import { App, Modal, Notice } from "obsidian";
+import {CodeOutlineModal} from "./modal-base";
+import { App, Notice } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { filePath } from "./definitions";
 import type { Entry } from "./formats";
@@ -6,7 +7,7 @@ import { OutlineTree } from "./tree";
 import { planTransfer, type TransferMode, type TransferPlan } from "./transfer";
 import { TransferService } from "./transfer-service";
 
-export class TransferModal extends Modal {
+export class TransferModal extends CodeOutlineModal {
   private live=false;
   private active=false;
   constructor(app:App,private view:EditorView,private entry:Entry,private service:TransferService,private mode:TransferMode="copy",private completed:()=>void=()=>{}){super(app);}

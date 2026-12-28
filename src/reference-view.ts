@@ -34,7 +34,7 @@ class ReferenceWidget extends WidgetType {
   constructor(private service:ReferenceView,private path:string,private block:ReferenceBlock,private raw:string){super();}
   eq(other:ReferenceWidget){return this.path===other.path&&this.raw===other.raw&&this.block.from===other.block.from;}
   toDOM(view:EditorView){
-    const el=view.dom.ownerDocument.createElement(this.block.kind==="inline"?"span":"div");
+    const el=createEl(this.block.kind==="inline"?"span":"div");
     this.service.mount({el,view,path:this.path,block:this.block,raw:this.raw,disposers:new Set()});
     return el;
   }
@@ -43,7 +43,7 @@ class ReferenceWidget extends WidgetType {
 
 export class ReferenceView {
   private mounts=new Map<HTMLElement,Mount>();
-  private timer?:ReturnType<typeof setTimeout>;
+  private timer?:number;
   private generation=0;
   private sections=new WeakMap<MarkdownPostProcessorContext,{source:string;text:string;blocks:ReferenceBlock[];lines:number[]}>();
   private pendingMount=false;
@@ -83,7 +83,7 @@ export class ReferenceView {
     if(!cached||cached.source!==section.text){
       const text=section.text.replace(/\r\n/g,"\n");
       const lines=[0];
-      for(const m of text.matchAll(/\n/g))lines.push(m.index!+1);
+      for(const m of text.matchAll(/\n/g))lines.push(m.index+1);
       cached={source:section.text,text,blocks:parseReferences(text),lines};
       this.sections.set(ctx,cached);
     }
@@ -106,7 +106,7 @@ export class ReferenceView {
         if(!ref)continue;
         const matches=anchors.filter(a=>a.getAttribute("data-href")===link.link);
         if(matches.length!==counts.get(link.link))continue;
-        const root=el.ownerDocument.createElement("span");
+        const root=createSpan();
         matches[i].replaceWith(root);
         this.attach(root,ctx,ref,text);
       }
@@ -147,15 +147,15 @@ export class ReferenceView {
       });
       if(matches.length!==group.length)continue;
       for(const [i,paragraph] of matches.entries()){
-        const ref=group[i],root=el.ownerDocument.createElement("div");
+        const ref=group[i],root=createDiv();
         if(paragraph===el)el.replaceChildren(root);else paragraph.replaceWith(root);
         this.attach(root,ctx,ref,text);
       }
     }
   }
   private attach(el:HTMLElement,ctx:MarkdownPostProcessorContext,block:ReferenceBlock,text:string){
-    const service=this;
-    ctx.addChild(new class extends MarkdownRenderChild {onunload(){service.remove(el);}}(el));
+    const dispose=()=>this.remove(el);
+    ctx.addChild(new class extends MarkdownRenderChild {onunload(){dispose();}}(el));
     this.mount({el,path:ctx.sourcePath,raw:text.slice(block.from,block.to),block,disposers:new Set()});
   }
   mount(m:Mount){
@@ -171,14 +171,14 @@ export class ReferenceView {
   }
   close(){
     this.editor?.close();
-    this.generation++;clearTimeout(this.timer);
+    this.generation++;window.clearTimeout(this.timer);
     for(const el of this.mounts.keys())this.remove(el);
   }
   changed(delay=90){
     if(!this.mounts.size)return;
     const generation=++this.generation;
-    clearTimeout(this.timer);
-    this.timer=setTimeout(async()=>{
+    window.clearTimeout(this.timer);
+    this.timer=window.setTimeout(async()=>{
       try{
         this.pendingMount=false;
         if(!this.mounts.size)return;

@@ -61,7 +61,7 @@ export function wikiLinks(text:string):WikiLink[] {
         i+=run.length;continue;
       }
       if(line.startsWith("[[",i)){
-        const match=/^\[\[([^\[\]|\r\n]+)(\|[^\[\]\r\n]*)?\]\]/.exec(line.slice(i));
+        const match=/^\[\[([^[\]|\r\n]+)(\|[^[\]\r\n]*)?\]\]/.exec(line.slice(i));
         if(match){links.push({from:offset+i,to:offset+i+match[0].length,link:match[1],alias:match[2]||""});i+=match[0].length;continue;}
       }
       i++;
@@ -77,7 +77,7 @@ function splitLink(link:string) {
 function fullLink(path:string,from:string,sub:string,resolve:ResolveLink) {
   if(path===from&&sub)return sub;
   for(const f of [path.replace(/\.md$/i,""),path]) {
-    if(f&&!/[#|\[\]\r\n]/.test(f)&&resolve(f,from)===path)return f+sub;
+    if(f&&!/[#|[\]\r\n]/.test(f)&&resolve(f,from)===path)return f+sub;
   }
   throw Error("不能创建无歧义的链接："+path+"（来源："+from+"）");
 }

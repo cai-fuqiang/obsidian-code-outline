@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.2.7
+
+- 增加 MIT 许可证和插件权限说明。优化弹窗、源码注释、摘录选择和调用关系图的样式，改进本机数据读取与弹出窗口兼容性。
+- GitHub Release 提供经过构建来源证明的三个安装文件。手动安装时，将这三个文件放进笔记库的 `.obsidian/plugins/code-outline/` 目录。
+
 ## 1.2.6
 
 - 首次提供 GitHub Release 安装包。下载 `Code-Outline-1.2.6.zip`，解压后将 `code-outline` 目录放入笔记库的 `.obsidian/plugins/`，再重新加载插件。

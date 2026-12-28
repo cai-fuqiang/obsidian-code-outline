@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: sync-main-to-plugin
@@ -30,6 +32,16 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: node .github/scripts/github-release.cjs check
+
+      - name: Attest release files
+        if: env.RELEASE_VERSION != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+          create-storage-record: false
 
       - name: Publish installation files
         shell: bash
