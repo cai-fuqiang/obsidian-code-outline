@@ -1,4 +1,4 @@
-name: Sync main to plugin
+name: Sync plugin and publish releases
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: sync-main-to-plugin
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   sync:
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
@@ -26,10 +26,21 @@ jobs:
       - run: npm test
       - run: python3 -B tests/permalink_test.py
 
+      - name: Check release version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/github-release.cjs check
+
       - name: Publish installation files
         shell: bash
         run: |
           source_sha=$(git rev-parse HEAD)
+          # A queued or retried run must never roll back the installation branch.
+          current=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$source_sha" != "$current" ]]; then
+            echo "A newer push will sync the plugin branch."
+            exit 0
+          fi
           version=$(node -p "require('./manifest.json').version")
           dest="$RUNNER_TEMP/plugin"
           if git show-ref --verify --quiet refs/remotes/origin/plugin; then
@@ -48,3 +59,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Code Outline $version" -m "Source: $source_sha"
           git push origin HEAD:refs/heads/plugin
+
+      - name: Publish GitHub Release
+        if: env.RELEASE_VERSION != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/github-release.cjs publish

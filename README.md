@@ -1,4 +1,4 @@
-# Code Outline 1.2.5
+# Code Outline 1.2.6
 
 Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永久链接粘进笔记，就能对着固定版本的代码写注释，把函数拆成分支和调用点，再把不同笔记里的步骤串成一篇总结。
 
@@ -36,7 +36,7 @@ Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永�
 
 ### 用安装包安装
 
-1. 解压后，把含有上述三个文件的 `code-outline` 目录放进笔记库的 `.obsidian/plugins/`。检查最终路径是 `.obsidian/plugins/code-outline/main.js`，避免多套一层目录。
+1. 从 [GitHub Releases](https://github.com/cai-fuqiang/obsidian-code-outline/releases/latest) 下载 `Code-Outline-版本号.zip`。解压后，把含有上述三个文件的 `code-outline` 目录放进笔记库的 `.obsidian/plugins/`。检查最终路径是 `.obsidian/plugins/code-outline/main.js`，避免多套一层目录。
 2. 重新加载 Obsidian，在「设置 → 第三方插件」中启用 Code Outline。
 3. 打开 Markdown 笔记，切到编辑视图的**实时预览**。按 `Ctrl+P`（macOS 用 `⌘P`）打开命令面板，搜索 `Code Outline`。下文说「运行」时使用命令面板，说「点」时使用界面上的按钮或菜单。
 
@@ -63,7 +63,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.5 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.6 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -684,7 +684,15 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 ### GitHub 自动同步
 
-推送到 `main` 后，[同步工作流](.github/workflows/sync-main-to-plugin.yml) 会构建插件并运行 Node 和 Python 测试。测试通过后，工作流只更新 `plugin` 的 `main.js`、`manifest.json` 和 `styles.css`，并在提交正文记录源码提交号。文件相同时跳过提交。仓库需要允许 GitHub Actions 写入 `plugin`。
+推送到 `main` 后，[同步工作流](.github/workflows/sync-main-to-plugin.yml) 会构建插件并运行 Node 和 Python 测试。测试通过后，工作流将 `main.js`、`manifest.json` 和 `styles.css` 同步到 `plugin`，并在提交正文记录源码提交号。文件相同时跳过提交。
+
+### 自动发布 GitHub Release
+
+同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
+
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.6`），公开发布三个安装文件及 `Code-Outline-1.2.6.zip`。ZIP 内含 `code-outline/` 目录。
+- 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
+- 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 
 可以在 [OverlayFS 示例库](examples/obsidian-my-note/README.md) 中检查跨笔记引用和 Canvas。示例库里的旧版安装文件只用于复现，不参与构建。
 
