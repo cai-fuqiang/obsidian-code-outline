@@ -1,4 +1,5 @@
-import {accessDetail} from "./field-access";
+import {annotationButton,annotationContent} from "./annotation-window";
+import type {noteRenderer} from "./note-renderer";
 import { bookmark, restorePosition } from "./reading-state";
 import { styleStatus } from "./analysis-state";
 import { kinds } from "./kinds";
@@ -7,7 +8,7 @@ import type { AnnotationTree } from "./annotation-tree";
 import { readState, writeState } from "./local-state";
 import { label, type RangeActions } from "./ranges";
 
-export type AnnotationRenderer=()=>{markdown:(el:HTMLElement,text:string)=>void;unload:()=>void};
+export type AnnotationRenderer=()=>ReturnType<typeof noteRenderer>;
 
 export function initialMode(host:HTMLElement){
   try{return readState(host.ownerDocument.defaultView?.localStorage,"annotation-mode")==="simple"?"simple":"detailed";}
@@ -108,24 +109,14 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
       if(linked.ancestors.length>1)panel.createDiv({cls:"co-annotation-path",text:linked.rangePath});
     }
     const render=renderer?.();release=render?.unload;
-    const section=(cls:string,text:string)=>{
-      const part=panel.createDiv({cls});
-      if(render)render.markdown(part,text);else part.textContent=text;
-    };
-    if(entry.note)section("co-annotation-brief",entry.note);
-    if(entry.detail)section("co-annotation-detail",accessDetail(entry.detail));
-    if(entry.lineNotes.size){
-      const list=panel.createDiv({cls:"co-annotation-lines"});
-      const line=Number(target.closest<HTMLElement>("[data-line]")?.dataset.line);
-      for(const [n,note] of [...entry.lineNotes].sort(([a],[b])=>a-b)){
-        const row=list.createDiv();
-        if(n===line)row.classList.add("is-current");
-        row.createSpan({text:"L"+n});row.createSpan({text:note});
-      }
+    const line=Number(target.closest<HTMLElement>("[data-line]")?.dataset.line)||undefined;
+    if(render?.app){
+      const open=annotationButton(meta,render.app,render.sourcePath,entry,line,()=>{
+        if(card===panel)close();
+      });
+      open.createSpan({text:"独立窗口"});
     }
-    if(entry.target)panel.createDiv({cls:"co-annotation-link",text:"关联定义 · "+entry.target});
-    if(!entry.note&&!entry.detail&&!entry.lineNotes.size&&!entry.target)
-      panel.createDiv({cls:"co-annotation-link",text:entry.ref.path+" · "+entry.ref.sha.slice(0,8)});
+    annotationContent(panel,entry,render,line);
     panel.onmouseenter=()=>window.clearTimeout(timer);
     panel.onmouseleave=leave;
     panel.addEventListener("focusin",()=>window.clearTimeout(timer));

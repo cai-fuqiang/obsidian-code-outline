@@ -1,3 +1,4 @@
+import {annotationButton} from "./annotation-window";
 import {CodeOutlineModal} from "./modal-base";
 import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
@@ -762,7 +763,10 @@ export class FunctionReader extends CodeOutlineModal {
         }
         title.createSpan({text:entry.title});
         const render=(cls:string,text:string,owner=entry)=>{
-          const el=body.createDiv({cls});
+          const brief=cls==="co-reader-note";
+          const wrap=brief?body.createDiv("co-reader-brief"):body;
+          if(brief)annotationButton(wrap,this.hostApp,this.file,owner);
+          const el=wrap.createDiv({cls});
           markdown(el,text);
           el.ondblclick=e=>{
             if(!(e.target as HTMLElement).closest("a,button,input"))this.actions.edit(owner);
@@ -889,6 +893,10 @@ export class FunctionReader extends CodeOutlineModal {
         if(snippet)control(actions,"locate","定位逻辑块 "+label(snippet.ref),()=>show(snippet));
         if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;
+        if(!entry.note&&(detail.trim()||entry.lineNotes.size)){
+          const open=annotationButton(headline,this.hostApp,this.file,entry);
+          if(layout)line.insertBefore(open,actions);
+        }
         if(detail.trim()) {
           const expanded=this.details.has(entry.id);
           const toggle=control(line,"message-square-text",(expanded?"隐藏详情 ":"显示详情 ")+entry.title,()=>{

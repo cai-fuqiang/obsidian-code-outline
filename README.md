@@ -1,4 +1,4 @@
-# Code Outline 1.2.12
+# Code Outline 1.2.13
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -90,7 +90,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.12 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.13 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -233,6 +233,8 @@ GitHub 链接必须包含 `github.com`、`/blob/`、**完整的 40 位提交 SHA
 将鼠标移到节点右侧的行号上，点书本图标，或在笔记中运行「进入函数阅读」。左侧显示当前子树，右侧保留整段源码。拖动中间分隔条调整宽度，左上角按钮可隐藏大纲，节点旁的「…」可展开更多操作。
 
 源码右侧的注释栏优先显示简注或详情首行。只有标题时，已关联的调用点优先显示函数定义的标题。找不到定义标题时显示节点自己的标题，没有标题时显示行号。悬停可查看调用点的原始行号。
+
+**在独立窗口读长注释。** 点阅读器左侧简注旁的斜箭头按钮，或悬停源码旁的注释，点卡片右上角的「独立窗口」。只有详情时，按钮在详情开关旁。新窗口可以移动、缩放和独立滚动，退出阅读器后仍可查看。窗口展示打开时的简注、详情和行批注。双击左侧注释仍可编辑，修改后重新打开窗口查看新版。
 
 笔记「大纲」和函数阅读器默认把同名且已关联的调用点和定义合成一行，前提是两者同级，或定义是调用点唯一的子节点。定义可以是未标注类型的旧节点。函数下没有独立说明的同名逻辑块也可合并显示。
 
@@ -737,7 +739,7 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，运行 `npm install --package-lock-only` 同步锁文件，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
 
-- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.12`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.13`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
 - 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
 - 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 

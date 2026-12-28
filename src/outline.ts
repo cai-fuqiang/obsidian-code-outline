@@ -1,3 +1,5 @@
+import {noteRenderer} from "./note-renderer";
+export {noteRenderer} from "./note-renderer";
 import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
 import {accessDetail,type AccessSelection} from "./field-access";
@@ -16,7 +18,7 @@ import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/v
 import { FlowState, FlowView, renderFlow } from "./flow";
 import {bindBasket,type BasketControls} from "./excerpt-basket";
 import { kinds } from "./kinds";
-import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRenderer, setIcon } from "obsidian";
+import { App, editorInfoField, editorLivePreviewField, setIcon } from "obsidian";
 import { SourceStore } from "./source";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
@@ -752,26 +754,4 @@ export function outlineExtension(
     saveFolds(ui.scope,entriesFor(update.state),ui);
   });
   return [field, persist, EditorView.atomicRanges.of(view => view.state.field(field).decorations)];
-}
-
-export function noteRenderer(app:App|undefined,view:EditorView|string) {
-  const sourcePath = typeof view==="string"?view:view.state.field(editorInfoField,false)?.file?.path || "";
-  let component: Component | undefined;
-  const markdown = (el:HTMLElement, text:string) => {
-    if (!app || !text) { el.textContent = text; return; }
-    if (!component) { component = new Component(); component.load(); }
-    el.addClass("markdown-rendered");
-    void MarkdownRenderer.render(app,text,el,sourcePath,component).catch(() => {
-      el.textContent = text;
-    });
-    el.addEventListener("click", e => {
-      const link = (e.target as Element).closest<HTMLElement>("a.internal-link");
-      const href = link?.dataset.href || link?.getAttribute("href");
-      if (!href || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      void app.workspace.openLinkText(href,sourcePath,e.metaKey || e.ctrlKey);
-    });
-  };
-  return {markdown,unload:()=>component?.unload()};
 }

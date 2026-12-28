@@ -1,3 +1,4 @@
+import {ANNOTATION_VIEW,annotationView} from "./annotation-window";
 import {CandidateReview} from "./candidate-review";
 import {hasDispatch} from "./relations";
 import {BatchModal,Favorites,FavoritesModal} from "./organize";
@@ -98,6 +99,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
+    this.registerView?.(ANNOTATION_VIEW,annotationView);
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
     this.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
