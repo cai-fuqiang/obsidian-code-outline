@@ -952,6 +952,20 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-review-row .co-flex>button,.co-review .co-map-body>.co-flex>button {font-size:var(--font-ui-small)}
 .co-review .co-diff:not(:empty) {border-top:1px solid var(--background-modifier-border);padding:.4em}
 .modal.co-dialog .co-modal [hidden] {display:none}
+.co-modal .co-outline-modes {display:flex;gap:.4em;flex-wrap:wrap}
+.co-modal .co-outline-modes button[aria-pressed=true] {background:var(--interactive-accent);color:var(--text-on-accent)}
+.co-relations .co-relation-info {display:flex;align-items:center;justify-content:space-between;gap:.5em;flex-wrap:wrap;font-size:var(--font-ui-small);color:var(--text-muted)}
+.co-relations .co-quick-picks {grid-template-columns:minmax(0,1fr);max-height:30vh}
+.co-relations button.co-quick-pick {min-width:0;margin:0;cursor:pointer}
+.co-relations button.co-quick-pick:hover {border-color:var(--co-purple)}
+.co-relations button.co-quick-pick[aria-pressed=true] strong::before {content:"✓ ";color:var(--co-purple)}
+.co-relations .co-relation-selected {font-size:var(--font-ui-small);overflow-wrap:anywhere;margin-block:.6em}
+.co-relations details details {margin-block:.7em;font-size:var(--font-ui-small)}
+.co-relations :is(.co-map-graph,button)[hidden] {display:none}
+.co-relations .co-relation-note {max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.co-relations .co-relation-footer {display:flex;align-items:center;justify-content:space-between;gap:1em;position:sticky;bottom:0;background:var(--co-bg);padding:.4em 0;border-top:1px solid var(--co-line)}
+.co-relations .co-relation-footer button {flex:none}
+.co-relations button.co-relation-more {background:transparent;color:var(--co-purple);box-shadow:none;border:0;cursor:pointer}
 
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal.co-dialog-reader {
@@ -1181,6 +1195,13 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
   .co-reader .co-reader-bar {gap:.3em;padding:.4em}
   .co-reader .co-reader-bar .co-crumbs {flex-basis:75%}
 }
+:is(.co-entry,.co-reader) button.co-link-type {
+  display:inline-flex;flex:none;align-items:center;white-space:nowrap;font-size:.8em;height:auto;
+  padding:.15em .42em;margin-inline:.25em;color:var(--co-purple);background:var(--co-tint);
+  border:0;border-radius:4px;box-shadow:none;cursor:pointer;
+}
+:is(.co-entry,.co-reader) button.co-link-type:hover {text-decoration:underline}
+.co-entry .co-left[data-kind=field] {flex-wrap:wrap}
 
 .co-knowledge {
   display: flex; flex-direction: column; gap: 9px; height: 100%; min-width: 0;
