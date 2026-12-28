@@ -2,6 +2,12 @@
 
 [安装和使用指南](README.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.2.8
+
+- Added an English quick start with installation steps, a Linux source example, and a summary of data access.
+- 补充英文介绍、安装与使用示例和数据访问说明。插件功能与 1.2.7 相同。
+- 提交 npm 依赖锁文件，发布工作流改用 `npm ci`，方便复现构建。
+
 ## 1.2.7
 
 - 增加 MIT 许可证和插件权限说明。优化弹窗、源码注释、摘录选择和调用关系图的样式，改进本机数据读取与弹出窗口兼容性。

@@ -1,4 +1,24 @@
-# Code Outline 1.2.7
+# Code Outline 1.2.8
+
+Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
+
+[中文使用指南](#使用指南) · [中文安装说明](#安装与更新)
+
+## Quick start
+
+1. In Obsidian Desktop 1.8.7 or later, open **Settings → Community plugins → Browse**. Search for **Code Outline**, install it, and enable it.
+2. Open a Markdown note in **Live Preview** and paste the following link on an empty line.
+
+   ```text
+   https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1656
+   ```
+
+3. Click **选择当前函数** (Select current function). The preview should highlight lines 1656–1702 of `lookup_fast()`. Add a note, choose where to save it, and click **保存** (Save).
+4. To explore a complete call chain, copy [VFS-Call-Chain.md](examples/VFS-Call-Chain.md) into your vault. Hover over the first line range and click the book icon to open the reader.
+
+**Data access**　Uncached public links fetch source files from GitHub. You can map a trusted local repository to read commits with the Git executable instead. The optional Vim integration exchanges notes and jump requests through a local cache directory. The plugin indexes Markdown files for cross-note navigation and writes to the clipboard when you copy a reference.
+
+## 中文说明
 
 Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永久链接粘进笔记，就能对着固定版本的代码写注释，把函数拆成分支和调用点，再把不同笔记里的步骤串成一篇总结。
 
@@ -70,7 +90,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.7 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.8 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -672,7 +692,7 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 开发使用 Node.js 22.13+、npm 和 Python 3。在 `main` 分支含 `package.json` 的目录执行以下命令。
 
 ```sh
-npm install
+npm ci
 npm test
 python3 -B tests/permalink_test.py
 ```
@@ -695,9 +715,9 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 ### 自动发布 GitHub Release
 
-同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
+同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，运行 `npm install --package-lock-only` 同步锁文件，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
 
-- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.7`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.8`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
 - 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
 - 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 
