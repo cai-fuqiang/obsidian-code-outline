@@ -1030,6 +1030,7 @@
 }
 
 /* Function outline: one heading, optional prose, one expandable action row. */
+.co-reader .co-reader-list:not(.co-structure-list) {container:co-functions / inline-size}
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item {
   --indent:min(42%,calc(var(--level) * 1.1em));
   position:relative;flex-wrap:wrap;align-items:flex-start;
@@ -1047,9 +1048,30 @@
   padding:.08em 0;width:auto;max-width:100%;
 }
 .co-reader .co-reader-headline .co-reader-name>span:first-child {overflow-wrap:anywhere;min-width:0}
-.co-reader .co-reader-headline .co-reader-outside {font:.78em var(--co-mono);color:var(--co-mut)}
+/* Reserve one right-aligned slot for the range and the revealed controls. */
+.co-reader .co-reader-tail {display:grid;align-items:center;justify-items:end;min-height:1.6em;margin-left:.35em}
+.co-reader .co-reader-range,.co-reader .co-reader-buttons {grid-area:1 / 1}
+.co-reader .co-reader-range {font:.78em/1.5 var(--co-mono);color:var(--co-mut);white-space:nowrap}
+.co-reader .co-reader-buttons {display:flex;align-items:center}
+.co-reader .co-reader-buttons .co-call-target {
+  width:1.5em;height:1.6em;font-size:inherit;padding:.25em;background:transparent;color:var(--co-soft);
+}
+.co-reader .co-reader-buttons button:hover {color:var(--co-purple);background:var(--co-bg)}
+.co-reader .co-reader-list:not(.co-structure-list) .co-reader-item:is([data-kind=function],[data-kind=call]) {
+  --co-accent:var(--co-fg);
+}
+/* Follow the current selection across the call chain, independent of node type. */
+.co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {
+  --co-accent:#08704b;
+  --co-tint:color-mix(in srgb,var(--co-accent) 9%,var(--co-sub));
+}
+.theme-dark .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item.is-active {--co-accent:#75dbac}
+.co-reader .co-reader-item.is-active .co-reader-symbol svg {color:var(--co-accent)}
+.co-reader .co-reader-item.is-active .co-reader-range {color:var(--co-soft)}
+.co-reader .co-reader-headline .co-reader-name svg {color:var(--co-mut);width:1em;height:1em}
+.co-reader .co-reader-list:not(.co-structure-list) :is([data-kind=function],[data-kind=call]) .co-reader-dot::before {display:none}
+.co-reader .co-reader-headline .co-reader-name:hover {background:transparent;text-decoration:underline}
 .co-reader .co-reader-headline button.co-analysis-status,
-.co-reader .co-reader-headline button.co-call-target:not(.co-access-open):has(svg),
 .co-reader .co-reader-headline button.co-detail-toggle {
   padding:0;background:transparent;align-self:center;height:1.45em;width:1.45em;font-size:.86em;
 }
@@ -1067,8 +1089,27 @@
 .co-reader .co-reader-item-tools[hidden] {display:none}
 .co-reader .co-reader-item-tools .co-reader-control {height:2em;width:2em}
 @media (hover:hover) {
-  .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item:not(:hover,:focus-within,.is-active)
-    > :is(.co-reader-more:not([aria-expanded="true"]),.co-source-toggle) {opacity:0}
+  .co-reader .co-reader-item:not(:hover,:focus-within,:has(.co-reader-more[aria-expanded=true])) .co-reader-buttons {
+    opacity:0;pointer-events:none;
+  }
+  .co-reader .co-reader-item:is(:hover,:focus-within,:has(.co-reader-more[aria-expanded=true])) .co-reader-range {visibility:hidden}
+}
+@media (hover:none) {
+  .co-reader .co-reader-buttons {grid-row:2}
+}
+.co-reader .co-reader-options-list .co-reader-control[hidden] {display:none}
+@container co-functions (max-width:360px) {
+  .co-reader .co-reader-symbol {display:none}
+  .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item {--indent:min(35%,calc(var(--level) * .85em))}
+  .co-reader .co-reader-headline .co-reader-name>span:first-child {font-size:.88em}
+}
+@container co-functions (max-width:290px) {
+  @media (hover:hover) {
+    .co-reader .co-reader-tail {position:absolute;right:.18em}
+  }
+  .co-reader .co-reader-range {display:none}
+  .co-reader .co-reader-item .co-reader-buttons {border-radius:4px;background:var(--co-hover)}
+  .co-reader .co-reader-item.is-active .co-reader-buttons {background:var(--co-tint)}
 }
 .co-reader-options {position:relative;flex:none}
 .co-reader-options summary {cursor:pointer;color:var(--co-soft);font-size:.9em}

@@ -79,7 +79,7 @@ function sections(original, selection) {
   if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
   return result;
 }
-function descendants(rows, at) {
+function descendants(rows, at, localTitle) {
   const root = rows[at];
   const path = [root.entry];
   const found = [];
@@ -90,7 +90,8 @@ function descendants(rows, at) {
     if (contains(root.entry.ref, row.entry.ref)) {
       const chain = [...path, row.entry];
       const rangePath = chain.slice(1).map(({ ref }) => sameFile(root.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
-      found.push({ ...row.entry, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
+      const definitionTitle = row.entry.target ? localTitle?.(row.entry.target) : void 0;
+      found.push({ ...row.entry, definitionTitle, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
     }
     path.push(row.entry);
   }
@@ -1395,57 +1396,6 @@ function parseEntries(text) {
   return parseScanned(scanNote(text));
 }
 
-// src/reuse.ts
-var encode = (s) => encodeURIComponent(s).replaceAll("-", "%2D");
-function reuseMarker(source, target, alias) {
-  return "<!-- co-reuse " + encode(source.url) + " " + target.sha + " " + target.start + (alias ? " " + encode(alias) : "") + " -->";
-}
-var isReuse = (token) => /^<!--\s*co-reuse\s/.test(token);
-function bindings(e) {
-  if (e.kind !== "function" || e.unsafeMetadata) return [];
-  const result = [];
-  for (const token of e.unknownMetadata) {
-    const m = /^<!-- co-reuse (\S+) ([0-9a-f]{40}) ([1-9]\d*)(?: (\S+))? -->$/.exec(token);
-    if (!m || m[1] !== encode(e.ref.url) || m[2] === e.ref.sha) continue;
-    try {
-      const target = parseRef(e.ref.url.replace("/blob/" + e.ref.sha + "/", "/blob/" + m[2] + "/"));
-      const start2 = Number(m[3]);
-      if (target) result.push({ ref: fileRange(target, start2, start2 + (e.ref.end - e.ref.start)), version: m[4] ? decodeURIComponent(m[4]) : void 0 });
-    } catch {
-    }
-  }
-  return result.filter((b) => result.filter((t) => t.ref.sha === b.ref.sha).length === 1);
-}
-function offsetEntry(e, source, target) {
-  const delta = target.start - source.start;
-  const lineNotes = /* @__PURE__ */ new Map();
-  for (const [line, note2] of e.lineNotes) lineNotes.set(line + delta, note2);
-  return { ...e, implementations: void 0, ref: fileRange(target, e.ref.start + delta, e.ref.end + delta), lineNotes };
-}
-function withReuse(snapshot) {
-  const nodes = [];
-  let root, prior, targets = [];
-  for (const n of snapshot.nodes) {
-    const e = n.entry;
-    if (!prior || prior.path !== n.path || prior.entry.to + 1 !== e.from || !root || width(e.indent) <= width(root.entry.indent)) {
-      root = n;
-      targets = bindings(e);
-    }
-    prior = n;
-    nodes.push(n);
-    if (!root || !targets.length || e.unsafeMetadata || !contains(root.entry.ref, e.ref)) continue;
-    for (const target of targets) {
-      nodes.push({
-        ...n,
-        entry: offsetEntry(e, root.entry.ref, target.ref),
-        version: target.version,
-        shared: { origin: e.ref, root: root.entry.id }
-      });
-    }
-  }
-  return { ...snapshot, nodes };
-}
-
 // src/reference-catalog.ts
 var nodeKey = (n) => n.path + "#^" + n.entry.id;
 var ReferenceCatalog = class {
@@ -1591,11 +1541,11 @@ function indexedEntries(path, text) {
   const entries = parseScanned(note2);
   if (!entries.length) return [];
   const ids2 = blockIdLines(text);
-  const titles = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
+  const titles2 = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
   let prior, version;
   return entries.map((entry) => {
     if (!prior || entry.from > prior.to + 1 || !entry.indent || prior.ref.sha !== entry.ref.sha) {
-      const alias = titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
+      const alias = titles2.get(entry.from)?.split(" · ").slice(1).join(" · ");
       version = alias && alias !== entry.ref.sha.slice(0, 8) ? alias : void 0;
     }
     prior = entry;
@@ -1758,6 +1708,105 @@ function sourceMatches(nodes, ref, mode, symbol) {
   const name2 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
   const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name2 === e.title));
   return { matches, historical };
+}
+
+// src/annotation-titles.ts
+function titles(entries, text) {
+  const ids2 = blockIdLines(text);
+  const result = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    const title = entry.title.trim();
+    if (title && title !== label(entry.ref) && ids2.get(entry.id)?.length === 1 && definitionNode(entry))
+      result.set(entry.id, title);
+  }
+  return result;
+}
+function localTitles(rows, text) {
+  let byId;
+  return (target) => {
+    const link = targetParts(target);
+    if (!link || link.file) return;
+    byId ?? (byId = titles(rows.map((row) => row.entry), text()));
+    return byId.get(link.id);
+  };
+}
+function externalTitles(app, source) {
+  const pending2 = /* @__PURE__ */ new Map();
+  async function read2(app2, file) {
+    const live = /* @__PURE__ */ new Set();
+    for (const leaf of app2.workspace.getLeavesOfType("markdown")) {
+      const view = leaf.view;
+      if (view.file?.path !== file.path || view.getMode() !== "source") continue;
+      const cm = view.editor.cm;
+      if (cm?.dom.isConnected) live.add(cm.state.doc.toString());
+    }
+    if (live.size > 1) return /* @__PURE__ */ new Map();
+    const text = live.values().next().value ?? await app2.vault.cachedRead(file);
+    return titles(parseEntries(text), text);
+  }
+  return async (target) => {
+    const link = targetParts(target);
+    if (!app || !link?.file) return;
+    const file = app.metadataCache.getFirstLinkpathDest(link.file, source);
+    if (file?.extension !== "md") return;
+    let result = pending2.get(file.path);
+    if (!result) {
+      result = read2(app, file);
+      pending2.set(file.path, result);
+    }
+    return (await result).get(link.id);
+  };
+}
+
+// src/reuse.ts
+var encode = (s) => encodeURIComponent(s).replaceAll("-", "%2D");
+function reuseMarker(source, target, alias) {
+  return "<!-- co-reuse " + encode(source.url) + " " + target.sha + " " + target.start + (alias ? " " + encode(alias) : "") + " -->";
+}
+var isReuse = (token) => /^<!--\s*co-reuse\s/.test(token);
+function bindings(e) {
+  if (e.kind !== "function" || e.unsafeMetadata) return [];
+  const result = [];
+  for (const token of e.unknownMetadata) {
+    const m = /^<!-- co-reuse (\S+) ([0-9a-f]{40}) ([1-9]\d*)(?: (\S+))? -->$/.exec(token);
+    if (!m || m[1] !== encode(e.ref.url) || m[2] === e.ref.sha) continue;
+    try {
+      const target = parseRef(e.ref.url.replace("/blob/" + e.ref.sha + "/", "/blob/" + m[2] + "/"));
+      const start2 = Number(m[3]);
+      if (target) result.push({ ref: fileRange(target, start2, start2 + (e.ref.end - e.ref.start)), version: m[4] ? decodeURIComponent(m[4]) : void 0 });
+    } catch {
+    }
+  }
+  return result.filter((b) => result.filter((t) => t.ref.sha === b.ref.sha).length === 1);
+}
+function offsetEntry(e, source, target) {
+  const delta = target.start - source.start;
+  const lineNotes = /* @__PURE__ */ new Map();
+  for (const [line, note2] of e.lineNotes) lineNotes.set(line + delta, note2);
+  return { ...e, implementations: void 0, ref: fileRange(target, e.ref.start + delta, e.ref.end + delta), lineNotes };
+}
+function withReuse(snapshot) {
+  const nodes = [];
+  let root, prior, targets = [];
+  for (const n of snapshot.nodes) {
+    const e = n.entry;
+    if (!prior || prior.path !== n.path || prior.entry.to + 1 !== e.from || !root || width(e.indent) <= width(root.entry.indent)) {
+      root = n;
+      targets = bindings(e);
+    }
+    prior = n;
+    nodes.push(n);
+    if (!root || !targets.length || e.unsafeMetadata || !contains(root.entry.ref, e.ref)) continue;
+    for (const target of targets) {
+      nodes.push({
+        ...n,
+        entry: offsetEntry(e, root.entry.ref, target.ref),
+        version: target.version,
+        shared: { origin: e.ref, root: root.entry.id }
+      });
+    }
+  }
+  return { ...snapshot, nodes };
 }
 
 // src/archive.ts
@@ -3570,10 +3619,17 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
     headers.set(child.id, toggle2);
     const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
-    summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
+    const caption = summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
     if (note2) summary.createSpan({ text: note2, cls: "co-embedded-note" });
     const prose = child.detail && proseEditor(child.detail).prose.trim();
     if (!note2 && prose) summary.createSpan({ text: prose.split("\n")[0], cls: "co-embedded-note co-detail-excerpt" });
+    if (!note2 && !prose) {
+      caption.textContent = child.definitionTitle || child.title.trim() || label(ref);
+      if (child.target && !child.definitionTitle) void tools.externalTitle?.(child.target).then((title) => {
+        if (title) caption.textContent = title;
+      }).catch(() => {
+      });
+    }
     if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
     if (prose) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
@@ -4328,9 +4384,9 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       onTitle?.(suggestTitle(lines, ref));
       await Promise.resolve();
       if (!alive || revision2 !== current) return;
-      const plain2 = !prism;
+      const plain3 = !prism;
       render();
-      if (plain2 && await highlighting && alive && revision2 === current && !editing && !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
+      if (plain3 && await highlighting && alive && revision2 === current && !editing && !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
     } catch (error) {
       if (!alive || revision2 !== current) return;
       root.replaceChildren();
@@ -4444,7 +4500,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
       if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t, i) => t.entry !== other.tabs?.[i].entry)) return false;
       return this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.definitionTitle === prior.definitionTitle && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
@@ -4719,6 +4775,7 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
           },
           save: (line, text, scroll, owner) => preserve(scroll, () => annotate?.(owner || entry, view, line, text) ?? false),
           ranges: extract ? {
+            externalTitle: externalTitles(app, view.state.field(import_obsidian10.editorInfoField, false)?.file?.path || ""),
             entry,
             children: this.children,
             onFold: sections2.save,
@@ -4891,10 +4948,11 @@ function outlineExtension(store, edit, add, remove, annotate, app, extract, read
     const linked = /* @__PURE__ */ new Map();
     const embedded = /* @__PURE__ */ new Set();
     if (extract && ui.source.size) {
+      const localTitle = localTitles(rows, () => state.doc.toString());
       rows.forEach((row, index) => {
         const { entry } = row;
         if (embedded.has(entry.id) || !showSource(row)) return;
-        const matches = descendants(rows, index);
+        const matches = descendants(rows, index, localTitle);
         linked.set(entry.id, matches);
         if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
       });
@@ -12353,7 +12411,7 @@ var ComparisonPane = class {
       }
     }
     const body = host.createDiv({ cls: "co-compare-body" });
-    const children = descendants(rows, at);
+    const children = descendants(rows, at, localTitles(rows, () => snapshot));
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
       new import_obsidian37.Notice("对照笔记已变化，请重新选择后保存。");
@@ -12369,6 +12427,7 @@ var ComparisonPane = class {
         return fresh() && this.actions.annotate(this.view, owner || entry, line, text);
       },
       ranges: {
+        externalTitle: externalTitles(this.app, this.file),
         entry,
         children,
         inlineOnly: false,
@@ -12397,6 +12456,59 @@ var ComparisonPane = class {
   }
 };
 
+// src/reader-rows.ts
+function plain2(entry) {
+  if (!entry.kind) return false;
+  const style = kinds[entry.kind];
+  return !entry.status && !entry.detail && !entry.lineNotes.size && !entry.unknownMetadata.length && !entry.unsafeMetadata && !entry.fieldGroup && entry.style.icon === style.icon && entry.style.color === style.color;
+}
+function compactReaderRows(scope, text) {
+  if (!scope.some((r) => r.entry.kind === "block" || r.entry.target)) return scope;
+  const ids2 = blockIdLines(text);
+  const children = /* @__PURE__ */ new Map();
+  const calls = /* @__PURE__ */ new Map();
+  for (const row of scope.slice(1)) {
+    const link = row.entry.target && targetParts(row.entry.target);
+    if (row.entry.kind === "call" && link && !link.file) {
+      const sites = calls.get(link.id) ?? [];
+      sites.push(row);
+      calls.set(link.id, sites);
+    }
+    const list = children.get(row.parent) ?? [];
+    list.push(row);
+    children.set(row.parent, list);
+  }
+  const merged = /* @__PURE__ */ new Map();
+  const hidden = /* @__PURE__ */ new Set();
+  for (const row of scope) {
+    const fn = row.entry;
+    if (fn.kind !== "function" || fn.unsafeMetadata || ids2.get(fn.id)?.length !== 1) continue;
+    const sites = calls.get(fn.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent);
+    const candidate = sites?.length === 1 ? sites[0] : void 0;
+    const site = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && candidate.entry.title === fn.title && plain2(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? candidate.entry : void 0;
+    const blocks = children.get(fn.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn.title && contains(fn.ref, r.entry.ref));
+    const block = blocks?.length === 1 && !blocks[0].hasChildren ? blocks[0].entry : void 0;
+    const snippet2 = block && !block.note && plain2(block) && ids2.get(block.id)?.length === 1 ? block : void 0;
+    if (!site && !snippet2) continue;
+    if (site) hidden.add(site.id);
+    if (snippet2) hidden.add(snippet2.id);
+    merged.set(fn.id, { ...row, site, snippet: snippet2 });
+  }
+  if (!hidden.size) return scope;
+  const result = [];
+  const stack = [];
+  for (const row of scope) {
+    if (hidden.has(row.entry.id)) continue;
+    while (stack.length && stack.at(-1).depth >= row.depth) stack.pop();
+    const parent = stack.at(-1);
+    if (parent) parent.display.hasChildren = true;
+    const display = { ...merged.get(row.entry.id) ?? row, depth: scope[0].depth + stack.length, hasChildren: false };
+    result.push(display);
+    stack.push({ depth: row.depth, display });
+  }
+  return result;
+}
+
 // src/reader.ts
 var import_obsidian38 = require("obsidian");
 var import_commands9 = require("@codemirror/commands");
@@ -12416,6 +12528,8 @@ var FunctionReader = class extends import_obsidian38.Modal {
     this.live = false;
     this.selecting = false;
     this.checkUpdates = [];
+    this.compact = true;
+    this.itemById = /* @__PURE__ */ new Map();
     this.trail = [];
     this.ahead = [];
     this.navigationId = 0;
@@ -12497,6 +12611,11 @@ var FunctionReader = class extends import_obsidian38.Modal {
     };
     host.addEventListener("pointerdown", (event) => {
       if (!more.contains(event.target)) more.open = false;
+    });
+    this.compactButton = control(tools, "list-tree", "显示完整大纲", () => {
+      this.compact = !this.compact;
+      this.renderTree();
+      this.itemById.get(this.active)?.scrollIntoView?.({ block: "nearest" });
     });
     this.numbers = control(tools, "list-ordered", "显示编号", () => {
       this.actions.orders.toggleNumbers(this.view);
@@ -12896,7 +13015,7 @@ var FunctionReader = class extends import_obsidian38.Modal {
     const old = this.active;
     this.active = entry.id;
     this.sourceHidden = false;
-    this.collapsed.delete(owner.id);
+    const wasClosed = this.collapsed.delete(owner.id);
     if (this.grouped) for (let e = entry; e; e = this.byId.get(this.parents.get(e.id) || "")) {
       if (declaration(e)?.field) this.closedGroups.delete(e.fieldGroup || "");
     }
@@ -12913,10 +13032,10 @@ var FunctionReader = class extends import_obsidian38.Modal {
       else this.renderTree();
       return;
     }
-    if (!this.list.querySelector('[data-node="' + entry.id + '"]')) this.renderTree();
+    if (wasClosed || !this.itemById.has(entry.id)) this.renderTree();
     else {
-      this.list.querySelector('[data-node="' + old + '"]')?.classList.remove("is-active");
-      this.list.querySelector('[data-node="' + entry.id + '"]')?.classList.add("is-active");
+      this.itemById.get(old)?.classList.remove("is-active");
+      this.itemById.get(entry.id)?.classList.add("is-active");
     }
     this.list.querySelector(".co-reader-item.is-active")?.scrollIntoView?.({ block: "nearest" });
     this.jump(this.nav, entry, owner);
@@ -12976,7 +13095,7 @@ var FunctionReader = class extends import_obsidian38.Modal {
     this.nav = void 0;
     this.position = void 0;
     this.code = void 0;
-    const children = descendants(scope, scope.findIndex((r) => r.entry.id === root.id));
+    const children = descendants(scope, scope.findIndex((r) => r.entry.id === root.id), localTitles(rows, () => this.snapshot));
     const childrenById = new Set(children.map((e) => e.id));
     this.crumbs.replaceChildren();
     this.trail.forEach((frame, i) => {
@@ -13011,6 +13130,7 @@ var FunctionReader = class extends import_obsidian38.Modal {
     const rootClosed = () => this.sourceHidden || ancestry.some((id) => this.collapsed.has(id));
     const initiallyClosed = rootClosed();
     const layout = declaration(outline)?.field === "" ? fieldLayout(scope) : void 0;
+    const compactRows = layout ? scope : compactReaderRows(scope, this.snapshot);
     let sourceLines = [];
     let expandAll;
     const changeGroup = (fields, rename = false) => {
@@ -13054,9 +13174,13 @@ var FunctionReader = class extends import_obsidian38.Modal {
       const top = this.restoreListTop ?? this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach((r) => r.classList.remove("co-field-hover"));
       this.checkUpdates = [];
+      this.itemById.clear();
       this.list.replaceChildren();
       this.list.classList.toggle("co-structure-list", !!layout);
-      const display = layout ? [...layout.flat] : scope;
+      this.compactButton.hidden = compactRows === scope || this.selecting || numbered;
+      this.compactButton.title = this.compact ? "显示完整大纲" : "合并重复节点";
+      this.compactButton.setAttribute("aria-label", this.compactButton.title);
+      const display = layout ? [...layout.flat] : this.compact && !this.selecting && !numbered ? compactRows : scope;
       if (layout) {
         const summary = this.list.createDiv({ cls: "co-struct-summary" });
         summary.createEl("strong", { text: "已记录 " + layout.fields.length + " 个字段" });
@@ -13121,8 +13245,10 @@ var FunctionReader = class extends import_obsidian38.Modal {
           continue;
         }
         if (row.depth > skip) continue;
-        const entry = row.entry;
-        const folded = this.collapsed.has(entry.id);
+        const { entry, site, snippet: snippet2 } = row;
+        const nested = site && row.parent === site.id;
+        const branch2 = nested ? site : entry;
+        const folded = this.collapsed.has(entry.id) || this.collapsed.has(branch2.id);
         skip = folded ? row.depth : Infinity;
         const line = this.list.createDiv({ cls: "co-reader-item" });
         if (entry.kind) line.dataset.kind = entry.kind;
@@ -13131,14 +13257,22 @@ var FunctionReader = class extends import_obsidian38.Modal {
         const level2 = row.depth - rows[at].depth;
         line.style.setProperty("--level", String(level2));
         if (level2 > 0) line.addClass("co-nested");
-        line.classList.toggle("is-active", this.active === entry.id);
-        orders.bind(this.view, row, line, line, numbered, outline.id, !!layout);
+        if (site) line.dataset.site = site.id;
+        for (const node of [entry, site, snippet2]) {
+          if (!node) continue;
+          this.itemById.set(node.id, line);
+          if (node.id === this.active) line.addClass("is-active");
+        }
+        orders.bind(this.view, row, line, line, numbered, outline.id, !!layout || !!site || !!snippet2);
         if (this.selecting && this.actions.excerpts) {
           this.checkUpdates.push(basketCheck(line, this.actions.excerpts, { path: this.file, entry }, this.via));
         }
-        if (row.hasChildren) {
+        if (row.hasChildren || folded) {
           const arrow = control(line, folded ? "chevron-right" : "chevron-down", folded ? "展开分支" : "收起分支", () => {
-            if (!this.collapsed.delete(entry.id)) this.collapsed.add(entry.id);
+            if (folded) {
+              this.collapsed.delete(branch2.id);
+              this.collapsed.delete(entry.id);
+            } else this.collapsed.add(branch2.id);
             updateFolds();
           });
           arrow.setAttribute("aria-expanded", String(!folded));
@@ -13147,14 +13281,18 @@ var FunctionReader = class extends import_obsidian38.Modal {
         const headline = layout ? body : body.createDiv({ cls: "co-reader-headline" });
         const name2 = headline.createEl("button", { type: "button", cls: "co-reader-name" });
         const title = name2.createSpan();
-        const redundantIcon = !layout && (entry.kind === "block" && entry.style.icon === "layers" || entry.kind === "call" && entry.target && entry.style.icon === "arrow-up-right");
-        if (entry.style.icon !== "none" && !redundantIcon) (0, import_obsidian38.setIcon)(title.createSpan(), entry.style.icon);
+        const icon = !layout && entry.kind === "call" && entry.style.icon === "arrow-up-right" ? "square-function" : entry.style.icon;
+        if (icon !== "none" && (layout || entry.kind !== "block" || icon !== "layers")) {
+          const symbol = title.createSpan();
+          if (icon === "square-function") symbol.addClass("co-reader-symbol");
+          (0, import_obsidian38.setIcon)(symbol, icon);
+        }
         title.createSpan({ text: entry.title });
-        const render = (cls, text) => {
+        const render = (cls, text, owner = entry) => {
           const el = body.createDiv({ cls });
           markdown(el, text);
           el.ondblclick = (e) => {
-            if (!e.target.closest("a,button,input")) this.actions.edit(entry);
+            if (!e.target.closest("a,button,input")) this.actions.edit(owner);
           };
         };
         if (entry.status) {
@@ -13167,10 +13305,12 @@ var FunctionReader = class extends import_obsidian38.Modal {
           }
           if (this.actions.status) badge.onclick = () => this.actions.status?.(entry);
         }
+        if (site?.note) render("co-reader-note", site.note, site);
         if (entry.note) render("co-reader-note", entry.note);
         name2.title = entry.ref.path + " " + label(entry.ref);
         const parent = row.parent && this.byId.get(row.parent);
-        if (parent && !contains(parent.ref, entry.ref)) {
+        const outside = parent && !contains(parent.ref, entry.ref);
+        if (layout && outside) {
           name2.createSpan({ cls: "co-reader-outside", text: "↗ " + label(entry.ref), attr: { title: name2.title } });
         }
         const decl = declaration(entry);
@@ -13202,21 +13342,28 @@ var FunctionReader = class extends import_obsidian38.Modal {
         }
         if (decl) name2.title = "struct " + decl.qualified + " · " + name2.title;
         else if (entry.kind) name2.title = kinds[entry.kind].label + " · " + name2.title;
+        if (site) name2.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
         name2.onclick = () => {
-          if (entry.kind === "call") void this.follow(entry);
+          if (entry.kind === "call" && (layout || entry.target)) void this.follow(entry);
           else show(entry);
         };
-        if (entry.kind === "call") {
-          const action = entry.target ? "进入定义" : hasDispatch(entry.detail) ? "源码关系" : "关联定义";
-          const go = headline.createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
-          if (layout || !entry.target) go.textContent = action;
-          else (0, import_obsidian38.setIcon)(go, "arrow-up-right");
-          go.onclick = () => void this.follow(entry);
+        const call = site ?? (entry.kind === "call" ? entry : void 0);
+        const tail = layout ? line : line.createDiv("co-reader-tail");
+        if (!layout && (outside || entry.kind === "function" || entry.kind === "call")) {
+          tail.createSpan({ cls: "co-reader-range", text: label(entry.ref), attr: { title: name2.title } });
+        }
+        const buttons = layout ? line : tail.createDiv("co-reader-buttons");
+        if (call) {
+          const action = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
+          const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
+          if (layout) go.textContent = action;
+          else (0, import_obsidian38.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
+          go.onclick = () => void this.follow(call);
         }
         const isRoot = entry.id === root.id;
         if (isRoot || childrenById.has(entry.id) && !rootClosed()) {
           const hidden = isRoot ? rootClosed() : folded || hiddenRanges.has(entry.id);
-          const source = control(line, "code-xml", hidden ? "展开本节点源码" : "收起本节点源码", () => {
+          const source = control(buttons, "code-xml", hidden ? "展开本节点源码" : "收起本节点源码", () => {
             if (!isRoot) {
               toggleRange?.(entry.id);
               return;
@@ -13233,7 +13380,7 @@ var FunctionReader = class extends import_obsidian38.Modal {
         }
         const actions = line.createDiv({ cls: "co-reader-item-tools" });
         if (!layout) {
-          const more = control(line, "ellipsis", "更多操作 " + entry.title, () => {
+          const more = control(buttons, "ellipsis", "更多操作 " + entry.title, () => {
             const open = actions.hidden;
             for (const other of this.list.querySelectorAll(".co-reader-item-tools:not([hidden])")) {
               other.hidden = true;
@@ -13274,10 +13421,12 @@ var FunctionReader = class extends import_obsidian38.Modal {
           } else control(actions, "list-plus", "关联字段 " + entry.title, () => this.actions.access?.(entry));
         }
         if (this.actions.status && !entry.status) control(actions, "list-checks", "设置分析状态 " + entry.title, () => this.actions.status?.(entry));
-        if (entry.kind === "call") {
-          control(actions, "crosshair", "定位调用点 " + entry.title, () => show(entry));
-          if (entry.target || hasDispatch(entry.detail)) control(actions, "link", "更改定义关联 " + entry.title, () => this.actions.link(entry));
+        if (call) {
+          control(actions, "crosshair", "定位调用点 " + call.title, () => show(call));
+          if (call.target || hasDispatch(call.detail)) control(actions, "link", "更改定义关联 " + call.title, () => this.actions.link(call));
         }
+        if (site) control(actions, "pencil-line", "编辑调用点 " + site.title, () => this.actions.edit(site));
+        if (snippet2) control(actions, "locate", "定位逻辑块 " + label(snippet2.ref), () => show(snippet2));
         if (this.actions.references && (!entry.kind || entry.kind === "function")) control(actions, "git-merge", "查看反向引用 " + entry.title, () => this.actions.references?.(entry));
         const detail = layout ? accessDetail(entry.detail) : proseEditor(entry.detail).prose;
         if (detail.trim()) {
@@ -13321,6 +13470,7 @@ var FunctionReader = class extends import_obsidian38.Modal {
         return fresh() && this.actions.annotate(owner || root, line, text);
       },
       ranges: {
+        externalTitle: externalTitles(this.hostApp, this.file),
         entry: root,
         children,
         inlineOnly: false,
