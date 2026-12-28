@@ -1,0 +1,366 @@
+{
+  "main": {
+    "id": "50a479c6807edde1",
+    "type": "split",
+    "children": [
+      {
+        "id": "84cf83b5824625fc",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "86ced333a6c52d19",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "01-project/00-overlayfs 学习/test.md",
+                "mode": "source",
+                "source": false,
+                "backlinks": null,
+                "propertiesDisplay": null,
+                "inlineTitle": null
+              },
+              "icon": "lucide-file",
+              "title": "test"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "06f5d7208d5a84fb",
+    "type": "split",
+    "children": [
+      {
+        "id": "1b76a27d0fa8c883",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "27205bb75c373204",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "文件列表"
+            }
+          },
+          {
+            "id": "6b6d7f32e72fefb2",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "搜索"
+            }
+          },
+          {
+            "id": "64021c399e6e0513",
+            "type": "leaf",
+            "state": {
+              "type": "empty",
+              "state": {},
+              "icon": "lucide-file",
+              "title": "新标签页"
+            }
+          },
+          {
+            "id": "da98be970893dd39",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "书签"
+            }
+          },
+          {
+            "id": "49d762a22a6eaeaa",
+            "type": "leaf",
+            "state": {
+              "type": "hearth-home-view",
+              "state": {},
+              "icon": "hearth-crystal",
+              "title": "主页"
+            }
+          }
+        ],
+        "currentTab": 4
+      }
+    ],
+    "direction": "horizontal",
+    "width": 341.4909019470215
+  },
+  "right": {
+    "id": "dd0d68d2635be880",
+    "type": "split",
+    "children": [
+      {
+        "id": "029875495e3dedf3",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "d9e4923e33de3bc4",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "04-Zettelkasten-Source/01a-kvm-mmu/tdp_mmu.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": true,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": false
+              },
+              "icon": "links-coming-in",
+              "title": "反向链接"
+            }
+          },
+          {
+            "id": "55e306d1cf2ef618",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "04-Zettelkasten-Source/01a-kvm-mmu/tdp_mmu.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "出链"
+            }
+          },
+          {
+            "id": "40f7570128245025",
+            "type": "leaf",
+            "state": {
+              "type": "empty",
+              "state": {},
+              "icon": "lucide-file",
+              "title": "新标签页"
+            }
+          },
+          {
+            "id": "8464ccb7c3ef9318",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "标签"
+            }
+          },
+          {
+            "id": "4817004c48ec33c4",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "添加笔记属性"
+            }
+          },
+          {
+            "id": "b6c5504e14c34e81",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "04-Zettelkasten-Source/01a-kvm-mmu/10-spt-pre_fault可以通过预填充spte减少因PF 造成的vm-exit.md",
+                "followCursor": false,
+                "showSearch": true,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "大纲"
+            }
+          },
+          {
+            "id": "f805caf61df6fce3",
+            "type": "leaf",
+            "state": {
+              "type": "planner-timeline",
+              "state": {},
+              "icon": "calendar-with-checkmark",
+              "title": "Timeline"
+            }
+          },
+          {
+            "id": "26012303388dde3f",
+            "type": "leaf",
+            "state": {
+              "type": "planner-time-tracker",
+              "state": {},
+              "icon": "timer",
+              "title": "Time Tracker"
+            }
+          },
+          {
+            "id": "2d2729f27556aebf",
+            "type": "leaf",
+            "state": {
+              "type": "hinote-view",
+              "state": {},
+              "icon": "highlighter",
+              "title": "HiNote"
+            }
+          },
+          {
+            "id": "e82d4d20bd5559f7",
+            "type": "leaf",
+            "state": {
+              "type": "copilot-chat-view",
+              "state": {},
+              "icon": "message-square",
+              "title": "Copilot"
+            }
+          },
+          {
+            "id": "b866e3b93f247d85",
+            "type": "leaf",
+            "state": {
+              "type": "excalidraw-sidepanel",
+              "state": {},
+              "icon": "excalidraw-icon",
+              "title": "Excalidraw 侧边面板"
+            }
+          },
+          {
+            "id": "58eb6520b5e3a32b",
+            "type": "leaf",
+            "state": {
+              "type": "planner-timeline",
+              "state": {},
+              "icon": "calendar-with-checkmark",
+              "title": "Timeline"
+            }
+          },
+          {
+            "id": "c704102efd78a028",
+            "type": "leaf",
+            "state": {
+              "type": "file-properties",
+              "state": {
+                "file": "Excalidraw/io_uring_setup.excalidraw.md"
+              },
+              "icon": "lucide-info",
+              "title": "笔记属性"
+            }
+          }
+        ],
+        "currentTab": 8
+      }
+    ],
+    "direction": "horizontal",
+    "width": 563.0845336914062,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "code-outline:打开源码知识库": false,
+      "switcher:打开快速切换": false,
+      "graph:查看关系图谱": false,
+      "canvas:新建白板": false,
+      "daily-notes:打开/创建今天的日记": false,
+      "templates:插入模板": false,
+      "command-palette:打开命令面板": false,
+      "bases:新建数据库": false,
+      "obsidian-excalidraw-plugin:新建绘图文件": false,
+      "templater-obsidian:Templater": false,
+      "pdf-plus:PDF++: Toggle auto-copy": false,
+      "pdf-plus:PDF++: Toggle auto-focus": false,
+      "pdf-plus:PDF++: Toggle auto-paste": false,
+      "webpage-html-export:导出为HTML": false,
+      "obsidian-day-planner:Open Timeline": false,
+      "obsidian-day-planner:Open Multi-Day View": false,
+      "hi-note:HiNote": false,
+      "copilot:Open Copilot Chat": false,
+      "markdown-table-editor:Open Markdown Table Editor": false,
+      "hearth:打开 Hearth 主页": false,
+      "merlay:Merlay": false,
+      "code-outline:添加源码": false
+    }
+  },
+  "active": "27205bb75c373204",
+  "lastOpenFiles": [
+    "01-project/00-overlayfs 学习/test - 源码流程图.canvas",
+    "01-project/00-overlayfs 学习/01-vfs.md",
+    "01-project/00-overlayfs 学习/test.md",
+    "Code/linux/block/blk-mq-debugfs.h.md",
+    "Code/linux/include/linux/dcache.h.md",
+    "01-project/00-overlayfs 学习/test - 源码流程图 2.canvas",
+    "01-project/00-overlayfs 学习/2-patch修复.md",
+    "Excalidraw/Drawing 2026-12-25 21.41.52.excalidraw.md",
+    "Code/linux/include/linux/dcache.h - 源码流程图.canvas",
+    "test.md",
+    "01-project/00-overlayfs 学习/00-ovl.md",
+    "01-project/00-overlayfs 学习/01-vfs-lookup.md",
+    "01-project/安全容器调研/监控/安全容器监控项.md",
+    "01-project/安全容器调研/监控",
+    "dentry.h.md",
+    "Code/linux/include/linux",
+    "Code/linux/include",
+    "Code/linux/block",
+    "Code/linux/fs/namei.c.md",
+    "Code/linux/fs/file.c.md",
+    "Code/linux/fs",
+    "Code/linux",
+    "file:/Users/wangfuqiang49/Library/Application Support/com.jd.me/data/ee/wangfuqiang49/file/SB=926bbc7ba171df256b970aeec….md",
+    "Code/linux/arch/loongarch/kernel/alternative.c.md",
+    "Code/linux/arch/loongarch/kernel",
+    "Code/linux/arch/loongarch",
+    "Code/linux/arch",
+    "Code",
+    "01-project/安全容器调研/ff-竞品调研/火山引擎 - 沙箱.md",
+    "01-project/安全容器调研/ff-竞品调研/阿里云 -- FC.md",
+    "01-project/安全容器调研/ff-竞品调研/阿里云 - agent 沙箱.md",
+    "01-project/安全容器调研/ff-竞品调研/00-竞品调研.md",
+    "01-project/异构装机/arm64 异构装机/arm64 异构装机.md",
+    "01-project/obsidian插件自研/code-outline.md",
+    "01-project/异构装机/arm64 异构装机/module-setup.sh.md",
+    "01-project/异构装机/arm64 异构装机/nfs-overlay.sh.md",
+    "01-project/未命名.md",
+    "01-project/03-nfs制作/00-nfs-rootfs-arm64.md",
+    "rust程序设计.webp",
+    "rust程序设计 9.webp",
+    "rust程序设计 8.webp",
+    "rust程序设计 7.webp",
+    "rust程序设计 6.webp",
+    "rust程序设计 5.webp",
+    "rust程序设计 4.webp",
+    "rust程序设计 3.webp",
+    "rust程序设计 2.webp",
+    "rust程序设计 1.webp",
+    "未命名.canvas",
+    "01-project/调研PVM/archive/PVM.canvas",
+    "11-archive/01-completed-project/调研PVM-new/archive/PVM.canvas",
+    "01-project/调研PVM/PVM.canvas",
+    "test/test.canvas"
+  ]
+}

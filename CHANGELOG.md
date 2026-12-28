@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.2.2
+
+- 新增 [OverlayFS 示例库](examples/obsidian-my-note/README.md)，可对照笔记中的字段引用和 Canvas 中的调用关系。
+- 推送到 GitHub 的 `main` 后自动构建并测试，通过后将三个安装文件同步到 `plugin`。安装文件无变化时跳过提交。
+
 ## 1.2.1
 
 - 候选审核在写入前核对磁盘、编辑窗口和预览的证据，保存落盘后再完成回执。恢复时复查节点和赋值内容，无法确认时留给人工处理。

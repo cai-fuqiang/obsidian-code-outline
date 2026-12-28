@@ -1,4 +1,4 @@
-# Code Outline 1.2.1
+# Code Outline 1.2.2
 
 Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永久链接粘进笔记，就能对着固定版本的代码写注释，把函数拆成分支和调用点，再把不同笔记里的步骤串成一篇总结。
 
@@ -63,7 +63,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.1 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.2 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -675,6 +675,12 @@ python3 -B tests/permalink_test.py
 | 两个内核版本之间的迁移 | `node tests/kernel-versions.cjs /path/to/old /path/to/new` |
 
 Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相应源码快照，具体版本、桌面检查与性能范围见[阅读与引用验收记录](docs/reader-acceptance.md)。本文截图取自 Obsidian 1.16.2 的临时笔记库，使用示例对应提交的 Linux 源码。
+
+### GitHub 自动同步
+
+推送到 `main` 后，[同步工作流](.github/workflows/sync-main-to-plugin.yml) 会构建插件并运行 Node 和 Python 测试。测试通过后，工作流只更新 `plugin` 的 `main.js`、`manifest.json` 和 `styles.css`，并在提交正文记录源码提交号。文件相同时跳过提交。仓库需要允许 GitHub Actions 写入 `plugin`。
+
+可以在 [OverlayFS 示例库](examples/obsidian-my-note/README.md) 中检查跨笔记引用和 Canvas。示例库里的旧版安装文件只用于复现，不参与构建。
 
 ### 发布到本机 Git 仓库
 
