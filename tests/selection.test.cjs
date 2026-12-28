@@ -328,7 +328,7 @@ test("context Shift selection can be copied and assigned to current node without
   assert(undo(v));assert.equal(tree().text,parent);
 });
 
-test("annotation column hides all titles, keeps descriptions and shows ranges on collapse",async t=>{
+test("annotation column keeps descriptions, uses lone titles and shows ranges for collapsed notes",async t=>{
   const text=[parent,
     "  - [fn14()]("+link(14,16)+") 核对父目录 <!-- co-type flow --> ^co-block",
     "    - [L15]("+link(15)+") 💬 子节点的行批注",
@@ -348,7 +348,7 @@ test("annotation column hides all titles, keeps descriptions and shows ranges on
   assert(el('[data-node="co-lock"] .co-embedded-label').hidden);
   assert(!el('[data-node="co-lock"]').textContent.includes('父目录加锁'));
   assert(el('[data-node="co-lock"] .co-embedded-icon'));
-  assert(!el('[data-node="co-empty"] .co-embedded-label').hidden);
+  assert.equal(el('[data-node="co-empty"] .co-embedded-label').textContent,"fn21()");
   const note=el('.co-preview-row[data-line="15"] .co-annotations .co-line-note');
   assert.equal(note.dataset.owner,"co-block");
   assert.equal(note.textContent,"子节点的行批注");
@@ -366,6 +366,59 @@ test("annotation column hides all titles, keeps descriptions and shows ranges on
   block.click();
   assert(q(block,'.co-embedded-label').hidden);assert(!note.hidden);
   assert.equal(tree().text,text);
+});
+
+test("title-only labels prefer a unique definition and track renames outside the preview",async t=>{
+  const text=[parent,
+    "  - [site]("+link(14)+") <!-- co-type call --> [[#^co-def|函数定义]] ^co-site",
+    "  - [fallback]("+link(15)+") <!-- co-type call --> [[#^co-missing|函数定义]] ^co-broken",
+    "  - [ ]("+link(16,18)+") ^co-blank",
+    "  - [L21]("+link(21)+") <!-- co-type call --> [[#^co-range|函数定义]] ^co-untitled",
+    "  - [detail]("+link(22)+") ^co-detail",
+    "    <!-- co-detail -->","    keep this excerpt","    <!-- /co-detail -->",
+    "", "- [apply_size()]("+link(53,88)+") <!-- co-type function --> ^co-def",
+    "- [L90–99]("+link(90,99)+") <!-- co-type function --> ^co-range"
+  ].join("\n");
+  const {v,el,tree}=await open(t,text);
+  const caption=id=>el('.co-embedded[data-node="co-'+id+'"] .co-embedded-label');
+  assert.equal(caption("site").textContent,"apply_size()");
+  assert.equal(caption("broken").textContent,"fallback");
+  assert.equal(caption("blank").textContent,"L16–18");
+  assert.equal(caption("untitled").textContent,"L21");
+  assert.equal(el(".co-detail-excerpt").textContent,"keep this excerpt");
+  assert.match(caption("site").parentElement.parentElement.getAttribute("aria-description"),/L14/);
+  assert.equal(tree().text,text);
+  const from=text.indexOf("apply_size");
+  v.dispatch({changes:{from,to:from+10,insert:"apply_caps"}});await tick();
+  assert.equal(caption("site").textContent,"apply_caps()");
+  v.dispatch({changes:{from:v.state.doc.length,insert:"\n\nDuplicate ^co-def"}});await tick();
+  assert.equal(caption("site").textContent,"site");
+});
+
+test("reader resolves shared cross-note titles once without opening a tab",async t=>{
+  const text=[parent,
+    "  - [site]("+link(14)+") <!-- co-type call --> [[Other#^co-def|函数定义]] ^co-site",
+    "  - [again]("+link(19)+") <!-- co-type call --> [[Other#^co-def|函数定义]] ^co-again",
+    "  - [backup]("+link(21)+") <!-- co-type call --> [[Other#^co-block|函数定义]] ^co-backup"
+  ].join("\n");
+  const {p,click,tree}=await open(t,text);
+  let reads=0;
+  p.app.workspace.getLeavesOfType=()=>[];
+  p.app.metadataCache={getFirstLinkpathDest:(name,source)=>name==="Other"&&source==="Sample.md"?{path:"Other.md",extension:"md"}:null};
+  p.app.vault={cachedRead:async()=>{
+    reads++;
+    return "- [init_factory_command()]("+link(50,60)+") <!-- co-type function --> ^co-def\n"+
+      "- [wrong]("+link(65)+") <!-- co-type block --> ^co-block";
+  }};
+  click(".co-read");await tick();
+  const reader=q(document,".co-reader");
+  const caption=id=>q(reader,'.co-embedded[data-node="co-'+id+'"] .co-embedded-label').textContent;
+  assert.equal(caption("site"),"init_factory_command()");
+  assert.equal(caption("again"),"init_factory_command()");
+  assert.equal(caption("backup"),"backup");
+  assert.equal(reads,1);
+  assert.equal(tree().text,text);
+  q(reader,'[title="退出阅读"]').click();
 });
 
 test("line notes sharing a row show their owners and editing stays outside the annotation column",async t=>{

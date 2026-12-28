@@ -1,3 +1,4 @@
+import {externalTitles,localTitles} from "./annotation-titles";
 import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
 import {checkBlockId} from "./formats";
@@ -573,7 +574,7 @@ export class FunctionReader extends Modal {
     if(!this.byId.has(this.active))this.active=root.id;
     if(this.code)this.restoreListTop=this.list.scrollTop;
     this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
-    const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id));
+    const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id),localTitles(rows,()=>this.snapshot));
     const childrenById=new Set(children.map(e=>e.id));
     this.crumbs.replaceChildren();
     this.trail.forEach((frame,i)=>{
@@ -915,6 +916,7 @@ export class FunctionReader extends Modal {
         return fresh() && this.actions.annotate(owner||root,line,text);
       },
       ranges:{
+        externalTitle:externalTitles(this.hostApp,this.file),
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
         tree:{closed:this.collapsed,expand:ids=>{
           for(const id of ids) this.collapsed.delete(id);

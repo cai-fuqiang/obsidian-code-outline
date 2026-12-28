@@ -379,10 +379,16 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");
     headers.set(child.id,toggle);
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
-    summary.createSpan({cls:"co-embedded-label",text:label(ref)});
+    const caption=summary.createSpan({cls:"co-embedded-label",text:label(ref)});
     if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
     const prose=child.detail&&proseEditor(child.detail).prose.trim();
     if(!note && prose) summary.createSpan({text:prose.split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
+    if(!note && !prose){
+      caption.textContent=child.definitionTitle || child.title.trim() || label(ref);
+      if(child.target && !child.definitionTitle)void tools.externalTitle?.(child.target).then(title=>{
+        if(title)caption.textContent=title;
+      }).catch(()=>{/* Keep the call-site caption if the linked note is unavailable. */});
+    }
     if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
     if(prose){
       const indicator=chip.createSpan({cls:"co-embedded-info"});
