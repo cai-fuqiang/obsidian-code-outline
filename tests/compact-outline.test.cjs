@@ -28,6 +28,73 @@ function setup(t,text=doc){
 }
 const row=id=>'[data-co-id="co-'+id+'"] ';
 const merged=["root","init","new","create","size"];
+const kata=[
+  node(0,"main","kata-ctl: main","1-L10").replace(" <!-- co-type function -->",""),
+  node(1,"site","real_main","5","call"),
+  node(2,"body","real_main","15-L70").replace(" <!-- co-type function -->",""),
+  node(3,"parse","KataCtlCli::parse","16","block","","解析命令行参数"),
+  node(3,"factory","handle_factory","44","call")
+].join("\n");
+test("a sole same-name legacy body collapses into its call without creating a link",async t=>{
+  const {q,click,ids,view}=setup(t,kata);
+  assert.deepEqual(ids(),["main","body","parse","factory"]);
+  assert.equal(q(row("body")+".co-title").textContent,"real_main()");
+  assert.equal(q(row("body")+".co-node-icon").dataset.icon,"square-function");
+  assert.equal(q(row("body")+".co-call-target").getAttribute("aria-label"),"关联定义");
+  assert.equal(q(row("parse")).style.getPropertyValue("--co-depth"),"2");
+  click(row("body")+".co-arrow");assert.deepEqual(ids(),["main","body"]);
+  click(row("body")+".co-arrow");
+  click(row("body")+".co-title");await tick();
+  assert(q(row("body")+'[data-line="15"]'));
+  click(row("body")+".co-site-location");await tick();
+  assert(document.querySelector('.co-reader [data-line="5"]'));
+  document.querySelector('[title="退出阅读"]').click();
+  click('[title="显示完整大纲"]');
+  assert.deepEqual(ids(),["main","site","body","parse","factory"]);
+  assert.equal(view.state.doc.toString(),kata);
+});
+test("a linked untyped definition works in both outlines",async t=>{
+  const text=kata.replace(" ^co-site"," [[#^co-body|函数定义]] ^co-site");
+  const {q,click,ids,view}=setup(t,text);
+  assert.deepEqual(ids(),["main","body","parse","factory"]);
+  assert.equal(q(row("body")+".co-call-target").getAttribute("aria-label"),"进入定义");
+  click(row("main")+".co-read");await tick();
+  const items=[...document.querySelectorAll(".co-reader-item")];
+  assert.deepEqual(items.map(el=>el.dataset.node),["co-main","co-body","co-parse","co-factory"]);
+  assert.equal(items[1].dataset.site,"co-site");
+  assert(items[1].querySelector(".co-reader-symbol"));
+  document.querySelector('[title="退出阅读"]').click();
+  assert.equal(view.state.doc.toString(),text);
+});
+test("a manually nested function retains both notes and separates again on rename",t=>{
+  const text=[
+    node(0,"main","main","1-L10"),
+    node(1,"site","real_main","5","call","","启动"),
+    node(2,"body","real_main","15-L70","function","","解析参数")
+  ].join("\n");
+  const {q,ids,view}=setup(t,text);
+  assert.deepEqual(ids(),["main","body"]);
+  assert.equal(q(row("body")+".co-site-note").textContent,"启动");
+  assert.equal(q(row("body")+".co-note").textContent,"启动解析参数");
+  view.dispatch({changes:{from:text.lastIndexOf("real_main"),insert:"other_"}});
+  assert.deepEqual(ids(),["main","site","body"]);
+});
+test("an unlinked call needs a single distinct body from the same revision",t=>{
+  const {ids,view}=setup(t,kata);
+  for(const text of [
+    kata.replace("15-L70","5"),
+    kata.replace("15-L70","3-L7"),
+    kata.replace(" ^co-body"," <!-- co-type block --> ^co-body"),
+    kata.replace(" ^co-site"," [[#^co-gone|函数定义]] ^co-site"),
+    kata.replace(" ^co-site"," [[Other#^co-body|函数定义]] ^co-site"),
+    kata.replace("a".repeat(40)+"/factory.rs#L15","b".repeat(40)+"/factory.rs#L15"),
+    kata+"\n"+node(2,"extra","other","41","block"),
+    kata.replace("    - [real_main","  - [real_main")
+  ]){
+    view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text}});
+    assert(ids().includes("site")&&ids().includes("body"),text);
+  }
+});
 test("live outline merges sibling and nested definitions, with independent call and definition navigation",async t=>{
   const {q,click,ids,view}=setup(t);
   assert.deepEqual(ids(),merged);

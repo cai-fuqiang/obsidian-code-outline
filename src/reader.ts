@@ -9,7 +9,7 @@ import { ComparisonPane } from "./comparison";
 import { analysisStatuses,styleStatus,statusLabel } from "./analysis-state";
 import type { OrderControls } from "./order";
 import { Destination, filePath, resolveTarget } from "./definitions";
-import {compactRows as projectRows,type DisplayRow} from "./compact-rows";
+import {compactRows as projectRows,rowAppearance,type DisplayRow} from "./compact-rows";
 import { kinds } from "./kinds";
 import {accesses,accessDetail,proseEditor,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
@@ -719,8 +719,9 @@ export class FunctionReader extends CodeOutlineModal {
         const folded=this.collapsed.has(entry.id)||this.collapsed.has(branch.id);
         skip=folded ? row.depth : Infinity;
         const line=this.list.createDiv({cls:"co-reader-item"});
-        if(entry.kind)line.dataset.kind=entry.kind;
-        line.dataset.node=entry.id;line.dataset.color=entry.style.color;
+        const {kind,color,icon}=layout?{kind:entry.kind,...entry.style}:rowAppearance(row);
+        if(kind)line.dataset.kind=kind;
+        line.dataset.node=entry.id;line.dataset.color=color;
         const level=row.depth-rows[at].depth;
         line.style.setProperty("--level",String(level));
         if(level>0)line.addClass("co-nested");
@@ -748,7 +749,6 @@ export class FunctionReader extends CodeOutlineModal {
         const headline=layout?body:body.createDiv({cls:"co-reader-headline"});
         const name=headline.createEl("button",{type:"button",cls:"co-reader-name"});
         const title=name.createSpan();
-        const icon=!layout&&entry.kind==="call"&&entry.style.icon==="arrow-up-right"?"square-function":entry.style.icon;
         if(icon!=="none"&&(layout||entry.kind!=="block"||icon!=="layers")){
           const symbol=title.createSpan();
           if(icon==="square-function")symbol.addClass("co-reader-symbol");
@@ -807,7 +807,7 @@ export class FunctionReader extends CodeOutlineModal {
           }
         }
         if(decl)name.title="struct "+decl.qualified+" · "+name.title;
-        else if(entry.kind)name.title=kinds[entry.kind].label+" · "+name.title;
+        else if(kind)name.title=kinds[kind].label+" · "+name.title;
         if(site)name.title+="\n调用点 · "+site.ref.path+" "+label(site.ref);
         name.onclick=()=>{
           if(entry.kind==="call"&&(layout||entry.target))void this.follow(entry);
@@ -815,7 +815,7 @@ export class FunctionReader extends CodeOutlineModal {
         };
         const call=site??(entry.kind==="call"?entry:undefined);
         const tail=layout?line:line.createDiv("co-reader-tail");
-        if(!layout&&(outside||entry.kind==="function"||entry.kind==="call")){
+        if(!layout&&(outside||kind==="function"||kind==="call")){
           tail.createSpan({cls:"co-reader-range",text:label(entry.ref),attr:{title:name.title}});
         }
         const buttons=layout?line:tail.createDiv("co-reader-buttons");

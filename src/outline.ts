@@ -19,7 +19,7 @@ import { App, Component, editorInfoField, editorLivePreviewField, MarkdownRender
 import { SourceStore } from "./source";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 
-import {compactRows,type DisplayRow} from "./compact-rows";
+import {compactRows,rowAppearance,type DisplayRow} from "./compact-rows";
 import { Entry, Marker, blockIdLines, scanNote, parseScanned, width } from "./formats";
 export { Entry, literalLines, parseEntries, width } from "./formats";
 
@@ -290,10 +290,10 @@ export function outlineExtension(
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else left.createSpan({ cls: "co-dot" });
       const decl=declaration(entry);
+      const {kind,color,icon}=rowAppearance(this.row);
       if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
-      else if(entry.kind) {left.dataset.kind=entry.kind;row.dataset.kind=entry.kind;left.title=kinds[entry.kind].label;}
-      left.dataset.color = entry.style.color;
-      const icon=entry.kind==="call"&&entry.style.icon==="arrow-up-right"?"square-function":entry.style.icon;
+      else if(kind) {left.dataset.kind=kind;row.dataset.kind=kind;left.title=kinds[kind].label;}
+      left.dataset.color = color;
       if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
       if(decl?.field&&entry.fieldType)left.createEl("code",{cls:"co-outline-field-type",text:entry.fieldType});

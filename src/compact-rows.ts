@@ -1,10 +1,34 @@
 import type {Entry} from "./formats";
 import {kinds,targetParts} from "./kinds";
 import type {rowsFor} from "./outline";
-import {contains} from "./ranges";
+import {contains,relation} from "./ranges";
+import {definitionNode} from "./vault-index";
 
 type Row=ReturnType<typeof rowsFor>[number];
 export type DisplayRow=Row & {site?:Entry;snippet?:Entry};
+
+// Keep the call symbol when an older, untyped body supplies the visible row.
+export function rowAppearance({entry,site}:DisplayRow){
+  const kind=entry.kind??site?.kind;
+  const style=site&&!entry.kind&&entry.style.icon==="none"&&entry.style.color==="default"?site.style:entry.style;
+  const icon=kind==="call"&&style.icon==="arrow-up-right"?"square-function":style.icon;
+  return {kind,color:style.color,icon};
+}
+
+function bodyId(site:Entry,child?:Row){
+  // Explicit links always win, even when broken or external.
+  if(site.target){
+    const link=targetParts(site.target);
+    return link&&!link.file?link.id:undefined;
+  }
+  // Only consider a manually nested body for display. Never infer a link
+  // from siblings or from a selection inside the call itself.
+  if(child?.parent!==site.id)return;
+  const body=child.entry;
+  if(!body.kind&&body.ref.start===body.ref.end)return;
+  if(site.ref.repo===body.ref.repo&&site.ref.sha===body.ref.sha&&relation(site.ref,body.ref)==="outside")
+    return body.id;
+}
 
 function plain(entry:Entry){
   if(!entry.kind)return false;
@@ -16,15 +40,18 @@ function plain(entry:Entry){
 // Project the outline for reading only. The original rows still own source
 // ranges, navigation, ordering, and all edits to the note.
 export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(entry:Entry)=>boolean):DisplayRow[]{
-  if(!scope.some(r=>r.entry.kind==="block"||r.entry.target))return scope;
+  if(!scope.some(r=>r.entry.kind==="block"||r.entry.kind==="call"))return scope;
   const ids=getIds();
   const children=new Map<string,Row[]>();
   const calls=new Map<string,Row[]>();
-  for(const row of scope.slice(1)){
-    const link=row.entry.target&&targetParts(row.entry.target);
-    if(row.entry.kind==="call"&&link&&!link.file){
-      const sites=calls.get(link.id)??[];
-      sites.push(row);calls.set(link.id,sites);
+  for(let i=1;i<scope.length;i++){
+    const row=scope[i];
+    if(row.entry.kind==="call"){
+      const id=bodyId(row.entry,scope[i+1]);
+      if(id){
+        const sites=calls.get(id)??[];
+        sites.push(row);calls.set(id,sites);
+      }
     }
     if(!row.parent)continue;
     const list=children.get(row.parent)??[];
@@ -34,7 +61,7 @@ export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(e
   const hidden=new Set<string>();
   for(const row of scope){
     const fn=row.entry;
-    if(fn.kind!=="function"||fn.unsafeMetadata||ids.get(fn.id)?.length!==1)continue;
+    if(!definitionNode(fn)||fn.unsafeMetadata||ids.get(fn.id)?.length!==1)continue;
     // A definition can be the sole child of its site, or a sibling of
     // a single leaf site. Never combine two independent calls.
     const sites=row.parent?calls.get(fn.id)?.filter(r=>r.entry.id===row.parent
@@ -44,6 +71,7 @@ export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(e
     const site=candidate&&(!candidate.hasChildren||candidate.entry.id===row.parent)&&
       candidate.entry.title===fn.title&&plain(candidate.entry)&&!keep?.(candidate.entry)&&ids.get(candidate.entry.id)?.length===1
       ?candidate.entry:undefined;
+    if(!site&&!fn.kind)continue;
     const blocks=children.get(fn.id)?.filter(r=>r.entry.kind==="block"&&r.entry.title===fn.title&&
       contains(fn.ref,r.entry.ref));
     const block=blocks?.length===1&&!blocks[0].hasChildren?blocks[0].entry:undefined;

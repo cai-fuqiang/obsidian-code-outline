@@ -94,6 +94,8 @@ test("flow uses the built styles and keeps keyboard focus on the new level and o
 test("flow masks open previews and callout details without changing their toggles",async t=>{
   const doc=sample.replace("^co-check","^co-check\n        - > [!note] guard");
   const {v,q,click,requests}=setup(t,doc);
+  assert(q('[data-co-id="co-body"][data-co-site="co-call"]'));
+  click('[title="显示完整大纲"]');
   click('[data-co-id="co-call"] .co-title');
   click('[data-co-id="co-check"] .co-detail-toggle');
   await tick();
