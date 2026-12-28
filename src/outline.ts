@@ -300,7 +300,8 @@ export function outlineExtension(
       left.dataset.color = color;
       if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
       const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
-      if(decl?.field)renderFieldType(left,entry,typeJump?field=>typeJump(field,view):undefined);
+      if(decl?.field)renderFieldType(left,entry,typeJump?field=>typeJump(field,view):undefined,
+        undefined,relations?field=>relations(field,view):undefined);
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
       if(entry.status) {

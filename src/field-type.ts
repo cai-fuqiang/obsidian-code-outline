@@ -10,7 +10,7 @@ import {scanC} from "./structure";
 import type {IndexedNode,IndexSnapshot} from "./vault-index";
 
 // Only a single unqualified type is safe for an automatic name lookup.
-function typeName(text:string){
+export function typeName(text:string){
   const base=text.replace(/\[[\w\s]*\]/g," ").replace(/\*/g," ")
     .replace(/\b(?:const|volatile|restrict|__rcu|__user|__percpu|__iomem)\b/g," ").trim();
   return /^(?:(?:struct|union|enum|class|interface)\s+)?([A-Za-z_]\w*)$/.exec(base)?.[1];

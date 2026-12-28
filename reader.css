@@ -226,3 +226,10 @@
   .co-reader .co-reader-bar {gap:.3em;padding:.4em}
   .co-reader .co-reader-bar .co-crumbs {flex-basis:75%}
 }
+:is(.co-entry,.co-reader) button.co-link-type {
+  display:inline-flex;flex:none;align-items:center;white-space:nowrap;font-size:.8em;height:auto;
+  padding:.15em .42em;margin-inline:.25em;color:var(--co-purple);background:var(--co-tint);
+  border:0;border-radius:4px;box-shadow:none;cursor:pointer;
+}
+:is(.co-entry,.co-reader) button.co-link-type:hover {text-decoration:underline}
+.co-entry .co-left[data-kind=field] {flex-wrap:wrap}

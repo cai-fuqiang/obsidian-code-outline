@@ -477,7 +477,7 @@ export default class CodeOutlinePlugin extends Plugin {
         }),fields[0].id,parentId,undefined,true);
       },
       favorite:entry=>void this.favorite(reader.view,entry),
-      relations:entry=>this.relations(reader.view,entry),
+      relations:(entry,inferred)=>this.relations(reader.view,entry,inferred),
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       typeJump:(entry,type)=>void this.jumpToType(reader.view,entry,reader,type),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
@@ -785,13 +785,13 @@ export default class CodeOutlinePlugin extends Plugin {
     return this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),e.id,parentId,undefined,true);
   }
 
-  private relations(view:EditorView,entry:Entry){
+  private relations(view:EditorView,entry:Entry,inferred?:string){
     const path=filePath(view),tree=this.tree(view),node=tree.byId.get(entry.id);
     if(!path||!node||entry.ref.url!==node.entry.ref.url||node.entry.detail!==entry.detail){new Notice("请重新选择来源。");return;}
     const parentId=node.parent?.entry.id||"";
     new RelationModal(this.app,view,this.index,this.store,{path,entry},detail=>
       filePath(view)===path&&this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true),
-      target=>this.openIndexed(target,view,this.reader)).open();
+      target=>this.openIndexed(target,view,this.reader),inferred).open();
   }
 
   private typeJumpId=0;

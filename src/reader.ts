@@ -40,7 +40,7 @@ type Actions = {
   typeJump?:TypeJump;
   visited?:(view:EditorView,entry:Entry)=>void;
   favorite?:(entry:Entry)=>void;
-  relations?:(entry:Entry)=>void;
+  relations?:TypeJump;
   access?:(entry:Entry,selection?:AccessSelection)=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
@@ -790,7 +790,7 @@ export class FunctionReader extends CodeOutlineModal {
           name.createSpan({cls:"co-reader-outside",text:"↗ "+label(entry.ref),attr:{title:name.title}});
         }
         const decl=declaration(entry);
-        if(!layout&&decl?.field)renderFieldType(headline,entry,this.actions.typeJump);
+        if(!layout&&decl?.field)renderFieldType(headline,entry,this.actions.typeJump,undefined,this.actions.relations);
         if(layout&&decl?.field){
           line.addClass("co-field-row");
           if(entry.title!==decl.field)name.createSpan({cls:"co-field-id",text:decl.field});
@@ -798,7 +798,7 @@ export class FunctionReader extends CodeOutlineModal {
           meta.createSpan({text:label(entry.ref)});
           const precise=entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
           const description=precise?fieldDescription(entry,sourceLines):undefined;
-          renderFieldType(meta,entry,this.actions.typeJump,description);
+          renderFieldType(meta,entry,this.actions.typeJump,description,this.actions.relations);
           if(description){
             name.title+="\n"+description.raw;
             const preview=(on:boolean)=>{

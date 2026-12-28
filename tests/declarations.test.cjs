@@ -608,3 +608,90 @@ test("split a struct with its fields, status and block references intact",()=>{
   assert.equal(result.byId.get(entry.id).entry.status,"todo");
   assert(result.text.endsWith("## struct dentry\n"+raw+"\n\n"+link));
 });
+
+test('field shortcut ranks the Rust definition, filters live, saves and follows it instead of the L126 field',async t=>{
+  const {p,view}=setup(t);
+  const base='https://github.com/org/kata/blob/'+'c9756346'.repeat(5)+'/src/tools/kata-ctl/src/args.rs#L';
+  const def='- [子命令]('+base+'130-L139) <!-- co-type struct --> <!-- co-decl struct FactorySubCommand 130 139 --> ^co-enum';
+  const text=[
+    '- [FactoryArgs]('+base+'112-L127) <!-- co-type struct --> <!-- co-decl struct FactoryArgs 112 127 --> ^co-args',
+    '  - [FactorySubCommand]('+base+'126) <!-- co-type block --> <!-- co-field FactoryArgs.command 126 126 --> ^co-command',
+    '',def,'',def.replace('co-enum','co-old').replace('c9756346','bcafed00'),
+    '','- [FactorySubCommand]('+base+'126) ^co-ordinary',
+  ].join('\n');
+  const v=view(text,'Code/factory_ops.rs.md');
+  await jump('.co-entry .co-link-type');
+  const modal=document.querySelector('.co-relations');
+  const rows=()=>[...modal.querySelectorAll('.co-quick-pick')];
+  const query=modal.querySelector('input[type=search]');
+  const search=text=>{query.value=text;query.dispatchEvent(new window.Event('input'));};
+  assert.equal(modal.querySelector('.co-relation-kind').value,'内嵌');
+  assert.equal(rows().length,1);
+  assert.match(rows()[0].textContent,/FactorySubCommand.*args.rs.*L130/);
+  search('fac');assert.equal(rows().length,2);
+  assert.match(rows()[0].textContent,/FactorySubCommand/);
+  rows()[0].click();
+  search('missing');
+  assert.equal(rows().length,0);
+  assert.match(modal.textContent,/没有匹配/);
+  modal.querySelector('.mod-cta').click();await tick();
+  assert.equal(v.state.doc.toString(),text);
+  search('FactorySubCommand');
+  assert.equal(rows().length,1);
+  rows()[0].click();await jump('.co-relations .mod-cta');
+  const saved=api.parseEntries(v.state.doc.toString())[1];
+  const [relation]=api.relations(saved.detail);
+  assert.equal(relation?.link,'#^co-enum',String(warnings.at(-1)));
+  assert.equal(relation.line,126);assert.equal(relation.kind,'内嵌');
+  assert.equal(v.dom.querySelector('.co-link-type').textContent,'类型关系');
+  await jump('.co-entry .co-type-jump');
+  assert.equal(p.reader.root.id,'co-enum');
+});
+test('reader passes pointer type, separates duplicate definitions, and edits the selected link',async t=>{
+  const {p,view}=setup(t);
+  const text=[inodeField(),inodeDefinition(),inodeDefinition('co-other').replace('dcache.h','other.h')].join('\n\n');
+  const v=view(text);
+  p.read(v,api.parseEntries(text)[0]);await tick();
+  await jump('.co-reader .co-link-type');
+  assert.equal(document.querySelector('.co-relation-kind').value,'指针');
+  const choices=document.querySelectorAll('.co-relations .co-quick-pick');
+  assert.equal(choices.length,2);
+  assert.match(choices[1].textContent,/other.h/);
+  choices[1].click();await jump('.co-relations .mod-cta');
+  const read=()=>api.relations(api.parseEntries(v.state.doc.toString())[1].detail);
+  assert.equal(read()[0]?.link,'#^co-other',String(warnings.at(-1)));
+  await jump('.co-reader .co-link-type');
+  const edit=[...document.querySelectorAll('.co-map-out button')].find(b=>b.textContent==='编辑');
+  edit.click();
+  assert.match(document.querySelector('.co-relations [aria-pressed=true]').textContent,/other.h/);
+  const input=document.querySelector('.co-relations input[type=search]');
+  input.value='dcache.h';input.dispatchEvent(new window.Event('input'));
+  await jump('.co-relations .co-quick-pick');
+  await jump('.co-relations .mod-cta');
+  assert.deepEqual(read().map(r=>r.link),['#^co-inode']);
+});
+test('relation search shows more than a page, filters condition implementations and excludes the source',async t=>{
+  const {p,view}=setup(t);
+  const text=['- [site]('+ref(9).url+') <!-- co-type call --> ^co-site',
+    ...Array.from({length:12},(_,i)=>'- [impl_'+i+']('+ref(i+1).url+') <!-- co-type function --> ^co-impl-'+i),
+    '- [helper]('+ref(4).url+') ^co-helper'].join('\n\n');
+  const v=view(text);
+  p.relations(v,api.parseEntries(text)[0]);await tick();
+  const m=document.querySelector('.co-relations'),rows=()=>m.querySelectorAll('.co-quick-pick');
+  assert.equal(rows().length,5);
+  m.querySelector('.co-relation-more').click();
+  assert.equal(rows().length,12);
+  const q=m.querySelector('input[type=search]');
+  q.value='impl_11';q.dispatchEvent(new window.Event('input'));
+  assert.equal(rows().length,1);
+  rows()[0].click();
+  assert.equal(m.querySelector('.mod-cta').disabled,false);
+  const kind=m.querySelector('.co-relation-kind');
+  kind.value='依赖';kind.dispatchEvent(new window.Event('change'));
+  assert.equal(m.querySelector('.mod-cta').disabled,true);
+  q.value='site';q.dispatchEvent(new window.Event('input'));
+  assert.equal(rows().length,0);
+  q.value='helper';q.dispatchEvent(new window.Event('input'));
+  assert.equal(rows().length,1);
+  assert.equal(v.state.doc.toString(),text);
+});

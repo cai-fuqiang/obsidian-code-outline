@@ -2,6 +2,7 @@ import {CodeOutlineModal} from "./modal-base";
 import {App,Notice,setIcon} from "obsidian";
 import type {Entry} from "./formats";
 import {declaration} from "./declarations";
+import {relations} from "./relations";
 import {label} from "./ranges";
 
 // Project complete child subtrees. The reader never reorders the Markdown.
@@ -28,12 +29,14 @@ export function fieldDescription(entry:Entry,lines:string[]){
   const raw=lines.slice(entry.ref.start-1,entry.ref.end).join("\n").trim();
   const text=raw.replace(/\/\*[\s\S]*?\*\//g," ").replace(/\/\/[^\n]*/g," ").replace(/\s+/g," ").trim();
   const match=/^([a-zA-Z_][\w\s*]*?[\s*])([a-zA-Z_]\w*)\s*((?:\[[\w ]*\]\s*)*);$/.exec(text);
+  const rust=entry.ref.path.endsWith(".rs")&&/^(?:pub(?:\([^)]*\))?\s+)?([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*,?$/.exec(text);
+  if(rust&&rust[1]===declaration(entry)?.field)return {raw,type:rust[2]};
   const type=match&&match[2]===declaration(entry)?.field?match[1].trim()+match[3].trim():undefined;
   return {raw,type};
 }
 
 export type TypeJump=(field:Entry,inferred?:string)=>void;
-export function renderFieldType(host:HTMLElement,entry:Entry,jump?:TypeJump,description?:ReturnType<typeof fieldDescription>){
+export function renderFieldType(host:HTMLElement,entry:Entry,jump?:TypeJump,description?:ReturnType<typeof fieldDescription>,associate?:TypeJump){
   const type=entry.fieldType||description?.type;
   const caption=type||description?.raw;
   const builtin=type&&/^(?:(?:const|volatile|unsigned|signed|short|long)\s+)*(?:void|bool|char|short|int|long|float|double|_Bool)(?:\s*[*]|\s*\[\w*\])*$/.test(type);
@@ -48,6 +51,13 @@ export function renderFieldType(host:HTMLElement,entry:Entry,jump?:TypeJump,desc
   if(caption)button.createEl("code",{text:caption});
   setIcon(button.createSpan(),"arrow-up-right");
   button.onclick=event=>{event.stopPropagation();jump(entry,description?.type);};
+  if(associate){
+    const linked=relations(entry.detail).some(r=>r.kind==="内嵌"||r.kind==="指针");
+    const action=linked?"类型关系":"关联类型";
+    const link=host.createEl("button",{type:"button",cls:"co-link-type",text:action,
+      attr:{title:action+" · "+declaration(entry)?.qualified}});
+    link.onclick=event=>{event.stopPropagation();associate(entry,description?.type);};
+  }
 }
 
 export class FieldGroupModal extends CodeOutlineModal {

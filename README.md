@@ -1,4 +1,4 @@
-# Code Outline 1.2.14
+# Code Outline 1.2.15
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -90,7 +90,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.2.14 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.2.15 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -314,6 +314,13 @@ GitHub 链接必须包含 `github.com`、`/blob/`、**完整的 40 位提交 SHA
 
 - 先检查已记录的「指针」「内嵌」关系，再按结构名查找同仓库、同提交的定义。可跨笔记跳转。存在多个同名定义时，根据源码文件和行号选择。已失效的关系需先到「源码关系」修复。
 - 未手填类型时，可从常见 C 字段声明推断类型。当前 C 文件或头文件里有唯一的同名具名结构体且尚未归档时，会打开只读预览。其他文件里的定义需要先归档。遇到类型别名或复杂声明，可以在搜索窗口中改用结构名查找。
+
+### 手动关联字段类型
+
+在大纲或阅读器中，点字段旁的「关联类型」。例如在 `pub command: FactorySubCommand,` 这一行，确认关系为「内嵌」，点选 `FactorySubCommand` 的定义，再点「确认保存」。指针字段选「指针」。说明和依据可以留空。保存后点 ↗ 进入定义，点「类型关系」可编辑或解除。
+
+- 默认只列同仓库、同提交的数据结构，优先显示与字段类型或标题同名的定义。输入名称、源码路径或行号可实时筛选。遇到同名定义，核对源码范围和笔记路径。
+- 查不到时，请确认目标已经保存为「数据结构」。点「搜索全部节点」可以记录其他关系，跨版本或普通节点不能作为字段 ↗ 的跳转目标。
 
 ### 从字段展开关系图
 
@@ -740,7 +747,7 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，运行 `npm install --package-lock-only` 同步锁文件，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
 
-- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.14`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.2.15`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
 - 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
 - 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 

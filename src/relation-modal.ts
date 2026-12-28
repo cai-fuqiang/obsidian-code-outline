@@ -8,15 +8,17 @@ import {parseRef,type SourceStore} from "./source";
 import {renderPreview} from "./preview";
 import {fileRange,label} from "./ranges";
 import {sameRevision} from "./field-access";
-import {ReferenceCatalog,nodeKey} from "./reference-catalog";
+import {relationPicker} from "./relation-picker";
+import {ReferenceCatalog} from "./reference-catalog";
 import {editRelation,relationIndex,relationKinds,type Relation} from "./relations";
-import {searchNodes,type IndexedNode,type VaultIndex} from "./vault-index";
+import type {IndexedNode,VaultIndex} from "./vault-index";
 
 export class RelationModal extends CodeOutlineModal{
   private live=false;
   private dispose?:()=>void;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,private store:SourceStore,
-    private node:IndexedNode,private commit:(detail:string)=>boolean,private visit:(node:IndexedNode)=>Promise<void>){super(host);}
+    private node:IndexedNode,private commit:(detail:string)=>boolean,private visit:(node:IndexedNode)=>Promise<void>,
+    private inferred?:string){super(host);}
   onClose(){this.live=false;this.dispose?.();this.contentEl.empty();}
   onOpen(){
     this.live=true;
@@ -29,14 +31,16 @@ export class RelationModal extends CodeOutlineModal{
     const source=catalog.current(this.node);
     if(source.entry.unsafeMetadata||declaration(source.entry)?.qualified!==declaration(this.node.entry)?.qualified)
       throw Error("声明已变化或元数据损坏，请重新选择。");
-    if(source.entry.detail!==this.node.entry.detail||source.entry.kind!==this.node.entry.kind)throw Error("来源已变化，请重新打开。");
+    if(source.entry.fieldType!==this.node.entry.fieldType||source.entry.detail!==this.node.entry.detail||source.entry.kind!==this.node.entry.kind)throw Error("来源已变化，请重新打开。");
     return {nodes,catalog,source,failed};
   }
   private async draw(){
     const {nodes,catalog,source,failed}=await this.snapshot();
     if(!this.live)return;
     const root=this.contentEl,e=source.entry;
-    root.createEl("h2",{text:"源码关系 · "+e.title});
+    const decl=declaration(e),field=decl?.field;
+    root.createEl("h2",{text:field?"字段关系 · "+decl.qualified:"源码关系 · "+e.title});
+    root.createDiv({cls:"co-parent-help",text:"来源 · "+e.ref.path+" · "+label(e.ref)+" · "+e.ref.sha.slice(0,8)});
     if(failed.length)root.createDiv({text:catalog.warning});
     const graphView=async()=>{
       const current=await this.snapshot();
@@ -45,55 +49,64 @@ export class RelationModal extends CodeOutlineModal{
       new StructureGraphView(this.host,new StructureGraph(current.nodes,current.catalog),current.source,this.store,
         async()=>(await this.snapshot()).catalog,current.catalog.warning,graphView).open();
     };
-    if(declaration(e))root.createEl("button",{text:"展开关系图",cls:"mod-cta"}).onclick=()=>void graphView().catch(e=>new Notice(String(e)));
+
     const form=root.createEl("details");
     form.createEl("summary",{text:"添加或修改关系"});
     const bar=form.createDiv("co-access-bar");
     const kind=bar.createEl("label",{text:"关系"}).createEl("select",{cls:"co-relation-kind"});
     for(const text of relationKinds)kind.createEl("option",{text}).value=text;
-    kind.value=e.kind==="call"?"条件实现":"依赖";
+    kind.value=e.kind==="call"?"条件实现":field?(/\*/.test(e.fieldType||this.inferred||"")?"指针":"内嵌"):"依赖";
     const line=bar.createEl("label",{text:"来源行"}).createEl("input",{type:"number",value:String(e.ref.start)});
-    const query=form.createEl("label",{text:"搜索目标节点"}).createEl("input",{type:"search"});
-    const choices=form.createEl("select",{attr:{"aria-label":"目标定义或字段"}});
-    const condition=form.createEl("label",{text:"适用条件或疑问"}).createEl("input",{type:"text"});
-    const proof=form.createEl("label",{text:"依据永久链接（条件实现须填实际赋值位置）"}).createEl("input",{type:"text"});
+    const help=form.createDiv("co-parent-help");
+    const results=form.createDiv();
+    const extra=form.createEl("details");
+    const footer=form.createDiv("co-relation-footer");
+    const selected=footer.createDiv({cls:"co-relation-selected",attr:{"aria-live":"polite"}});
+    const save=footer.createEl("button",{text:"确认保存",cls:"mod-cta"});
+    let saving=false;
+    const picker=relationPicker(results,source,nodes,kind,target=>{
+      save.disabled=saving||!target;
+      selected.textContent=target?"已选 "+target.entry.title+" · "+label(target.entry.ref):"点选一项目标后保存";
+    },this.inferred);
+    const caption=extra.createEl("summary");
+    const condition=extra.createEl("label",{text:"适用条件或疑问"}).createEl("input",{type:"text"});
+    const proof=extra.createEl("label",{text:"依据永久链接（条件实现须填实际赋值位置）"}).createEl("input",{type:"text"});
     let prior:Relation|undefined;
-    let results:IndexedNode[]=[];
-    const refresh=()=>{
-      choices.empty();
-      choices.createEl("option",{text:"选择目标"}).value="";
-      results=searchNodes(nodes,query.value).filter(n=>!n.duplicateId&&!n.shared&&(kind.value!=="条件实现"||n.entry.kind==="function")).slice(0,100);
-      results.forEach((n,i)=>choices.createEl("option",{text:n.entry.title+" · "+n.path+" · "+label(n.entry.ref)+" · "+n.entry.ref.sha.slice(0,8)}).value=String(i));
+    const configure=()=>{
+      const simple=picker.isType();
+      help.hidden=!simple;
+      help.textContent="字段直接保存该类型的值时选「内嵌」，保存指针时选「指针」。";
+      caption.textContent=simple?"补充说明和依据（选填）":"适用条件与依据";
+      extra.open=!simple||!!prior;
     };
-    query.oninput=refresh;
-    kind.onchange=()=>{
-      const prior=choices.value?results[Number(choices.value)]:undefined;
-      refresh();
-      if(prior&&results.includes(prior))choices.value=String(results.indexOf(prior));
-    };
-    refresh();
+    configure();
+    kind.onchange=()=>{picker.reset();configure();};
     const preview=root.createDiv("co-relation-preview");
     const show=(ref:typeof e.ref)=>{this.dispose?.();preview.empty();this.dispose=renderPreview(preview,ref,this.store);};
-    const save=form.createEl("button",{text:"确认保存",cls:"mod-cta"});
-    form.createEl("button",{text:"预览依据"}).onclick=()=>{
+    extra.createEl("button",{text:"预览依据"}).onclick=()=>{
       const ref=parseRef(proof.value.trim());if(ref)show(ref);else new Notice("请填写有效永久链接。");
     };
     save.onclick=async()=>{
-      if(!choices.value)return new Notice("请选择目标节点。");
-      save.disabled=true;
+      const target=picker.target();
+      if(!target)return new Notice("请选择目标节点。");
+      saving=true;save.disabled=true;
       try{
-        const target=results[Number(choices.value)],evidence=parseRef(proof.value.trim())||undefined;
+        const evidence=parseRef(proof.value.trim())||undefined;
         if(proof.value.trim()&&!evidence)throw Error("依据链接无效。");
-        const input={kind:kind.value as Relation["kind"],line:Number(line.value),condition:condition.value,evidence};
+        const note=condition.value.trim()||(picker.isType()?field+" 的类型定义":"");
+        const input={kind:kind.value as Relation["kind"],line:Number(line.value),condition:note,evidence};
         if(evidence)await this.store.get(evidence).then(lines=>{if(lines.length<evidence.end)throw Error("依据超出源码范围。");});
         const latest=await this.snapshot(),current=latest.catalog.current(target);
-        if(!this.live)return;
+        if(!this.live||picker.target()!==target)return;
+        if(declaration(current.entry)?.qualified!==declaration(target.entry)?.qualified)
+          throw Error("目标声明已变化，请重新选择。");
         const link=this.index.target(current,source.path);
         if(!link)throw Error("目标链接无法唯一解析。");
         if(this.commit(editRelation(source,prior,{input,target:current,link})))this.close();
       }catch(err){new Notice(String(err));}
-      finally{save.disabled=false;}
+      finally{saving=false;save.disabled=!picker.target();}
     };
+    if(decl)root.createEl("button",{text:"展开关系图"}).onclick=()=>void graphView().catch(e=>new Notice(String(e)));
     const graph=root.createDiv("co-map-graph");
     const incoming=graph.createDiv("co-map-in"),center=graph.createDiv("co-map-center"),outgoing=graph.createDiv("co-map-out");
     incoming.createEl("h3",{text:"指向本节点"});center.createEl("h3",{text:e.title});outgoing.createEl("h3",{text:"本节点指向"});
@@ -114,9 +127,7 @@ export class RelationModal extends CodeOutlineModal{
       if(!own)continue;
       item.createEl("button",{text:error?"修复":"编辑"}).onclick=()=>{
         prior=r;form.open=true;line.value=String(r.line);kind.value=r.kind;condition.value=r.condition;
-        proof.value=r.evidence?.url||"";query.value=target?.entry.id||"";refresh();
-        const i=results.findIndex(n=>target&&nodeKey(n)===nodeKey(target));
-        choices.value=i<0?"":String(i);query.focus();
+        proof.value=r.evidence?.url||"";picker.reset(target);configure();picker.focus();
       };
       item.createEl("button",{text:"解除",cls:"co-relation-remove"}).onclick=()=>{
         void this.snapshot().then(({source:fresh})=>{
@@ -124,6 +135,11 @@ export class RelationModal extends CodeOutlineModal{
         }).catch(err=>new Notice(String(err)));
       };
     }
-    if(!incoming.querySelector("button")&&!outgoing.querySelector("button"))form.open=true;
+    const empty=!incoming.querySelector("button")&&!outgoing.querySelector("button");
+    graph.hidden=empty;
+    if(empty||field&&!rows.some(r=>r.source===source&&(r.record.kind==="指针"||r.record.kind==="内嵌"))){
+      form.open=true;
+      if(field)picker.focus();
+    }
   }
 }
