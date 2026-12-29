@@ -531,6 +531,11 @@
 .co-preview .co-show-ranges .co-preview-row[data-color]:not(.co-folded-code,.co-fold-preview,.co-target,.co-picked,.co-field-hover,:hover) {
   background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 6%,var(--co-bg));
 }
+/* Keep adjacent blocks distinct without moving the code or its annotations. */
+.co-preview .co-show-ranges .co-preview-row:not([hidden],.co-folded-code) + .co-range-boundary:not(.co-folded-code,.co-field-hover) {
+  box-shadow:inset 0 1px color-mix(in srgb,var(--co-accent,var(--co-purple)) 45%,var(--co-bg)),
+    inset 0 3px var(--co-bg);
+}
 .co-preview .co-show-ranges .co-preview-row[data-color] a.co-preview-number {align-self:stretch}
 .co-preview .co-show-ranges .co-expanded .co-embedded-summary[data-range]::before {
   content:attr(data-range);margin-inline-end:.55em;font:.9em var(--co-mono);white-space:nowrap;
@@ -654,6 +659,12 @@
   margin-top:.65rem;padding-top:.55rem;border-top:1px solid var(--co-line);
 }
 .co-preview .co-annotation-name {font:500 .94em/1.5 var(--co-mono);margin-top:.25em}
+.co-preview .co-annotation-definition > :is(.co-annotation-meta,.co-annotation-name,.co-annotation-path,.co-annotation-link) {cursor:pointer}
+.co-preview .co-annotation-definition > :is(.co-annotation-name,.co-annotation-path,.co-annotation-link):hover {text-decoration:underline}
+.co-preview .co-annotation-meta button.co-annotation-action {
+  padding:.15em .4em;white-space:nowrap;color:var(--co-purple);background:var(--co-tint);
+}
+.co-preview .co-annotation-meta button.co-annotation-action:hover {text-decoration:underline}
 .co-preview .co-annotation-card {
   position:absolute;inset:auto;z-index:10;box-sizing:border-box;
   width:min(28rem,calc(100% - 16px));max-width:calc(100vw - 16px);
@@ -1712,3 +1723,20 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-life-event + .co-life-event {margin-top:.6em}
 .co-life-list .co-life-event {margin-top:.6em;padding:.7em;border-radius:6px;background:var(--background-secondary)}
 .co-life-list .co-life-event div {margin-top:.25em}
+
+.modal.co-share-dialog{width:min(96vw,1500px);max-width:none;height:92vh;max-height:96vh}
+.co-share-dialog .modal-content{display:flex;flex-direction:column;gap:10px;min-height:0;height:100%}
+.co-share-dialog h2{margin:0}
+.co-share-dialog textarea{resize:vertical;min-height:3em}
+.co-share-body{flex:1;display:grid;grid-template-columns:minmax(200px,24%) minmax(0,1fr);min-height:180px;gap:12px}
+.co-share-list,.co-share-reader,.co-share-report{overflow:auto;overflow-wrap:anywhere}
+.co-share-list label,.co-share-report label{display:flex;gap:6px;align-items:baseline;padding:8px 0;cursor:pointer;border-top:1px solid var(--background-modifier-border)}
+.co-share-list small{display:block;color:var(--text-muted)}
+.co-share-reader iframe{display:block;width:100%;height:100%;border:1px solid var(--background-modifier-border);border-radius:8px}
+.co-share-report{font-size:var(--font-ui-small);max-height:22vh;white-space:pre-wrap}
+@media(max-width:740px){.co-share-body{grid-template-columns:1fr;grid-template-rows:32% 1fr}}
+.co-pages-dialog label{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:12px 0}
+.co-pages-dialog input:not([type=checkbox]){flex:1;min-width:0}
+.co-pages-dialog iframe{width:100%;height:42vh;border:1px solid var(--background-modifier-border)}
+.co-pages-dialog p,.co-pages-dialog .co-share-report{overflow-wrap:anywhere}
+.co-pages-dialog .co-share-report{margin-top:12px;color:var(--text-muted)}
