@@ -1,4 +1,4 @@
-# Code Outline 1.4.2
+# Code Outline 1.4.3
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -94,7 +94,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.4.2 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.4.3 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 

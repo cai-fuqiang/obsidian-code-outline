@@ -200,6 +200,23 @@ test('persistent cache API contract across store instances, clearing and network
  await offline.clear();assert.equal(data.size,0);
  await assert.rejects(offline.get(entries[0].ref),/offline/);offline.close()
 });
+test('basket commands and modal cleanup stay scoped to each plugin instance',t=>{
+ const first=new Plugin(),second=new Plugin();
+ first.onload();second.onload();
+ let unloaded=false;
+ t.after(()=>{if(!unloaded)first.onunload();second.onunload()});
+ const open=p=>p.commands.find(c=>c.id==='open-excerpt-basket').callback();
+ const baskets=()=>document.querySelectorAll('.co-excerpt-modal');
+ open(first);
+ const firstModal=baskets()[0];
+ open(first);
+ assert.equal(baskets().length,1);
+ open(second);
+ assert.equal(baskets().length,2);
+ first.onunload();unloaded=true;
+ assert.equal(firstModal.isConnected,false);
+ assert.equal(baskets().length,1);
+});
 test('release bundle entry loads with host modules and lifecycle',async t=>{
  const bundle=fs.readFileSync('main.js','utf8');
  const load={exports:{}};
