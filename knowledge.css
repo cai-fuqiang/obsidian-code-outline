@@ -137,3 +137,9 @@ body .co-knowledge [hidden] { display:none; }
   padding:.45em; border-radius:5px; white-space:normal; overflow-wrap:anywhere; pointer-events:none;
 }
 .co-knowledge {position:relative;}
+
+.co-k-tools { flex-wrap: wrap; }
+.co-k-tools .co-file-order { font-size: var(--font-ui-smaller); max-width: 8em; }
+.co-inline-header, .co-inline-condition { font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 4px 8px; }
+.co-inline-header button, .co-inline-row button:not(.co-inline-name) { font-size: var(--font-ui-smaller); }
+.co-inline-row { flex-wrap: wrap; }

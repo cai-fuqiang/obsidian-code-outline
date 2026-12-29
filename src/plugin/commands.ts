@@ -30,7 +30,7 @@ export function registerCommands(ctx: Context) {
     return view;
   };
 
-  ctx.addCommand({id:"read-note-links",name:"阅读本篇引用流程",callback:()=>{
+  ctx.addCommand({id:"read-note-links",name:"阅读本篇源码引用",callback:()=>{
     const view=active();if(view)ctx.noteLinks(view);
   }});
   ctx.addCommand({id:"archive-source",name:"按源码归档",callback:()=>{

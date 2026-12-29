@@ -1,4 +1,4 @@
-import {annotationDefinitions,inlineDefinition,inlineTarget} from "./inline-definition";
+import {annotationDefinitions,inlineDefinition,expandable} from "./inline-definition";
 import {breadcrumbs,continuation} from "./reader-path";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
@@ -924,9 +924,9 @@ export class FunctionReader extends CodeOutlineModal {
             updateFolds();
           });
           arrow.setAttribute("aria-expanded",String(!folded));
-        } else if(!inlineTarget(entry))line.createSpan({cls:"co-reader-dot"});
-        if(inlineTarget(entry))inlineStops.push(inlineDefinition({
-          app:this.hostApp,view:this.view,store:this.store,open:this.inlineOpen
+        } else if(!expandable(entry))line.createSpan({cls:"co-reader-dot"});
+        if(expandable(entry))inlineStops.push(inlineDefinition({
+          app:this.hostApp,view:this.view,store:this.store,open:this.inlineOpen,actions:this.actions.excerpts
         },this.list,line.createSpan("co-inline-slot"),entry,level+1));
         const body=line.createDiv({cls:"co-reader-caption"});
         const decl=declaration(entry);
@@ -1115,7 +1115,7 @@ export class FunctionReader extends CodeOutlineModal {
         return fresh() && this.actions.annotate(owner||root,line,text);
       },
       ranges:{
-        mountDefinition:annotationDefinitions(this.hostApp,this.view,this.store),
+        mountDefinition:annotationDefinitions(this.hostApp,this.view,this.store,this.actions.excerpts),
         externalDefinition:externalDefinitions(this.hostApp,this.file),
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
         tree:{closed:this.collapsed,expand:ids=>{

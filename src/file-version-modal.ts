@@ -22,8 +22,8 @@ export class FileVersionModal extends CodeOutlineModal {
     const root=this.contentEl,groups=sourceGroups(this.tree);
     root.addClass("co-modal","co-version-modal","co-file-version");
     root.createEl("h2",{text:"按源码文件批量迁移分析"});
-    if(!groups.length){root.createDiv({text:"本篇没有独立的函数节点。请先按源码归档或标记函数。"});return;}
-    root.createDiv({cls:"co-parent-help",text:"仅处理本篇已记录的顶层函数。共享分析沿用原块 ID，修改原分析会同步到共享版本。独立副本使用新 ID，保留原有引用。"});
+    if(!groups.length){root.createDiv({text:"批量操作仅支持顶层函数，Class 方法请逐项核对。本篇没有独立的函数节点。请先按源码归档或标记函数。"});return;}
+    root.createDiv({cls:"co-parent-help",text:"仅处理本篇已记录的顶层函数，跳过 Class 方法、结构体和其他定义。共享分析沿用原块 ID，修改原分析会同步到共享版本。独立副本使用新 ID，保留原有引用。"});
     const file=root.createEl("select",{attr:{"aria-label":"原文件与版本"}});
     groups.forEach(([e,...rest],i)=>{
       const r=e.from;

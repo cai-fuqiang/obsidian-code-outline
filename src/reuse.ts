@@ -38,7 +38,7 @@ export function withReuse(snapshot:IndexSnapshot):IndexSnapshot{
   let root:IndexedNode|undefined,prior:IndexedNode|undefined,targets:Binding[]=[];
   for(const n of snapshot.nodes){
     const e=n.entry;
-    if(!prior||prior.path!==n.path||prior.entry.to+1!==e.from||!root||width(e.indent)<=width(root.entry.indent)){
+    if(e.kind==="function"||!prior||prior.path!==n.path||prior.entry.to+1!==e.from||!root||width(e.indent)<=width(root.entry.indent)){
       root=n;targets=bindings(e);
     }
     prior=n;

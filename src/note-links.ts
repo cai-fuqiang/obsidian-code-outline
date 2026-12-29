@@ -71,7 +71,7 @@ export class LinkReader extends CodeOutlineModal {
     this.live=true;
     const root=this.contentEl;
     root.addClass("co-modal","co-link-reader");
-    root.createEl("h2",{text:this.incoming?"引用笔记 · "+this.incoming.entry.title:"本篇引用流程"});
+    root.createEl("h2",{text:this.incoming?"引用笔记 · "+this.incoming.entry.title:"本篇源码引用"});
     const body=root.createDiv({text:"正在读取笔记…"});
     void this.render(body).catch(e=>body.textContent=String(e));
   }

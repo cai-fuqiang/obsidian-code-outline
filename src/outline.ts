@@ -1,4 +1,4 @@
-import {annotationDefinitions,inlineDefinition,inlineTarget} from "./inline-definition";
+import {annotationDefinitions,inlineDefinition,expandable} from "./inline-definition";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {noteRenderer} from "./note-renderer";
@@ -141,7 +141,7 @@ export function outlineExtension(
       if (this.flow || other.flow) {
         if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
       }
-      if(inlineTarget(this.row.entry)&&this.row.entry!==other.row.entry)return false;
+      if(expandable(this.row.entry)&&this.row.entry!==other.row.entry)return false;
       if(this.reading!==other.reading||this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
       return this.row.site===other.row.site && this.row.snippet===other.row.snippet &&
         this.row.ordinal===other.row.ordinal && this.row.displayTitle===other.row.displayTitle &&
@@ -199,7 +199,7 @@ export function outlineExtension(
         if (focused) {
           const target=view.dom.querySelector<HTMLElement>('[data-co-id="'+this.row.block+'"]');
           const button=target?.querySelector<HTMLElement>(nextFocus)
-            ?? target?.querySelector<HTMLElement>(".co-tab[title='流程']");
+            ?? target?.querySelector<HTMLElement>(".co-tab[title='逻辑浏览']");
           button?.focus({preventScroll:true});
         }
       };
@@ -252,7 +252,7 @@ export function outlineExtension(
         const select = (action: Parameters<typeof allRows.of>[0]) => () =>
           view.dispatch({effects: blockAction.of({block:this.row.block,action})});
         tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
-        tool("流程", "list-tree", ()=>navigate({...this.flow?.state,focus:undefined,byLine:false}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
+        tool("逻辑浏览", "list-tree", ()=>navigate({...this.flow?.state,focus:undefined,byLine:false}), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
         if(excerpts){
           const basket=tool("摘录篮","shopping-basket",excerpts.open,"co-basket");
@@ -297,8 +297,8 @@ export function outlineExtension(
         const arrow = button(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
-      } else if(!app||!inlineTarget(entry))left.createSpan({ cls: "co-dot" });
-      const inlineSlot=app&&inlineTarget(entry)?left.createSpan("co-inline-slot"):undefined;
+      } else if(!app||!expandable(entry))left.createSpan({ cls: "co-dot" });
+      const inlineSlot=app&&expandable(entry)?left.createSpan("co-inline-slot"):undefined;
       const decl=declaration(entry);
       const {kind,color,icon}=rowAppearance(this.row);
       if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
@@ -381,7 +381,7 @@ export function outlineExtension(
         setIcon(button(extras,"co-action co-fields","",incoming?"已记录访问":"关联字段",()=>access(entry,view)),incoming?"list-tree":"list-plus");
       }
       if(version)setIcon(button(extras,"co-action co-version","","对比源码版本",()=>version(entry,view)),"git-compare");
-      if (hasChildren) setIcon(button(extras,"co-action co-show-flow","","查看流程",()=>navigate({focus:entry.id})),"list-tree");
+      if (hasChildren) setIcon(button(extras,"co-action co-show-flow","","查看逻辑层级",()=>navigate({focus:entry.id})),"list-tree");
       if (read) setIcon(button(extras,"co-action co-read","","进入函数阅读",()=>read(entry,view)),"book-open");
       if (remove) setIcon(button(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose: (() => void) | undefined;
@@ -411,7 +411,7 @@ export function outlineExtension(
           ready:(_nav,_code,read)=>{current=read;saved.set(key,read);},
           save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
-            mountDefinition:annotationDefinitions(app,view,store),
+            mountDefinition:annotationDefinitions(app,view,store,excerpts),
             externalDefinition:externalDefinitions(app,view.state.field(editorInfoField,false)?.file?.path||""),
             entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
@@ -477,7 +477,7 @@ export function outlineExtension(
       if(app&&inlineSlot){
         const open=inlineOpen.get(view)??new Set<string>();
         inlineOpen.set(view,open);
-        release=inlineDefinition({app,view,store,open},host,inlineSlot,entry,depth+1);
+        release=inlineDefinition({app,view,store,open,actions:excerpts},host,inlineSlot,entry,depth+1);
       }
       cleanup.set(host, () => { release?.();unbindBasket?.(); dispose?.(); unloadDetail?.(); unload(); });
       return host;

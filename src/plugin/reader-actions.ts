@@ -23,6 +23,14 @@ type Context = Pick<CodeOutlinePlugin,
   "tree" | "writes">;
 
 export function createReading(ctx: Context) {
+  function original(node:IndexedNode,action:"read"|"edit"|"link"){
+    if(action==="read")return void openIndexed(node,ctx.reader?.view,ctx.reader).catch(e=>new Notice(String(e)));
+    void resolveIndexedNode(ctx.app,node.path,node.entry.id,ctx.reader?.view).then(dest=>{
+      if(node.shared||dest.entry.ref.url!==node.entry.ref.url)throw Error("目标已变化，请重新展开。");
+      if(action==="edit")ctx.edit(dest.view,dest.entry);
+      else ctx.linkDefinition(dest.view,dest.entry);
+    }).catch(e=>new Notice(String(e)));
+  }
   function read(view:EditorView,entry:Entry):FunctionReader {
     const field=declaration(entry);
     const parent=field?.field?ctx.tree(view).byId.get(entry.id)?.parent?.entry:undefined;
@@ -34,7 +42,7 @@ export function createReading(ctx: Context) {
     }
     ctx.reader?.close();
     const reader:FunctionReader=new FunctionReader(ctx.app,view,ctx.store,owner,{
-      entries:ctx.library.entries,orders:ctx.orders,excerpts:{basket:ctx.basket,open:ctx.openBasket},
+      entries:ctx.library.entries,orders:ctx.orders,excerpts:{original,basket:ctx.basket,open:ctx.openBasket},
       group:(fields,name)=>{
         const view=reader.view,tree=ctx.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;
@@ -159,5 +167,5 @@ export function createReading(ctx: Context) {
     }catch(e){new Notice(String(e));}
   }
 
-  return { read, shared, visitEntry, openIndexed, overview, favorite };
+  return { original, read, shared, visitEntry, openIndexed, overview, favorite };
 }

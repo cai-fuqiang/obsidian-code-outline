@@ -28,7 +28,7 @@ export function registerEditor(ctx: Context) {
       (entry,view)=>ctx.references(view,entry),(entry,view)=>ctx.forms.changeStatus(view,entry),(entry,view)=>ctx.nodes.version(view,entry),
       ()=>ctx.library.version,(entry,view,sha)=>ctx.reading.shared(view,entry.id,sha),
       (entry,view,selection)=>ctx.fieldAccess(view,entry,selection),
-      {basket:ctx.basket,open:ctx.openBasket},(entry,view,selection)=>ctx.relations(view,entry,undefined,selection),
+      {original:ctx.reading.original,basket:ctx.basket,open:ctx.openBasket},(entry,view,selection)=>ctx.relations(view,entry,undefined,selection),
       (entry,view)=>void ctx.favorite(view,entry),
       (entry,view)=>void ctx.fields.jumpToType(view,entry)),
     EditorView.updateListener.of(update=>{

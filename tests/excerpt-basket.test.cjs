@@ -75,7 +75,7 @@ test("six selections survive view changes, reader close and reload, insert as a 
   host.requestUrl=async()=>({status:200,text:"int f(){}\n".repeat(50)});
   const text=source+"\n  - [检查]("+ref(5)+") ^co-third";
   const caller=open("Code/Caller.md",text);
-  byText(caller.dom,"流程").click();byText(caller.dom,"选择步骤").click();
+  byText(caller.dom,"逻辑浏览").click();byText(caller.dom,"选择步骤").click();
   const boxes=caller.dom.querySelectorAll(".co-excerpt-check");
   assert.equal(boxes.length,3);boxes.forEach(b=>b.click());
   byText(caller.dom,"大纲").click();assert.equal(count(caller.dom),3);
@@ -172,7 +172,7 @@ test("two mounted flows and the direct reader share checks and clean up subscrip
   const {open,p}=setup(t);
   host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});
   const a=open("Def.md"),b=open("Def.md");
-  for(const v of [a,b]){byText(v.dom,"流程").click();byText(v.dom,"选择步骤").click();}
+  for(const v of [a,b]){byText(v.dom,"逻辑浏览").click();byText(v.dom,"选择步骤").click();}
   const first=v=>v.dom.querySelector(".co-flow-path input");
   first(a).click();assert.equal(first(b).checked,true);
   const reader=p.read(b,api.parseEntries(def)[0]);

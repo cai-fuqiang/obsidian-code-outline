@@ -460,3 +460,12 @@ test("entry tree keeps leaf and branch rows together, including deep cycle call 
   q('[data-layout="list"]').click();
   assert.equal(el.querySelector(".co-k-entries"),null);
 });
+
+test("type grouping is a read-only per-revision projection",async t=>{
+  const {docs,el,q}=setup(t);await tick();
+  const before=JSON.stringify(docs),select=q(".co-file-order");
+  select.value="type";select.onchange();
+  assert.match(el.textContent,/函数定义 · aaaaaaaa/);
+  assert.match(el.textContent,/函数定义 · bbbbbbbb/);
+  assert.equal(JSON.stringify(docs),before);
+});

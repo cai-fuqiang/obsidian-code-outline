@@ -71,7 +71,7 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
   const checkbox=(parent:HTMLElement,entry:Entry)=>{
     if(selecting)checks.push(basketCheck(parent,selecting,{path:selecting.path,entry}));
   };
-  const trail=head.createEl("nav",{cls:"co-flow-path",attr:{"aria-label":"流程路径"}});
+  const trail=head.createEl("nav",{cls:"co-flow-path",attr:{"aria-label":"逻辑路径"}});
   const crumb=(id:string,text:string,title:string)=>{
     const back=control(trail,"co-flow-crumb",text,"返回 "+title,()=>go(id));
     back.dataset.crumb=id;
@@ -119,7 +119,7 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
     code(entry.note ? row : main,entry);
     const count=children.get(entry.id)?.length;
     if (count) {
-      const next=control(row,"co-flow-next",count+" 项","查看子流程 · "+entry.title,()=>go(entry.id));
+      const next=control(row,"co-flow-next",count+" 项","查看子层级 · "+entry.title,()=>go(entry.id));
       setIcon(next.createSpan(),"chevron-right");
     }
     const ref=row.createEl("a",{cls:"co-flow-ref",text:label(entry.ref),attr:{

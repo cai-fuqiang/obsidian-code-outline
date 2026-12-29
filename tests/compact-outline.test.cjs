@@ -230,7 +230,7 @@ test("original folds remain reachable, including a folded call wrapping a leaf d
   click('[title="隐藏编号"]');assert.deepEqual(ids(),merged);
   click('[title="Markdown"]');assert.equal(view.dom.querySelectorAll(".co-markdown").length,9);
   click('[title="大纲"]');assert.deepEqual(ids(),merged);
-  click('[title="流程"]');assert(q(".co-flow-view"));
+  click('[title="逻辑浏览"]');assert(q(".co-flow-view"));
   click('[title="大纲"]');assert.deepEqual(ids(),merged);
   assert.equal(view.state.doc.toString(),doc);
 });

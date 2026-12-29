@@ -27,7 +27,7 @@ function setup(t,doc=sample) {
 test("flow follows a single-child path to the first fork, reads one level and preserves the editor",t=>{
   const {v,q,click,steps,requests}=setup(t);
   click('[title="折叠层级"]');
-  click('[title="流程"]');
+  click('[title="逻辑浏览"]');
   assert.deepEqual(steps(),["co-check","co-lock","co-lookup"]);
   assert.match(q(".co-flow-path").textContent,/d_move\(\).*调用 L3351.*__d_move\(\)/);
   assert.equal(q(".co-flow-summary").textContent,"检查源目录项");
@@ -57,13 +57,13 @@ test("node shortcut scopes to a single outline, supports multiple roots and refu
   assert(q('[data-co-id="co-solo"] .co-row'));
   click('[title="Markdown"]');
   assert.equal(v.dom.querySelectorAll(".co-markdown").length,10);
-  click('[data-co-id="co-solo"] [title="流程"]');
+  click('[data-co-id="co-solo"] [title="逻辑浏览"]');
   assert.deepEqual(steps(),["co-solo"]);
   assert.equal(v.state.doc.toString(),doc);
 });
 test("flow refreshes with edits, falls back when focus disappears and opens the right function reader",async t=>{
   const {v,click,steps}=setup(t);
-  click('[title="流程"]');
+  click('[title="逻辑浏览"]');
   click(".co-flow-next");
   const changed=sample.split("\n").filter(s=>!s.includes("^co-lock")&&!s.startsWith("        -")).join("\n");
   v.dispatch({changes:{from:0,to:sample.length,insert:changed}});
@@ -80,7 +80,7 @@ test("flow uses the built styles and keeps keyboard focus on the new level and o
   document.head.append(style);
   t.after(()=>style.remove());
   const {q,click}=setup(t);
-  click('[title="流程"]');
+  click('[title="逻辑浏览"]');
   assert.equal(getComputedStyle(q(".co-flow-step")).display,"grid");
   assert.equal(getComputedStyle(q(".co-flow-summary")).overflowWrap,"anywhere");
   q(".co-flow-next").focus();
@@ -101,7 +101,7 @@ test("flow masks open previews and callout details without changing their toggle
   await tick();
   assert(q(".co-preview"));
   assert(q(".co-detail"));
-  click('[title="流程"]');
+  click('[title="逻辑浏览"]');
   assert(!v.dom.querySelector(".co-preview,.co-detail"));
   click(".co-group-toggle");
   assert(!v.dom.querySelector(".co-flow-view"));
@@ -122,7 +122,7 @@ test("select across flow levels, adjust the selection and paste a live summary w
   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{raw=s;}}});
   host.requestUrl=async()=>{requests++;throw Error("offline");};
   const action=text=>byText(v.dom,text).click();
-  action("流程");
+  action("逻辑浏览");
   assert.equal(checkStep(v,"lock"),null);
   action("选择步骤");
   assert.equal(v.dom.querySelector(".co-basket-count").textContent,"0");
@@ -171,7 +171,7 @@ test("create a distinct summary note from the focused function and selected step
   p.app.vault.getAbstractFileByPath=path=>docs.has(path)?{path}:null;
   p.app.vault.create=async(path,text)=>{assert.ok(!docs.has(path));docs.set(path,text);return {path};};
   p.app.workspace.getLeaf=kind=>({openFile:async file=>{assert.equal(kind,"tab");opened.push(file.path);}});
-  byText(v.dom,"流程").click();byText(v.dom,"选择步骤").click();
+  byText(v.dom,"逻辑浏览").click();byText(v.dom,"选择步骤").click();
   v.dom.querySelector(".co-flow-path input").click();
   checkStep(v,"check").click();
   v.dom.querySelector(".co-basket").click();await wait();
@@ -190,7 +190,7 @@ test("selections span multiple flows and a changed source requires review before
   const first=()=>v.dom.querySelector('[data-co-id="co-move"]');
   const second=()=>v.dom.querySelector('[data-co-id="co-second"]');
   for(const get of [first,second]){
-    byText(get(),"流程").click();
+    byText(get(),"逻辑浏览").click();
     byText(get(),"选择步骤").click();
     assert.equal(get().querySelector(".co-basket-count").textContent,get===first?"0":"1");
     get().querySelector(".co-flow-step input").click();

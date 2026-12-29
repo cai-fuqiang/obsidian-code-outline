@@ -12,7 +12,7 @@ import type {EditorView} from "@codemirror/view";
 import {App,ItemView,Notice,setIcon,type WorkspaceLeaf} from "obsidian";
 import {analysisStatuses,matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
 import {kinds} from "./kinds";
-import {groupId} from "./archive";
+import {groupId,pending} from "./archive";
 import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
 import {label} from "./ranges";
@@ -99,6 +99,7 @@ export class KnowledgePanel {
   private scroll=new Map<string,number>();
   private lastScope="";
   private lastEntries=false;
+  private byType=false;
   private expand=new Map<string,boolean>();
   private favorites=new Set<string>();
   private selected=0;
@@ -118,6 +119,7 @@ export class KnowledgePanel {
   private typePicker!:HTMLSelectElement;
   private filterButton!:HTMLButtonElement;
   constructor(private root:HTMLElement,private library:KnowledgeLibrary){
+    this.byType=library.preference("fileOrder")==="type";
     const layout=library.preference("layout");
     this.layout=layout==="tree"||layout==="entries"?layout:"list";
     try{
@@ -171,6 +173,13 @@ export class KnowledgePanel {
         const b=bar.createEl("button",{type:"button",text:id==="list"?"列表":id==="tree"?"目录树":"调用入口",attr:{"aria-pressed":String(id===this.layout)}});
         b.dataset.layout=id;
         b.onclick=()=>{this.layout=id;this.library.save("layout",id);this.render();};
+      }
+      if(this.layout!=="entries"){
+        const order=bar.createEl("select",{cls:"co-file-order",attr:{"aria-label":"文件内排序"}});
+        order.createEl("option",{text:"源码顺序"}).value="line";
+        order.createEl("option",{text:"类型分组"}).value="type";
+        order.value=this.byType?"type":"line";
+        order.onchange=()=>{this.byType=order.value==="type";this.library.save("fileOrder",order.value);this.render();};
       }
       bar.createSpan("co-k-spacer");
       iconButton(bar,"locate-fixed","定位当前节点",()=>this.locate(true));
@@ -470,6 +479,22 @@ export class KnowledgePanel {
         for(const child of children)this.node(group,child);
       }
     };
+    if(this.byType&&groups.length){
+      const categories=new Map<string,IndexedNode[]>();
+      for(const [,versions] of groups)for(const node of versions){
+        const e=node.entry;
+        const kind=pending(e)||!e.kind?"待归类":kinds[e.kind].label;
+        const name=kind+(!this.version?" · "+e.ref.sha.slice(0,8):"");
+        const list=categories.get(name)??[];
+        list.push(node);categories.set(name,list);
+      }
+      for(const [name,nodes] of categories){
+        const key=this.scope+"/types/"+JSON.stringify([parts,name]);
+        this.folder(parent,key,name,"layers",nodes.length,true,body=>
+          this.batch(body,nodes,node=>render(body,node),root?nodes.indexOf(root):-1,key),name,!!root&&nodes.includes(root));
+      }
+      return;
+    }
     if(groups.length)this.batch(parent,groups,([key,nodes])=>{
       if(nodes.length===1)render(parent,nodes[0]);
       else this.folder(parent,this.scope+"/"+JSON.stringify([parts,key]),nodes[0].entry.title,"square-function",nodes.length,filtered,

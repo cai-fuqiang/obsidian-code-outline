@@ -1,3 +1,5 @@
+import {basketCheck,type BasketControls} from "./excerpt-basket";
+import {relations} from "./relations";
 import type {EditorView} from "@codemirror/view";
 import {editorInfoField,setIcon,type App,type MarkdownView} from "obsidian";
 import {accessDetail} from "./field-access";
@@ -41,29 +43,42 @@ async function resolve(app:App,view:EditorView,from:string,target:string){
   return {path,tree,node};
 }
 
-type Options={app:App;view:EditorView;store:SourceStore;open:Set<string>;embedded?:boolean};
+type Options={actions?:BasketControls;app:App;view:EditorView;store:SourceStore;open:Set<string>;embedded?:boolean};
 
 // In source annotations, place the tree alongside the chip so its controls
 // never participate in editing or folding the call site's own source range.
-export function annotationDefinitions(app:App|undefined,view:EditorView,store:SourceStore){
+export function annotationDefinitions(app:App|undefined,view:EditorView,store:SourceStore,actions?:BasketControls){
   if(!app)return;
   const open=new Set<string>();
   return (entry:Entry,chip:HTMLElement)=>{
-    if(!inlineTarget(entry))return;
+    if(!expandable(entry))return;
     const slot=chip.createSpan("co-inline-slot");
     slot.ondblclick=event=>event.stopPropagation();
-    return inlineDefinition({app,view,store,open,embedded:true},chip.parentElement!,slot,entry,0);
+    return inlineDefinition({app,view,store,open,actions,embedded:true},chip.parentElement!,slot,entry,0);
   };
 }
+export const expandable=(e:Entry)=>!!inlineTarget(e)||e.kind==="call"&&relations(e.detail).some(r=>r.kind==="条件实现");
 const identity=(path:string,id:string)=>JSON.stringify([path,id]);
 
 // Each occurrence has its own path. Never put virtual nodes into the editor
 // tree, ordering model, or vault index.
 export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLElement,entry:Entry,
   level:number,from=options.view.state.field(editorInfoField,false)?.file?.path||"",
-  ancestors=new Set<string>(),branch=""):()=>void{
+  ancestors=new Set<string>(),branch="",expected=""):()=>void{
   const target=inlineTarget(entry);
-  if(!target)return ()=>{};
+  if(!target){
+    const stops:(()=>void)[]=[];
+    if(entry.kind==="call")for(const r of relations(entry.detail)){
+      if(r.kind!=="条件实现"||!r.evidence)continue;
+      const box=host.createEl("details",{cls:"co-inline-condition"});
+      const head=box.createEl("summary",{text:"条件实现 · "+r.condition+" · L"+r.line});
+      box.createEl("a",{text:"依据 · "+r.evidence.path+" "+label(r.evidence),attr:{href:r.evidence.url}});
+      const current=(url:string)=>encodeURIComponent(url).replaceAll("-","%2D");
+      if(current(entry.ref.url)!==r.origin){box.createSpan({text:"来源已变化，请核对"});continue;}
+      stops.push(inlineDefinition(options,box,head,{...entry,target:r.link},level,from,ancestors,branch+r.row,r.destination));
+    }
+    return ()=>stops.forEach(stop=>stop());
+  }
   const {app,view,store,open}=options;
   const key=branch+JSON.stringify([from,entry.id,target]);
   const toggle=controls.createEl("button",{type:"button",cls:"co-inline-toggle"});
@@ -90,6 +105,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
     try{
       const {tree,path,node}=await resolve(app,view,from,target);
       if(token!==generation)return;
+      if(expected&&encodeURIComponent(node.entry.ref.url).replaceAll("-","%2D")!==expected)throw Error("条件实现已变化，请核对");
       const root=identity(path,node.entry.id);
       if(ancestors.has(root)){panel.textContent="递归引用 · "+node.entry.title;return;}
       const nodes=tree.nodes.slice(node.index,node.index+node.count+1);
@@ -102,6 +118,8 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       dispose.push(renderer.unload);
       const containers=new Map<string,HTMLElement>();
       panel.empty();
+      const header=panel.createDiv({cls:"co-inline-header",text:entry.ref.path+" L"+entry.ref.start+" → "+node.entry.ref.path+" "+label(node.entry.ref)});
+      header.createEl("button",{type:"button",text:"返回现场"}).onclick=()=>{toggle.click();toggle.focus();};
       for(const n of nodes){
         const e=n.entry;
         const outer=n===node?panel:containers.get(n.parent!.entry.id)!;
@@ -157,7 +175,16 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         }
         const link=row.createEl("button",{type:"button",cls:"co-inline-link",text:label(e.ref),attr:{title:"打开原节点 · "+path}});
         link.onclick=()=>void app.workspace.openLinkText(path+"#^"+e.id,from,true);
-        if(inlineTarget(e)){
+        if(options.actions){
+          const current={path,entry:e};
+          const action=options.actions.original;
+          if(action&&n===node)row.createEl("button",{type:"button",text:"进入定义"}).onclick=()=>action(current,"read");
+          if(action)row.createEl("button",{type:"button",text:"编辑原分析"}).onclick=()=>action(current,"edit");
+          const via=entry.kind==="call"&&!expected?{call:{path:from,entry},definition:{path,entry:node.entry}}:undefined;
+          const pick=row.createEl("label",{text:"摘录"});
+          dispose.push(basketCheck(pick,options.actions,current,via));
+        }
+        if(expandable(e)){
           const visited=new Set(ancestors);
           for(let p=n.parent;p&&p.index>=node.index;p=p.parent)visited.add(identity(path,p.entry.id));
           const slot=row.createSpan("co-inline-slot");
@@ -167,7 +194,10 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         item.appendChild(children);
       }
     }catch(error){
-      if(token===generation)panel.textContent=error instanceof Error?error.message:String(error);
+      if(token!==generation)return;
+      panel.textContent=error instanceof Error?error.message:String(error);
+      if(entry.kind==="call"&&options.actions?.original&&!expected)
+        panel.createEl("button",{type:"button",text:"重选目标"}).onclick=()=>options.actions!.original!({path:from,entry},"link");
     }
   };
   toggle.onclick=event=>{
