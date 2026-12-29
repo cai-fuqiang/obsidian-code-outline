@@ -51,7 +51,7 @@ __export(main_exports, {
   default: () => CodeOutlinePlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian59 = require("obsidian");
+var import_obsidian60 = require("obsidian");
 
 // src/formats/detect.ts
 function literalLines(text) {
@@ -1591,7 +1591,7 @@ function noteRenderer(app, view, newTab = false) {
     void app?.workspace.openLinkText(href, sourcePath, newTab || e.metaKey || e.ctrlKey);
   };
   let component;
-  const markdown = (el, text) => {
+  const renderMarkdown = (el, text) => {
     if (!app || !text) {
       el.textContent = text;
       return;
@@ -1612,7 +1612,10 @@ function noteRenderer(app, view, newTab = false) {
     });
     return rendered;
   };
-  return { app, sourcePath, markdown, openLink: app ? openLink : void 0, unload: () => component?.unload() };
+  const markdown = (el, text) => {
+    void renderMarkdown(el, text);
+  };
+  return { app, sourcePath, markdown, renderMarkdown, openLink: app ? openLink : void 0, unload: () => component?.unload() };
 }
 
 // src/reference-catalog.ts
@@ -1899,8 +1902,8 @@ var VaultIndex = class {
     }
     if (result.nodes.some((n) => n.entry.kind === "call" && n.entry.detail.includes("<!-- co-relation "))) {
       const catalog = new ReferenceCatalog(this.app, result.nodes, result.failed, result.conflicts);
-      for (const { source, record, error } of relationIndex(result.nodes, catalog)) {
-        if (!error && record.kind === "条件实现") {
+      for (const { source, record: record2, error } of relationIndex(result.nodes, catalog)) {
+        if (!error && record2.kind === "条件实现") {
           source.entry = { ...source.entry, implementations: (source.entry.implementations ?? 0) + 1 };
         }
       }
@@ -3573,13 +3576,13 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     code.querySelectorAll(".co-target").forEach((el) => el.classList.remove("co-target"));
     for (let n = line; n <= Math.min(end2, ref.end); n++) rows.get(n)?.classList.add("co-target");
   }
-  function jump(line, end2 = line, record = true) {
+  function jump(line, end2 = line, record2 = true) {
     const row = rows.get(line);
     if (!row) {
       new import_obsidian12.Notice("行号超出当前函数范围");
       return;
     }
-    if (record) onJump?.(line);
+    if (record2) onJump?.(line);
     focus = line;
     if (row.hidden || row.classList.contains("co-folded-code")) {
       revealed = true;
@@ -3598,10 +3601,10 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     input.value = "";
     count.textContent = "";
   }
-  function move(step, record = true) {
+  function move(step, record2 = true) {
     if (!hits.length) return;
     current = (current + step + hits.length) % hits.length;
-    jump(hits[current].line, void 0, record);
+    jump(hits[current].line, void 0, record2);
     code.querySelectorAll(".co-current").forEach((el) => el.classList.remove("co-current"));
     code.querySelectorAll('[data-match="' + current + '"]').forEach((el) => el.classList.add("co-current"));
     const mark = code.querySelector(".co-current");
@@ -5725,12 +5728,13 @@ var gs = H.parse;
 var ks = q.lex;
 
 // src/inline-note.ts
+var noteTokens = (tokens) => tokens;
 var notes = new Pe({ extensions: [{
   name: "annotation",
   level: "inline",
   start: (src) => src.search(/==|!?\[\[/),
   tokenizer(src) {
-    const wiki = /^(!?)\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/.exec(src);
+    const wiki = /^(!?)\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]/.exec(src);
     if (wiki) {
       const [raw, embed, href, alias] = wiki;
       if (embed) return { type: "text", raw, text: raw };
@@ -5741,12 +5745,12 @@ var notes = new Pe({ extensions: [{
   }
 }] });
 function inlineNote(el, text, openLink) {
-  if (!/[`*_~\\\[]|==|https?:\/\/|www\./i.test(text)) {
+  if (!/[`*_~\\[]|==|https?:\/\/|www\./i.test(text)) {
     el.textContent = text;
     return;
   }
   function append(parent, tokens, inLink = false) {
-    for (const token of tokens) {
+    for (const token of noteTokens(tokens)) {
       switch (token.type) {
         case "codespan":
           parent.createEl("code", { text: token.text });
@@ -6269,6 +6273,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
       if (!note2) brief.addClass("co-detail-excerpt");
       inlineNote(brief, note2 || prose.split("\n", 1)[0], render?.openLink);
       if (brief.querySelector("a")) {
+        chip.addClass("co-linked-brief");
         chip.append(brief);
         toggle2.setAttribute("aria-label", label(ref) + " " + brief.textContent);
         brief.onclick = (e) => {
@@ -6321,7 +6326,10 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
       if (!hasBrief && title) {
         caption.textContent = distinct ? title : labels.get(child) || title;
         summary.dataset.range = label(ref);
-        if (distinct) summary.createSpan({ cls: "co-site-title", text: site });
+        if (distinct) {
+          caption.addClass("co-alt-caption");
+          summary.createSpan({ cls: "co-site-title", text: site });
+        }
       }
       const row2 = chip.createSpan({ cls: "co-definition-row" });
       row2.dataset.color = definition2.style.color;
@@ -6337,10 +6345,12 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
       if (brief) {
         const openLink = sourcePath ? noteRenderer(render?.app, sourcePath).openLink : render?.openLink;
         inlineNote(body.createSpan({ cls: "co-embedded-note" }), brief, openLink);
+        if (body.querySelector("a")) body.addClass("co-linked-brief");
       }
       if (definition2.status) styleStatus(info.createSpan({ cls: "co-embedded-status" }), definition2.status);
       if (follow) {
         follow.setAttribute("aria-description", [title, definition2.ref.path, range].filter(Boolean).join(" · "));
+        row2.addClass("co-with-target");
         row2.append(follow);
       }
     });
@@ -7021,11 +7031,11 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
             tools?.access?.(entry, { line: n, text: lines[n - 1], record: a4.raw });
           };
         }
-        for (const { entry, record, title } of symbols?.get(n) ?? []) {
-          const hint = "进入定义 · " + title + "\n" + record.condition;
+        for (const { entry, record: record2, title } of symbols?.get(n) ?? []) {
+          const hint = "进入定义 · " + title + "\n" + record2.condition;
           const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
-          tag2.dataset.color = record.kind.startsWith("宏") ? "pink" : "cyan";
-          tag2.createSpan({ text: record.kind === "宏定义" ? "宏引用" : record.kind });
+          tag2.dataset.color = record2.kind.startsWith("宏") ? "pink" : "cyan";
+          tag2.createSpan({ text: record2.kind === "宏定义" ? "宏引用" : record2.kind });
           tag2.createSpan({ text: title });
           tag2.onclick = (event) => {
             event.stopPropagation();
@@ -7033,7 +7043,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
               new obsidian.Notice("请先完成当前编辑。");
               return;
             }
-            if (alive) tools?.symbol?.(entry, record.raw);
+            if (alive) tools?.symbol?.(entry, record2.raw);
           };
         }
       } else if (!cell) row.appendChild(text);
@@ -7517,6 +7527,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       }
       if (entry.note) markdown(site?.note ? note2.createDiv() : note2, entry.note);
       else if (!site?.note) {
+        row.addClass("co-row-empty-note");
         note2.addClass("co-note-empty");
         note2.textContent = "添加注释";
       }
@@ -8737,13 +8748,13 @@ function lineSymbols(root2, children) {
   const lines = /* @__PURE__ */ new Map();
   for (const entry of [root2, ...children]) {
     if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
-    for (const record of relations(entry.detail)) {
-      if (!symbolTarget(record.kind) && record.kind !== "宏定义") continue;
-      if (record.origin !== encode2(entry.ref) || record.line < entry.ref.start || record.line > entry.ref.end) continue;
-      const list = lines.get(record.line) ?? [];
-      const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record.raw)?.[1] || record.link;
-      list.push({ entry, record, title });
-      lines.set(record.line, list);
+    for (const record2 of relations(entry.detail)) {
+      if (!symbolTarget(record2.kind) && record2.kind !== "宏定义") continue;
+      if (record2.origin !== encode2(entry.ref) || record2.line < entry.ref.start || record2.line > entry.ref.end) continue;
+      const list = lines.get(record2.line) ?? [];
+      const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record2.raw)?.[1] || record2.link;
+      list.push({ entry, record: record2, title });
+      lines.set(record2.line, list);
     }
   }
   return lines;
@@ -8752,9 +8763,9 @@ function hasDispatch(detail) {
   return relations(detail).some((r) => r.kind === "条件实现" || r.kind === "待确认");
 }
 function relationIndex(nodes, catalog) {
-  return nodes.filter((n) => !n.shared).flatMap((source) => relations(source.entry.detail).map((record) => {
-    const target = catalog.lookup(record.link, source.path);
-    return { source, record, target, error: problem(source, record, target, catalog) };
+  return nodes.filter((n) => !n.shared).flatMap((source) => relations(source.entry.detail).map((record2) => {
+    const target = catalog.lookup(record2.link, source.path);
+    return { source, record: record2, target, error: problem(source, record2, target, catalog) };
   }));
 }
 function editRelation(source, prior, next) {
@@ -8940,11 +8951,11 @@ var categories = ["源码推断", "实测", "待验证"];
 function pinAccess({ source, target, access: a4 }) {
   return { source: source.entry.ref.url, line: a4.line, qualified: a4.qualified, declaration: target.entry.ref.url, operation: a4.operation, object: a4.object };
 }
-function matchLife(record, rows) {
+function matchLife(record2, rows) {
   const matched = rows.filter((r) => {
     if (r.error || !r.target || r.source.duplicateId || r.source.entry.unsafeMetadata) return false;
     const pin3 = pinAccess(r);
-    return Object.keys(pin3).every((k) => record[k] === pin3[k]);
+    return Object.keys(pin3).every((k) => record2[k] === pin3[k]);
   });
   return matched.length === 1 ? matched[0] : void 0;
 }
@@ -8983,14 +8994,14 @@ function readLife(text) {
   }
   return { raw: lines.slice(0, count).join("\n"), records: error ? [] : records, markdown: lines.slice(count).join("\n"), error };
 }
-function lifeProblem(record, node, rows) {
-  if (node.entry.ref.url !== record.source) {
-    return node.entry.ref.sha !== parseRef(record.source)?.sha ? "来源提交已变化" : "来源位置已改绑";
+function lifeProblem(record2, node, rows) {
+  if (node.entry.ref.url !== record2.source) {
+    return node.entry.ref.sha !== parseRef(record2.source)?.sha ? "来源提交已变化" : "来源位置已改绑";
   }
-  if (matchLife(record, rows)) return "";
-  const matches = rows.filter((row) => matchLife(record, [row]));
+  if (matchLife(record2, rows)) return "";
+  const matches = rows.filter((row) => matchLife(record2, [row]));
   if (matches.length > 1) return "访问匹配不唯一";
-  const related = rows.filter((r) => r.access.line === record.line && r.access.qualified === record.qualified);
+  const related = rows.filter((r) => r.access.line === record2.line && r.access.qualified === record2.qualified);
   if (related.length === 1 && related[0].error) return related[0].error;
   return rows.length ? "访问或声明证据已变化" : "访问记录不存在";
 }
@@ -13454,7 +13465,7 @@ function receiverHint(lines, call, name3) {
   return { type, crate: crate || field };
 }
 function sourceFile(call, path) {
-  if (path.includes("\\") || /[\x00-\x1f]/.test(path)) return;
+  if (path.includes("\\") || Array.from(path).some((c) => c.charCodeAt(0) < 32)) return;
   const base = call.url.split("/blob/")[0] + "/blob/" + call.sha + "/";
   return parseRef(base + path.split("/").map(encodeURIComponent).join("/") + "#L1") ?? void 0;
 }
@@ -14301,9 +14312,9 @@ function reviewRelations(source, choices, catalog) {
     const promote = matches.length === 1 && matches[0].kind === "待确认" && input.kind === "条件实现" ? matches[0] : void 0;
     if (prior.length && (!promote || prior.length !== 1)) throw Error("与已有关系冲突，请在源码关系中核对 " + target.entry.title);
     detail = editRelation({ ...source, entry: { ...source.entry, detail } }, promote, choice2);
-    const record = relations(detail).find((r) => r.link === link && r.line === input.line);
-    records.push(record.raw);
-    diff.push((promote ? "待确认 → " : "＋ ") + record.raw.slice(record.raw.indexOf("--> ") + 4));
+    const record2 = relations(detail).find((r) => r.link === link && r.line === input.line);
+    records.push(record2.raw);
+    diff.push((promote ? "待确认 → " : "＋ ") + record2.raw.slice(record2.raw.indexOf("--> ") + 4));
   }
   return { detail, diff, records };
 }
@@ -14363,11 +14374,11 @@ async function verifyWriting(batch, w2, c, store) {
   const source = resolve2(w2.source, batch.source, "call"), choices = [];
   const rows = relations(source.entry.detail);
   const hashed = await Promise.all(rows.map((r) => fingerprint(r.raw)));
-  for (const { target, index, proof, record } of w2.items) {
+  for (const { target, index, proof, record: record2 } of w2.items) {
     const item = batch.items[index], evidence = proof === void 0 ? void 0 : batch.items[proof];
     if (item?.role !== "definition" || proof !== void 0 && evidence?.role !== "evidence") throw Error("候选角色不匹配。");
     const node = resolve2(target, item.ref, "function");
-    const matching = rows.filter((r2, i) => hashed[i] === record && c.lookup(r2.link, source.path) === node);
+    const matching = rows.filter((r2, i) => hashed[i] === record2 && c.lookup(r2.link, source.path) === node);
     if (matching.length !== 1) throw Error(matching.length ? "关系记录不唯一。" : "关系或赋值依据已变化，可能已撤销。");
     const r = matching[0];
     if (r.line < batch.source.start || r.line > batch.source.end || w2.results[index] !== r.kind || r.evidence?.url !== evidence?.ref.url || proof !== void 0 && w2.results[proof] !== "已配对")
@@ -14661,7 +14672,13 @@ var import_obsidian21 = require("obsidian");
 var identity = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
 var revision = (n) => n.entry.ref.repo.toLowerCase() + "@" + n.entry.ref.sha;
 var collator = new Intl.Collator(void 0, { numeric: true });
-var compare = collator.compare;
+var compare = (a4, b) => collator.compare(a4, b);
+function parseIdentity(key3) {
+  const parts2 = JSON.parse(key3);
+  if (!Array.isArray(parts2) || parts2.length !== 3 || !parts2.every((value) => typeof value === "string"))
+    throw Error("无效的节点标识。");
+  return [parts2[0], parts2[1], parts2[2]];
+}
 var fileKey = (n) => n.entry.ref.repo.toLowerCase() + "/" + n.entry.ref.path;
 function nodeKind({ entry: e }) {
   const decl = declaration(e);
@@ -14705,8 +14722,8 @@ function searchRecord(node, business) {
     fields: searchFields(node).filter((v) => !!v).map((text) => ({ text, lower: text.toLowerCase() }))
   };
 }
-function rank(record, terms, priority) {
-  const { name: name3, offset, lower, short, initials } = record;
+function rank(record2, terms, priority) {
+  const { name: name3, offset, lower, short, initials } = record2;
   const positions = [];
   let score = 0, excerpt = "";
   for (const term of terms) {
@@ -14721,8 +14738,8 @@ function rank(record, terms, priority) {
       for (let i = 0; i < term.length; i++) positions.push(index + i);
       continue;
     }
-    if (record.business?.includes(term)) {
-      score = Math.max(score, record.business === term ? 0.5 : 2);
+    if (record2.business?.includes(term)) {
+      score = Math.max(score, record2.business === term ? 0.5 : 2);
       continue;
     }
     const start2 = short.indexOf(term);
@@ -14743,9 +14760,9 @@ function rank(record, terms, priority) {
       continue;
     }
     positions.length = before;
-    const field = record.fields.find((f) => f.lower.includes(term));
+    const field = record2.fields.find((f) => f.lower.includes(term));
     if (!field) return;
-    const path = record.path.includes(term);
+    const path = record2.path.includes(term);
     if (!excerpt || !path) {
       const at2 = field.lower.indexOf(term);
       const from = Math.max(at2 - 16, 0);
@@ -14753,13 +14770,13 @@ function rank(record, terms, priority) {
     }
     score = Math.max(score, path ? 5 : 6);
   }
-  return { record, score, positions, excerpt, priority };
+  return { record: record2, score, positions, excerpt, priority };
 }
 function ranked(records, terms, favorites, recent) {
   const hits = [];
   const order = new Map(recent.map((id, i) => [id, i + 1]));
-  for (const record of records) {
-    const hit = rank(record, terms, favorites.has(record.id) ? 0 : order.get(record.id) ?? recent.length + 1);
+  for (const record2 of records) {
+    const hit = rank(record2, terms, favorites.has(record2.id) ? 0 : order.get(record2.id) ?? recent.length + 1);
     if (hit) hits.push(hit);
   }
   return hits.sort((a4, b) => a4.score - b.score || a4.priority - b.priority || compare(a4.record.file, b.record.file) || a4.record.node.entry.ref.start - b.record.node.entry.ref.start || compare(a4.record.node.path, b.record.node.path));
@@ -14822,8 +14839,8 @@ function callEdges(catalog, snapshot, issue) {
     add2(outgoing, from, edge);
   }
   const candidates = [];
-  for (const { source: site, target: to, record, error } of relationIndex(snapshot.nodes, catalog)) {
-    if (site.entry.kind !== "call" || !["待确认", "条件实现"].includes(record.kind)) continue;
+  for (const { source: site, target: to, record: record2, error } of relationIndex(snapshot.nodes, catalog)) {
+    if (site.entry.kind !== "call" || !["待确认", "条件实现"].includes(record2.kind)) continue;
     if (error || !to) {
       issue?.(site, error ?? "目标缺失", to);
       problems.add(nodeKey(site) + " · " + (error ?? "目标缺失"));
@@ -14834,8 +14851,8 @@ function callEdges(catalog, snapshot, issue) {
       invalid(site, from, to);
       continue;
     }
-    const edge = { from, site, to, record };
-    if (record.kind === "待确认") {
+    const edge = { from, site, to, record: record2 };
+    if (record2.kind === "待确认") {
       candidates.push(edge);
       continue;
     }
@@ -14890,13 +14907,13 @@ function verifyBranch(c, branch2) {
     verifyEdge(c, p.edge);
   }
 }
-function verifyEdge(c, { site, from, to, record }) {
+function verifyEdge(c, { site, from, to, record: record2 }) {
   const current = c.current(site), target = c.current(to), owner = c.current(from);
   if (current.entry.kind !== "call" || current.entry.unsafeMetadata || target.entry.unsafeMetadata || target.entry.kind !== to.entry.kind || owner.entry.unsafeMetadata || caller(c, current) !== owner) throw Error("调用角色或归属已变化，请刷新并重选。");
-  if (record) {
-    const matches = relations(current.entry.detail).filter((r) => r.raw === record.raw);
+  if (record2) {
+    const matches = relations(current.entry.detail).filter((r) => r.raw === record2.raw);
     if (matches.length > 1) throw Error("关系记录重复，证据不唯一。");
-    if (!matches.length || c.lookup(record.link, current.path) !== target) throw Error("调用关系或证据已变化，请刷新并重选。");
+    if (!matches.length || c.lookup(record2.link, current.path) !== target) throw Error("调用关系或证据已变化，请刷新并重选。");
   } else if (current.linkError || current.entry.target !== site.entry.target || c.definition(current) !== target)
     throw Error("调用关系已变化，请刷新并重选。");
 }
@@ -14980,8 +14997,8 @@ function drawTree(box, status, state, catalog, snap, refresh, visit) {
       }
       let pending2 = false;
       for (const r of model.children(p, limit)) {
-        const { key: key3, edge: { site, to, record }, node } = r;
-        const line = record?.line ?? site.entry.ref.start;
+        const { key: key3, edge: { site, to, record: record2 }, node } = r;
+        const line = record2?.line ?? site.entry.ref.start;
         if (r.pending && !pending2) {
           box.createDiv({ text: "待确认 · " + group.pending.length, cls: "co-parent-help" });
           pending2 = true;
@@ -15017,13 +15034,13 @@ function drawTree(box, status, state, catalog, snap, refresh, visit) {
         };
         focus.set(key3 + "l", call);
         const version2 = sameRevision(site.entry.ref, to.entry.ref) ? "" : " · 跨版本 " + site.entry.ref.sha.slice(0, 8) + " / " + to.entry.ref.sha.slice(0, 8);
-        row.createDiv({ cls: "co-parent-help", text: (record?.kind ?? "直接调用") + " · " + site.entry.ref.path + (site.entry.ref.path === node.entry.ref.path ? "" : " · " + node.entry.ref.path) + version2 + (can ? " · 下层 " + children.confirmed.length : "") });
+        row.createDiv({ cls: "co-parent-help", text: (record2?.kind ?? "直接调用") + " · " + site.entry.ref.path + (site.entry.ref.path === node.entry.ref.path ? "" : " · " + node.entry.ref.path) + version2 + (can ? " · 下层 " + children.confirmed.length : "") });
         if (r.back && !r.pending) top.createEl("button", { text: "回到祖先" }).onclick = () => focus.get(r.back)?.focus();
-        if (record) {
+        if (record2) {
           const info = row.createEl("details");
           info.createEl("summary", { text: "条件与依据" });
-          info.createDiv({ text: record.condition });
-          const proof = record.evidence;
+          info.createDiv({ text: record2.condition });
+          const proof = record2.evidence;
           if (proof) info.createEl("button", { text: proof.path + " " + label(proof) }).onclick = () => void visit(r, site, line, proof);
         }
         if (can && expanded2) branch2(r, depth + 1);
@@ -15087,16 +15104,16 @@ var ReadingGraph = class {
       if (owner) warn(owner, "下游失效 · " + reason);
       if (to) warn(to, "上游失效 · " + reason, true);
     });
-    for (const { site, to, record } of raw.candidates) {
-      warn(site, "待确认 · " + record.condition);
-      warn(to, "待确认 · " + record.condition, true);
+    for (const { site, to, record: record2 } of raw.candidates) {
+      warn(site, "待确认 · " + record2.condition);
+      warn(to, "待确认 · " + record2.condition, true);
     }
     for (const [to, edges] of raw.incoming) {
       const records = /* @__PURE__ */ new Map();
       const key3 = (e) => JSON.stringify([nodeKey(e.site), e.record?.raw]);
       for (const e of edges) if (e.record) records.set(key3(e), (records.get(key3(e)) ?? 0) + 1);
       for (const e of edges) {
-        const { from, site, record } = e;
+        const { from, site, record: record2 } = e;
         if (to.entry.kind !== "function") {
           warn(site, "目标未标记为函数定义");
           continue;
@@ -15107,7 +15124,7 @@ var ReadingGraph = class {
           warn(from, "下游跨版本或仓库");
           continue;
         }
-        if (record && records.get(key3(e)) > 1) {
+        if (record2 && records.get(key3(e)) > 1) {
           warn(site, "条件记录重复");
           warn(to, "条件记录重复", true);
           continue;
@@ -15262,8 +15279,12 @@ var EntryService = class {
     this.key = "reading-entries:" + noteScope(app, "library");
     try {
       const entries = JSON.parse(readState(window.localStorage, this.key) || "[]");
-      for (const { path, id, url, name: name3 } of entries) {
-        if ([path, id, url, name3].every((s) => typeof s === "string")) this.marks.set(JSON.stringify([path, id, url]), name3);
+      if (!Array.isArray(entries)) throw Error("无效的阅读入口列表。");
+      for (const item of entries) {
+        if (!item || typeof item !== "object" || !("path" in item) || !("id" in item) || !("url" in item) || !("name" in item)) continue;
+        const { path, id, url, name: name3 } = item;
+        if (typeof path === "string" && typeof id === "string" && typeof url === "string" && typeof name3 === "string")
+          this.marks.set(JSON.stringify([path, id, url]), name3);
       }
     } catch {
       this.temporary = true;
@@ -15292,7 +15313,7 @@ var EntryService = class {
     try {
       if (this.temporary || !window.localStorage) throw Error();
       writeState(window.localStorage, this.key, JSON.stringify([...this.marks].map(([key3, name3]) => {
-        const [path, id, url] = JSON.parse(key3);
+        const [path, id, url] = parseIdentity(key3);
         return { path, id, url, name: name3 };
       })));
     } catch {
@@ -15317,7 +15338,7 @@ var EntryService = class {
     this.save();
   }
   repair(id) {
-    new IndexModal(this.app, "重新绑定阅读入口 · " + (this.marks.get(id) || JSON.parse(id)[1]), async () => {
+    new IndexModal(this.app, "重新绑定阅读入口 · " + (this.marks.get(id) || parseIdentity(id)[1]), async () => {
       const snap = await this.index.refresh();
       return { ...snap, nodes: snap.nodes.filter((n) => n.entry.kind === "function" && !n.duplicateId && !n.entry.unsafeMetadata) };
     }, (n) => this.set(n, this.marks.get(id) || "", id)).open();
@@ -15370,13 +15391,13 @@ function drawRoute(box, route, visit, current, continuation2 = []) {
     }
     for (const [i, e] of edges.entries()) {
       if (!expanded2 && i < middle && i !== selected) continue;
-      const { site, to, record } = e;
+      const { site, to, record: record2 } = e;
       box.createSpan({ text: "→" });
       link(site, "L" + lineOf(e), lineOf(e));
-      if (record) {
-        const proof = record.evidence;
+      if (record2) {
+        const proof = record2.evidence;
         const detail = box.createEl("details");
-        detail.createEl("summary", { text: "条件实现 · " + record.condition });
+        detail.createEl("summary", { text: "条件实现 · " + record2.condition });
         detail.createEl("a", { text: "赋值依据 · " + proof.path + " L" + proof.start, attr: { href: proof.url, title: proof.url } });
       }
       link(to, to.entry.title);
@@ -16120,6 +16141,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     this.kind = "";
     this.scroll = /* @__PURE__ */ new Map();
     this.lastScope = "";
+    this.lastEntries = false;
     this.expand = /* @__PURE__ */ new Map();
     this.favorites = /* @__PURE__ */ new Set();
     this.selected = 0;
@@ -16247,7 +16269,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     this.render();
   }
   keydown(e) {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.isComposing || e.key === "Process") return;
     if (e.key === "Escape" && this.search.value) {
       e.preventDefault();
       e.stopPropagation();
@@ -16317,7 +16339,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const { entry: e, path } = node;
     const rev = e.ref.sha.slice(0, 8), alias = node.version;
     const version2 = (node.shared ? "共享 · " : "") + (alias && alias !== rev ? alias + " · " + rev : rev);
-    const row = host.createDiv("co-k-row");
+    const row = host.createDiv("co-k-row co-k-node-row");
     const b = row.createEl("button", { type: "button", cls: "co-k-node" });
     const decl = declaration(e);
     const type = decl ? "struct " + decl.qualified : e.kind ? kinds[e.kind].label : "普通节点";
@@ -16325,6 +16347,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     b.dataset.kind = kind;
     const id = identity(node);
     if (this.library.current === id && !node.duplicateId && !host.closest(".co-k-quick")) {
+      row.addClass("co-k-current");
       b.setAttribute("aria-current", "true");
       if (host.closest(".co-k-catalog")) this.currentRow = b;
     }
@@ -16402,7 +16425,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     }
     if (this.source && !node.shared && !node.duplicateId) {
       const saved = this.favorites.has(id);
-      const star = iconButton(row, "star", (saved ? "取消收藏 " : "收藏 ") + e.title, async () => {
+      const toggle2 = async () => {
         star.disabled = true;
         try {
           await this.library.toggleFavorite(node);
@@ -16411,7 +16434,8 @@ var _KnowledgePanel = class _KnowledgePanel {
         } finally {
           star.disabled = false;
         }
-      });
+      };
+      const star = iconButton(row, "star", (saved ? "取消收藏 " : "收藏 ") + e.title, () => void toggle2());
       star.addClass("co-k-star");
       star.setAttribute("aria-pressed", String(saved));
     }
@@ -16423,7 +16447,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const sections2 = graph.sections();
     const marked = new Set([...graph.manual].map(identity));
     for (const [id, name3] of service.marks) if (!marked.has(id)) {
-      const [path, block, url] = JSON.parse(id);
+      const [path, block, url] = parseIdentity(id);
       const row = host.createDiv("co-k-row");
       row.createSpan({ cls: "co-k-label", text: "失效入口 · " + (name3 || block) + " · " + path, attr: { title: path + "#^" + block + "\n" + url } });
       iconButton(row, "link", "重新绑定入口", () => service.repair(id));
@@ -16503,7 +16527,7 @@ var _KnowledgePanel = class _KnowledgePanel {
   saveScroll() {
     if (!this.lastScope) return;
     this.scroll.set(this.lastScope, this.result.scrollTop);
-    if (JSON.parse(this.lastScope)[1] === "entries") this.library.save("scroll:" + this.lastScope, String(this.result.scrollTop));
+    if (this.lastEntries) this.library.save("scroll:" + this.lastScope, String(this.result.scrollTop));
   }
   persistFolds() {
     this.library.save("folds", JSON.stringify([...this.expand].slice(-500)));
@@ -16641,7 +16665,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       this.folder(this.result, "quick:saved", "收藏", "star", saved.length + missing2.length, true, (body) => {
         for (const n of saved) this.node(body, n);
         for (const id of missing2) {
-          const [path, block, url] = JSON.parse(id);
+          const [path, block, url] = parseIdentity(id);
           const row = body.createDiv("co-k-row");
           const label2 = row.createSpan({ cls: "co-k-label", text: "待核对 · " + path + "#^" + block });
           label2.title = "运行「查看收藏的分析节点」修复\n" + url;
@@ -16693,6 +16717,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     this.lastSearch = searchKey;
     this.saveScroll();
     this.lastScope = this.query ? "" : this.scope;
+    this.lastEntries = this.layout === "entries";
     const scroll = sameSearch ? result.scrollTop : this.scroll.get(this.lastScope) || Number(this.library.preference("scroll:" + this.lastScope)) || 0;
     this.currentRow = void 0;
     this.nextPage = void 0;
@@ -16976,11 +17001,11 @@ function lifeForm(root2, records, rows) {
   panel.createDiv({ cls: "co-parent-help", text: "保存对象前，请将所有写入设备升级到 1.2.0。旧版编辑本步注解会删除对象记录。" });
   const list = panel.createDiv();
   const forms = [];
-  const add2 = (record) => {
+  const add2 = (record2) => {
     const box = list.createDiv("co-life-record");
     const select = box.createEl("select", { attr: { "aria-label": "已记录访问" } });
-    const match = record && matchLife(record, rows);
-    select.createEl("option", { text: record && !match ? "待复核 · 请选择新的访问" : "选择已记录访问" }).value = "";
+    const match = record2 && matchLife(record2, rows);
+    select.createEl("option", { text: record2 && !match ? "待复核 · 请选择新的访问" : "选择已记录访问" }).value = "";
     rows.forEach((r, i) => {
       const a4 = r.access;
       const opt = select.createEl("option", { text: "L" + a4.line + " · " + a4.operation + " " + a4.object + " · " + a4.qualified + " " + (r.error ?? "") });
@@ -16990,15 +17015,15 @@ function lifeForm(root2, records, rows) {
     });
     const fields = box.createDiv("co-flex");
     const input = (text, value = "") => fields.createEl("label", { text }).createEl("input", { type: "text", value });
-    const alias = input("对象别名", record?.alias), before = input("变化前", record?.before), after = input("变化后", record?.after);
-    const trigger = input("条件或并发关系", record?.trigger);
+    const alias = input("对象别名", record2?.alias), before = input("变化前", record2?.before), after = input("变化后", record2?.after);
+    const trigger = input("条件或并发关系", record2?.trigger);
     const category = fields.createEl("select", { attr: { "aria-label": "证据类别" } });
     for (const text of categories) category.createEl("option", { text }).value = text;
-    category.value = record?.category ?? "待验证";
+    category.value = record2?.category ?? "待验证";
     const get = () => {
-      if (!select.value && record && !match) {
-        if (alias.value !== record.alias || before.value !== record.before || after.value !== record.after || trigger.value !== record.trigger || category.value !== record.category) throw Error("访问待复核，请重选访问后保存对象修改。");
-        return record;
+      if (!select.value && record2 && !match) {
+        if (alias.value !== record2.alias || before.value !== record2.before || after.value !== record2.after || trigger.value !== record2.trigger || category.value !== record2.category) throw Error("访问待复核，请重选访问后保存对象修改。");
+        return record2;
       }
       if (!select.value) throw Error("请选择唯一的访问，或解除对象记录。");
       return {
@@ -18297,9 +18322,10 @@ var ReferenceView = class {
 };
 
 // src/share-publish-modal.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 
 // src/share-pages.ts
+var import_obsidian32 = require("obsidian");
 var hash = (s) => require("crypto").createHash("sha256").update(s).digest("hex");
 var size = (s) => new TextEncoder().encode(s).length;
 var blob = (s) => require("crypto").createHash("sha1").update("blob " + size(s) + "\0" + s).digest("hex");
@@ -18346,14 +18372,16 @@ var github = {
     });
   },
   async page(url) {
-    const response = await fetch(url, {
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      cache: "no-store",
-      signal: AbortSignal.timeout(12e3)
-    });
-    return response.ok ? response.text() : "";
+    let timer;
+    try {
+      const timeout = new Promise((resolve2) => {
+        timer = window.setTimeout(() => resolve2(void 0), 12e3);
+      });
+      const response = await Promise.race([(0, import_obsidian32.requestUrl)({ url, throw: false, headers: { "Cache-Control": "no-cache" } }), timeout]);
+      return response?.status === 200 ? response.text : "";
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 };
 function validate2(c) {
@@ -18433,6 +18461,7 @@ async function checkDeployment(t2, id, p, save) {
   const c = p.config, { url } = destination(c, id);
   p = await inspect(t2, id, p, save);
   if (p.pending || !p.remote) throw Error("尚未发现这次上传，请核对网络并重试。");
+  if (!/^[a-f0-9]{64}$/.test(p.remote.release)) throw Error("分享版本标识无效。");
   const page = await t2.page(url + "?v=" + p.remote.release).catch(() => "");
   if (page && page.includes('<meta name="code-outline-release" content="' + p.remote.release + '">') && blob(page) === p.remote.sha) {
     p = { ...p, state: "已上线", previous: p.live?.sha === p.remote.sha ? p.previous : p.live, live: p.remote };
@@ -18622,12 +18651,12 @@ var PagesModal = class extends CodeOutlineModal {
         });
       }, 5e3);
     }
-    if (p.state === "已上线") new import_obsidian32.Notice("已核对公开页面，可复制分享链接。");
+    if (p.state === "已上线") new import_obsidian33.Notice("已核对公开页面，可复制分享链接。");
   }
 };
 
 // src/share-modal.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 
 // src/share-selection.ts
 var publicId = () => crypto.randomUUID();
@@ -18725,6 +18754,31 @@ function shareBindings(rows) {
     digest: r.node ? digest(r.node) : ""
   }));
 }
+var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var uuid = (v) => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+function validOrigin(origin2) {
+  if (!record(origin2)) return false;
+  if (origin2.type === "basket") {
+    const pin3 = (p) => record(p) && typeof p.path === "string" && typeof p.id === "string" && typeof p.url === "string";
+    return Array.isArray(origin2.choices) && origin2.choices.every((choice2) => record(choice2) && pin3(choice2.node) && (choice2.via === void 0 || record(choice2.via) && pin3(choice2.via.call) && pin3(choice2.via.definition)));
+  }
+  if (typeof origin2.path !== "string") return false;
+  if (origin2.type === "flow") return Number.isInteger(origin2.from) && typeof origin2.signature === "string";
+  return (origin2.type === "tree" || origin2.type === "single") && typeof origin2.id === "string";
+}
+function validPages(value) {
+  return record(value) && typeof value.repo === "string" && typeof value.branch === "string" && (value.folder === "/" || value.folder === "/docs") && typeof value.base === "string";
+}
+function validPublication(value) {
+  if (!record(value) || !validPages(value.config) || typeof value.state !== "string" || !["待核对", "已上传", "部署中", "已上线", "部署失败"].includes(value.state)) return false;
+  return [value.remote, value.pending, value.live, value.previous].every((v) => v === void 0 || record(v) && typeof v.sha === "string" && /^[a-f0-9]{40}$/.test(v.sha) && typeof v.release === "string" && /^[a-f0-9]{64}$/.test(v.release));
+}
+function parseRegistry(raw) {
+  const data = JSON.parse(raw);
+  if (!record(data) || data.version !== 1 || !record(data.nodes) || !record(data.sources) || !record(data.shares) || !Object.values(data.nodes).every(uuid) || !Object.values(data.sources).every(uuid) || data.pages !== void 0 && !validPages(data.pages) || data.publications !== void 0 && (!record(data.publications) || !Object.entries(data.publications).every(([id, p]) => uuid(id) && validPublication(p))) || Object.entries(data.shares).some(([id, m]) => !uuid(id) || !record(m) || m.shareId !== id || typeof m.title !== "string" || typeof m.intro !== "string" || !validOrigin(m.origin) || !Array.isArray(m.bindings) || !m.bindings.every((b) => record(b) && uuid(b.stepId) && typeof b.key === "string" && typeof b.signature === "string" && typeof b.url === "string" && typeof b.digest === "string" && typeof b.selected === "boolean")))
+    throw Error("分享清单损坏或版本不支持，请恢复本机备份。");
+  return data;
+}
 var ShareLibrary = class {
   constructor(app, storage = () => window.localStorage) {
     this.storage = storage;
@@ -18733,20 +18787,14 @@ var ShareLibrary = class {
   load() {
     const raw = readState(this.storage(), this.key);
     if (raw == null) return emptyRegistry();
-    const data = JSON.parse(raw);
-    if (data?.version !== 1 || !data.nodes || !data.sources || !data.shares) throw Error("分享清单损坏或版本不支持，请恢复本机备份。");
-    return data;
+    return parseRegistry(raw);
   }
   save(data) {
     writeState(this.storage(), this.key, JSON.stringify(data));
   }
   restore(raw) {
     if (Object.keys(this.load().shares).length) throw Error("已有分享，请先核对清单。");
-    const data = JSON.parse(raw);
-    const uuid = (v) => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
-    if (data?.version !== 1 || !data.nodes || !data.sources || !data.shares || ![...Object.values(data.nodes), ...Object.values(data.sources)].every(uuid) || Object.entries(data.shares).some(([k, v]) => !uuid(k) || k !== v.shareId || typeof v.title !== "string" || !["flow", "single", "tree", "basket"].includes(v.origin.type) || !v.bindings.every((b) => uuid(b.stepId) && typeof b.key === "string")))
-      throw Error("无效的分享清单。");
-    this.save(data);
+    this.save(parseRegistry(raw));
   }
   rebind(key3, target, pin3) {
     const data = this.load();
@@ -18969,19 +19017,19 @@ async function generate(selection, meta2, registry, catalog, store) {
 // src/share-save.ts
 function htmlName(name3) {
   const file2 = name3.trim();
-  if (!file2 || file2.startsWith(".") || /[\\/<>:"|?*\u0000-\u001f]/.test(file2) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(file2))
+  if (!file2 || file2.startsWith(".") || /[\\/<>:"|?*]/.test(file2) || Array.from(file2).some((c) => c.charCodeAt(0) < 32) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(file2))
     throw Error("请输入文件名，不含目录和特殊字符。");
   return /\.html$/i.test(file2) ? file2 : file2 + ".html";
 }
 async function writeNew(directory, name3, contents, valid2) {
-  const file2 = htmlName(name3), fs = require("fs").promises, { join } = require("path");
-  const tmp = join(directory, ".code-outline-" + crypto.randomUUID() + ".tmp");
+  const file2 = htmlName(name3), fs = require("fs").promises, path = require("path");
+  const tmp = path.join(directory, ".code-outline-" + crypto.randomUUID() + ".tmp");
   let created = false;
   try {
     await fs.writeFile(tmp, contents, { flag: "wx", mode: 384 });
     created = true;
     valid2();
-    await fs.link(tmp, join(directory, file2));
+    await fs.link(tmp, path.join(directory, file2));
   } catch (e) {
     if (e.code === "EEXIST") throw Error("同名文件已存在，请更换文件名。");
     throw e;
@@ -18998,12 +19046,12 @@ function shareHTML(article) {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${"FumEDtIoEjB5QOV8yV28SMr7zsHKGE7Nu0J0o5ZHCq4="}'; base-uri 'none'; form-action 'none'">
-<meta name="code-outline-release" content="${hash(data + 'FumEDtIoEjB5QOV8yV28SMr7zsHKGE7Nu0J0o5ZHCq4=:root{color-scheme:light;--bg:#fff;--nav:#f7f9fa;--fg:#202b38;--soft:#5c6979;--border:#dee5e9;--green:#087256;--tint:#e9f6f0;--accent:#cef0df;--purple:#7b4196;--blue:#195da6;--warm:#9f5521;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}\n@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}}\n:root[data-theme=dark]{color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}\n*{box-sizing:border-box}\n[hidden],.error:empty,.shade{display:none!important}\nbody{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}\nbutton,a{color:inherit;font:inherit;cursor:pointer}\nbutton{border:0;background:none;padding:5px 9px;border-radius:6px;touch-action:manipulation}\nbutton:hover,.active{background:var(--accent);color:var(--green)}\n:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}\nheader,.meta,.treebar,.file,.choices{display:flex;gap:10px;align-items:center}\nheader{padding:10px 18px;border-bottom:1px solid var(--border)}\n.brand{color:var(--green);margin-right:12px;white-space:nowrap}\n.icon{font:21px/1.25 system-ui;width:38px;height:38px;padding:0}\n.copy{background:var(--green);color:var(--bg);white-space:nowrap;font-weight:600;font-size:14px;padding:7px 14px}\nh1{flex:1;font-size:16px;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\nmain{flex:1;display:grid;min-height:0;grid-template-columns:clamp(280px,27%,410px) minmax(0,1fr)}\nnav,article{min-height:0;min-width:0;overflow-wrap:anywhere}\nnav{overflow:auto;background:var(--nav);border-right:1px solid var(--border);padding:20px 12px}\n.intro{padding:0 10px 14px;font-size:14px;color:var(--soft)}\n.intro h2{color:var(--fg);font-size:19px;margin:0 0 8px}\n.treebar{border-top:1px solid var(--border);padding:12px 10px;justify-content:space-between;color:var(--soft);font-size:13px}\n.item{display:flex;align-items:flex-start;border-radius:7px;margin:3px 0}\n.item:hover{background:var(--bg)}\n.item:has([aria-current]){box-shadow:inset 3px 0 var(--green);background:var(--tint)}\n.name{flex:1;text-align:left;min-width:0;overflow-wrap:anywhere;padding:9px 8px 9px 0}\n.name:hover,.fold:hover{background:transparent}\n.caption{font:600 14px/1.5 var(--mono)}\n[aria-current] .caption,.link,a,.badge{color:var(--green)}\n.link,a{font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:2px 4px}\n.dot,.fold{width:26px;font-size:18px;color:var(--soft);text-align:center;padding:5px 0}\nsmall,.meta,.file{font-size:13px;color:var(--soft)}\n.name small{display:block;margin-top:3px}\narticle{display:flex;flex-direction:column}\n.summary,.error{padding:20px 26px;max-height:43%;overflow:auto;flex:none}\n.error,.status{color:var(--warm)}\nh2{line-height:1.4;margin:8px 0;font-size:21px}\n.meta,.choices{flex-wrap:wrap;gap:6px 12px}\n.badge,.status{border-radius:5px;background:var(--tint);padding:2px 7px;font-weight:600}\n.status{background:var(--nav)}\n.md p,.md h3{margin:4px 0}\n.md code{font: .93em var(--mono);color:var(--purple)}\n.md pre{overflow:auto;background:var(--nav);padding:12px}\n.md blockquote,.context,.scene,.evidence{margin:10px 0 0;padding:5px 14px;border-left:3px solid var(--green);background:var(--nav)}\n.evidence,.choices,details{margin-top:12px;font-size:14px}\n.choices button{font:13px var(--mono);border:1px solid var(--border);overflow-wrap:anywhere}\nsummary{color:var(--green);cursor:pointer}\n.file{padding:10px 24px;flex:none;background:var(--nav);border-block:1px solid var(--border);font:13px var(--mono);overflow:auto;white-space:nowrap}\n.file b{color:var(--fg)}.file a{margin-left:auto}\n.code{position:relative;overflow:auto;flex:1;min-height:0;padding:14px 0 12vh;font:14px/1.82 var(--mono);tab-size:4;overflow-anchor:none}\n.row{display:flex;align-items:flex-start;min-width:100%;width:max-content}\n.row>code{white-space:pre;font:inherit;padding:0 24px 0 14px}\n.number{color:var(--soft);position:sticky;left:0;flex:none;width:max(74px,var(--digits));text-align:right;padding:0 12px 0 15px;white-space:nowrap;background:var(--bg);border-right:1px solid var(--border);border-radius:0;user-select:none}\n.selected,.selected .number{background:var(--tint)}\n.target,.target .number,.row:hover .number{background:var(--accent)}\n.target .number{color:var(--green);font-weight:bold;box-shadow:inset 3px 0 var(--green)}\n.target .number:before{content:"▸";position:absolute;left:6px}\n.keyword{color:var(--purple)}.function{color:var(--blue)}.string{color:var(--warm)}.comment{color:var(--soft);font-style:italic}\naside{border-left:2px solid var(--green);padding:0 12px;max-width:350px;overflow-wrap:anywhere;font:14px/1.55 system-ui}\n.gap,.load{position:sticky;left:0;text-align:center;background:var(--nav);color:var(--soft);font:13px system-ui;padding:8px;width:100%}\n@media(min-width:761px){.hide nav{display:none}.hide main{grid-template-columns:1fr}}\n@media(max-width:760px){\nheader{padding:6px;gap:2px}.brand{display:none}h1{font-size:14px;margin:0 4px}\n.copy{padding:7px;font-size:12px}main{grid-template-columns:minmax(0,1fr);position:relative}\nnav{display:none}.open nav{display:block;position:absolute;inset:0 auto 0 0;width:min(88vw,390px);z-index:3}\n.open .shade{display:block!important;position:absolute;inset:0;background:#09162466;color:transparent;z-index:2}\n.summary,.error{padding:14px 16px;max-height:44%}.summary h2{font-size:18px}\n.file{padding:10px 12px;gap:6px;font-size:12px}.code{font-size:13px;padding-bottom:14vh}\n.number{width:max(58px,var(--digits));padding-right:7px}.row>code{padding-left:9px}\n.row:has(aside){display:block}.row:has(aside)>code{vertical-align:top}\naside{margin:4px 0 8px 60px;max-width:calc(100vw - 78px);position:sticky;left:60px}\n}\n')}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${"fuMuNKZynhtWTCzCWsmBIX6kl3rIT5SzyCNf4LIkAwg="}'; base-uri 'none'; form-action 'none'">
+<meta name="code-outline-release" content="${hash(data + 'fuMuNKZynhtWTCzCWsmBIX6kl3rIT5SzyCNf4LIkAwg=:root{color-scheme:light;--bg:#fff;--nav:#f7f9fa;--fg:#202b38;--soft:#5c6979;--border:#dee5e9;--green:#087256;--tint:#e9f6f0;--accent:#cef0df;--purple:#7b4196;--blue:#195da6;--warm:#9f5521;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}\n@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}}\n:root[data-theme=dark]{color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}\n*{box-sizing:border-box}\nbody [hidden],.error:empty,.shade{display:none}\nbody{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}\n@supports (height:100dvh){body{height:100dvh}}\nbutton,a{color:inherit;font:inherit;cursor:pointer}\nbutton{border:0;background:none;padding:5px 9px;border-radius:6px;touch-action:manipulation}\nbutton:hover,.active{background:var(--accent);color:var(--green)}\n:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}\nheader,.meta,.treebar,.file,.choices{display:flex;gap:10px;align-items:center}\nheader{padding:10px 18px;border-bottom:1px solid var(--border)}\n.brand{color:var(--green);margin-right:12px;white-space:nowrap}\n.icon{font:21px/1.25 system-ui;width:38px;height:38px;padding:0}\n.copy{background:var(--green);color:var(--bg);white-space:nowrap;font-weight:600;font-size:14px;padding:7px 14px}\nh1{flex:1;font-size:16px;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\nmain{flex:1;display:grid;min-height:0;grid-template-columns:clamp(280px,27%,410px) minmax(0,1fr)}\nnav,article{min-height:0;min-width:0;overflow-wrap:anywhere}\nnav{overflow:auto;background:var(--nav);border-right:1px solid var(--border);padding:20px 12px}\n.intro{padding:0 10px 14px;font-size:14px;color:var(--soft)}\n.intro h2{color:var(--fg);font-size:19px;margin:0 0 8px}\n.treebar{border-top:1px solid var(--border);padding:12px 10px;justify-content:space-between;color:var(--soft);font-size:13px}\n.item{display:flex;align-items:flex-start;border-radius:7px;margin:3px 0}\n.item:hover{background:var(--bg)}\n.item.current{box-shadow:inset 3px 0 var(--green);background:var(--tint)}\n.name{flex:1;text-align:left;min-width:0;overflow-wrap:anywhere;padding:9px 8px 9px 0}\n.name:hover,.fold:hover{background:transparent}\n.caption{font:600 14px/1.5 var(--mono)}\n[aria-current] .caption,.link,a,.badge{color:var(--green)}\n.link,a{font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:2px 4px}\n.dot,.fold{width:26px;font-size:18px;color:var(--soft);text-align:center;padding:5px 0}\nsmall,.meta,.file{font-size:13px;color:var(--soft)}\n.name small{display:block;margin-top:3px}\narticle{display:flex;flex-direction:column}\n.summary,.error{padding:20px 26px;max-height:43%;overflow:auto;flex:none}\n.error,.status{color:var(--warm)}\nh2{line-height:1.4;margin:8px 0;font-size:21px}\n.meta,.choices{flex-wrap:wrap;gap:6px 12px}\n.badge,.status{border-radius:5px;background:var(--tint);padding:2px 7px;font-weight:600}\n.status{background:var(--nav)}\n.md p,.md h3{margin:4px 0}\n.md code{font: .93em var(--mono);color:var(--purple)}\n.md pre{overflow:auto;background:var(--nav);padding:12px}\n.md blockquote,.context,.scene,.evidence{margin:10px 0 0;padding:5px 14px;border-left:3px solid var(--green);background:var(--nav)}\n.evidence,.choices,details{margin-top:12px;font-size:14px}\n.choices button{font:13px var(--mono);border:1px solid var(--border);overflow-wrap:anywhere}\nsummary{color:var(--green);cursor:pointer}\n.file{padding:10px 24px;flex:none;background:var(--nav);border-block:1px solid var(--border);font:13px var(--mono);overflow:auto;white-space:nowrap}\n.file b{color:var(--fg)}.file a{margin-left:auto}\n.code{position:relative;overflow:auto;flex:1;min-height:0;padding:14px 0 12vh;font:14px/1.82 var(--mono);tab-size:4;overflow-anchor:none}\n.row{display:flex;align-items:flex-start;min-width:100%;width:max-content}\n.row>code{white-space:pre;font:inherit;padding:0 24px 0 14px}\n.number{color:var(--soft);position:sticky;left:0;flex:none;width:max(74px,var(--digits));text-align:right;padding:0 12px 0 15px;white-space:nowrap;background:var(--bg);border-right:1px solid var(--border);border-radius:0;user-select:none}\n.selected,.selected .number{background:var(--tint)}\n.target,.target .number,.row:hover .number{background:var(--accent)}\n.target .number{color:var(--green);font-weight:bold;box-shadow:inset 3px 0 var(--green)}\n.target .number:before{content:"▸";position:absolute;left:6px}\n.keyword{color:var(--purple)}.function{color:var(--blue)}.string{color:var(--warm)}.comment{color:var(--soft);font-style:italic}\naside{border-left:2px solid var(--green);padding:0 12px;max-width:350px;overflow-wrap:anywhere;font:14px/1.55 system-ui}\n.gap,.load{position:sticky;left:0;text-align:center;background:var(--nav);color:var(--soft);font:13px system-ui;padding:8px;width:100%}\n@media(min-width:761px){.hide nav{display:none}.hide main{grid-template-columns:1fr}}\n@media(max-width:760px){\nheader{padding:6px;gap:2px}.brand{display:none}h1{font-size:14px;margin:0 4px}\n.copy{padding:7px;font-size:12px}main{grid-template-columns:minmax(0,1fr);position:relative}\nnav{display:none}.open nav{display:block;position:absolute;inset:0 auto 0 0;width:min(88vw,390px);z-index:3}\n.open .shade{display:block;position:absolute;inset:0;background:#09162466;color:transparent;z-index:2}\n.summary,.error{padding:14px 16px;max-height:44%}.summary h2{font-size:18px}\n.file{padding:10px 12px;gap:6px;font-size:12px}.code{font-size:13px;padding-bottom:14vh}\n.number{width:max(58px,var(--digits));padding-right:7px}.row>code{padding-left:9px}\n.row.annotated{display:block}.row.annotated>code{vertical-align:top}\naside{margin:4px 0 8px 60px;max-width:calc(100vw - 78px);position:sticky;left:60px}\n}\n')}">
 <meta name="referrer" content="no-referrer">
-<title>${title} · Code Outline</title><style>${':root{color-scheme:light;--bg:#fff;--nav:#f7f9fa;--fg:#202b38;--soft:#5c6979;--border:#dee5e9;--green:#087256;--tint:#e9f6f0;--accent:#cef0df;--purple:#7b4196;--blue:#195da6;--warm:#9f5521;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}\n@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}}\n:root[data-theme=dark]{color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}\n*{box-sizing:border-box}\n[hidden],.error:empty,.shade{display:none!important}\nbody{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}\nbutton,a{color:inherit;font:inherit;cursor:pointer}\nbutton{border:0;background:none;padding:5px 9px;border-radius:6px;touch-action:manipulation}\nbutton:hover,.active{background:var(--accent);color:var(--green)}\n:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}\nheader,.meta,.treebar,.file,.choices{display:flex;gap:10px;align-items:center}\nheader{padding:10px 18px;border-bottom:1px solid var(--border)}\n.brand{color:var(--green);margin-right:12px;white-space:nowrap}\n.icon{font:21px/1.25 system-ui;width:38px;height:38px;padding:0}\n.copy{background:var(--green);color:var(--bg);white-space:nowrap;font-weight:600;font-size:14px;padding:7px 14px}\nh1{flex:1;font-size:16px;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\nmain{flex:1;display:grid;min-height:0;grid-template-columns:clamp(280px,27%,410px) minmax(0,1fr)}\nnav,article{min-height:0;min-width:0;overflow-wrap:anywhere}\nnav{overflow:auto;background:var(--nav);border-right:1px solid var(--border);padding:20px 12px}\n.intro{padding:0 10px 14px;font-size:14px;color:var(--soft)}\n.intro h2{color:var(--fg);font-size:19px;margin:0 0 8px}\n.treebar{border-top:1px solid var(--border);padding:12px 10px;justify-content:space-between;color:var(--soft);font-size:13px}\n.item{display:flex;align-items:flex-start;border-radius:7px;margin:3px 0}\n.item:hover{background:var(--bg)}\n.item:has([aria-current]){box-shadow:inset 3px 0 var(--green);background:var(--tint)}\n.name{flex:1;text-align:left;min-width:0;overflow-wrap:anywhere;padding:9px 8px 9px 0}\n.name:hover,.fold:hover{background:transparent}\n.caption{font:600 14px/1.5 var(--mono)}\n[aria-current] .caption,.link,a,.badge{color:var(--green)}\n.link,a{font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:2px 4px}\n.dot,.fold{width:26px;font-size:18px;color:var(--soft);text-align:center;padding:5px 0}\nsmall,.meta,.file{font-size:13px;color:var(--soft)}\n.name small{display:block;margin-top:3px}\narticle{display:flex;flex-direction:column}\n.summary,.error{padding:20px 26px;max-height:43%;overflow:auto;flex:none}\n.error,.status{color:var(--warm)}\nh2{line-height:1.4;margin:8px 0;font-size:21px}\n.meta,.choices{flex-wrap:wrap;gap:6px 12px}\n.badge,.status{border-radius:5px;background:var(--tint);padding:2px 7px;font-weight:600}\n.status{background:var(--nav)}\n.md p,.md h3{margin:4px 0}\n.md code{font: .93em var(--mono);color:var(--purple)}\n.md pre{overflow:auto;background:var(--nav);padding:12px}\n.md blockquote,.context,.scene,.evidence{margin:10px 0 0;padding:5px 14px;border-left:3px solid var(--green);background:var(--nav)}\n.evidence,.choices,details{margin-top:12px;font-size:14px}\n.choices button{font:13px var(--mono);border:1px solid var(--border);overflow-wrap:anywhere}\nsummary{color:var(--green);cursor:pointer}\n.file{padding:10px 24px;flex:none;background:var(--nav);border-block:1px solid var(--border);font:13px var(--mono);overflow:auto;white-space:nowrap}\n.file b{color:var(--fg)}.file a{margin-left:auto}\n.code{position:relative;overflow:auto;flex:1;min-height:0;padding:14px 0 12vh;font:14px/1.82 var(--mono);tab-size:4;overflow-anchor:none}\n.row{display:flex;align-items:flex-start;min-width:100%;width:max-content}\n.row>code{white-space:pre;font:inherit;padding:0 24px 0 14px}\n.number{color:var(--soft);position:sticky;left:0;flex:none;width:max(74px,var(--digits));text-align:right;padding:0 12px 0 15px;white-space:nowrap;background:var(--bg);border-right:1px solid var(--border);border-radius:0;user-select:none}\n.selected,.selected .number{background:var(--tint)}\n.target,.target .number,.row:hover .number{background:var(--accent)}\n.target .number{color:var(--green);font-weight:bold;box-shadow:inset 3px 0 var(--green)}\n.target .number:before{content:"▸";position:absolute;left:6px}\n.keyword{color:var(--purple)}.function{color:var(--blue)}.string{color:var(--warm)}.comment{color:var(--soft);font-style:italic}\naside{border-left:2px solid var(--green);padding:0 12px;max-width:350px;overflow-wrap:anywhere;font:14px/1.55 system-ui}\n.gap,.load{position:sticky;left:0;text-align:center;background:var(--nav);color:var(--soft);font:13px system-ui;padding:8px;width:100%}\n@media(min-width:761px){.hide nav{display:none}.hide main{grid-template-columns:1fr}}\n@media(max-width:760px){\nheader{padding:6px;gap:2px}.brand{display:none}h1{font-size:14px;margin:0 4px}\n.copy{padding:7px;font-size:12px}main{grid-template-columns:minmax(0,1fr);position:relative}\nnav{display:none}.open nav{display:block;position:absolute;inset:0 auto 0 0;width:min(88vw,390px);z-index:3}\n.open .shade{display:block!important;position:absolute;inset:0;background:#09162466;color:transparent;z-index:2}\n.summary,.error{padding:14px 16px;max-height:44%}.summary h2{font-size:18px}\n.file{padding:10px 12px;gap:6px;font-size:12px}.code{font-size:13px;padding-bottom:14vh}\n.number{width:max(58px,var(--digits));padding-right:7px}.row>code{padding-left:9px}\n.row:has(aside){display:block}.row:has(aside)>code{vertical-align:top}\naside{margin:4px 0 8px 60px;max-width:calc(100vw - 78px);position:sticky;left:60px}\n}\n'}</style></head>
+<title>${title} · Code Outline</title><style>${':root{color-scheme:light;--bg:#fff;--nav:#f7f9fa;--fg:#202b38;--soft:#5c6979;--border:#dee5e9;--green:#087256;--tint:#e9f6f0;--accent:#cef0df;--purple:#7b4196;--blue:#195da6;--warm:#9f5521;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}\n@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}}\n:root[data-theme=dark]{color-scheme:dark;--bg:#171c24;--nav:#1d242e;--fg:#e2e9f2;--soft:#a5b1c3;--border:#333d4a;--green:#73dfb9;--tint:#19362f;--accent:#224e42;--purple:#d7adfc;--blue:#89c7ff;--warm:#efb47e}\n*{box-sizing:border-box}\nbody [hidden],.error:empty,.shade{display:none}\nbody{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}\n@supports (height:100dvh){body{height:100dvh}}\nbutton,a{color:inherit;font:inherit;cursor:pointer}\nbutton{border:0;background:none;padding:5px 9px;border-radius:6px;touch-action:manipulation}\nbutton:hover,.active{background:var(--accent);color:var(--green)}\n:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}\nheader,.meta,.treebar,.file,.choices{display:flex;gap:10px;align-items:center}\nheader{padding:10px 18px;border-bottom:1px solid var(--border)}\n.brand{color:var(--green);margin-right:12px;white-space:nowrap}\n.icon{font:21px/1.25 system-ui;width:38px;height:38px;padding:0}\n.copy{background:var(--green);color:var(--bg);white-space:nowrap;font-weight:600;font-size:14px;padding:7px 14px}\nh1{flex:1;font-size:16px;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\nmain{flex:1;display:grid;min-height:0;grid-template-columns:clamp(280px,27%,410px) minmax(0,1fr)}\nnav,article{min-height:0;min-width:0;overflow-wrap:anywhere}\nnav{overflow:auto;background:var(--nav);border-right:1px solid var(--border);padding:20px 12px}\n.intro{padding:0 10px 14px;font-size:14px;color:var(--soft)}\n.intro h2{color:var(--fg);font-size:19px;margin:0 0 8px}\n.treebar{border-top:1px solid var(--border);padding:12px 10px;justify-content:space-between;color:var(--soft);font-size:13px}\n.item{display:flex;align-items:flex-start;border-radius:7px;margin:3px 0}\n.item:hover{background:var(--bg)}\n.item.current{box-shadow:inset 3px 0 var(--green);background:var(--tint)}\n.name{flex:1;text-align:left;min-width:0;overflow-wrap:anywhere;padding:9px 8px 9px 0}\n.name:hover,.fold:hover{background:transparent}\n.caption{font:600 14px/1.5 var(--mono)}\n[aria-current] .caption,.link,a,.badge{color:var(--green)}\n.link,a{font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:2px 4px}\n.dot,.fold{width:26px;font-size:18px;color:var(--soft);text-align:center;padding:5px 0}\nsmall,.meta,.file{font-size:13px;color:var(--soft)}\n.name small{display:block;margin-top:3px}\narticle{display:flex;flex-direction:column}\n.summary,.error{padding:20px 26px;max-height:43%;overflow:auto;flex:none}\n.error,.status{color:var(--warm)}\nh2{line-height:1.4;margin:8px 0;font-size:21px}\n.meta,.choices{flex-wrap:wrap;gap:6px 12px}\n.badge,.status{border-radius:5px;background:var(--tint);padding:2px 7px;font-weight:600}\n.status{background:var(--nav)}\n.md p,.md h3{margin:4px 0}\n.md code{font: .93em var(--mono);color:var(--purple)}\n.md pre{overflow:auto;background:var(--nav);padding:12px}\n.md blockquote,.context,.scene,.evidence{margin:10px 0 0;padding:5px 14px;border-left:3px solid var(--green);background:var(--nav)}\n.evidence,.choices,details{margin-top:12px;font-size:14px}\n.choices button{font:13px var(--mono);border:1px solid var(--border);overflow-wrap:anywhere}\nsummary{color:var(--green);cursor:pointer}\n.file{padding:10px 24px;flex:none;background:var(--nav);border-block:1px solid var(--border);font:13px var(--mono);overflow:auto;white-space:nowrap}\n.file b{color:var(--fg)}.file a{margin-left:auto}\n.code{position:relative;overflow:auto;flex:1;min-height:0;padding:14px 0 12vh;font:14px/1.82 var(--mono);tab-size:4;overflow-anchor:none}\n.row{display:flex;align-items:flex-start;min-width:100%;width:max-content}\n.row>code{white-space:pre;font:inherit;padding:0 24px 0 14px}\n.number{color:var(--soft);position:sticky;left:0;flex:none;width:max(74px,var(--digits));text-align:right;padding:0 12px 0 15px;white-space:nowrap;background:var(--bg);border-right:1px solid var(--border);border-radius:0;user-select:none}\n.selected,.selected .number{background:var(--tint)}\n.target,.target .number,.row:hover .number{background:var(--accent)}\n.target .number{color:var(--green);font-weight:bold;box-shadow:inset 3px 0 var(--green)}\n.target .number:before{content:"▸";position:absolute;left:6px}\n.keyword{color:var(--purple)}.function{color:var(--blue)}.string{color:var(--warm)}.comment{color:var(--soft);font-style:italic}\naside{border-left:2px solid var(--green);padding:0 12px;max-width:350px;overflow-wrap:anywhere;font:14px/1.55 system-ui}\n.gap,.load{position:sticky;left:0;text-align:center;background:var(--nav);color:var(--soft);font:13px system-ui;padding:8px;width:100%}\n@media(min-width:761px){.hide nav{display:none}.hide main{grid-template-columns:1fr}}\n@media(max-width:760px){\nheader{padding:6px;gap:2px}.brand{display:none}h1{font-size:14px;margin:0 4px}\n.copy{padding:7px;font-size:12px}main{grid-template-columns:minmax(0,1fr);position:relative}\nnav{display:none}.open nav{display:block;position:absolute;inset:0 auto 0 0;width:min(88vw,390px);z-index:3}\n.open .shade{display:block;position:absolute;inset:0;background:#09162466;color:transparent;z-index:2}\n.summary,.error{padding:14px 16px;max-height:44%}.summary h2{font-size:18px}\n.file{padding:10px 12px;gap:6px;font-size:12px}.code{font-size:13px;padding-bottom:14vh}\n.number{width:max(58px,var(--digits));padding-right:7px}.row>code{padding-left:9px}\n.row.annotated{display:block}.row.annotated>code{vertical-align:top}\naside{margin:4px 0 8px 60px;max-width:calc(100vw - 78px);position:sticky;left:60px}\n}\n'}</style></head>
 <body><noscript>请启用 JavaScript 阅读这份离线分析。</noscript>
-<script type="application/json" id="article">${data}<\/script><script>${'"use strict";(()=>{var mr=Object.defineProperty;var kn=n=>{throw TypeError(n)};var wr=(n,e,t)=>e in n?mr(n,e,{enumerable:!0,configurable:!0,writable:!0,value:t}):n[e]=t;var z=(n,e,t)=>wr(n,typeof e!="symbol"?e+"":e,t),It=(n,e,t)=>e.has(n)||kn("Cannot "+t);var ae=(n,e,t)=>(It(n,e,"read from private field"),t?t.call(n):e.get(n)),xe=(n,e,t)=>e.has(n)?kn("Cannot add the same private member more than once"):e instanceof WeakSet?e.add(n):e.set(n,t),Pe=(n,e,t,r)=>(It(n,e,"write to private field"),r?r.call(n,t):e.set(n,t),t),M=(n,e,t)=>(It(n,e,"access private method"),t);var vt=(n,e,t,r)=>({set _(s){Pe(n,e,s,t)},get _(){return ae(n,e,r)}});function Nt(){return{async:!1,breaks:!1,extensions:null,gfm:!0,hooks:null,pedantic:!1,renderer:null,silent:!1,tokenizer:null,walkTokens:null}}var Te=Nt();function Ln(n){Te=n}var _e={exec:()=>null};function be(n){let e=[];return t=>{let r=Math.max(0,Math.min(3,t-1)),s=e[r];return s||(s=n(r),e[r]=s),s}}var Pn=/(^|[^\\[])\\^/g;function g(n,e=""){let t=typeof n=="string"?n:n.source,r={replace:(s,i)=>{let l=typeof i=="string"?i:i.source;return l=l.replace(Pn,"$1"),t=t.replace(s,l),r},getRegex:()=>new RegExp(t,e)};return r}var _t=((n="")=>{try{return!!new RegExp("(?<=1)(?<!1)"+n)}catch{return!1}})(),_n=/(?!-[ \\t])(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?/,En=g(/^ *([^\\n ].*)\\n {0,3}(delimiter)/).replace("delimiter",_n).getRegex(),Lt=/\\[[\\t\\fxX\\p{Z}]\\]/u,Bn={codeRemoveIndent:/^(?: {0,3}\\t| {1,4})/gm,listInterruptsParagraph:/^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]+[^ \\t\\n]/,indentCodeCompensation:/^( {1,3})(?:`{3}|~{3})/,beginningSpace:/^[ \\t]{1,3}/,endingHash:/#$/,startingSpaceChar:/^ /,endingSpaceChar:/ $/,endingSpaceTabChar:/[ \\t]$/,nonSpaceChar:/[^ ]/,newLineCharGlobal:/\\n/g,tabCharGlobal:/\\t/g,leadingSpaceTab:/^[ \\t]+/,leadingSpaceTabGlobal:/^[ \\t]+/gm,multipleSpaceGlobal:/\\s+/g,multipleSpaceTabGlobal:/[ \\t\\r\\n]+/g,blankLine:/^[ \\t]*$/,doubleBlankLine:/\\n[ \\t]*\\n[ \\t]*$/,textIndentedContinuation:/^(?:\\n(?: {4}| {0,3}\\t)[ \\t]*[^ \\t\\n][^\\n]*)+/,blockquoteStart:/^ {0,3}>/,blockquoteSetextReplace:/\\n {0,3}((?:=+|-+)[ \\t]*)(?=\\n|$)/g,blockquoteSetextReplace2:/^ {0,3}>[ \\t]?/gm,blockquoteMarkerWhitespace:/^( {0,3}>)(\\t[ \\t]*)/gm,blockquoteFenceOpen:/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,blockquoteFenceClose:/^ {0,3}(`{3,}|~{3,})[ \\t]*$/,blockquoteListItemStart:/^ {0,3}(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|$)/,nestedBlockMarker:/^ {0,3}(?:(?:[*+-]|\\d{1,9}[.)])(?: |$)|> ?)/,listSetextUnderline:/^ {0,3}(?:=+|-+)[ \\t]*$/,setextContinuationIndent:/\\n[ \\t]+/g,listReplaceNesting:/^ {1,4}(?=( {4})*[^ ])/g,listIsTask:g(/^marker[ \\t]+\\S/,"u").replace("marker",Lt).getRegex(),listReplaceTask:g(/^marker[ \\t]+/,"u").replace("marker",Lt).getRegex(),listTaskCheckbox:Lt,anyLine:/\\n.*\\n/,hrefBrackets:/^<(.*)>$/,tableHeader:g(/^header(?:\\n|$)/).replace("header",En).getRegex(),tableDelimiter:/[:|]/,tableDelimiterRow:g(/^(?=[- \\t]*[:|])[ \\t]*delimiter$/).replace("delimiter",_n).getRegex(),tableContent:/[^ \\t\\r\\n]/,tableRowBlankLine:/\\n[ \\t]*$/,tableAlignChars:/^\\||\\|[ \\t]*$/g,tableAlignRight:/^[ \\t]*-+:[ \\t]*$/,tableAlignCenter:/^[ \\t]*:-+:[ \\t]*$/,tableAlignLeft:/^[ \\t]*:-+[ \\t]*$/,startATag:/^<a /i,endATag:/^<\\/a>/i,startPreScriptTag:/^<(pre|code|kbd|script)(\\s|>)/i,endPreScriptTag:/^<\\/(pre|code|kbd|script)(\\s|>)/i,startAngleBracket:/^</,endAngleBracket:/>$/,pedanticHrefTitle:/^([^\'"]*[^\\s])\\s+([\'"])(.*)\\2/,unicodeAlphaNumeric:/[\\p{L}\\p{N}\\p{M}\\p{Cf}]/u,numericCharacterReference:/&#(?:(\\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,numericCharacterReferenceOrAmpersand:/&#(?:(\\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/g,escapeTest:/[&<>"\']/,escapeReplace:/[&<>"\']/g,escapeTestNoEncode:/[<>"\']|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/,escapeReplaceNoEncode:/[<>"\']|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/g,caret:Pn,percentDecode:/%25/g,findPipe:/\\|/g,splitPipe:/ \\|/,slashPipe:/\\\\\\|/g,carriageReturn:/\\r\\n|\\r/g,spaceLine:/^ +$/gm,notSpaceStart:/^\\S*/,endingNewline:/\\n$/,listItemRegex:n=>new RegExp(`^( {0,3}${n})((?:[	 ][^\\\\n]*)?(?:\\\\n|$))`),nextBulletRegex:be(n=>new RegExp(`^ {0,${n}}(?:[*+-]|\\\\d{1,9}[.)])((?:[ 	][^\\\\n]*)?(?:\\\\n|$))`)),hrRegex:be(n=>new RegExp(`^ {0,${n}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\\\*[ 	]*){3,})(?:\\\\n+|$)`)),fencesBeginRegex:be(n=>new RegExp(`^ {0,${n}}(?:\\`{3,}(?=[^\\`\\\\n]*(?:\\\\n|$))|~~~)`)),headingBeginRegex:be(n=>new RegExp(`^ {0,${n}}#{1,6}(?:[ \\\\t\\\\n]|$)`)),pedanticHeadingBeginRegex:be(n=>new RegExp(`^ {0,${n}}#`)),htmlBeginRegex:be(n=>new RegExp(`^ {0,${n}}(?:</?(?:${Wt})(?:[ \\\\t]+|\\\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\\\s>]|$)|!--)|<\\\\?|<![A-Za-z]|<!\\\\[CDATA\\\\[)`,"i")),blockquoteBeginRegex:be(n=>new RegExp(`^ {0,${n}}>`)),nestedContainerMarkers:/^(?: {0,3}(?:(?:[*+-]|\\d{1,9}[.)])[ \\t]+|>[ \\t]?))+/,listTextInterrupt:/^(?:[><]|#{1,6}(?:[ \\t]|$)|```|~~~|(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|$)|(?:=+|-+)[ \\t]*$|(?:[-*_][ \\t]*){3,}$)|\\|/},yr=/^(?:[ \\t]*(?:\\n|$))+/,Sr=/^((?: {4}| {0,3}\\t)[^\\n]+(?:\\n(?:[ \\t]*(?:\\n|$))*)?)+/,Rr=/^ {0,3}(`{3,}(?=[^`\\n]*(?:\\n|$))|~{3,})([^\\n]*)(?:\\n|$)(?:|([\\s\\S]*?)(?:\\n|$))(?: {0,3}(?:(?=`)\\1`*|(?=~)\\1~*)[ \\t]*(?=\\n|$)|$)/,ft=/^ {0,3}((?:-[\\t ]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})(?:\\n+|$)/,Ar=/^ {0,3}(#{1,6})(?=[ \\t\\n]|$)(.*)(?:\\n+|$)/,ye=/ {0,3}#{1,6}(?:[ \\t\\n]|$)/,Mn=/ {0,3}(?:[*+-]|\\d{1,9}[.)])/,Wt="address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul",Ft=g(" {0,3}(?:</?(?:tag)(?:[ \\\\t]+|\\\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\\\s>]|$)|!--)|<\\\\?|<![A-Za-z]|<!\\\\[CDATA\\\\[)").replace("tag",Wt).getRegex(),On=/^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\\n(?![ \\t]*\\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\\n {0,3}(=+|-+)[ \\t]*(?:\\n+|$)/,Qe=(n,e,t=Bn.listInterruptsParagraph)=>g(n).replace("listInterrupt",t).replace(/bull/g,Mn).replace(/blockCode/g,/(?: {4}| {0,3}\\t)/).replace(/fences/g,/ {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~{3,})/).replace(/blockquote/g,/ {0,3}>/).replace(/heading/g,e).replace(/hr/g,/ {0,3}(?:(?:-[\\t ]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})(?:\\n+|$)/).replace(/html/g,Ft).getRegex(),xn=Qe(On,ye),Tr=/^(?:bull |blockCode)/,$r=/^(?:[ \\t]*(?:\\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/,Cr=/\\n(?:[ \\t]*\\n|listInterrupt|fences|blockquote|heading|hr|html)/,T={...Bn,lheadingStartBlocker:Qe(Tr,ye),lheadingLineInterrupt:Qe($r,ye),lheadingContInterrupt:Qe(Cr,ye)},qn=/^([^\\n]+(?:\\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \\t]+\\n)[^\\n]+)*)/,zr=/^[^\\n]+/,Gt=/(?!\\s*\\])(?:\\\\[\\s\\S]|[^\\[\\]\\\\\\n]|\\n(?![ \\t]*\\n))+/,Ir=g(/^ {0,3}\\[(label)\\]: *(?:\\n[ \\t]*)?([^<\\s][^\\s]*|<(?:\\\\.|[^\\n<>\\\\])*>)(?:(?: +(?:\\n[ \\t]*)?| *\\n[ \\t]*)(title))? *(?:\\n+|$)/).replace("label",Gt).replace("title",/(?:"(?:\\\\[^\\n]|\\\\(?=\\n)|[^"\\\\\\n]|\\n(?![ \\t]*\\n))*"|\'(?:\\\\[^\\n]|\\\\(?=\\n)|[^\'\\\\\\n]|\\n(?![ \\t]*\\n))*\'|\\((?:\\\\[^\\n]|\\\\(?=\\n)|[^()\\\\\\n]|\\n(?![ \\t]*\\n))*\\))/).getRegex(),vr=g(/^(bull)([ \\t][^\\n]*?)?(?:\\n|$)/).replace(/bull/g,Mn).getRegex(),Qt=/<!--(?:-?>|[\\s\\S]*?(?:-->|$))/,Lr=g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\\\s>]|$)[\\\\s\\\\S]*?(?:</(?:script|pre|style|textarea)>[^\\\\n]*\\\\n*|$)|comment[^\\\\n]*(\\\\n+|$)|<(?=\\\\?)[\\\\s\\\\S]*?(?:\\\\?>[^\\\\n]*\\\\n*|$)|<![A-Z][\\\\s\\\\S]*?(?:>[^\\\\n]*\\\\n*|$)|<!\\\\[CDATA\\\\[[\\\\s\\\\S]*?(?:\\\\]\\\\]>[^\\\\n]*\\\\n*|$)|</?(tag)(?:[ \\\\t]+|\\\\n|/?>|$)[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\\\t]*/?>(?=[ \\\\t]*(?:\\\\n|$))[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$)|</[a-z][a-z0-9-]*[ \\\\t]*>(?=[ \\\\t]*(?:\\\\n|$))[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$))","i").replace("comment",Qt).replace("tag",Wt).replace("attribute",/[ \\t]+[a-zA-Z:_][\\w.:-]*(?:[ \\t]*=[ \\t]*"[^"\\n]*"|[ \\t]*=[ \\t]*\'[^\'\\n]*\'|[ \\t]*=[ \\t]*[^\\s"\'=<>`]+)?/).getRegex(),gt=(n,e=ye,t=!1)=>g(qn).replace("hr",ft).replace("heading",e).replace("|lheading","").replace(t?"table":"|table",t?T.tableHeader:"").replace("blockquote"," {0,3}>").replace("fences"," {0,3}(?:`{3,}(?=[^`\\\\n]*(?:\\\\n|$))|~~~)[^\\\\n]*(?:\\\\n|$)").replace("list",n).replace("html",Ft).getRegex(),Dn=gt(T.listInterruptsParagraph),Hn=gt(T.listInterruptsParagraph,ye,!0);function Pr(n){return n===Hn?Dn:n}var Ut=/ {0,3}(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|\\n|$)/,_r=gt(Ut),bn=/ {0,3}> ?(?:(?!blank)(paragraph)|[^\\n]*)(?:\\n|$)/,Zn=n=>g(/^(first)(?:next)*/).replace("first",g(bn).replace("blank",/[ \\t]*(?:\\n|$)| {4}/).getRegex()).replace("next",g(bn).replace("blank",/[ \\t]*(?:\\n|$)/).getRegex()).replace(/paragraph/g,n).getRegex(),Er=Zn(_r),Xt={blockquote:Er,code:Sr,def:Ir,fences:Rr,heading:Ar,hr:ft,html:Lr,lheading:xn,lheadingAfterDef:g(xn).replace("(?: {4}| {0,3}\\\\t)|","").getRegex(),list:vr,newline:yr,paragraph:Dn,table:_e,text:zr},Br=g(/^header(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)/).replace("header",En).replace("hr",ft).replace("heading",ye).replace("blockquote"," {0,3}>").replace("code","(?: {4}| {0,3}	)[^\\\\n]").replace("fences"," {0,3}(?:`{3,}(?=[^`\\\\n]*(?:\\\\n|$))|~~~)[^\\\\n]*(?:\\\\n|$)").replace("list",Ut).replace("html",Ft).getRegex(),Mr={...Xt,table:Br,paragraph:Hn},jn=/ {0,3}#{1,6}(?:\\s|$)/,Or=Qe(On,jn,/bull /),qr={...Xt,blockquote:Zn(gt(Ut,jn)),html:g(`^ *(?:comment(?: *\\\\n|\\\\s*$)|<(tag)[\\\\s\\\\S]+?</\\\\1>(?: *\\\\n{2,}|\\\\s*$)|<tag(?:"[^"]*"|\'[^\']*\'|\\\\s[^\'"/>\\\\s]*)*?/?>(?: *\\\\n{2,}|\\\\s*$))`).replace("comment",Qt).replace(/tag/g,"(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\\\b)\\\\w+(?!:|[^\\\\w\\\\s@]*@)\\\\b").getRegex(),def:/^ *\\[([^\\]]+)\\]: *<?([^\\s>]+)>?(?: +(["(][^\\n]+[")]))? *(?:\\n+|$)/,heading:/^(#{1,6})(.*)(?:\\n+|$)/,fences:_e,lheading:/^(.+?)\\n {0,3}(=+|-+) *(?:\\n+|$)/,paragraph:g(qn).replace("hr",ft).replace("heading",` *#{1,6} *[^\n]`).replace("|table","").replace("blockquote"," {0,3}>").replace("|fences","").replace("|list","").replace("|html","").replace("lheading",Or).getRegex()},Dr=/^\\\\([!"#$%&\'()*+,\\-./:;<=>?@\\[\\]\\\\^_`{|}~])/,Hr=/^(`+)([^`]|[^`][\\s\\S]*?[^`])\\1(?!`)/,Nn=/^( {2,}|\\\\)\\n(?!\\s*$)[ \\t]*/,Zr=/^(`+|[^`])(?:(?= {2,}\\n)|[\\s\\S]*?(?:(?=[\\\\<!\\[`*_]|\\b_|$)|[^ ](?= {2,}\\n)))/,ie=/[\\p{P}\\p{S}]/u,Oe=/[\\s\\p{P}\\p{S}]/u,qe=/[^\\s\\p{P}\\p{S}]/u,jr=g(/^((?![*_])punctSpace)/,"u").replace(/punctSpace/g,Oe).getRegex(),Nr=/[\\p{Pi}\\p{Ps}"\']/u,Wn=/(?!~)[\\p{P}\\p{S}]/u,Wr=/(?!~)[\\s\\p{P}\\p{S}]/u,Fr=/(?:[^\\s\\p{P}\\p{S}]|~)/u,Gr=g(/link|precode-code|html/,"g").replace("link",/\\[(?:[^\\[\\]`]|(?<a>`+)[^`]+\\k<a>(?!`))*?\\]\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)]|\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)])*\\))*\\)/).replace("precode-",_t?"(?<!`)()":"(^^|[^`])").replace("code",/(?<b>`+)[^`]+\\k<b>(?!`)/).replace("html",/<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex(),Fn=/^(?:\\*+(?:((?!\\*)punct)|([^\\s*]))?)|^_+(?:((?!_)punct)|([^\\s_]))?/,Qr=g(Fn,"u").replace(/punct/g,ie).getRegex(),Ur=g(Fn,"u").replace(/punct/g,Wn).getRegex(),Xr=/^(?:\\*+(?:((?!\\*)(?!openQuote)punct)|([^\\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\\s_]))?/,Kr=g(Xr,"u").replace(/openQuote/g,Nr).replace(/punct/g,ie).getRegex(),Gn="^[^_*]*?__[^_*]*?\\\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\\\*)punct(\\\\*+)(?=[\\\\s]|$)|notPunctSpace(\\\\*+)(?!\\\\*)(?=punctSpace|$)|(?!\\\\*)punctSpace(\\\\*+)(?=notPunctSpace)|[\\\\s](\\\\*+)(?!\\\\*)(?=punct)|(?!\\\\*)punct(\\\\*+)(?!\\\\*)(?=punct)|notPunctSpace(\\\\*+)(?=notPunctSpace)",Jr=g(Gn,"gu").replace(/notPunctSpace/g,qe).replace(/punctSpace/g,Oe).replace(/punct/g,ie).getRegex(),Vr=g(Gn,"gu").replace(/\\(\\?=\\[\\\\s\\]\\|\\$\\)/g,"(?=~*(?:[\\\\s]|$))").replace(/\\(\\?=punctSpace\\|\\$\\)/g,"(?=~*(?:punctSpace|$))").replace(/\\(\\?=notPunctSpace\\)/g,`(?=~*${qe.source})`).replace(/\\(\\?=punct\\)/g,"(?=~*punct)").replace(/notPunctSpace/g,Fr).replace(/punctSpace/g,Wr).replace(/punct/g,Wn).getRegex(),Yr="^[^_*]*?__[^_*]*?\\\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\\\*)punct(\\\\*+)(?=[\\\\s]|$)|notPunctSpace(\\\\*+)(?!\\\\*)(?=punctSpace|$)|(?!\\\\*)[\\\\s](\\\\*+)(?=notPunctSpace)|[\\\\s](\\\\*+)(?!\\\\*)(?=punct)|(?!\\\\*)punct(\\\\*+)(?!\\\\*)(?=punct)|(?:(?!\\\\*)punct|notPunctSpace)(\\\\*+)(?!\\\\*)(?=notPunctSpace)",es=g(Yr,"gu").replace(/notPunctSpace/g,qe).replace(/punctSpace/g,Oe).replace(/punct/g,ie).getRegex(),ts=g("^[^_*]*?\\\\*\\\\*[^_*]*?_[^_*]*?(?=\\\\*\\\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)","gu").replace(/notPunctSpace/g,qe).replace(/punctSpace/g,Oe).replace(/punct/g,ie).getRegex(),ns="^[^_*]*?\\\\*\\\\*[^_*]*?_[^_*]*?(?=\\\\*\\\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\\\s](_+)(?=notPunctSpace)|[\\\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)",rs=g(ns,"gu").replace(/notPunctSpace/g,qe).replace(/punctSpace/g,Oe).replace(/punct/g,ie).getRegex(),ss=g(/^~~?(?:((?!~)punct)|[^\\s~])/,"u").replace(/punct/g,ie).getRegex(),is="^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)",ls=g(is,"gu").replace(/notPunctSpace/g,qe).replace(/punctSpace/g,Oe).replace(/punct/g,ie).getRegex(),os=/\\\\([!"#$%&\'()*+,\\-./:;<=>?@\\[\\]\\\\^_`{|}~])/g,as=g(/(`+)(?:[^`]|[^`][\\s\\S]*?[^`])\\1(?!`)|`+|\\\\(punct)/,"gu").replace(/punct/g,ie).getRegex(),cs=g(/^<(scheme:[^ \\x00-\\x1f<>]*|email)>/).replace("scheme",/[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email",/[a-zA-Z0-9.!#$%&\'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex(),ps=g(Qt).replace("(?:-->|$)","-->").getRegex(),hs=g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\\\s*/?>|^<\\\\?[\\\\s\\\\S]*?\\\\?>|^<![a-zA-Z]+\\\\s[\\\\s\\\\S]*?>|^<!\\\\[CDATA\\\\[[\\\\s\\\\S]*?\\\\]\\\\]>").replace("comment",ps).replace("attribute",/\\s+[a-zA-Z:_][\\w.:-]*(?:\\s*=\\s*"[^"]*"|\\s*=\\s*\'[^\']*\'|\\s*=\\s*[^\\s"\'=<>`]+)?/).getRegex(),Qn=/\\[(?:\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]/,ht=g(/(?:\\[(?:brackets|\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]|\\\\[\\s\\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\\])|[^\\[\\]\\\\`])*?/).replace("brackets",Qn).getRegex(),kt=/\\\\[^ \\t\\n\\x00-\\x1f]|\\\\(?=[ \\t\\n])|[^ \\t\\n\\x00-\\x1f\\\\()]/,us=g(/\\((?:char)*\\)/).replace("char",kt).getRegex(),ds=g(/\\((?:char|p1)*\\)/).replace("char",kt).replace("p1",us).getRegex(),fs=g(/\\((?:char|p2)*\\)/).replace("char",kt).replace("p2",ds).getRegex(),gs=g(/(?!<)(?:char|p3)+/).replace("char",kt).replace("p3",fs).getRegex(),ks=g(/^!?\\[(label)\\]\\([ \\t\\n]*(href)(?:(?:[ \\t]+(?:\\n[ \\t]*)?|\\n[ \\t]*)(title))?[ \\t\\n]*\\)/).replace("label",ht).replace("href",g(/<(?:\\\\.|[^\\n<>\\\\])*>|bareHref|(?=\\))/).replace("bareHref",gs).getRegex()).replace("title",/"(?:\\\\[\\s\\S]|[^"\\\\])*"|\'(?:\\\\[\\s\\S]|[^\'\\\\])*\'|\\((?:\\\\[\\s\\S]|[^()\\\\])*\\)/).getRegex(),xs=g(/^!?\\[(label)\\]\\[(ref)\\]/).replace("label",ht).replace("ref",Gt).getRegex(),bs=g(/^!?\\[(ref)\\](?:\\[\\])?/).replace("ref",Gt).getRegex(),mn=/(?!\\s*\\])(?:\\\\[\\s\\S]|[^\\[\\]\\\\]){1,999}/,ms=g(/(?:[^\\[\\]\\\\`]*(?:\\[(?:brackets|\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]|\\\\[\\s\\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\\]))){0,999}?[^\\[\\]\\\\`]*?/).replace("brackets",Qn).getRegex(),ws=g("reflink|nolink(?!\\\\()","g").replace("reflink",g(/^!?\\[(label)\\]\\[(ref)\\]/).replace("label",ms).replace("ref",mn).getRegex()).replace("nolink",g(/^!?\\[(ref)\\](?:\\[\\])?/).replace("ref",mn).getRegex()).getRegex(),Kt=/[hH][tT][tT][pP][sS]?|[fF][tT][pP]/,Un=/[a-zA-Z0-9-_]+(?:\\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\\w-])/,Xn=g(/[A-Za-z0-9._+-]+@domain/).replace("domain",Un).getRegex(),ys=g(/(?:mailto:email|xmpp:email(?:\\/[A-Za-z0-9@.]+)?)/).replace(/email/g,Xn).getRegex(),Jt={anyPunctuation:os,anyPunctuationOutsideCode:as,autolink:cs,blockSkip:Gr,br:Nn,code:Hr,del:_e,delLDelim:_e,delRDelim:_e,emStrongLDelim:Qr,emStrongRDelimAst:Jr,emStrongRDelimUnd:ts,escape:Dr,link:ks,nolink:bs,punctuation:jr,reflink:xs,reflinkSearch:ws,tag:hs,text:Zr,url:_e},Ss={...Jt,emStrongLDelim:Kr,emStrongRDelimAst:es,emStrongRDelimUnd:rs,link:g(/^!?\\[(label)\\]\\((.*?)\\)/).replace("label",ht).getRegex(),reflink:g(/^!?\\[(label)\\]\\s*\\[([^\\]]*)\\]/).replace("label",ht).getRegex()};function Kn(n){return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\\n)|emailAhead[\\s\\S]*?(?:(?=[\\\\<!\\[`*~_]|\\b_|protocolStart(?:protocol):\\/\\/|wwwStart|$)|[^ ](?= {2,}\\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead",n?/[A-Za-z0-9.+-]+(?=@)|/:"").replace("emailAhead",n?/(?=[a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-]+@)|/:"").replace("emailTail",n?/|[^a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-](?=[a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-]+@)/:"").replace("protocolStart",_t?"(?<![a-zA-Z])":"").replace("protocol",Kt).replace(/emailProtocol/g,/(?:mailto|xmpp):/).replace("wwwStart",_t?"(?<![^\\\\s*_~(])www\\\\.":"www\\\\.").getRegex()}function Jn(n){return g(n).replace("\\\\b_","\\\\b_| {2,}\\\\n").replace(/\\{2,\\}/g,"*").getRegex()}var Ue={...Jt,emStrongRDelimAst:Vr,emStrongLDelim:Ur,delLDelim:ss,delRDelim:ls,url:g(/^emailProtocol|^((?:protocol):\\/\\/|www\\.)(?:[a-zA-Z0-9\\-]+\\.?)+[^\\s<]*|^email/).replace("emailProtocol",ys).replace("protocol",Kt).replace("email",g(Xn).replace("@","(@)").getRegex()).getRegex(),del:/^(~~?)(?=[^\\s~])((?:\\\\[\\s\\S]|[^\\\\])*?(?:\\\\[\\s\\S]|[^\\s~\\\\]))\\1(?=[^~]|$)/,text:Kn(!0)},Vn={...Ue,br:g(Nn).replace("{2,}","*").getRegex(),text:Jn(Ue.text)},Et={bare:g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/,"g").replace("domain",Un).getRegex(),urlStart:g(/^(?:(?:protocol):\\/\\/|www\\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol",Kt).getRegex(),text:Kn(!1)},Rs={...Et,text:Jn(Et.text)};function As(n){if(n.url===Ue.url){if(n.text===Ue.text)return Et;if(n.text===Vn.text)return Rs}}var st={normal:Xt,gfm:Mr,pedantic:qr},we={normal:Jt,gfm:Ue,breaks:Vn,pedantic:Ss},Ts={"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"},wn=n=>Ts[n];function j(n,e){if(e){if(T.escapeTest.test(n))return n.replace(T.escapeReplace,wn)}else if(T.escapeTestNoEncode.test(n))return n.replace(T.escapeReplaceNoEncode,wn);return n}function $s(n){return T.numericCharacterReference.test(n)?n.replace(T.numericCharacterReferenceOrAmpersand,(e,t,r)=>{if(t===void 0&&r===void 0)return"&amp;";let s=t===void 0?Number.parseInt(r,16):Number.parseInt(t,10);return s===0||s>1114111||s>=55296&&s<=57343?"�":s===38?"&amp;":String.fromCodePoint(s)}):n}function yn(n){try{n=encodeURI(n).replace(T.percentDecode,"%")}catch{return null}return n}function Bt(n,e){let t=n.replace(T.findPipe,(r,s,i)=>{let l=s;for(;i[l-1]==="\\\\";)l--;return(s-l)%2?"|":" |"}).split(T.splitPipe);if(T.tableContent.test(t[0])||t.shift(),t.length>0&&!T.tableContent.test(t[t.length-1])&&t.pop(),e)for(t.length>e&&(t.length=e);t.length<e;)t.push("");for(let r=0;r<t.length;r++){let s=t[r],i=s.search(T.tableContent);if(i===-1){t[r]="";continue}let l=s.length;for(;!T.tableContent.test(s[l-1]);)l--;t[r]=s.slice(i,l).replace(T.slashPipe,"|")}return t}function se(n,e){let t=n.length;for(;t>0&&n[t-1]===e;)t--;return n.slice(0,t)}function Pt(n){let e=n.length;for(;e>0;){let t=n.charCodeAt(e-1);if(t!==32&&t!==9&&t!==10)break;e--}return n.slice(0,e)}function Sn(n){let e=n.split(`\n`),t=e.length-1;for(;t>=0&&T.blankLine.test(e[t]);)t--;return e.length-t<=2?n:e.slice(0,t+1).join(`\n`)}function ut(n,e=!1){let t=e?T.multipleSpaceGlobal:T.multipleSpaceTabGlobal,r=n.trim().replace(t," ").toLowerCase();return r.includes("ı")?r.split("ı").map(s=>s.toUpperCase().toLowerCase()).join("ı"):r.toUpperCase().toLowerCase()}function Rn(n,e){if(n.indexOf(e[0])===-1&&n.indexOf(e[1])===-1)return-1;let t=0;for(let r=0;r<n.length;r++)if(n[r]==="\\\\")r++;else if(n[r]===e[0])t++;else if(n[r]===e[1]&&(t--,t<0))return r;return t>0?-2:-1}var Cs=`?!.,:*_\'"~`;function zs(n){return n>=48&&n<=57||n>=65&&n<=90||n>=97&&n<=122}function Is(n){let e=n.length,t;for(;e>0;){let r=n[e-1];if(r===")"){if(t===void 0){t=0;for(let s=0;s<e;s++)n[s]==="("?t--:n[s]===")"&&t++}if(t<=0)break;t--,e--}else if(r===";"){let s=e-2;for(;s>=0&&zs(n.charCodeAt(s));)s--;e=s>=0&&s<e-2&&n[s]==="&"?s:e-1}else if(Cs.includes(r))e--;else break}return e}var pe=new WeakMap;function Vt(n){let e={"*":-1,_:-1},t=-1,r=n.length;for(let s=0;s<r;s++){let i=n[s];if(i!=="*"&&i!=="_"&&i!=="~")continue;let l=s===0?`\n`:n[s-1],o=s+1;for(;o<r&&n[o]===i;)o++;l!==" "&&l!=="	"&&l!==`\n`&&l!=="\\r"&&l!=="\\f"&&(i==="~"?t=s:e[i]=s),s=o-1}return{maskedSrc:n,lastPossibleEmStrongCloserIndex:e,lastPossibleDelCloserIndex:t}}function An(n){let e={"*":[],_:[]},t={"*":[],_:[]},r=n.length;for(let i=0;i<r;i++){let l=n[i];if(l!=="*"&&l!=="_")continue;let o=i===0?`\n`:n[i-1],c=i+1;for(;c<r&&n[c]===l;)c++;o!==" "&&o!=="	"&&o!==`\n`&&o!=="\\r"&&o!=="\\f"&&(e[l].push(i),t[l].push(c-i)),i=c-1}let s={"*":[],_:[]};for(let i of["*","_"]){let l=t[i],o=new Array(l.length),c=0;for(let p=l.length-1;p>=0;p--)c+=l[p],o[p]=c;s[i]=o}return{closerRunStarts:e,closerCharSuffix:s}}function vs(n,e,t){let r=e===void 0?{}:Vt(e);t&&(r.tag=t);let s=pe.get(n);s?s.push(r):pe.set(n,[r])}function Ls(n){let e=pe.get(n);e&&(e.pop(),e.length===0&&pe.delete(n))}function Yn(n,e,t){let r=pe.get(n)?.at(-1);return r?.maskedSrc===e?r.lastPossibleEmStrongCloserIndex[t]:Vt(e).lastPossibleEmStrongCloserIndex[t]}function Ps(n,e,t,r){let s=pe.get(n)?.at(-1),i;s&&s.maskedSrc===e?(s.closerRunIndex||(s.closerRunIndex=An(e)),i=s.closerRunIndex):i=An(e);let l=i.closerRunStarts[t],o=0,c=l.length;for(;o<c;){let p=o+c>>>1;l[p]<r?o=p+1:c=p}return o<l.length?i.closerCharSuffix[t][o]:0}function er(n,e){let t=pe.get(n)?.at(-1);return t?.maskedSrc===e?t.lastPossibleDelCloserIndex:Vt(e).lastPossibleDelCloserIndex}function tr(n,e){let t=pe.get(n)?.at(-1)?.tag;return t&&t.currentSrc===e?t:void 0}function Yt(n,e){let t=n.lastGt??(n.lastGt=n.src.lastIndexOf(">"));if(t<=e)return!1;let r=n.src,s=r.charCodeAt(e+1);return s===63?(n.lastPiEnd??(n.lastPiEnd=r.lastIndexOf("?>")))>=e+2:s===33?r.charCodeAt(e+2)===45&&r.charCodeAt(e+3)===45?(n.lastCommentEnd??(n.lastCommentEnd=r.lastIndexOf("-->")))>=e+2:r.startsWith("<![CDATA[",e)?(n.lastCdataEnd??(n.lastCdataEnd=r.lastIndexOf("]]>")))>=e+9:t>=e+3:!0}function Mt(n,e=0){let t=e,r="";for(let s of n)if(s==="	"){let i=4-t%4;r+=" ".repeat(i),t+=i}else r+=s,t++;return r}function nr(n,e,t){let r=t.blockquoteFenceClose.exec(n)?.[1];return r&&r[0]===e[0]&&r.length>=e.length}function _s(n,e){let t=0,r=0;for(;n[r]===" "||n[r]==="	";){let s=n[r]==="	"?4-t%4:1;if(t+s>e)return t<e?" ".repeat(t+s-e)+n.slice(r+1):n.slice(r);t+=s,r++}return n.slice(r)}function Es(n){let e="",t=0;for(let r=0;r<n.length;r++){let s=n[r],i="",l=0,o=0,c=0,p=0,a=0;for(;a<s.length&&c<p+4;a++)if(s[a]===" "||s[a]==="	")c+=s[a]===" "?1:4-c%4;else if(s[a]===">"&&(!e||l<t))i+=" ".repeat(c-i.length)+">",c++,l++,o=a+1,p=c+ +(s[o]===" "||s[o]==="	");else break;l!==t&&(e="");let u=l?i+" ".repeat(c-i.length)+s.slice(a):s,h=u.slice(p);if(e){if(!nr(h,e,T)){s[o]==="	"&&i.length%4!==3&&(i+=" ".repeat(4-i.length%4),o++),n[r]=i+s.slice(o);continue}e=""}else{if(T.blockquoteListItemStart.test(h))break;e=T.blockquoteFenceOpen.exec(h)?.[1]??"",t=l}n[r]=u}}var en=we.normal.tag,rr=we.normal.autolink;function Bs(n,e){let t="";for(let r=0;r<n.length;r++){if(n[r]==="`"){let s=e.inline.code.exec(n.slice(r));if(s){t+=s[0],r+=s[0].length-1;continue}}if(n[r]==="\\\\"&&(n[r+1]==="["||n[r+1]==="]")){t+=n[r+1],r++;continue}t+=n[r]}return t}function Tn(n,e,t,r,s){let i=e.href,l=e.title||null,o=Bs(n[1],s),c=n[0].charAt(0)==="!",p=r.state.inLink,a=r.state.linkEmitted,u=r.state.inRawBlock;r.state.inLink=!0,r.state.linkEmitted=!1;let h=r.inlineTokens(n[1]),f=r.state.linkEmitted;if(r.state.linkEmitted=a,r.state.inLink=p,!c){if(f){r.state.inRawBlock=u;return}r.state.linkEmitted=!0}return{type:c?"image":"link",raw:t,href:i,title:l,text:o,tokens:h}}function Ms(n,e,t,r){let s=t.other.indentCodeCompensation.exec(n);if(s===null)return e;let i=s[1].length;return e.split(`\n`).map(l=>{let o=t.other.beginningSpace.exec(l);if(o===null)return l;let[c]=o,p=c.indexOf("	");if(p!==-1&&p<i){if(r)return" ".repeat(4-i)+l.slice(p+1);if(n[i]==="~")return l}return l.slice(Math.min(c.length,i))}).join(`\n`)}function it(n,e,t){return n.includes("	")?n.replace(t.leadingSpaceTab,r=>Mt(r,e)):n}function lt(n){let e=n.indexOf(`\n`);return e<0?n:n.slice(0,e)}function $n(n,e,t){let r=e.listTextInterrupt.exec(n);return!r||t&&r[0]==="|"}function Cn(n,e,{other:t}){if(n==="?")return n;if(n)return nr(e,n,t)?"":n;let r=0;for(;r<3&&e[r]===" ";)r++;return e[r]==="<"||e[r]===">"||t.blockquoteListItemStart.test(e)?"?":e[r]!=="`"&&e[r]!=="~"?"":t.blockquoteFenceOpen.exec(e)?.[1]??""}function Os(n,e,t,r,s){let i=t.split(`\n`),l=0,o=0;for(let c of n){if(!e.startsWith(c.raw,l))return;let p=o,a=c.raw.split(`\n`);if(l+=c.raw.length,o+=a.length-1,c.type!=="code"||c.codeBlockStyle==="indented")continue;let u=a.at(-1)?a:a.slice(0,-1),h=s.blockquoteFenceOpen.exec(u[0])?.[1],f=s.blockquoteFenceClose.exec(u.at(-1))?.[1];if(!h)continue;let d=s.indentCodeCompensation.exec(c.raw)?.[1].length??0,y=i.slice(p+1,p+u.length-(f?.[0]===h[0]&&f.length>=h.length?1:0));if(!y.some(E=>E.includes("	")))continue;let b=y.map(E=>_s(E,r+d)).join(`\n`);c.text=!b||b.endsWith(`\n`)?b+`\n`:b}}function zn(n,e,t){let r=n,s;for(;!e.test(r)&&(s=t.other.nestedBlockMarker.exec(r));)r=r.slice(s[0].length);return r}function In(n,e,t,r,s){if(!e.includes("<"))return!1;let i=r.inline.tag===en,l=r.inline.autolink===rr,o=i||l?tr(s,n)??{src:n,currentSrc:n}:void 0,c=o?o.src.length-n.length:0,p=o?o.lastGt??(o.lastGt=o.src.lastIndexOf(">")):0;if(i&&l&&p<=c+t)return!1;for(let a=0;a<e.length;a++){if(e[a]==="\\\\"){a++;continue}if(e[a]==="`"){let d=r.inline.code.exec(e.slice(a));if(d){a+=d[0].length-1;continue}}if(e[a]!=="<")continue;let u=c+t+a;if(i&&l&&p<=u)return!1;let h=n.slice(t+a),f=(!i||Yt(o,u)?r.inline.tag.exec(h):null)||(!l||p>u?r.inline.autolink.exec(h):null);if(f){if(f[0].length>e.length-a)return!0;a+=f[0].length-1}}return!1}function Ot(n){if(!n)return!1;let e=n.length-1;for(;e>=0&&n[e].type==="space";){if(n[e].raw.includes(`\n`))return!1;e--}let t=n[e];return!t||t.raw.endsWith(`\n`)?!1:t.type==="paragraph"||t.type==="text"||t.type==="def"?!0:t.type==="list"?Ot(t.items.at(-1)?.tokens):t.type==="blockquote"?Ot(t.tokens):!1}function ot(n,e){return e?.lineColumn?.(n.length-n.indexOf(`\n`)-1)===-1}function at(n,e){if(!n||!e.other.tableDelimiter.test(n[2]))return;let t=Bt(n[1]),r=Bt(n[2]);if(t.length===r.length)return[t,r]}var qs=new Set(["code","heading","hr","html","table"]),P=class sr{constructor(e){z(this,"options");z(this,"rules");z(this,"lexer");this.options=e||Te}space(e){let t=this.rules.block.newline.exec(e);if(t&&t[0].length>0)return{type:"space",raw:t[0]}}code(e){let t=this.lexer?.state.lastToken?.type;if(!this.options.pedantic&&(t==="def"||this.options.gfm&&(t==="paragraph"||t==="text")))return;let r=this.rules.block.code.exec(e);if(r){let s=this.options.pedantic?r[0]:Sn(r[0]),i=s.replace(this.rules.other.codeRemoveIndent,"");return{type:"code",raw:s,codeBlockStyle:"indented",text:i}}}fences(e){let t=this.rules.block.fences.exec(e);if(t){let r=t[0],s=Ms(r,t[3]||"",this.rules,this.lexer.state.top&&!this.lexer.state.inBlockquote);t[3]!==void 0&&(s===""||s.endsWith(`\n`))&&(s+=`\n`);let i=t[2];if(i){let l=0,o=i.length;for(;l<o&&(i[l]===" "||i[l]==="	");)l++;for(;o>l&&(i[o-1]===" "||i[o-1]==="	");)o--;i=i.slice(l,o).replace(this.rules.inline.anyPunctuation,"$1")}return{type:"code",raw:r,lang:i,text:s}}}heading(e){let t=this.rules.block.heading.exec(e);if(t){let r=t[2].trim();if(this.rules.other.endingHash.test(r)){let s=se(r,"#");(this.options.pedantic||!s||this.rules.other.endingSpaceTabChar.test(s))&&(r=s.trim())}return{type:"heading",raw:se(t[0],`\n`),depth:t[1].length,text:r,tokens:this.lexer.inline(r)}}}hr(e){let t=this.rules.block.hr.exec(e);if(t)return{type:"hr",raw:se(t[0],`\n`)}}blockquote(e){let t=this.rules.block.blockquote.exec(e);if(t){let r=se(t[0],`\n`).split(`\n`),s=r.length,i=[],l=[],{pedantic:o,gfm:c}=this.options,p=c&&!o,{state:a}=this.lexer,{other:u}=this.rules,{top:h,lineColumn:f,inBlockquote:d,lastToken:y}=a,b=t[0].includes("	"),E=f&&b?new Map:void 0,O=0,x=0,S=0,w,G="";a.inBlockquote=!0,a.lineColumn=E&&(m=>E.get(O-1-m)??0);try{for(;x<s;){let m=w?s:x;for(;m<s&&!u.blockquoteStart.test(r[m])&&!(m>x&&p&&u.tableDelimiterRow.test(r[m]));)m++;for(;m<s&&u.blockquoteStart.test(r[m]);)m++;let R=r.slice(x,m);b&&!w&&h&&!d&&Es(R);let C=S;for(let v=0;v<R.length;v++){let $=R[v];if($[0]===">"||u.blockquoteStart.test($)){let A=$.indexOf(">")+1;$=$.slice(A);let U=$[0]===" "||$[0]==="	";if(b){let B=(f?.(e.length-C)??0)+A;$[0]==="	"&&w?.type!=="blockquote"&&($=it($,B,u)),E?.set(O,B+Number(U))}U&&($=$.slice(1))}else!w&&v&&u.listSetextUnderline.test($)?$="    "+$.trimStart():w?.type==="list"&&p&&u.tableDelimiterRow.test($)&&($=$.trimStart());C+=r[x+v].length+1,O+=$.length+1,R[v]=$}let D=R.join(`\n`);if(w){let v=w.raw+G,$=v+`\n`+D;a.lastToken=l.at(-1),a.top=h;let A=this[w.type]($);l.push(A);let U=A.raw.slice(v.length).split(`\n`).length-1;if(w.type==="blockquote"){$.slice(A.raw.length)===`\n`&&(U=R.length);let B=i.pop();i.push(B.slice(0,Math.max(0,B.length-G.length-w.text.length))+A.text)}for(let B=0;B<U;B++){let Ie=r[x++];S+=Ie.length+1,w.type==="list"&&i.push(u.blockquoteStart.test(Ie)?R[B]:Ie)}if(w=void 0,x===s||!u.blockquoteStart.test(r[x]))break;continue}if(x=m,S=C,i.push(D),a.top=!0,a.lastToken=y,this.lexer.blockTokens(D,l,!0),m===s)break;let I=l.length-1;if(G="",!o)for(;l[I]?.type==="space";)G=l[I--].raw+G;let Y=l[I]?.type;if(qs.has(Y)||Y==="list"&&!o&&!Ot(l[I].items.at(-1)?.tokens))break;(Y==="blockquote"||Y==="list")&&(w=l[I],l.length=I)}}finally{a.lineColumn=f,a.top=h,a.inBlockquote=d,a.lastToken=y}return{type:"blockquote",raw:e.slice(0,S-1),tokens:l,text:i.join(`\n`)}}}list(e){let{block:t,other:r}=this.rules,s=t.list.exec(e);if(s){let{state:i,inlineQueue:l}=this.lexer,{pedantic:o,gfm:c}=this.options,p=c&&!o;if(!o&&i.lastToken?.type==="text"&&!r.listInterruptsParagraph.test(e))return;let a=e,u=s[1].trim(),h=u.length>1,f={type:"list",raw:"",ordered:h,start:h?+u.slice(0,-1):"",loose:!1,items:[]},d=r.listItemRegex(h?"\\\\d{1,9}\\\\"+u.slice(-1):o?"[*+-]":"\\\\"+u),{lineColumn:y,top:b}=i,E=[],O=!1,x=!this.options.pedantic&&this.fences===sr.prototype.fences&&!this.options.extensions?.block?.length,S=[];for(;e&&(s=d.exec(e))&&!t.hr.test(e);){let m="",R,C=y?.(e.length)??0,D=e;e=e.slice(s[0].length);let I=lt(s[2]),Y=s[1].length,v=o?Mt(I,Y):it(I,C+Y,r),$=r.blankLine.test(v),A=$?lt(e):"",U=$?1:v.search(r.nonSpaceChar);U>4&&(U=1);let B=o?2:Y+U;if(o?m=v.replace(r.leadingSpaceTab,""):$||(v=v.slice(U),m=v),$&&r.blankLine.test(A))do e=e.slice(A.length+1),A=lt(e);while(e&&r.blankLine.test(A));else if(e){let ve=r.nextBulletRegex(B),Le=r.hrRegex(B),dn=r.fencesBeginRegex(B),fn=(o?r.pedanticHeadingBeginRegex:r.headingBeginRegex)(B),gn=r.htmlBeginRegex(B),br=r.blockquoteBeginRegex(B),ue=!1,H=o?-2:-1,We=0,et=0,tt="";for(;e;){let Tt=lt(e);if(A=o?Tt.replace(r.listReplaceNesting,"  "):Tt,ve.test(A)||br.test(A)||dn.test(A)||fn.test(A)||gn.test(A)||Le.test(A))break;let de=o?A:it(A,0,r);if(de.search(r.nonSpaceChar)>=B||r.blankLine.test(A))m+=`\n`+de.slice(B),ue=!1;else{if($)break;let oe=p&&r.tableDelimiterRow.test(A);if(!o&&!ue){let X=!1,te="";for(let K of m.slice(et).split(`\n`)){if(tt=Cn(tt,K,this.rules),H===-2)continue;let ge=K.search(r.nonSpaceChar);if(et+=K.length+1,te&&(ge<0||ge>=H)){te=Cn(te,K.slice(H),this.rules);continue}if(te="",oe&&ge<0&&H>0&&!We){X=!0;continue}if(X&&ge>=H+4)continue;if(X=!1,H>=0&&ge>=0){let ne=K.slice(ge);if(ge>=H+4||$n(ne,r,oe)||oe&&r.blockquoteListItemStart.test(ne)&&!r.listInterruptsParagraph.test(ne))continue}H=-1;let re=oe?Mt(K,C+B):K,ke=re.includes("	")?re:zn(re,Le,this.rules),nt=ke.search(r.nonSpaceChar);if(nt<0)continue;let rt=ke.slice(nt);if(nt<4&&$n(rt,r,oe)){H=re.length-rt.length;let ne=re.indexOf(">");oe&&ne>=0&&ne<H&&(H=ne),We=ke===re?H+4:0}else if(oe&&ke!==re&&!r.blockquoteStart.test(re)){if(rt[0]==="<"){let ne=ke+m.slice(et-1);t.html.exec(ne)?.[0]===ne&&(te="?")}else te=r.blockquoteFenceOpen.exec(ke)?.[1]??"";H=re.length-ke.length,We=0,X=!0}else nt<4&&"`~<".includes(rt[0])&&(H=-2)}if(te||tt&&tt!=="?")break;X&&(H=-1)}let fe=v;if(!o&&!m.includes(`\n`)&&!v.includes("	")&&(fe=zn(v,Le,this.rules),r.blankLine.test(fe)))break;let $t=!ue&&fe.replace(r.tabCharGlobal,"    ").search(r.nonSpaceChar)>=4;if(!ue){if($t&&H<0||dn.test(fe)||fn.test(fe)||gn.test(fe)||Le.test(fe))break;if(!o){let X=v.replace(r.nestedContainerMarkers,"");if(t.fences.test(X)||t.heading.test(X)||t.hr.test(X))break}}let Ct=!o&&r.listSetextUnderline.test(A)&&($t||ue||!A.includes("	")&&t.lheading.test(`${v}\n${A}`))?" ".repeat($t?We:H>=0&&!We?0:4)+A.trimStart():A;oe&&((R??(R=new Set)).add(m.length+1),Ct=A.trimStart());let zt=!o&&!ue&&de.startsWith("    ")?t.list.exec(v):null;if(zt?.[2]){let X=zt[1].length,te=it(zt[2],X,r),K=te.search(r.nonSpaceChar);K>0&&K<=4&&!r.nestedBlockMarker.test(te.slice(K))&&de.search(r.nonSpaceChar)>=X+K&&r.listInterruptsParagraph.test(de.slice(X+K))&&(Ct=`    ${de}`)}m+=`\n`+Ct,et=m.length+1,ue=!0}$=r.blankLine.test(A),e=e.slice(Tt.length+1),v=de.slice(B)}}let Ie=D.slice(0,D.length-e.length);if(f.loose||(f.loose=O,O=r.doubleBlankLine.test(Ie)),R||p&&m.includes("	")&&m.split(`\n`).some(ve=>r.tableDelimiterRow.test(ve.trimStart().replace(r.nestedContainerMarkers,"")))){let ve=f.items.length;E[ve]=Le=>R?.has(f.items[ve].text.length-Le)?-1:C+B}f.items.push({type:"list_item",raw:Ie,task:!!c&&r.listIsTask.test(m),loose:!1,text:m,tokens:[]}),x&&S.push(B)}let w=f.items.at(-1);if(w)w.raw=Pt(w.raw),w.text=Pt(w.text);else return;f.raw=Pt(a.slice(0,a.length-e.length));let G=[];for(let m=0;m<f.items.length;m++){let R=f.items[m];i.top=!1,G.push(l.length),i.lineColumn=E[m];try{R.tokens=this.lexer.blockTokens(R.text,[])}finally{i.lineColumn=y,i.top=b}if(x&&R.raw.includes("	")&&R.tokens.some(C=>C.type==="code")&&Os(R.tokens,R.text,R.raw,S[m],r),!f.loose){for(let C of R.tokens)if(C.type==="space"&&r.anyLine.test(C.raw)){f.loose=!0;break}}}for(let m=0;m<f.items.length;m++){let R=f.items[m],C=R.tokens[0];if(R.task&&(C?.type==="text"||C?.type==="paragraph")){R.text=R.text.replace(r.listReplaceTask,""),C.raw=C.raw.replace(r.listReplaceTask,""),C.text=C.text.replace(r.listReplaceTask,"");for(let I=G[m];I<l.length;I++)if(l[I].tokens===C.tokens){l[I].src=l[I].src.replace(r.listReplaceTask,"");break}let D=r.listTaskCheckbox.exec(R.raw);if(D){let I={type:"checkbox",raw:D[0]+" ",checked:D[0][1]==="x"||D[0][1]==="X"};R.checked=I.checked,f.loose?C.tokens?(C.raw=I.raw+C.raw,C.text=I.raw+C.text,C.tokens.unshift(I)):R.tokens.unshift({type:"paragraph",raw:I.raw,text:I.raw,tokens:[I]}):R.tokens.unshift(I)}}else R.task&&(R.task=!1);if(f.loose){R.loose=!0;for(let D of R.tokens)D.type==="text"&&(D.type="paragraph")}}return f}}html(e){let t=this.rules.block.html.exec(e);if(t){let r=this.lexer.state.lastToken?.type;if(!this.options.pedantic&&(r==="paragraph"||r==="text")&&!this.rules.other.htmlBeginRegex(4).test(e))return;let s=Sn(t[0]);return{type:"html",block:!0,raw:s,pre:t[1]==="pre"||t[1]==="script"||t[1]==="style",text:s}}}def(e){let t=this.rules.block.def.exec(e);if(t){if(!this.rules.other.startAngleBracket.test(t[2])&&Rn(t[2],"()")!==-1)return;let r=ut(t[1],this.options.pedantic),s=t[2]?t[2].replace(this.rules.other.hrefBrackets,"$1").replace(this.rules.inline.anyPunctuation,"$1"):"",i=t[3]?t[3].substring(1,t[3].length-1).replace(this.rules.inline.anyPunctuation,"$1"):t[3];return{type:"def",tag:r,raw:se(t[0],`\n`),href:s,title:i}}}table(e){let{block:t,other:r}=this.rules,s;if(this.options.gfm&&!this.options.pedantic){let u=e.includes(`\n`)&&r.tableHeader.exec(e);if(!u)return;if(s=at(u,this.rules),!s||ot(e,this.lexer?.state)){this.lexer&&(this.lexer.state.rejectedTable=u[0]);return}}let i=t.table.exec(e);if(!i||(s??(s=at(i,this.rules)),!s))return;let[l,o]=s,c=i[3]&&r.tableContent.test(i[3])?i[3].replace(r.tableRowBlankLine,"").split(`\n`):[],p=o.map(u=>r.tableAlignRight.test(u)?"right":r.tableAlignCenter.test(u)?"center":r.tableAlignLeft.test(u)?"left":null),a=(u,h)=>u.map((f,d)=>({text:f,tokens:this.lexer.inline(f),header:h,align:p[d]}));return{type:"table",raw:se(i[0],`\n`),header:a(l,!0),align:p,rows:c.map(u=>a(Bt(u,l.length),!1))}}lheading(e){let{block:t,other:r}=this.rules,s=(!this.options.pedantic&&this.lexer?.state.lastToken?.type==="def"?t.lheadingAfterDef:t.lheading).exec(e);if(s){if(this.options.gfm&&!this.options.pedantic&&r.tableDelimiter.test(s[1]))for(let l=0,o;(o=s[1].indexOf(`\n`,l))>=0;l=o+1){let c=r.tableHeader.exec(s[1].slice(l));if(c&&!ot(e.slice(l),this.lexer?.state)){if(at(c,this.rules)){this.lexer&&(this.lexer.state.lheadingTableStop=e.length-l);return}break}}let i=s[1].trim();return!this.options.pedantic&&i.includes(`\n`)&&(i=i.replace(r.setextContinuationIndent,`\n`)),{type:"heading",raw:se(s[0],`\n`),depth:s[2].charAt(0)==="="?1:2,text:i,tokens:this.lexer.inline(i)}}}paragraph(e){let{block:t,other:r}=this.rules,s=this.lexer.state.rejectedTable,i=(s&&e.startsWith(s)?Pr(t.paragraph):t.paragraph).exec(e);if(i){let l=i[1].endsWith(`\n`)?i[1].slice(0,-1):i[1],o=l.indexOf(`\n`)===-1&&l.charCodeAt(0)>32?l:l.replace(r.leadingSpaceTabGlobal,"");return{type:"paragraph",raw:i[0],text:o,tokens:this.lexer.inline(o)}}}text(e){let{block:t,other:r}=this.rules,s=t.text.exec(e);if(s){let i=this.lexer?.state,l=this.options.gfm&&!this.options.pedantic,o=r.textIndentedContinuation.exec(e.slice(s[0].length))?.[0]??"",c=s[0]+o;if(o&&l){let a=c.lastIndexOf(`\n`),u=e.slice(a+1);at(r.tableHeader.exec(u),this.rules)&&!ot(u,i)&&(c=c.slice(0,a))}let p=c;return l&&(o||ot(e,i)||i?.inBlockquote&&i.lastToken?.type==="text")?p=c.replace(r.leadingSpaceTabGlobal,""):o&&(p=s[0]+o.replace(r.codeRemoveIndent,"")),{type:"text",raw:c,text:p,tokens:this.lexer.inline(p)}}}escape(e){if(e.charCodeAt(0)!==92)return;let t=this.rules.inline.escape.exec(e);if(t)return{type:"escape",raw:t[0],text:t[1]}}tag(e){if(e.charCodeAt(0)!==60)return;if(this.rules.inline.tag===en){let r=tr(this,e);if(r&&!Yt(r,r.src.length-e.length))return}let t=this.rules.inline.tag.exec(e);if(t)return!this.lexer.state.inLink&&this.rules.other.startATag.test(t[0])?this.lexer.state.inLink=!0:this.lexer.state.inLink&&this.rules.other.endATag.test(t[0])&&(this.lexer.state.inLink=!1),!this.lexer.state.inRawBlock&&this.rules.other.startPreScriptTag.test(t[0])?this.lexer.state.inRawBlock=!0:this.lexer.state.inRawBlock&&this.rules.other.endPreScriptTag.test(t[0])&&(this.lexer.state.inRawBlock=!1),{type:"html",raw:t[0],inLink:this.lexer.state.inLink,inRawBlock:this.lexer.state.inRawBlock,block:!1,text:t[0]}}link(e){if(this.lexer.state.linkParenPossible===!1)return;let t=e.charCodeAt(0);if(t!==91&&t!==33)return;let r=this.rules.inline.link.exec(e);if(r){let s=r[0].charAt(0)==="!"?2:1;if(!this.options.pedantic&&In(e,r[1],s,this.rules,this))return;let i=r[2].trim();if(!this.options.pedantic&&this.rules.other.startAngleBracket.test(i)){if(!this.rules.other.endAngleBracket.test(i))return;let p=se(i.slice(0,-1),"\\\\");if((i.length-p.length)%2===0)return}else{let p=Rn(r[2],"()");if(p===-2)return;if(p>-1){let a=(r[0].charAt(0)==="!"?5:4)+r[1].length+p;r[2]=r[2].substring(0,p),r[0]=r[0].substring(0,a).trim(),r[3]=""}}let l=se(r[0].slice(0,-1),"\\\\");if((r[0].length-l.length)%2===0)return;let o=r[2],c="";if(this.options.pedantic){let p=this.rules.other.pedanticHrefTitle.exec(o);p&&(o=p[1],c=p[3])}else c=r[3]?r[3].slice(1,-1):"";return this.options.pedantic&&(o=o.trim()),this.rules.other.startAngleBracket.test(o)&&(this.options.pedantic&&!this.rules.other.endAngleBracket.test(i)?o=o.slice(1):o=o.slice(1,-1)),Tn(r,{href:o&&o.replace(this.rules.inline.anyPunctuation,"$1"),title:c&&c.replace(this.rules.inline.anyPunctuation,"$1")},r[0],this.lexer,this.rules)}}reflink(e,t){let r=e.charCodeAt(0);if(r!==91&&r!==33)return;let s;if((s=this.rules.inline.reflink.exec(e))||(s=this.rules.inline.nolink.exec(e))){let i=s[0].charAt(0)==="!"?2:1;if(!this.options.pedantic&&In(e,s[1],i,this.rules,this))return;let l=t[ut(s[2]||s[1],this.options.pedantic)];if(!l){let o=s[0].charAt(0);return{type:"text",raw:o,text:o}}return Tn(s,l,s[0],this.lexer,this.rules)}}emStrong(e,t,r=""){let s=e[0];if(s!=="*"&&s!=="_")return;let i=t.length-e.length,l=Yn(this,t,s);if(l<=i)return;let o=this.rules.inline.emStrongLDelim.exec(e);if(!o||!o[1]&&!o[2]&&!o[3]&&!o[4])return;let c=r===s,p=i;for(;!this.options.pedantic&&p>0&&t[p-1]===s;)p--;let a=[...t.slice(Math.max(0,p-2),p)].at(-1)??"",u=a==="*"||a==="_"||this.rules.inline.punctuation.test(a);p<i&&(r=a);let h=p<i?u:r==="*"||r==="_"||this.rules.inline.punctuation.test(r);if(o[4]&&this.rules.other.unicodeAlphaNumeric.test(r))return;let f=o[1]||o[3]||"";if(!f||!r||h){let d=[...o[0]].length-1,y,b,E=d,O=0,x=0,S=0,w=0,G=s==="*"?"_":"*",m=i-p+d,R=!this.options.pedantic&&!!a.trim()&&(!!f||s==="*"&&!u),C=s==="*"?this.rules.inline.emStrongRDelimAst:this.rules.inline.emStrongRDelimUnd,D=i+d;if(l<D)return;t=t.slice(-1*e.length+d);let I=l-D;for(C.lastIndex=0;(o=C.exec(t))!==null&&!(o.index>I);){if(y=o[1]||o[2]||o[3]||o[4]||o[5]||o[6],!y)continue;b=[...y].length;let Y=b>E-d,v=b<=x&&!!((S+b)%3||!(S%3||b%3));if(v){for(;w<o.index&&t[w]!==G;)w++;v=w>=o.index}if(o[3]||o[4]){E+=b;continue}else if((o[5]||o[6]||R&&Y)&&m%3&&!((m+b)%3)){if(c&&(o[5]||o[6]))break;v?(O-=b,x-=b):(O+=b,!this.options.pedantic&&(o[5]||o[6])&&(x+=b,S=b));continue}if(v&&E<=b){if(b!==x||C.lastIndex>I)break;x=0,O-=b,I=t.indexOf(s,C.lastIndex);continue}if(E-=b,Y&&(x=0),E>0)continue;b=Math.min(b,b+E+O);let $=[...o[0]][0].length,A=e.slice(0,d+o.index+$+b);if(Math.min(d,b)%2){let B=A.slice(1,-1);return{type:"em",raw:A,text:B,tokens:this.lexer.inlineTokens(B)}}let U=A.slice(2,-2);return{type:"strong",raw:A,text:U,tokens:this.lexer.inlineTokens(U)}}}}codespan(e){if(e.charCodeAt(0)!==96)return;let t=this.rules.inline.code.exec(e);if(t){let r=t[2].replace(this.rules.other.newLineCharGlobal," "),s=this.rules.other.nonSpaceChar.test(r),i=this.rules.other.startingSpaceChar.test(r)&&this.rules.other.endingSpaceChar.test(r);return s&&i&&(r=r.substring(1,r.length-1)),{type:"codespan",raw:t[0],text:r}}}br(e){let t=e.charCodeAt(0);if(t!==32&&t!==92&&t!==10)return;let r=this.rules.inline.br.exec(e);if(r)return{type:"br",raw:r[0]}}del(e,t,r=""){if(e.charCodeAt(0)!==126)return;let s=t.length-e.length,i=er(this,t);if(i<=s)return;let l=this.rules.inline.delLDelim.exec(e);if(l&&(!l[1]||!r||r==="*"||r==="_"||s>0&&t[s-1]==="_"||this.rules.inline.punctuation.test(r))){let o=[...l[0]].length-1,c,p,a=o,u=this.rules.inline.delRDelim,h=s+o;if(i<h)return;t=t.slice(-1*e.length+o);let f=i-h;for(u.lastIndex=0;(l=u.exec(t))!==null&&!(l.index>f);){if(c=l[1]||l[2]||l[3]||l[4]||l[5]||l[6],!c||(p=[...c].length,p!==o))continue;if(l[3]||l[4]){a+=p;continue}if(a-=p,a>0)continue;p=Math.min(p,p+a);let d=[...l[0]][0].length,y=e.slice(0,o+l.index+d+p),b=y.slice(o,-o);return{type:"del",raw:y,text:b,tokens:this.lexer.inlineTokens(b)}}}}autolink(e){if(e.charCodeAt(0)!==60)return;let t=this.rules.inline.autolink.exec(e);if(t){let r,s;return t[2]==="@"?(r=t[1],s="mailto:"+r):(r=t[1],s=r),{type:"link",raw:t[0],text:r,href:s,autolink:!0,tokens:[{type:"text",raw:r,text:r}]}}}url(e){let t;if(t=this.rules.inline.url.exec(e)){let r,s;return t[2]==="@"?(r=t[0],s="mailto:"+r):(r=t[0].slice(0,Is(t[0])),t[1]==="www."?s="http://"+r:s=r),{type:"link",raw:r,text:r,href:s,autolink:!0,tokens:[{type:"text",raw:r,text:r}]}}}inlineText(e){return ir(e,this.rules.inline.text,this.lexer.state.inRawBlock)}};function ir(n,e,t){let r=e.exec(n);if(r)return{type:"text",raw:r[0],text:t?r[0]:$s(r[0]),escaped:t}}var Xe,Ee,Be,L,Fe,qt,lr,pt,Dt,or,ar,Ge,Se,Q=(Se=class{constructor(e){xe(this,L);z(this,"tokens");z(this,"options");z(this,"state");z(this,"inlineQueue");z(this,"tokenizer");xe(this,Xe);xe(this,Ee);xe(this,Be,!1);this.tokens=[],this.tokens.links=Object.create(null),this.options=e||Te,this.options.tokenizer=this.options.tokenizer||new P,this.tokenizer=this.options.tokenizer,this.tokenizer.options=this.options,this.tokenizer.lexer=this,this.inlineQueue=[],this.state={inLink:!1,inRawBlock:!1,linkEmitted:!1,linkParenPossible:!0,top:!0,inBlockquote:!1};let t={other:T,block:st.normal,inline:we.normal};this.options.pedantic?(t.block=st.pedantic,t.inline=we.pedantic):this.options.gfm&&(t.block=st.gfm,this.options.breaks?t.inline=we.breaks:t.inline=we.gfm),this.tokenizer.rules=t}static get rules(){return{block:st,inline:we}}static lex(e,t){return new Se(t).lex(e)}static lexInline(e,t){let r=new Se(t);return e.includes("\\r")&&(e=e.replace(T.carriageReturn,`\n`)),r.inlineTokens(e)}lex(e){e=e.replace(T.carriageReturn,`\n`),this.blockTokens(e,this.tokens);for(let t=0;t<this.inlineQueue.length;t++){let r=this.inlineQueue[t];this.state.inRawBlock=!1,this.inlineTokens(r.src,r.tokens)}return this.inlineQueue=[],this.tokens}blockTokens(e,t=[],r=!1){this.tokenizer.lexer=this;let s=this.state.lastToken;this.options.pedantic&&(e=e.replace(T.tabCharGlobal,"    ").replace(T.spaceLine,""));let i=!1,l=0,o=1/0,c,p=this.options.gfm&&!this.options.pedantic&&this.tokenizer.paragraph===P.prototype.paragraph;for(;e;){if(e.length<o)o=e.length;else{M(this,L,Ge).call(this,e.charCodeAt(0));break}this.state.lastToken=t.at(-1);let a;if(this.options.extensions?.block?.some(h=>(a=h.call({lexer:this},e,t))?(e=e.substring(a.raw.length),t.push(a),i=!1,!0):!1))continue;if(a=this.tokenizer.space(e)){e=e.substring(a.raw.length);let h=t.at(-1);a.raw.length===1&&h!==void 0?(h.raw+=a.raw,h===ae(this,Ee)&&Pe(this,Be,a.raw===`\n`)):(t.push(a),i=!1);continue}if(a=this.tokenizer.code(e)){e=e.substring(a.raw.length);let h=t.at(-1);h?.type==="paragraph"||h?.type==="text"?(M(this,L,Fe).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.at(-1).src=h.text,i&&a.raw.includes(`\n`)&&T.lheadingContInterrupt.test(a.raw)&&(i=!1)):(t.push(a),i=!1);continue}if(a=this.tokenizer.fences(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.heading(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.hr(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.blockquote(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.list(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.html(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.def(e)){e=e.substring(a.raw.length);let h=t.at(-1);h?.type==="paragraph"||h?.type==="text"?(M(this,L,Fe).call(this,h,a.raw),h.text+=`\n`+a.raw,this.inlineQueue.at(-1).src=h.text,i&&a.raw.includes(`\n`)&&T.lheadingContInterrupt.test(a.raw)&&(i=!1)):(this.tokens.links[a.tag]||(this.tokens.links[a.tag]={href:a.href,title:a.title}),t.push(a),i=!1);continue}if(a=this.tokenizer.table(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(i&&e.length<l&&(i=!1,l=0),!i){if(a=this.tokenizer.lheading(e)){e=e.substring(a.raw.length),t.push(a),l=0;continue}this.state.lheadingTableStop?(l=this.state.lheadingTableStop,this.state.lheadingTableStop=void 0):l=0}let u=e;if(this.options.extensions?.startBlock){let h=1/0,f=e.slice(1),d;this.options.extensions.startBlock.forEach(y=>{d=y.call({lexer:this},f),typeof d=="number"&&d>=0&&(h=Math.min(h,d))}),h<1/0&&h>=0&&(u=e.substring(0,h+1))}if(this.state.top&&(a=this.tokenizer.paragraph(u))){let h=t.at(-1);(r||h===c&&p)&&h?.type==="paragraph"?(M(this,L,Fe).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.pop(),this.inlineQueue.at(-1).src=h.text,c=h):(t.push(a),c=a),r=u.length!==e.length,e=e.substring(a.raw.length),i=!1;continue}if(a=this.tokenizer.text(e)){e=e.substring(a.raw.length),e.indexOf(`\n`,1)!==-1&&(ae(this,Xe)??Pe(this,Xe,!this.options.pedantic&&this.tokenizer.lheading===P.prototype.lheading&&this.tokenizer.space===P.prototype.space&&this.tokenizer.code===P.prototype.code&&this.tokenizer.hr===P.prototype.hr&&this.tokenizer.list===P.prototype.list&&this.tokenizer.html===P.prototype.html&&this.tokenizer.def===P.prototype.def&&this.tokenizer.table===P.prototype.table&&this.tokenizer.text===P.prototype.text),ae(this,Xe)&&(i?T.lheadingLineInterrupt.test(a.raw)&&(i=!1):!T.lheadingStartBlocker.test(a.raw)&&!T.lheadingLineInterrupt.test(a.raw)&&(i=!0)));let h=t.at(-1);h?.type==="text"?(M(this,L,Fe).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.pop(),this.inlineQueue.at(-1).src=h.text):t.push(a);continue}if(e){M(this,L,Ge).call(this,e.charCodeAt(0));break}}return this.state.top=!0,this.state.rejectedTable=void 0,this.state.lastToken=s,t}inline(e,t=[]){return this.inlineQueue.push({src:e,tokens:t}),t}inlineTokens(e,t=[]){this.tokenizer.lexer=this;let r=this.state.linkParenPossible;this.state.linkParenPossible=e.includes(")");try{return M(this,L,lr).call(this,e,t)}finally{this.state.linkParenPossible=r}}},Xe=new WeakMap,Ee=new WeakMap,Be=new WeakMap,L=new WeakSet,Fe=function(e,t){let r=e===ae(this,Ee)?ae(this,Be):e.raw.endsWith(`\n`);e.raw+=(r?"":`\n`)+t,Pe(this,Ee,e),Pe(this,Be,t.length>0?t.endsWith(`\n`):!0)},qt=function(e){if(!e.includes("["))return!1;let t=this.tokenizer.rules.inline.link;for(let r of e.matchAll(this.tokenizer.rules.inline.blockSkip))if(t.test(r[0])&&e.charAt(r.index-1)!=="!")return!0;for(let r of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)){let s=r[0],i=s.lastIndexOf("[");if(!(s.charAt(0)==="!"||!Object.hasOwn(this.tokens.links,ut(s.slice(i+1,-1),this.options.pedantic)))&&!(i>1&&M(this,L,qt).call(this,s.slice(1,i-1))))return!0}return!1},lr=function(e,t){let r=e.includes("*")||e.includes("_")||e.includes("~"),s=e.indexOf("<"),i=s!==-1&&e.indexOf("<",s+1)!==-1?{src:e,currentSrc:e}:void 0,l=this.tokenizer.emStrong===P.prototype.emStrong&&this.tokenizer.del===P.prototype.del,o=r||this.options.hooks?.emStrongMask||!l?M(this,L,ar).call(this,e,i):e;if(!r&&!i)return M(this,L,Dt).call(this,e,o,t,!1);let c=r&&l&&!this.options.extensions?.inline?.length&&this.tokenizer.escape===P.prototype.escape&&this.tokenizer.tag===P.prototype.tag&&this.tokenizer.link===P.prototype.link&&this.tokenizer.reflink===P.prototype.reflink&&this.tokenizer.codespan===P.prototype.codespan&&this.tokenizer.br===P.prototype.br&&this.tokenizer.autolink===P.prototype.autolink&&this.tokenizer.url===P.prototype.url&&this.tokenizer.inlineText===P.prototype.inlineText,p=this.tokenizer;vs(p,r?o:void 0,i);try{return M(this,L,Dt).call(this,e,o,t,c,i)}finally{Ls(p)}},pt=function(e,t){let r=e.at(-1);r?.type==="text"&&!!r.escaped===this.state.inRawBlock?(r.raw+=t,r.text+=t):e.push({type:"text",raw:t,text:t,escaped:this.state.inRawBlock})},Dt=function(e,t,r,s,i){let l=this.tokenizer.url===P.prototype.url&&this.tokenizer.inlineText===P.prototype.inlineText&&As(this.tokenizer.rules.inline),o=e.length,c=l&&e.includes("@")?e.matchAll(l.bare):void 0,p=c?.next().value,a=!1,u="",h=1/0,f=-1;for(;e;){if(i&&(i.currentSrc=e),e.length<h)h=e.length;else{M(this,L,Ge).call(this,e.charCodeAt(0));break}a||(u=""),a=!1;let d;if(this.options.extensions?.inline?.some(x=>(d=x.call({lexer:this},e,r))?(e=e.substring(d.raw.length),r.push(d),!0):!1))continue;if(d=this.tokenizer.escape(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.tag(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.link(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.reflink(e,this.tokens.links)){e=e.substring(d.raw.length);let x=r.at(-1);d.type==="text"&&x?.type==="text"?(x.raw+=d.raw,x.text+=d.text):r.push(d);continue}let y=s?e[0]:"";if(y==="*"||y==="_"){let x=t.length-e.length;if(Yn(this.tokenizer,t,y)<=x){let S=1;for(;S<e.length&&e.charCodeAt(S)===y.charCodeAt(0);)S++;M(this,L,pt).call(this,r,e.substring(0,S)),e=e.substring(S),u=y,a=!0;continue}else if(x>=f){let S=!1;if(y==="_"&&c&&!this.state.inLink){for(;p&&p.index+p[0].length<=x;)p=c.next().value;S=!!p&&p.index+p[1].length<=x}if(!S){let w=1;for(;w<e.length&&e.charCodeAt(w)===y.charCodeAt(0);)w++;if(f=x+w,w>2){let G=Ps(this.tokenizer,t,y,x+w),m=w-G;if(m>0){M(this,L,pt).call(this,r,e.slice(0,m)),e=e.slice(m),y!=="_"&&(u=y),a=!0;continue}}}}}else if(y==="~"){let x=t.length-e.length;if(er(this.tokenizer,t)<=x){let S=1;for(;S<e.length&&e.charCodeAt(S)===126;)S++;M(this,L,pt).call(this,r,e.substring(0,S)),e=e.substring(S),u=y,a=!0;continue}}if(d=this.tokenizer.emStrong(e,t,u)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.codespan(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.br(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.del(e,t,u)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.autolink(e)){e=e.substring(d.raw.length),r.push(d);continue}let b=1/0,E=1/0;if(c&&!this.state.inLink){let x=o-e.length;for(;p&&p.index+p[0].length<=x;)p=c.next().value;p&&(b=p.index+p[1].length-x,E=p.index+p[0].length-x)}if(!this.state.inLink&&(!l||b<=0||l.urlStart.test(e))&&(d=this.tokenizer.url(e))){e=e.substring(d.raw.length),r.push(d);continue}let O=e;if(this.options.extensions?.startInline){let x=1/0,S=e.slice(1),w;this.options.extensions.startInline.forEach(G=>{w=G.call({lexer:this},S),typeof w=="number"&&w>=0&&(x=Math.min(x,w))}),x<1/0&&x>=0&&(O=e.substring(0,x+1))}if(b>0&&E<O.length&&(O=O.slice(0,b)),d=l?ir(O,l.text,this.state.inRawBlock):this.tokenizer.inlineText(O),d){if(e=e.substring(d.raw.length),d.raw.slice(-1)!=="_"){let S=d.raw,w=S.charCodeAt(S.length-1);u=w>=56320&&w<=57343&&S.length>=2&&S.charCodeAt(S.length-2)>=55296&&S.charCodeAt(S.length-2)<=56319?S.slice(-2):S.slice(-1)}a=!0;let x=r.at(-1);x?.type==="text"?(x.raw+=d.raw,x.text+=d.text):r.push(d);continue}if(e){M(this,L,Ge).call(this,e.charCodeAt(0));break}}return r},or=function(e,t,r){let{blockSkip:s,tag:i,autolink:l}=this.tokenizer.rules.inline,o=i===en,c=l===rr,p=r&&e!==t,a="",u=0,h;for(s.lastIndex=0;h=s.exec(e);){let f=h.index+(h[2]?h[2].length:0),d=h.index+h[0].length;if(e.charAt(f)==="<"){let y=!o||!r||Yt(r,f),b=!c||!r||h[0]!=="<"||p&&(r.lastGt??(r.lastGt=t.lastIndexOf(">")))>f;if(!y&&!b){s.lastIndex=f+1;continue}let E=t.slice(f),O=y&&i.exec(E)||b&&l.exec(E);if(!O){s.lastIndex=f+1;continue}d=f+O[0].length,s.lastIndex=d}a+=e.slice(u,f)+"["+"a".repeat(d-f-2)+"]",u=d}return a+e.slice(u)},ar=function(e,t){let r=e;if(this.tokens.links&&e.includes("[")){let s=this.tokenizer.rules.inline.reflinkSearch,i=l=>{let o=l.lastIndexOf("[");if(!Object.hasOwn(this.tokens.links,ut(l.slice(o+1,-1),this.options.pedantic)))return l;if(o>1&&l.charAt(0)!=="!"){let c=l.slice(1,o-1);if(M(this,L,qt).call(this,c))return"["+c.replace(s,i)+"]["+"a".repeat(l.length-o-2)+"]"}return"["+"a".repeat(l.length-2)+"]"};r=r.replace(s,i)}return r=r.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode,(s,i,l)=>l?"+".repeat(s.length):i?i+s.slice(i.length,-i.length).replaceAll("`","+")+i:s),r=M(this,L,or).call(this,r,e,t),r=this.options.hooks?.emStrongMask?.call({lexer:this},r)??r,r},Ge=function(e){let t="Infinite loop on byte: "+e;if(this.options.silent)console.error(t);else throw new Error(t)},Se);function Ht(n,e=!1){let t;for(let r=0;r<n.length;r++){let s=n[r],i=s;if(s.type==="codespan"||s.type==="escape"||e&&s.type==="text"){let l=j(s.text,!0);l!==s.text&&(i={...s,text:l})}else if(s.type==="link"&&s.autolink){let l=j(s.text,!0),o=s.tokens,c=o&&(o.length===1&&o[0].type==="text"&&o[0].text===s.text?l!==s.text?[{...o[0],text:l}]:o:Ht(o,!0));(l!==s.text||c!==o)&&(i=c!==o?{...s,text:l,tokens:c}:{...s,text:l})}else if("tokens"in s&&s.tokens){let l=Ht(s.tokens,e);l!==s.tokens&&(i={...s,tokens:l})}i!==s?(t||(t=n.slice(0,r)),t.push(i)):t&&t.push(s)}return t||n}var dt=class{constructor(n){z(this,"options");z(this,"parser");this.options=n||Te}space(n){return""}code({text:n,lang:e,escaped:t}){let r=(e||"").trim().match(T.notSpaceStart)?.[0],s=n?n.replace(T.endingNewline,"")+`\n`:"";return r?\'<pre><code class="language-\'+j(r)+\'">\'+(t?s:j(s,!0))+`</code></pre>\n`:"<pre><code>"+(t?s:j(s,!0))+`</code></pre>\n`}blockquote({tokens:n}){return`<blockquote>\n${this.parser.parse(n)}</blockquote>\n`}html({text:n}){return n}def(n){return""}heading({tokens:n,depth:e}){return`<h${e}>${this.parser.parseInline(n)}</h${e}>\n`}hr(n){return`<hr>\n`}list(n){let e=n.ordered,t=n.start,r="";for(let l=0;l<n.items.length;l++){let o=n.items[l];r+=this.listitem(o)}let s=e?"ol":"ul",i=e&&t!==1?\' start="\'+t+\'"\':"";return"<"+s+i+`>\n`+r+"</"+s+`>\n`}listitem(n){return`<li>${this.parser.parse(n.tokens)}</li>\n`}checkbox({checked:n}){return"<input "+(n?\'checked="" \':"")+\'disabled="" type="checkbox"> \'}paragraph({tokens:n}){return`<p>${this.parser.parseInline(n)}</p>\n`}table(n){let e="",t="";for(let s=0;s<n.header.length;s++)t+=this.tablecell(n.header[s]);e+=this.tablerow({text:t});let r="";for(let s=0;s<n.rows.length;s++){let i=n.rows[s];t="";for(let l=0;l<i.length;l++)t+=this.tablecell(i[l]);r+=this.tablerow({text:t})}return r&&(r=`<tbody>${r}</tbody>`),`<table>\n<thead>\n`+e+`</thead>\n`+r+`</table>\n`}tablerow({text:n}){return`<tr>\n${n}</tr>\n`}tablecell(n){let e=this.parser.parseInline(n.tokens),t=n.header?"th":"td";return(n.align?`<${t} align="${n.align}">`:`<${t}>`)+e+`</${t}>\n`}strong({tokens:n}){return`<strong>${this.parser.parseInline(n)}</strong>`}em({tokens:n}){return`<em>${this.parser.parseInline(n)}</em>`}codespan({text:n}){return`<code>${j(n,!0)}</code>`}br(n){return"<br>"}del({tokens:n}){return`<del>${this.parser.parseInline(n)}</del>`}link({href:n,title:e,text:t,tokens:r,autolink:s}){let i=s?j(t,!0):this.parser.parseInline(r),l=yn(n);if(l===null)return i;n=j(l,s);let o=\'<a href="\'+n+\'"\';return e&&(o+=\' title="\'+j(e)+\'"\'),o+=">"+i+"</a>",o}image({href:n,title:e,text:t,tokens:r}){r&&(t=this.parser.parseInline(Ht(r),this.parser.textRenderer));let s=yn(n);if(s===null)return j(t);n=s;let i=`<img src="${j(n)}" alt="${j(t)}"`;return e&&(i+=` title="${j(e)}"`),i+=">",i}text(n){return"tokens"in n&&n.tokens?this.parser.parseInline(n.tokens):"escaped"in n&&n.escaped?n.text:j(n.text)}},tn=class{constructor(){z(this,"parser")}strong({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}em({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}codespan({text:n}){return n}del({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}html({text:n}){return n}text({text:n}){return n}link({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}image({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}br(){return`\n`}checkbox({raw:n}){return n}},ee=class Zt{constructor(e){z(this,"options");z(this,"renderer");z(this,"textRenderer");this.options=e||Te,this.options.renderer=this.options.renderer||new dt,this.renderer=this.options.renderer,this.renderer.options=this.options,this.renderer.parser=this,this.textRenderer=new tn,this.textRenderer.parser=this}static parse(e,t){return new Zt(t).parse(e)}static parseInline(e,t){return new Zt(t).parseInline(e)}parse(e){this.renderer.parser=this;let t="";for(let r=0;r<e.length;r++){let s=e[r],i=this.options.extensions?.renderers;if(i&&Object.hasOwn(i,s.type)&&i[s.type]){let o=s,c=i[o.type].call({parser:this},o);if(c!==!1||!["space","hr","heading","code","table","blockquote","list","checkbox","html","def","paragraph","text"].includes(o.type)){t+=c===!1?"":c??"";continue}}let l=s;switch(l.type){case"space":{t+=this.renderer.space(l);break}case"hr":{t+=this.renderer.hr(l);break}case"heading":{t+=this.renderer.heading(l);break}case"code":{t+=this.renderer.code(l);break}case"table":{t+=this.renderer.table(l);break}case"blockquote":{t+=this.renderer.blockquote(l);break}case"list":{t+=this.renderer.list(l);break}case"checkbox":{t+=this.renderer.checkbox(l);break}case"html":{t+=this.renderer.html(l);break}case"def":{t+=this.renderer.def(l);break}case"paragraph":{t+=this.renderer.paragraph(l);break}case"text":{t+=this.renderer.text(l);break}default:{let o=\'Token with "\'+l.type+\'" type was not found.\';if(this.options.silent)return console.error(o),"";throw new Error(o)}}}return t}parseInline(e,t=this.renderer){t.parser=this;let r="";for(let s=0;s<e.length;s++){let i=e[s],l=this.options.extensions?.renderers;if(l&&Object.hasOwn(l,i.type)&&l[i.type]){let c=l[i.type].call({parser:this},i);if(c!==!1||!["escape","html","link","image","checkbox","strong","em","codespan","br","del","text"].includes(i.type)){r+=c===!1?"":c??"";continue}}let o=i;switch(o.type){case"escape":{r+=t.text(o);break}case"html":{r+=t.html(o);break}case"link":{r+=t.link(o);break}case"image":{r+=t.image(o);break}case"checkbox":{r+=t.checkbox(o);break}case"strong":{r+=t.strong(o);break}case"em":{r+=t.em(o);break}case"codespan":{r+=t.codespan(o);break}case"br":{r+=t.br(o);break}case"del":{r+=t.del(o);break}case"text":{r+=t.text(o);break}default:{let c=\'Token with "\'+o.type+\'" type was not found.\';if(this.options.silent)return console.error(c),"";throw new Error(c)}}}return r}},ct,me=(ct=class{constructor(n){z(this,"options");z(this,"block");this.options=n||Te}preprocess(n){return n}postprocess(n){return n}processAllTokens(n){return n}emStrongMask(n){return n}provideLexer(n=this.block){return n?Q.lex:Q.lexInline}provideParser(n=this.block){return n?ee.parse:ee.parseInline}},z(ct,"passThroughHooks",new Set(["preprocess","postprocess","processAllTokens","emStrongMask"])),z(ct,"passThroughHooksRespectAsync",new Set(["preprocess","postprocess","processAllTokens"])),ct),Ds=new Set(["options","parser"]),Hs=new Set(["options","rules","lexer"]),Zs=new Set(["options","block"]);function ce(n,e){if(Array.isArray(e))for(let t=0;t<e.length;t++)n.push(e[t]);else n.push(e)}var Me,Ae,jt,cr,vn,nn=(vn=class{constructor(...n){xe(this,Ae);xe(this,Me,0);z(this,"defaults",Nt());z(this,"options",this.setOptions);z(this,"parse",M(this,Ae,jt).call(this,!0));z(this,"parseInline",M(this,Ae,jt).call(this,!1));z(this,"Parser",ee);z(this,"Renderer",dt);z(this,"TextRenderer",tn);z(this,"Lexer",Q);z(this,"Tokenizer",P);z(this,"Hooks",me);this.use(...n)}walkTokens(n,e){return this.walkTokensWithExtensions(n,e,this.defaults.extensions)}walkTokensWithExtensions(n,e,t){let r=[];for(let s of n)switch(ce(r,e.call(this,s)),s.type){case"table":{let i=s;for(let l of i.header)ce(r,this.walkTokensWithExtensions(l.tokens,e,t));for(let l of i.rows)for(let o of l)ce(r,this.walkTokensWithExtensions(o.tokens,e,t));break}case"list":{let i=s;ce(r,this.walkTokensWithExtensions(i.items,e,t));break}default:{let i=s,l=t?.childTokens&&Object.hasOwn(t.childTokens,i.type)?t.childTokens[i.type]:void 0;l?l.forEach(o=>{if(i[o]){let c=i[o].flat(1/0);ce(r,this.walkTokensWithExtensions(c,e,t))}}):i.tokens&&ce(r,this.walkTokensWithExtensions(i.tokens,e,t))}}return r}use(...n){let e=this.defaults.extensions||{renderers:Object.create(null),childTokens:Object.create(null)};return n.forEach(t=>{let r={...t};if(r.async=this.defaults.async||r.async||!1,t.extensions&&(t.extensions.forEach(s=>{if(!s.name)throw new Error("extension name required");if("renderer"in s&&s.renderer){let i=s.renderer,l=e.renderers[s.name];l?e.renderers[s.name]=function(...o){let c=i.apply(this,o);return c===!1&&(c=l.apply(this,o)),c}:e.renderers[s.name]=i}if("tokenizer"in s&&s.tokenizer){if(!s.level||s.level!=="block"&&s.level!=="inline")throw new Error("extension level must be \'block\' or \'inline\'");let i=e[s.level];i?i.unshift(s.tokenizer):e[s.level]=[s.tokenizer],s.start&&(s.level==="block"?e.startBlock?e.startBlock.push(s.start):e.startBlock=[s.start]:s.level==="inline"&&(e.startInline?e.startInline.push(s.start):e.startInline=[s.start]))}"childTokens"in s&&s.childTokens&&(e.childTokens[s.name]=s.childTokens)}),r.extensions=e),t.renderer){let s=this.defaults.renderer||new dt(this.defaults);for(let i in t.renderer){if(!(i in s)||i in Object.prototype)throw new Error(`renderer \'${i}\' does not exist`);if(Ds.has(i))continue;let l=i,o=t.renderer[l];if(o===void 0)continue;let c=s[l];s[l]=(...p)=>{let a=o.apply(s,p);return a===!1&&(a=c.apply(s,p)),a===!1?"":a??""}}r.renderer=s}if(t.tokenizer){let s=this.defaults.tokenizer||new P(this.defaults);for(let i in t.tokenizer){if(!(i in s)||i in Object.prototype)throw new Error(`tokenizer \'${i}\' does not exist`);if(Hs.has(i))continue;let l=i,o=t.tokenizer[l];if(o===void 0)continue;let c=s[l];s[l]=(...p)=>{let a=o.apply(s,p);return a===!1&&(a=c.apply(s,p)),a}}r.tokenizer=s}if(t.hooks){let s=this.defaults.hooks||new me;for(let i in t.hooks){if(!(i in s)||i in Object.prototype)throw new Error(`hook \'${i}\' does not exist`);if(Zs.has(i))continue;let l=i,o=t.hooks[l];if(o===void 0)continue;let c=s[l];if(me.passThroughHooks.has(i)){let p=me.passThroughHooksRespectAsync.has(i);s[l]=function(a){let u=(this&&typeof this=="object"?"options"in this&&this.options?this:"lexer"in this?this.lexer?.options?.hooks:void 0:void 0)??s;if(p&&u.options.async)return(async()=>{let f=await o.call(u,a);return c.call(u,f)})();let h=o.call(u,a);return c.call(u,h)}}else s[l]=function(...p){let a=this&&typeof this=="object"&&this.options?this:s;if(a.options.async)return(async()=>{let h=await o.apply(a,p);return h===!1&&(h=await c.apply(a,p)),h})();let u=o.apply(a,p);return u===!1&&(u=c.apply(a,p)),u}}r.hooks=s}if(t.walkTokens){let s=this.defaults.walkTokens,i=t.walkTokens;r.walkTokens=function(l){let o=[];return ce(o,i.call(this,l)),s&&ce(o,s.call(this,l)),o}}this.defaults={...this.defaults,...r}}),this}setOptions(n){return this.defaults={...this.defaults,...n},this}lexer(n,e){return Q.lex(n,e??this.defaults)}parser(n,e){return ee.parse(n,e??this.defaults)}},Me=new WeakMap,Ae=new WeakSet,jt=function(n){return(e,t)=>{let r={...t},s={...this.defaults,...r},i=M(this,Ae,cr).call(this,!!s.silent,!!s.async);if(this.defaults.async===!0&&r.async===!1)return i(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));if(typeof e>"u"||e===null)return i(new Error("marked(): input parameter is undefined or null"));if(typeof e!="string")return i(new Error("marked(): input parameter is of type "+Object.prototype.toString.call(e)+", string expected"));if(s.hooks&&((s.async||ae(this,Me)||s.hooks!==this.defaults.hooks)&&Object.getPrototypeOf(s.hooks)===me.prototype&&(s.hooks=Object.assign(Object.create(me.prototype),s.hooks)),s.hooks.options=s,s.hooks.block=n),s.async)return(async()=>{let o=s.hooks?await s.hooks.preprocess(e):e,c=await(s.hooks?await s.hooks.provideLexer(n):n?Q.lex:Q.lexInline)(o,s),p=s.hooks?await s.hooks.processAllTokens(c):c;s.walkTokens&&await Promise.all(this.walkTokensWithExtensions(p,s.walkTokens,s.extensions));let a=await(s.hooks?await s.hooks.provideParser(n):n?ee.parse:ee.parseInline)(p,s);return s.hooks?await s.hooks.postprocess(a):a})().catch(i);let l=s.hooks;try{l&&(vt(this,Me)._++,e=l.preprocess(e));let o=(s.hooks?s.hooks.provideLexer(n):n?Q.lex:Q.lexInline)(e,s);s.hooks&&(o=s.hooks.processAllTokens(o)),s.walkTokens&&this.walkTokensWithExtensions(o,s.walkTokens,s.extensions);let c=(s.hooks?s.hooks.provideParser(n):n?ee.parse:ee.parseInline)(o,s);return s.hooks&&(c=s.hooks.postprocess(c)),c}catch(o){return i(o)}finally{l&&vt(this,Me)._--}}},cr=function(n,e){return t=>{let r=t instanceof Error?t:new Error(String(t)),s=r.message+`\nPlease report this to https://github.com/markedjs/marked.`;if(n){let i="<p>An error occurred:</p><pre>"+j(s,!0)+"</pre>";return e?Promise.resolve(i):i}try{r.message=s}catch{}if(e)return Promise.reject(r);throw r}},vn),Re=new nn;function _(n,e){return Re.parse(n,e)}function js(n,e){return Re.parseInline(n,e)}_.options=_.setOptions=function(n){return Re.setOptions(n),_.defaults=Re.defaults,Ln(_.defaults),_};_.getDefaults=Nt;_.defaults=Te;function Ns(...n){return Re.use(...n),_.defaults=Re.defaults,Ln(_.defaults),_}_.use=Ns;_.walkTokens=function(n,e){return Re.walkTokens(n,e)};_.parseInline=js;_.Parser=ee;_.parser=ee.parse;_.Renderer=dt;_.TextRenderer=tn;_.Lexer=Q;_.lexer=Q.lex;_.Tokenizer=P;_.Hooks=me;_.parse=_;var ei=_.options,ti=_.setOptions,ni=_.walkTokens,ri=_.parseInline;var si=ee.parse,ii=Q.lex;var pr=new nn({extensions:[{name:"annotation",level:"inline",start:n=>n.search(/==|!?\\[\\[/),tokenizer(n){let e=/^(!?)\\[\\[([^\\[\\]|]+)(?:\\|([^\\[\\]]*))?\\]\\]/.exec(n);if(e){let[r,s,i,l]=e;return s?{type:"text",raw:r,text:r}:{type:"wiki",raw:r,href:i.trim(),text:l||i}}let t=/^==(?![=\\s])(.+?)(?<!\\s)==(?!=)/.exec(n);if(t)return{type:"mark",raw:t[0],tokens:this.lexer.inlineTokens(t[1])}}}]});var F=JSON.parse(document.getElementById("article").textContent),ur=new Map(F.nodes.map(n=>[n.nodeId,n])),an=new Map(F.sources.map(n=>[n.sourceId,n])),Ws=new Map(F.steps.map(n=>[n.stepId,n])),le=new Map,xt=new Map,rn=[];for(let n of F.steps)le.has(n.nodeId)||le.set(n.nodeId,[]),le.get(n.nodeId).push(n),rn.length=n.depth,n.depth&&xt.set(n,rn.at(-1)),rn.push(n);var je=n=>ur.get(n.nodeId),dr=n=>"L"+n.start+(n.start===n.end?"":"–"+n.end);function k(n,e,t="",r=""){let s=document.createElement(e);return s.className=t,s.textContent=r,n.append(s),s}function q(n,e,t,r=""){let s=k(n,"button",r,e);return s.onclick=t,s}function sn(n,e,t){if(!/^https:\\/\\/github\\.com\\/[\\w.-]+\\/[\\w.-]+\\/blob\\/[0-9a-f]{40}\\/[^?#]+#L\\d+(?:-L\\d+)?$/.test(t)){n.append(e);return}let r=k(n,"a","",e);r.href=t,r.target="_blank",r.rel="noopener noreferrer"}function Je(n,e){for(let t of e)switch(t.type){case"space":break;case"br":k(n,"br");break;case"strong":case"em":case"del":case"mark":case"blockquote":Je(k(n,t.type),t.tokens);break;case"heading":case"paragraph":Je(k(n,t.type==="heading"?"h3":"p"),t.tokens);break;case"code":k(k(n,"pre"),"code","",t.text);break;case"codespan":k(n,"code","",t.text);break;case"list":{let r=k(n,t.ordered?"ol":"ul");for(let s of t.items)Je(k(r,"li"),s.tokens);break}case"escape":n.append(t.text);break;case"text":t.tokens?Je(n,t.tokens):n.append(t.text);break;case"link":{let r=t.href.slice(6);t.href.startsWith("#node=")&&ur.has(r)?q(n,t.text,()=>gr(r),"link"):sn(n,t.text,t.href);break}default:n.append(t.raw)}}function $e(n,e,t=""){if(!e)return;let r=k(n,"div","md "+t);try{Je(r,Q.lex(e,pr.defaults))}catch{r.textContent=e}}var he=k(document.body,"header"),bt=q(he,"☰",()=>At(!document.body.classList.contains("open")),"icon");bt.title="切换大纲";bt.setAttribute("aria-label",bt.title);k(he,"b","brand","Code Outline");var Fs=q(he,"←",()=>un(-1),"icon"),Gs=q(he,"→",()=>un(1),"icon");Fs.title="后退";Gs.title="前进";k(he,"h1","",F.title);var Qs=q(he,"◐",()=>{let n=getComputedStyle(document.documentElement).colorScheme==="dark";document.documentElement.dataset.theme=n?"light":"dark"},"icon");Qs.title="切换明暗主题";var mt=q(he,"复制定位",()=>{Vs()},"copy"),cn=k(document.body,"main"),St=k(cn,"nav"),Rt=k(cn,"article"),ki=q(cn,"关闭大纲",()=>At(!1),"shade"),pn=()=>matchMedia("(max-width: 760px)").matches;function At(n){if(!pn()){document.body.classList.toggle("hide");return}document.body.classList.toggle("open",n),n?J.get(Z)?.name.focus():bt.focus()}var hn=k(St,"section","intro");k(hn,"h2","",F.title);$e(hn,F.intro);$e(hn,F.scene,"scene");var fr=k(St,"div","treebar");k(fr,"strong","","分析大纲 · "+F.steps.length);var Us=q(fr,"折叠全部",()=>{let n=!V.size;if(V.clear(),n)for(let[e,t]of J)t.arrow&&V.add(e);wt()},"link"),Xs=k(St,"div","tree"),J=new Map,V=new Set,Z=F.steps[0],Ce;for(let[n,e]of F.steps.entries()){let t=je(e),r=k(Xs,"div","item");r.style.paddingLeft=Math.min(e.depth*14,100)+"px";let s;F.steps[n+1]?.depth>e.depth?(s=q(r,"⌄",()=>{V.has(e)?V.delete(e):V.add(e),wt()},"fold"),s.setAttribute("aria-label","展开或折叠 "+t.title)):k(r,"span","dot","·");let i=q(r,"",()=>ze(e),"name");k(i,"span","caption",t.title),k(i,"small","",dr(t)+(t.note?"  "+t.note:"")),t.lines.length&&k(i,"small","","批注 · "+t.lines.map(([l])=>"L"+l).join("、")),J.set(e,{row:r,name:i,arrow:s})}function wt(){let n=1/0;for(let[e,{row:t,arrow:r,name:s}]of J)e.depth<=n&&(n=1/0),t.hidden=e.depth>n,!t.hidden&&V.has(e)&&(n=e.depth),r&&(r.textContent=V.has(e)?"›":"⌄",r.setAttribute("aria-expanded",String(!V.has(e)))),e===Z&&!ln.textContent?s.setAttribute("aria-current","true"):s.removeAttribute("aria-current");Us.textContent=V.size?"展开全部":"折叠全部"}var ln=k(Rt,"div","error"),N=k(Rt,"section","summary"),Ze=k(Rt,"div","file"),W=k(Rt,"div","code");W.tabIndex=0;W.setAttribute("aria-label","源码");function gr(n){let e=le.get(n)?.[0];e&&ze(e)}function Ks(){N.replaceChildren(),Ze.replaceChildren();let n=je(Z),e=an.get(n.sourceId),t=k(N,"div","meta");k(t,"span","badge",n.kind),k(t,"span","",dr(n)),n.status!=="未标记"&&k(t,"span","status",n.status),n.field&&k(t,"span","",n.field);let r=le.get(n.nodeId);if(r.length>1)for(let[l,o]of r.entries())q(t,"引用 "+(l+1),()=>ze(o),o===Z?"active":"");k(N,"h2","",n.title),$e(N,n.note),$e(N,Z.context,"context");for(let l of Z.objects)k(N,"p","context",l);if(n.detail){let l=k(N,"details");l.open=!0,k(l,"summary","","详细笔记"),$e(l,n.detail)}function s(l,o,c){o?q(l,c+" ↗",()=>gr(o),"link"):k(l,"small",""," · 未随本页分享")}if(n.lines.length){let l=k(N,"div","choices");k(l,"small","","行批注");for(let[o]of n.lines)q(l,"L"+o,()=>ze(Z,o))}n.call!==void 0&&s(N,n.call,"进入定义"),Z.via!==void 0&&s(N,Z.via,"进入路径 · 调用点");for(let l of n.evidence){let o=k(N,"div","evidence");k(o,"strong","","L"+l.line+" · "+l.kind+" "+l.label),s(o,l.target,"查看关联"),l.url&&sn(o,"查看依据 ↗",l.url),$e(o,l.note)}if(Ce){let l=kr(e,Ce);if(l.length>1){let o=k(N,"div","choices");k(o,"small","","L"+Ce+" 的分析");for(let c of l)q(o,c.title,()=>ze(c===n?Z:le.get(c.nodeId)[0],Ce),c===n?"active":"")}}k(Ze,"b","",e.path);let i=k(Ze,"span","",e.repo+" @ "+e.sha.slice(0,8));i.title=e.sha,n.url&&sn(Ze,"GitHub ↗",n.url),N.scrollTop=0}var Ye=new Map;for(let n of F.sources)Ye.set(n,{ranges:[],max:[],notes:new Map,offsets:[],size:0});for(let n of F.nodes){let e=Ye.get(an.get(n.sourceId));e.ranges.push(n);for(let[t,r]of n.lines)e.notes.has(t)||e.notes.set(t,[]),e.notes.get(t).push([n,r])}for(let[n,e]of Ye){e.ranges.sort((t,r)=>t.start-r.start);for(let t of e.ranges)e.max.push(Math.max(t.end,e.max.at(-1)??0));for(let t of n.segments)e.offsets.push(e.size),e.size+=t.lines.length+1;e.size--}function kr(n,e){let t=Ye.get(n),r=[],s=0,i=t.ranges.length;for(;s<i;){let l=s+i>>1;t.ranges[l].start<=e?s=l+1:i=l}for(let l=s-1;l>=0&&t.max[l]>=e;l--)t.ranges[l].end>=e&&r.push(t.ranges[l]);return r.sort((l,o)=>l.end-l.start-(o.end-o.start))}function Js(n,e){let t=/(\\/\\/.*|\\/\\*.*?(?:\\*\\/|$)|"(?:\\\\.|[^"\\\\])*"|\\b(?:if|else|for|while|switch|case|break|return|static|const|struct|enum|unsigned|int|void|char|bool|long|let|fn|mut|pub|impl|match|true|false|NULL)\\b|\\b\\d+\\b|\\b\\w+(?=\\())/g,r=0;for(let s of e.matchAll(t)){let i=s.index;n.append(e.slice(r,i)),r=i+s[0].length,k(n,"span",s[0][0]==="/"?"comment":s[0][0]===\'"\'?"string":e[r]==="("?"function":"keyword",s[0])}n.append(e.slice(r))}var hr,De=0,He=0,Ke=new Map;function on(n){let e=je(Z),t=an.get(e.sourceId),r=Ye.get(t),s=Ce??e.start,i=t.segments.findIndex(c=>c.start<=s&&c.start+c.lines.length>s),l=r.offsets[i]+s-t.segments[i].start;if(n!==void 0||t!==hr||!Ke.has(s)){W.style.setProperty("--digits",String(t.segments.at(-1).start+t.segments.at(-1).lines.length-1).length+3+"ch"),hr=t,Ke.clear(),W.replaceChildren(),De=Math.max(0,Math.min(r.size-400,n??l-90)),He=Math.min(r.size,De+400),De&&q(W,"↑ 上一段源码",()=>on(De-380),"load");for(let[c,p]of t.segments.entries()){let a=r.offsets[c];if(a>He)break;a>De&&a<=He&&k(W,"div","gap","⋯  未分享的行  ⋯");for(let u=Math.max(0,De-a);u<Math.min(He-a,p.lines.length);u++){let h=p.start+u,f=k(W,"div","row");Ke.set(h,f),q(f,String(h),()=>{let y=je(Z);ze(y.start<=h&&y.end>=h?Z:le.get(kr(t,h)[0].nodeId)[0],h)},"number").setAttribute("aria-label","定位 L"+h),Js(k(f,"code"),p.lines[u]);for(let[y,b]of r.notes.get(h)??[]){let E=k(f,"aside");q(E,y.title,()=>ze(le.get(y.nodeId)[0],h),"link"),$e(E,b)}}}He<r.size&&q(W,"下一段源码 ↓",()=>on(He-20),"load")}for(let[c,p]of Ke)p.classList.toggle("selected",c>=e.start&&c<=e.end),p.classList.toggle("target",s===c),s===c?p.setAttribute("aria-current","location"):p.removeAttribute("aria-current");if(n!==void 0){W.scrollTop=0;return}let o=Ke.get(s);W.scrollTop+=o.getBoundingClientRect().top-W.getBoundingClientRect().top-Math.min(120,W.clientHeight*.28),W.scrollLeft=0}function xr(n,e){let t=je(n);return"#node="+n.nodeId+"&source="+t.sourceId+"&step="+n.stepId+(e?"&line="+e:"")}function ze(n,e){pn()&&document.body.classList.contains("open")&&At(!1);let t=xr(n,e);location.protocol==="about:"?(yt[Ve]!==t&&yt.splice(++Ve,1/0,t),Ne()):location.hash===t?Ne():location.hash=t}var yt=[""],Ve=0;function un(n){if(location.protocol!=="about:"){history.go(n);return}yt[Ve+n]!==void 0&&(Ve+=n,Ne())}function Ne(){let n=new URLSearchParams((yt[Ve]||location.hash).slice(1)),e=n.get("node"),t=n.get("step"),r=t?Ws.get(t):e?le.get(e)?.[0]:location.hash?void 0:F.steps[0],s=n.has("line")?Number(n.get("line")):void 0,i=o=>{ln.textContent=o,N.hidden=Ze.hidden=W.hidden=!0,mt.disabled=!0,wt()};if(!r||e&&r.nodeId!==e)return i("此节点或步骤已移除，请从大纲重新选择。");let l=je(r);if(n.has("source")&&n.get("source")!==l.sourceId)return i("源码版本已变化，旧定位已失效。");if(s!==void 0&&(!n.has("source")||!Number.isSafeInteger(s)||s<l.start||s>l.end))return i("行号已失效或缺少原始版本信息。");N.hidden=Ze.hidden=W.hidden=!1,mt.disabled=!1,ln.textContent="",Z=r,Ce=s;for(let o=xt.get(r);o;o=xt.get(o))V.delete(o);wt(),Ks(),on(),J.get(Z).row.scrollIntoView?.({block:"nearest"})}async function Vs(){let n=xr(Z,Ce),e=location.protocol==="https:"&&window.top===window.self?location.origin+location.pathname+n:n;try{await navigator.clipboard.writeText(e),mt.textContent="已复制",setTimeout(()=>mt.textContent="复制定位",1500)}catch{let t=k(he,"input");t.value=e,t.setAttribute("aria-label","复制定位"),t.select(),t.onblur=()=>t.remove()}}window.addEventListener("hashchange",Ne);window.addEventListener("pageshow",Ne);window.addEventListener("keydown",n=>{if(n.altKey&&["ArrowLeft","ArrowRight"].includes(n.key)){n.preventDefault(),un(n.key==="ArrowLeft"?-1:1);return}if(n.key==="Escape"&&pn()){At(!1);return}if(!St.contains(n.target)||!n.key.startsWith("Arrow"))return;n.preventDefault();let e=[...J.keys()].filter(s=>!J.get(s).row.hidden),t=e.find(s=>J.get(s).row.contains(n.target))??Z,r=e.indexOf(t);if(n.key==="ArrowRight"||n.key==="ArrowLeft"){let s=n.key==="ArrowRight";if(J.get(t)?.arrow&&V.has(t)===s){J.get(t).arrow.click();return}let i=s?e[r+1]:xt.get(t);i&&J.get(i).name.focus()}else{let s=e[r+(n.key==="ArrowDown"?1:-1)];s&&J.get(s).name.focus()}});history.scrollRestoration="manual";Ne();})();\n\n/*!\n# License information\n\n## Contribution License Agreement\n\nIf you contribute code to this project, you are implicitly allowing your code\nto be distributed under the MIT license. You are also implicitly verifying that\nall code is your original work. `</legalese>`\n\n## Marked\n\nCopyright (c) 2018+, MarkedJS (https://github.com/markedjs/)\nCopyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n\n## Markdown\n\nCopyright © 2004, John Gruber\nhttp://daringfireball.net/\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n* Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n\nThis software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.\n\n*/'}<\/script></body></html>`;
+<script type="application/json" id="article">${data}<\/script><script>${'"use strict";(()=>{var Sr=Object.defineProperty;var xn=n=>{throw TypeError(n)};var Rr=(n,e,t)=>e in n?Sr(n,e,{enumerable:!0,configurable:!0,writable:!0,value:t}):n[e]=t;var z=(n,e,t)=>Rr(n,typeof e!="symbol"?e+"":e,t),vt=(n,e,t)=>e.has(n)||xn("Cannot "+t);var ce=(n,e,t)=>(vt(n,e,"read from private field"),t?t.call(n):e.get(n)),be=(n,e,t)=>e.has(n)?xn("Cannot add the same private member more than once"):e instanceof WeakSet?e.add(n):e.set(n,t),_e=(n,e,t,r)=>(vt(n,e,"write to private field"),r?r.call(n,t):e.set(n,t),t),B=(n,e,t)=>(vt(n,e,"access private method"),t);var Lt=(n,e,t,r)=>({set _(s){_e(n,e,s,t)},get _(){return ce(n,e,r)}});function Wt(){return{async:!1,breaks:!1,extensions:null,gfm:!0,hooks:null,pedantic:!1,renderer:null,silent:!1,tokenizer:null,walkTokens:null}}var $e=Wt();function Pn(n){$e=n}var Ee={exec:()=>null};function me(n){let e=[];return t=>{let r=Math.max(0,Math.min(3,t-1)),s=e[r];return s||(s=n(r),e[r]=s),s}}var _n=/(^|[^\\[])\\^/g;function g(n,e=""){let t=typeof n=="string"?n:n.source,r={replace:(s,i)=>{let l=typeof i=="string"?i:i.source;return l=l.replace(_n,"$1"),t=t.replace(s,l),r},getRegex:()=>new RegExp(t,e)};return r}var Et=((n="")=>{try{return!!new RegExp("(?<=1)(?<!1)"+n)}catch{return!1}})(),En=/(?!-[ \\t])(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?/,Mn=g(/^ *([^\\n ].*)\\n {0,3}(delimiter)/).replace("delimiter",En).getRegex(),Pt=/\\[[\\t\\fxX\\p{Z}]\\]/u,Bn={codeRemoveIndent:/^(?: {0,3}\\t| {1,4})/gm,listInterruptsParagraph:/^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]+[^ \\t\\n]/,indentCodeCompensation:/^( {1,3})(?:`{3}|~{3})/,beginningSpace:/^[ \\t]{1,3}/,endingHash:/#$/,startingSpaceChar:/^ /,endingSpaceChar:/ $/,endingSpaceTabChar:/[ \\t]$/,nonSpaceChar:/[^ ]/,newLineCharGlobal:/\\n/g,tabCharGlobal:/\\t/g,leadingSpaceTab:/^[ \\t]+/,leadingSpaceTabGlobal:/^[ \\t]+/gm,multipleSpaceGlobal:/\\s+/g,multipleSpaceTabGlobal:/[ \\t\\r\\n]+/g,blankLine:/^[ \\t]*$/,doubleBlankLine:/\\n[ \\t]*\\n[ \\t]*$/,textIndentedContinuation:/^(?:\\n(?: {4}| {0,3}\\t)[ \\t]*[^ \\t\\n][^\\n]*)+/,blockquoteStart:/^ {0,3}>/,blockquoteSetextReplace:/\\n {0,3}((?:=+|-+)[ \\t]*)(?=\\n|$)/g,blockquoteSetextReplace2:/^ {0,3}>[ \\t]?/gm,blockquoteMarkerWhitespace:/^( {0,3}>)(\\t[ \\t]*)/gm,blockquoteFenceOpen:/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,blockquoteFenceClose:/^ {0,3}(`{3,}|~{3,})[ \\t]*$/,blockquoteListItemStart:/^ {0,3}(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|$)/,nestedBlockMarker:/^ {0,3}(?:(?:[*+-]|\\d{1,9}[.)])(?: |$)|> ?)/,listSetextUnderline:/^ {0,3}(?:=+|-+)[ \\t]*$/,setextContinuationIndent:/\\n[ \\t]+/g,listReplaceNesting:/^ {1,4}(?=( {4})*[^ ])/g,listIsTask:g(/^marker[ \\t]+\\S/,"u").replace("marker",Pt).getRegex(),listReplaceTask:g(/^marker[ \\t]+/,"u").replace("marker",Pt).getRegex(),listTaskCheckbox:Pt,anyLine:/\\n.*\\n/,hrefBrackets:/^<(.*)>$/,tableHeader:g(/^header(?:\\n|$)/).replace("header",Mn).getRegex(),tableDelimiter:/[:|]/,tableDelimiterRow:g(/^(?=[- \\t]*[:|])[ \\t]*delimiter$/).replace("delimiter",En).getRegex(),tableContent:/[^ \\t\\r\\n]/,tableRowBlankLine:/\\n[ \\t]*$/,tableAlignChars:/^\\||\\|[ \\t]*$/g,tableAlignRight:/^[ \\t]*-+:[ \\t]*$/,tableAlignCenter:/^[ \\t]*:-+:[ \\t]*$/,tableAlignLeft:/^[ \\t]*:-+[ \\t]*$/,startATag:/^<a /i,endATag:/^<\\/a>/i,startPreScriptTag:/^<(pre|code|kbd|script)(\\s|>)/i,endPreScriptTag:/^<\\/(pre|code|kbd|script)(\\s|>)/i,startAngleBracket:/^</,endAngleBracket:/>$/,pedanticHrefTitle:/^([^\'"]*[^\\s])\\s+([\'"])(.*)\\2/,unicodeAlphaNumeric:/[\\p{L}\\p{N}\\p{M}\\p{Cf}]/u,numericCharacterReference:/&#(?:(\\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,numericCharacterReferenceOrAmpersand:/&#(?:(\\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/g,escapeTest:/[&<>"\']/,escapeReplace:/[&<>"\']/g,escapeTestNoEncode:/[<>"\']|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/,escapeReplaceNoEncode:/[<>"\']|&(?!(#\\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\\w+);)/g,caret:_n,percentDecode:/%25/g,findPipe:/\\|/g,splitPipe:/ \\|/,slashPipe:/\\\\\\|/g,carriageReturn:/\\r\\n|\\r/g,spaceLine:/^ +$/gm,notSpaceStart:/^\\S*/,endingNewline:/\\n$/,listItemRegex:n=>new RegExp(`^( {0,3}${n})((?:[	 ][^\\\\n]*)?(?:\\\\n|$))`),nextBulletRegex:me(n=>new RegExp(`^ {0,${n}}(?:[*+-]|\\\\d{1,9}[.)])((?:[ 	][^\\\\n]*)?(?:\\\\n|$))`)),hrRegex:me(n=>new RegExp(`^ {0,${n}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\\\*[ 	]*){3,})(?:\\\\n+|$)`)),fencesBeginRegex:me(n=>new RegExp(`^ {0,${n}}(?:\\`{3,}(?=[^\\`\\\\n]*(?:\\\\n|$))|~~~)`)),headingBeginRegex:me(n=>new RegExp(`^ {0,${n}}#{1,6}(?:[ \\\\t\\\\n]|$)`)),pedanticHeadingBeginRegex:me(n=>new RegExp(`^ {0,${n}}#`)),htmlBeginRegex:me(n=>new RegExp(`^ {0,${n}}(?:</?(?:${Ft})(?:[ \\\\t]+|\\\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\\\s>]|$)|!--)|<\\\\?|<![A-Za-z]|<!\\\\[CDATA\\\\[)`,"i")),blockquoteBeginRegex:me(n=>new RegExp(`^ {0,${n}}>`)),nestedContainerMarkers:/^(?: {0,3}(?:(?:[*+-]|\\d{1,9}[.)])[ \\t]+|>[ \\t]?))+/,listTextInterrupt:/^(?:[><]|#{1,6}(?:[ \\t]|$)|```|~~~|(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|$)|(?:=+|-+)[ \\t]*$|(?:[-*_][ \\t]*){3,}$)|\\|/},Ar=/^(?:[ \\t]*(?:\\n|$))+/,Tr=/^((?: {4}| {0,3}\\t)[^\\n]+(?:\\n(?:[ \\t]*(?:\\n|$))*)?)+/,$r=/^ {0,3}(`{3,}(?=[^`\\n]*(?:\\n|$))|~{3,})([^\\n]*)(?:\\n|$)(?:|([\\s\\S]*?)(?:\\n|$))(?: {0,3}(?:(?=`)\\1`*|(?=~)\\1~*)[ \\t]*(?=\\n|$)|$)/,gt=/^ {0,3}((?:-[\\t ]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})(?:\\n+|$)/,Cr=/^ {0,3}(#{1,6})(?=[ \\t\\n]|$)(.*)(?:\\n+|$)/,Se=/ {0,3}#{1,6}(?:[ \\t\\n]|$)/,On=/ {0,3}(?:[*+-]|\\d{1,9}[.)])/,Ft="address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul",Gt=g(" {0,3}(?:</?(?:tag)(?:[ \\\\t]+|\\\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\\\s>]|$)|!--)|<\\\\?|<![A-Za-z]|<!\\\\[CDATA\\\\[)").replace("tag",Ft).getRegex(),qn=/^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\\n(?![ \\t]*\\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\\n {0,3}(=+|-+)[ \\t]*(?:\\n+|$)/,Ue=(n,e,t=Bn.listInterruptsParagraph)=>g(n).replace("listInterrupt",t).replace(/bull/g,On).replace(/blockCode/g,/(?: {4}| {0,3}\\t)/).replace(/fences/g,/ {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~{3,})/).replace(/blockquote/g,/ {0,3}>/).replace(/heading/g,e).replace(/hr/g,/ {0,3}(?:(?:-[\\t ]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})(?:\\n+|$)/).replace(/html/g,Gt).getRegex(),bn=Ue(qn,Se),zr=/^(?:bull |blockCode)/,Ir=/^(?:[ \\t]*(?:\\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/,vr=/\\n(?:[ \\t]*\\n|listInterrupt|fences|blockquote|heading|hr|html)/,T={...Bn,lheadingStartBlocker:Ue(zr,Se),lheadingLineInterrupt:Ue(Ir,Se),lheadingContInterrupt:Ue(vr,Se)},Dn=/^([^\\n]+(?:\\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \\t]+\\n)[^\\n]+)*)/,Lr=/^[^\\n]+/,Qt=/(?!\\s*\\])(?:\\\\[\\s\\S]|[^\\[\\]\\\\\\n]|\\n(?![ \\t]*\\n))+/,Pr=g(/^ {0,3}\\[(label)\\]: *(?:\\n[ \\t]*)?([^<\\s][^\\s]*|<(?:\\\\.|[^\\n<>\\\\])*>)(?:(?: +(?:\\n[ \\t]*)?| *\\n[ \\t]*)(title))? *(?:\\n+|$)/).replace("label",Qt).replace("title",/(?:"(?:\\\\[^\\n]|\\\\(?=\\n)|[^"\\\\\\n]|\\n(?![ \\t]*\\n))*"|\'(?:\\\\[^\\n]|\\\\(?=\\n)|[^\'\\\\\\n]|\\n(?![ \\t]*\\n))*\'|\\((?:\\\\[^\\n]|\\\\(?=\\n)|[^()\\\\\\n]|\\n(?![ \\t]*\\n))*\\))/).getRegex(),_r=g(/^(bull)([ \\t][^\\n]*?)?(?:\\n|$)/).replace(/bull/g,On).getRegex(),Ut=/<!--(?:-?>|[\\s\\S]*?(?:-->|$))/,Er=g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\\\s>]|$)[\\\\s\\\\S]*?(?:</(?:script|pre|style|textarea)>[^\\\\n]*\\\\n*|$)|comment[^\\\\n]*(\\\\n+|$)|<(?=\\\\?)[\\\\s\\\\S]*?(?:\\\\?>[^\\\\n]*\\\\n*|$)|<![A-Z][\\\\s\\\\S]*?(?:>[^\\\\n]*\\\\n*|$)|<!\\\\[CDATA\\\\[[\\\\s\\\\S]*?(?:\\\\]\\\\]>[^\\\\n]*\\\\n*|$)|</?(tag)(?:[ \\\\t]+|\\\\n|/?>|$)[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\\\t]*/?>(?=[ \\\\t]*(?:\\\\n|$))[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$)|</[a-z][a-z0-9-]*[ \\\\t]*>(?=[ \\\\t]*(?:\\\\n|$))[\\\\s\\\\S]*?(?:(?:\\\\n[ 	]*)+\\\\n|$))","i").replace("comment",Ut).replace("tag",Ft).replace("attribute",/[ \\t]+[a-zA-Z:_][\\w.:-]*(?:[ \\t]*=[ \\t]*"[^"\\n]*"|[ \\t]*=[ \\t]*\'[^\'\\n]*\'|[ \\t]*=[ \\t]*[^\\s"\'=<>`]+)?/).getRegex(),kt=(n,e=Se,t=!1)=>g(Dn).replace("hr",gt).replace("heading",e).replace("|lheading","").replace(t?"table":"|table",t?T.tableHeader:"").replace("blockquote"," {0,3}>").replace("fences"," {0,3}(?:`{3,}(?=[^`\\\\n]*(?:\\\\n|$))|~~~)[^\\\\n]*(?:\\\\n|$)").replace("list",n).replace("html",Gt).getRegex(),Hn=kt(T.listInterruptsParagraph),Zn=kt(T.listInterruptsParagraph,Se,!0);function Mr(n){return n===Zn?Hn:n}var Xt=/ {0,3}(?:[*+-]|\\d{1,9}[.)])(?:[ \\t]|\\n|$)/,Br=kt(Xt),mn=/ {0,3}> ?(?:(?!blank)(paragraph)|[^\\n]*)(?:\\n|$)/,jn=n=>g(/^(first)(?:next)*/).replace("first",g(mn).replace("blank",/[ \\t]*(?:\\n|$)| {4}/).getRegex()).replace("next",g(mn).replace("blank",/[ \\t]*(?:\\n|$)/).getRegex()).replace(/paragraph/g,n).getRegex(),Or=jn(Br),Kt={blockquote:Or,code:Tr,def:Pr,fences:$r,heading:Cr,hr:gt,html:Er,lheading:bn,lheadingAfterDef:g(bn).replace("(?: {4}| {0,3}\\\\t)|","").getRegex(),list:_r,newline:Ar,paragraph:Hn,table:Ee,text:Lr},qr=g(/^header(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)/).replace("header",Mn).replace("hr",gt).replace("heading",Se).replace("blockquote"," {0,3}>").replace("code","(?: {4}| {0,3}	)[^\\\\n]").replace("fences"," {0,3}(?:`{3,}(?=[^`\\\\n]*(?:\\\\n|$))|~~~)[^\\\\n]*(?:\\\\n|$)").replace("list",Xt).replace("html",Gt).getRegex(),Dr={...Kt,table:qr,paragraph:Zn},Nn=/ {0,3}#{1,6}(?:\\s|$)/,Hr=Ue(qn,Nn,/bull /),Zr={...Kt,blockquote:jn(kt(Xt,Nn)),html:g(`^ *(?:comment(?: *\\\\n|\\\\s*$)|<(tag)[\\\\s\\\\S]+?</\\\\1>(?: *\\\\n{2,}|\\\\s*$)|<tag(?:"[^"]*"|\'[^\']*\'|\\\\s[^\'"/>\\\\s]*)*?/?>(?: *\\\\n{2,}|\\\\s*$))`).replace("comment",Ut).replace(/tag/g,"(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\\\b)\\\\w+(?!:|[^\\\\w\\\\s@]*@)\\\\b").getRegex(),def:/^ *\\[([^\\]]+)\\]: *<?([^\\s>]+)>?(?: +(["(][^\\n]+[")]))? *(?:\\n+|$)/,heading:/^(#{1,6})(.*)(?:\\n+|$)/,fences:Ee,lheading:/^(.+?)\\n {0,3}(=+|-+) *(?:\\n+|$)/,paragraph:g(Dn).replace("hr",gt).replace("heading",` *#{1,6} *[^\n]`).replace("|table","").replace("blockquote"," {0,3}>").replace("|fences","").replace("|list","").replace("|html","").replace("lheading",Hr).getRegex()},jr=/^\\\\([!"#$%&\'()*+,\\-./:;<=>?@\\[\\]\\\\^_`{|}~])/,Nr=/^(`+)([^`]|[^`][\\s\\S]*?[^`])\\1(?!`)/,Wn=/^( {2,}|\\\\)\\n(?!\\s*$)[ \\t]*/,Wr=/^(`+|[^`])(?:(?= {2,}\\n)|[\\s\\S]*?(?:(?=[\\\\<!\\[`*_]|\\b_|$)|[^ ](?= {2,}\\n)))/,ie=/[\\p{P}\\p{S}]/u,qe=/[\\s\\p{P}\\p{S}]/u,De=/[^\\s\\p{P}\\p{S}]/u,Fr=g(/^((?![*_])punctSpace)/,"u").replace(/punctSpace/g,qe).getRegex(),Gr=/[\\p{Pi}\\p{Ps}"\']/u,Fn=/(?!~)[\\p{P}\\p{S}]/u,Qr=/(?!~)[\\s\\p{P}\\p{S}]/u,Ur=/(?:[^\\s\\p{P}\\p{S}]|~)/u,Xr=g(/link|precode-code|html/,"g").replace("link",/\\[(?:[^\\[\\]`]|(?<a>`+)[^`]+\\k<a>(?!`))*?\\]\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)]|\\((?:\\\\[\\s\\S]|[^\\\\\\(\\)])*\\))*\\)/).replace("precode-",Et?"(?<!`)()":"(^^|[^`])").replace("code",/(?<b>`+)[^`]+\\k<b>(?!`)/).replace("html",/<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex(),Gn=/^(?:\\*+(?:((?!\\*)punct)|([^\\s*]))?)|^_+(?:((?!_)punct)|([^\\s_]))?/,Kr=g(Gn,"u").replace(/punct/g,ie).getRegex(),Jr=g(Gn,"u").replace(/punct/g,Fn).getRegex(),Vr=/^(?:\\*+(?:((?!\\*)(?!openQuote)punct)|([^\\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\\s_]))?/,Yr=g(Vr,"u").replace(/openQuote/g,Gr).replace(/punct/g,ie).getRegex(),Qn="^[^_*]*?__[^_*]*?\\\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\\\*)punct(\\\\*+)(?=[\\\\s]|$)|notPunctSpace(\\\\*+)(?!\\\\*)(?=punctSpace|$)|(?!\\\\*)punctSpace(\\\\*+)(?=notPunctSpace)|[\\\\s](\\\\*+)(?!\\\\*)(?=punct)|(?!\\\\*)punct(\\\\*+)(?!\\\\*)(?=punct)|notPunctSpace(\\\\*+)(?=notPunctSpace)",es=g(Qn,"gu").replace(/notPunctSpace/g,De).replace(/punctSpace/g,qe).replace(/punct/g,ie).getRegex(),ts=g(Qn,"gu").replace(/\\(\\?=\\[\\\\s\\]\\|\\$\\)/g,"(?=~*(?:[\\\\s]|$))").replace(/\\(\\?=punctSpace\\|\\$\\)/g,"(?=~*(?:punctSpace|$))").replace(/\\(\\?=notPunctSpace\\)/g,`(?=~*${De.source})`).replace(/\\(\\?=punct\\)/g,"(?=~*punct)").replace(/notPunctSpace/g,Ur).replace(/punctSpace/g,Qr).replace(/punct/g,Fn).getRegex(),ns="^[^_*]*?__[^_*]*?\\\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\\\*)punct(\\\\*+)(?=[\\\\s]|$)|notPunctSpace(\\\\*+)(?!\\\\*)(?=punctSpace|$)|(?!\\\\*)[\\\\s](\\\\*+)(?=notPunctSpace)|[\\\\s](\\\\*+)(?!\\\\*)(?=punct)|(?!\\\\*)punct(\\\\*+)(?!\\\\*)(?=punct)|(?:(?!\\\\*)punct|notPunctSpace)(\\\\*+)(?!\\\\*)(?=notPunctSpace)",rs=g(ns,"gu").replace(/notPunctSpace/g,De).replace(/punctSpace/g,qe).replace(/punct/g,ie).getRegex(),ss=g("^[^_*]*?\\\\*\\\\*[^_*]*?_[^_*]*?(?=\\\\*\\\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)","gu").replace(/notPunctSpace/g,De).replace(/punctSpace/g,qe).replace(/punct/g,ie).getRegex(),is="^[^_*]*?\\\\*\\\\*[^_*]*?_[^_*]*?(?=\\\\*\\\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\\\s](_+)(?=notPunctSpace)|[\\\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)",ls=g(is,"gu").replace(/notPunctSpace/g,De).replace(/punctSpace/g,qe).replace(/punct/g,ie).getRegex(),os=g(/^~~?(?:((?!~)punct)|[^\\s~])/,"u").replace(/punct/g,ie).getRegex(),as="^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)",cs=g(as,"gu").replace(/notPunctSpace/g,De).replace(/punctSpace/g,qe).replace(/punct/g,ie).getRegex(),ps=/\\\\([!"#$%&\'()*+,\\-./:;<=>?@\\[\\]\\\\^_`{|}~])/g,hs=g(/(`+)(?:[^`]|[^`][\\s\\S]*?[^`])\\1(?!`)|`+|\\\\(punct)/,"gu").replace(/punct/g,ie).getRegex(),us=g(/^<(scheme:[^ \\x00-\\x1f<>]*|email)>/).replace("scheme",/[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email",/[a-zA-Z0-9.!#$%&\'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex(),ds=g(Ut).replace("(?:-->|$)","-->").getRegex(),fs=g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\\\s*/?>|^<\\\\?[\\\\s\\\\S]*?\\\\?>|^<![a-zA-Z]+\\\\s[\\\\s\\\\S]*?>|^<!\\\\[CDATA\\\\[[\\\\s\\\\S]*?\\\\]\\\\]>").replace("comment",ds).replace("attribute",/\\s+[a-zA-Z:_][\\w.:-]*(?:\\s*=\\s*"[^"]*"|\\s*=\\s*\'[^\']*\'|\\s*=\\s*[^\\s"\'=<>`]+)?/).getRegex(),Un=/\\[(?:\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]/,ut=g(/(?:\\[(?:brackets|\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]|\\\\[\\s\\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\\])|[^\\[\\]\\\\`])*?/).replace("brackets",Un).getRegex(),xt=/\\\\[^ \\t\\n\\x00-\\x1f]|\\\\(?=[ \\t\\n])|[^ \\t\\n\\x00-\\x1f\\\\()]/,gs=g(/\\((?:char)*\\)/).replace("char",xt).getRegex(),ks=g(/\\((?:char|p1)*\\)/).replace("char",xt).replace("p1",gs).getRegex(),xs=g(/\\((?:char|p2)*\\)/).replace("char",xt).replace("p2",ks).getRegex(),bs=g(/(?!<)(?:char|p3)+/).replace("char",xt).replace("p3",xs).getRegex(),ms=g(/^!?\\[(label)\\]\\([ \\t\\n]*(href)(?:(?:[ \\t]+(?:\\n[ \\t]*)?|\\n[ \\t]*)(title))?[ \\t\\n]*\\)/).replace("label",ut).replace("href",g(/<(?:\\\\.|[^\\n<>\\\\])*>|bareHref|(?=\\))/).replace("bareHref",bs).getRegex()).replace("title",/"(?:\\\\[\\s\\S]|[^"\\\\])*"|\'(?:\\\\[\\s\\S]|[^\'\\\\])*\'|\\((?:\\\\[\\s\\S]|[^()\\\\])*\\)/).getRegex(),ws=g(/^!?\\[(label)\\]\\[(ref)\\]/).replace("label",ut).replace("ref",Qt).getRegex(),ys=g(/^!?\\[(ref)\\](?:\\[\\])?/).replace("ref",Qt).getRegex(),wn=/(?!\\s*\\])(?:\\\\[\\s\\S]|[^\\[\\]\\\\]){1,999}/,Ss=g(/(?:[^\\[\\]\\\\`]*(?:\\[(?:brackets|\\\\[\\s\\S]|[^\\[\\]\\\\])*\\]|\\\\[\\s\\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\\]))){0,999}?[^\\[\\]\\\\`]*?/).replace("brackets",Un).getRegex(),Rs=g("reflink|nolink(?!\\\\()","g").replace("reflink",g(/^!?\\[(label)\\]\\[(ref)\\]/).replace("label",Ss).replace("ref",wn).getRegex()).replace("nolink",g(/^!?\\[(ref)\\](?:\\[\\])?/).replace("ref",wn).getRegex()).getRegex(),Jt=/[hH][tT][tT][pP][sS]?|[fF][tT][pP]/,Xn=/[a-zA-Z0-9-_]+(?:\\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\\w-])/,Kn=g(/[A-Za-z0-9._+-]+@domain/).replace("domain",Xn).getRegex(),As=g(/(?:mailto:email|xmpp:email(?:\\/[A-Za-z0-9@.]+)?)/).replace(/email/g,Kn).getRegex(),Vt={anyPunctuation:ps,anyPunctuationOutsideCode:hs,autolink:us,blockSkip:Xr,br:Wn,code:Nr,del:Ee,delLDelim:Ee,delRDelim:Ee,emStrongLDelim:Kr,emStrongRDelimAst:es,emStrongRDelimUnd:ss,escape:jr,link:ms,nolink:ys,punctuation:Fr,reflink:ws,reflinkSearch:Rs,tag:fs,text:Wr,url:Ee},Ts={...Vt,emStrongLDelim:Yr,emStrongRDelimAst:rs,emStrongRDelimUnd:ls,link:g(/^!?\\[(label)\\]\\((.*?)\\)/).replace("label",ut).getRegex(),reflink:g(/^!?\\[(label)\\]\\s*\\[([^\\]]*)\\]/).replace("label",ut).getRegex()};function Jn(n){return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\\n)|emailAhead[\\s\\S]*?(?:(?=[\\\\<!\\[`*~_]|\\b_|protocolStart(?:protocol):\\/\\/|wwwStart|$)|[^ ](?= {2,}\\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead",n?/[A-Za-z0-9.+-]+(?=@)|/:"").replace("emailAhead",n?/(?=[a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-]+@)|/:"").replace("emailTail",n?/|[^a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-](?=[a-zA-Z0-9.!#$%&\'*+\\/=?_`{\\|}~-]+@)/:"").replace("protocolStart",Et?"(?<![a-zA-Z])":"").replace("protocol",Jt).replace(/emailProtocol/g,/(?:mailto|xmpp):/).replace("wwwStart",Et?"(?<![^\\\\s*_~(])www\\\\.":"www\\\\.").getRegex()}function Vn(n){return g(n).replace("\\\\b_","\\\\b_| {2,}\\\\n").replace(/\\{2,\\}/g,"*").getRegex()}var Xe={...Vt,emStrongRDelimAst:ts,emStrongLDelim:Jr,delLDelim:os,delRDelim:cs,url:g(/^emailProtocol|^((?:protocol):\\/\\/|www\\.)(?:[a-zA-Z0-9\\-]+\\.?)+[^\\s<]*|^email/).replace("emailProtocol",As).replace("protocol",Jt).replace("email",g(Kn).replace("@","(@)").getRegex()).getRegex(),del:/^(~~?)(?=[^\\s~])((?:\\\\[\\s\\S]|[^\\\\])*?(?:\\\\[\\s\\S]|[^\\s~\\\\]))\\1(?=[^~]|$)/,text:Jn(!0)},Yn={...Xe,br:g(Wn).replace("{2,}","*").getRegex(),text:Vn(Xe.text)},Mt={bare:g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/,"g").replace("domain",Xn).getRegex(),urlStart:g(/^(?:(?:protocol):\\/\\/|www\\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol",Jt).getRegex(),text:Jn(!1)},$s={...Mt,text:Vn(Mt.text)};function Cs(n){if(n.url===Xe.url){if(n.text===Xe.text)return Mt;if(n.text===Yn.text)return $s}}var it={normal:Kt,gfm:Dr,pedantic:Zr},ye={normal:Vt,gfm:Xe,breaks:Yn,pedantic:Ts},zs={"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"},yn=n=>zs[n];function N(n,e){if(e){if(T.escapeTest.test(n))return n.replace(T.escapeReplace,yn)}else if(T.escapeTestNoEncode.test(n))return n.replace(T.escapeReplaceNoEncode,yn);return n}function Is(n){return T.numericCharacterReference.test(n)?n.replace(T.numericCharacterReferenceOrAmpersand,(e,t,r)=>{if(t===void 0&&r===void 0)return"&amp;";let s=t===void 0?Number.parseInt(r,16):Number.parseInt(t,10);return s===0||s>1114111||s>=55296&&s<=57343?"�":s===38?"&amp;":String.fromCodePoint(s)}):n}function Sn(n){try{n=encodeURI(n).replace(T.percentDecode,"%")}catch{return null}return n}function Bt(n,e){let t=n.replace(T.findPipe,(r,s,i)=>{let l=s;for(;i[l-1]==="\\\\";)l--;return(s-l)%2?"|":" |"}).split(T.splitPipe);if(T.tableContent.test(t[0])||t.shift(),t.length>0&&!T.tableContent.test(t[t.length-1])&&t.pop(),e)for(t.length>e&&(t.length=e);t.length<e;)t.push("");for(let r=0;r<t.length;r++){let s=t[r],i=s.search(T.tableContent);if(i===-1){t[r]="";continue}let l=s.length;for(;!T.tableContent.test(s[l-1]);)l--;t[r]=s.slice(i,l).replace(T.slashPipe,"|")}return t}function se(n,e){let t=n.length;for(;t>0&&n[t-1]===e;)t--;return n.slice(0,t)}function _t(n){let e=n.length;for(;e>0;){let t=n.charCodeAt(e-1);if(t!==32&&t!==9&&t!==10)break;e--}return n.slice(0,e)}function Rn(n){let e=n.split(`\n`),t=e.length-1;for(;t>=0&&T.blankLine.test(e[t]);)t--;return e.length-t<=2?n:e.slice(0,t+1).join(`\n`)}function dt(n,e=!1){let t=e?T.multipleSpaceGlobal:T.multipleSpaceTabGlobal,r=n.trim().replace(t," ").toLowerCase();return r.includes("ı")?r.split("ı").map(s=>s.toUpperCase().toLowerCase()).join("ı"):r.toUpperCase().toLowerCase()}function An(n,e){if(n.indexOf(e[0])===-1&&n.indexOf(e[1])===-1)return-1;let t=0;for(let r=0;r<n.length;r++)if(n[r]==="\\\\")r++;else if(n[r]===e[0])t++;else if(n[r]===e[1]&&(t--,t<0))return r;return t>0?-2:-1}var vs=`?!.,:*_\'"~`;function Ls(n){return n>=48&&n<=57||n>=65&&n<=90||n>=97&&n<=122}function Ps(n){let e=n.length,t;for(;e>0;){let r=n[e-1];if(r===")"){if(t===void 0){t=0;for(let s=0;s<e;s++)n[s]==="("?t--:n[s]===")"&&t++}if(t<=0)break;t--,e--}else if(r===";"){let s=e-2;for(;s>=0&&Ls(n.charCodeAt(s));)s--;e=s>=0&&s<e-2&&n[s]==="&"?s:e-1}else if(vs.includes(r))e--;else break}return e}var he=new WeakMap;function Yt(n){let e={"*":-1,_:-1},t=-1,r=n.length;for(let s=0;s<r;s++){let i=n[s];if(i!=="*"&&i!=="_"&&i!=="~")continue;let l=s===0?`\n`:n[s-1],o=s+1;for(;o<r&&n[o]===i;)o++;l!==" "&&l!=="	"&&l!==`\n`&&l!=="\\r"&&l!=="\\f"&&(i==="~"?t=s:e[i]=s),s=o-1}return{maskedSrc:n,lastPossibleEmStrongCloserIndex:e,lastPossibleDelCloserIndex:t}}function Tn(n){let e={"*":[],_:[]},t={"*":[],_:[]},r=n.length;for(let i=0;i<r;i++){let l=n[i];if(l!=="*"&&l!=="_")continue;let o=i===0?`\n`:n[i-1],c=i+1;for(;c<r&&n[c]===l;)c++;o!==" "&&o!=="	"&&o!==`\n`&&o!=="\\r"&&o!=="\\f"&&(e[l].push(i),t[l].push(c-i)),i=c-1}let s={"*":[],_:[]};for(let i of["*","_"]){let l=t[i],o=new Array(l.length),c=0;for(let p=l.length-1;p>=0;p--)c+=l[p],o[p]=c;s[i]=o}return{closerRunStarts:e,closerCharSuffix:s}}function _s(n,e,t){let r=e===void 0?{}:Yt(e);t&&(r.tag=t);let s=he.get(n);s?s.push(r):he.set(n,[r])}function Es(n){let e=he.get(n);e&&(e.pop(),e.length===0&&he.delete(n))}function er(n,e,t){let r=he.get(n)?.at(-1);return r?.maskedSrc===e?r.lastPossibleEmStrongCloserIndex[t]:Yt(e).lastPossibleEmStrongCloserIndex[t]}function Ms(n,e,t,r){let s=he.get(n)?.at(-1),i;s&&s.maskedSrc===e?(s.closerRunIndex||(s.closerRunIndex=Tn(e)),i=s.closerRunIndex):i=Tn(e);let l=i.closerRunStarts[t],o=0,c=l.length;for(;o<c;){let p=o+c>>>1;l[p]<r?o=p+1:c=p}return o<l.length?i.closerCharSuffix[t][o]:0}function tr(n,e){let t=he.get(n)?.at(-1);return t?.maskedSrc===e?t.lastPossibleDelCloserIndex:Yt(e).lastPossibleDelCloserIndex}function nr(n,e){let t=he.get(n)?.at(-1)?.tag;return t&&t.currentSrc===e?t:void 0}function en(n,e){let t=n.lastGt??(n.lastGt=n.src.lastIndexOf(">"));if(t<=e)return!1;let r=n.src,s=r.charCodeAt(e+1);return s===63?(n.lastPiEnd??(n.lastPiEnd=r.lastIndexOf("?>")))>=e+2:s===33?r.charCodeAt(e+2)===45&&r.charCodeAt(e+3)===45?(n.lastCommentEnd??(n.lastCommentEnd=r.lastIndexOf("-->")))>=e+2:r.startsWith("<![CDATA[",e)?(n.lastCdataEnd??(n.lastCdataEnd=r.lastIndexOf("]]>")))>=e+9:t>=e+3:!0}function Ot(n,e=0){let t=e,r="";for(let s of n)if(s==="	"){let i=4-t%4;r+=" ".repeat(i),t+=i}else r+=s,t++;return r}function rr(n,e,t){let r=t.blockquoteFenceClose.exec(n)?.[1];return r&&r[0]===e[0]&&r.length>=e.length}function Bs(n,e){let t=0,r=0;for(;n[r]===" "||n[r]==="	";){let s=n[r]==="	"?4-t%4:1;if(t+s>e)return t<e?" ".repeat(t+s-e)+n.slice(r+1):n.slice(r);t+=s,r++}return n.slice(r)}function Os(n){let e="",t=0;for(let r=0;r<n.length;r++){let s=n[r],i="",l=0,o=0,c=0,p=0,a=0;for(;a<s.length&&c<p+4;a++)if(s[a]===" "||s[a]==="	")c+=s[a]===" "?1:4-c%4;else if(s[a]===">"&&(!e||l<t))i+=" ".repeat(c-i.length)+">",c++,l++,o=a+1,p=c+ +(s[o]===" "||s[o]==="	");else break;l!==t&&(e="");let u=l?i+" ".repeat(c-i.length)+s.slice(a):s,h=u.slice(p);if(e){if(!rr(h,e,T)){s[o]==="	"&&i.length%4!==3&&(i+=" ".repeat(4-i.length%4),o++),n[r]=i+s.slice(o);continue}e=""}else{if(T.blockquoteListItemStart.test(h))break;e=T.blockquoteFenceOpen.exec(h)?.[1]??"",t=l}n[r]=u}}var tn=ye.normal.tag,sr=ye.normal.autolink;function qs(n,e){let t="";for(let r=0;r<n.length;r++){if(n[r]==="`"){let s=e.inline.code.exec(n.slice(r));if(s){t+=s[0],r+=s[0].length-1;continue}}if(n[r]==="\\\\"&&(n[r+1]==="["||n[r+1]==="]")){t+=n[r+1],r++;continue}t+=n[r]}return t}function $n(n,e,t,r,s){let i=e.href,l=e.title||null,o=qs(n[1],s),c=n[0].charAt(0)==="!",p=r.state.inLink,a=r.state.linkEmitted,u=r.state.inRawBlock;r.state.inLink=!0,r.state.linkEmitted=!1;let h=r.inlineTokens(n[1]),f=r.state.linkEmitted;if(r.state.linkEmitted=a,r.state.inLink=p,!c){if(f){r.state.inRawBlock=u;return}r.state.linkEmitted=!0}return{type:c?"image":"link",raw:t,href:i,title:l,text:o,tokens:h}}function Ds(n,e,t,r){let s=t.other.indentCodeCompensation.exec(n);if(s===null)return e;let i=s[1].length;return e.split(`\n`).map(l=>{let o=t.other.beginningSpace.exec(l);if(o===null)return l;let[c]=o,p=c.indexOf("	");if(p!==-1&&p<i){if(r)return" ".repeat(4-i)+l.slice(p+1);if(n[i]==="~")return l}return l.slice(Math.min(c.length,i))}).join(`\n`)}function lt(n,e,t){return n.includes("	")?n.replace(t.leadingSpaceTab,r=>Ot(r,e)):n}function ot(n){let e=n.indexOf(`\n`);return e<0?n:n.slice(0,e)}function Cn(n,e,t){let r=e.listTextInterrupt.exec(n);return!r||t&&r[0]==="|"}function zn(n,e,{other:t}){if(n==="?")return n;if(n)return rr(e,n,t)?"":n;let r=0;for(;r<3&&e[r]===" ";)r++;return e[r]==="<"||e[r]===">"||t.blockquoteListItemStart.test(e)?"?":e[r]!=="`"&&e[r]!=="~"?"":t.blockquoteFenceOpen.exec(e)?.[1]??""}function Hs(n,e,t,r,s){let i=t.split(`\n`),l=0,o=0;for(let c of n){if(!e.startsWith(c.raw,l))return;let p=o,a=c.raw.split(`\n`);if(l+=c.raw.length,o+=a.length-1,c.type!=="code"||c.codeBlockStyle==="indented")continue;let u=a.at(-1)?a:a.slice(0,-1),h=s.blockquoteFenceOpen.exec(u[0])?.[1],f=s.blockquoteFenceClose.exec(u.at(-1))?.[1];if(!h)continue;let d=s.indentCodeCompensation.exec(c.raw)?.[1].length??0,y=i.slice(p+1,p+u.length-(f?.[0]===h[0]&&f.length>=h.length?1:0));if(!y.some(E=>E.includes("	")))continue;let b=y.map(E=>Bs(E,r+d)).join(`\n`);c.text=!b||b.endsWith(`\n`)?b+`\n`:b}}function In(n,e,t){let r=n,s;for(;!e.test(r)&&(s=t.other.nestedBlockMarker.exec(r));)r=r.slice(s[0].length);return r}function vn(n,e,t,r,s){if(!e.includes("<"))return!1;let i=r.inline.tag===tn,l=r.inline.autolink===sr,o=i||l?nr(s,n)??{src:n,currentSrc:n}:void 0,c=o?o.src.length-n.length:0,p=o?o.lastGt??(o.lastGt=o.src.lastIndexOf(">")):0;if(i&&l&&p<=c+t)return!1;for(let a=0;a<e.length;a++){if(e[a]==="\\\\"){a++;continue}if(e[a]==="`"){let d=r.inline.code.exec(e.slice(a));if(d){a+=d[0].length-1;continue}}if(e[a]!=="<")continue;let u=c+t+a;if(i&&l&&p<=u)return!1;let h=n.slice(t+a),f=(!i||en(o,u)?r.inline.tag.exec(h):null)||(!l||p>u?r.inline.autolink.exec(h):null);if(f){if(f[0].length>e.length-a)return!0;a+=f[0].length-1}}return!1}function qt(n){if(!n)return!1;let e=n.length-1;for(;e>=0&&n[e].type==="space";){if(n[e].raw.includes(`\n`))return!1;e--}let t=n[e];return!t||t.raw.endsWith(`\n`)?!1:t.type==="paragraph"||t.type==="text"||t.type==="def"?!0:t.type==="list"?qt(t.items.at(-1)?.tokens):t.type==="blockquote"?qt(t.tokens):!1}function at(n,e){return e?.lineColumn?.(n.length-n.indexOf(`\n`)-1)===-1}function ct(n,e){if(!n||!e.other.tableDelimiter.test(n[2]))return;let t=Bt(n[1]),r=Bt(n[2]);if(t.length===r.length)return[t,r]}var Zs=new Set(["code","heading","hr","html","table"]),P=class ir{constructor(e){z(this,"options");z(this,"rules");z(this,"lexer");this.options=e||$e}space(e){let t=this.rules.block.newline.exec(e);if(t&&t[0].length>0)return{type:"space",raw:t[0]}}code(e){let t=this.lexer?.state.lastToken?.type;if(!this.options.pedantic&&(t==="def"||this.options.gfm&&(t==="paragraph"||t==="text")))return;let r=this.rules.block.code.exec(e);if(r){let s=this.options.pedantic?r[0]:Rn(r[0]),i=s.replace(this.rules.other.codeRemoveIndent,"");return{type:"code",raw:s,codeBlockStyle:"indented",text:i}}}fences(e){let t=this.rules.block.fences.exec(e);if(t){let r=t[0],s=Ds(r,t[3]||"",this.rules,this.lexer.state.top&&!this.lexer.state.inBlockquote);t[3]!==void 0&&(s===""||s.endsWith(`\n`))&&(s+=`\n`);let i=t[2];if(i){let l=0,o=i.length;for(;l<o&&(i[l]===" "||i[l]==="	");)l++;for(;o>l&&(i[o-1]===" "||i[o-1]==="	");)o--;i=i.slice(l,o).replace(this.rules.inline.anyPunctuation,"$1")}return{type:"code",raw:r,lang:i,text:s}}}heading(e){let t=this.rules.block.heading.exec(e);if(t){let r=t[2].trim();if(this.rules.other.endingHash.test(r)){let s=se(r,"#");(this.options.pedantic||!s||this.rules.other.endingSpaceTabChar.test(s))&&(r=s.trim())}return{type:"heading",raw:se(t[0],`\n`),depth:t[1].length,text:r,tokens:this.lexer.inline(r)}}}hr(e){let t=this.rules.block.hr.exec(e);if(t)return{type:"hr",raw:se(t[0],`\n`)}}blockquote(e){let t=this.rules.block.blockquote.exec(e);if(t){let r=se(t[0],`\n`).split(`\n`),s=r.length,i=[],l=[],{pedantic:o,gfm:c}=this.options,p=c&&!o,{state:a}=this.lexer,{other:u}=this.rules,{top:h,lineColumn:f,inBlockquote:d,lastToken:y}=a,b=t[0].includes("	"),E=f&&b?new Map:void 0,O=0,x=0,S=0,w,G="";a.inBlockquote=!0,a.lineColumn=E&&(m=>E.get(O-1-m)??0);try{for(;x<s;){let m=w?s:x;for(;m<s&&!u.blockquoteStart.test(r[m])&&!(m>x&&p&&u.tableDelimiterRow.test(r[m]));)m++;for(;m<s&&u.blockquoteStart.test(r[m]);)m++;let R=r.slice(x,m);b&&!w&&h&&!d&&Os(R);let C=S;for(let v=0;v<R.length;v++){let $=R[v];if($[0]===">"||u.blockquoteStart.test($)){let A=$.indexOf(">")+1;$=$.slice(A);let U=$[0]===" "||$[0]==="	";if(b){let M=(f?.(e.length-C)??0)+A;$[0]==="	"&&w?.type!=="blockquote"&&($=lt($,M,u)),E?.set(O,M+Number(U))}U&&($=$.slice(1))}else!w&&v&&u.listSetextUnderline.test($)?$="    "+$.trimStart():w?.type==="list"&&p&&u.tableDelimiterRow.test($)&&($=$.trimStart());C+=r[x+v].length+1,O+=$.length+1,R[v]=$}let H=R.join(`\n`);if(w){let v=w.raw+G,$=v+`\n`+H;a.lastToken=l.at(-1),a.top=h;let A=this[w.type]($);l.push(A);let U=A.raw.slice(v.length).split(`\n`).length-1;if(w.type==="blockquote"){$.slice(A.raw.length)===`\n`&&(U=R.length);let M=i.pop();i.push(M.slice(0,Math.max(0,M.length-G.length-w.text.length))+A.text)}for(let M=0;M<U;M++){let ve=r[x++];S+=ve.length+1,w.type==="list"&&i.push(u.blockquoteStart.test(ve)?R[M]:ve)}if(w=void 0,x===s||!u.blockquoteStart.test(r[x]))break;continue}if(x=m,S=C,i.push(H),a.top=!0,a.lastToken=y,this.lexer.blockTokens(H,l,!0),m===s)break;let I=l.length-1;if(G="",!o)for(;l[I]?.type==="space";)G=l[I--].raw+G;let Y=l[I]?.type;if(Zs.has(Y)||Y==="list"&&!o&&!qt(l[I].items.at(-1)?.tokens))break;(Y==="blockquote"||Y==="list")&&(w=l[I],l.length=I)}}finally{a.lineColumn=f,a.top=h,a.inBlockquote=d,a.lastToken=y}return{type:"blockquote",raw:e.slice(0,S-1),tokens:l,text:i.join(`\n`)}}}list(e){let{block:t,other:r}=this.rules,s=t.list.exec(e);if(s){let{state:i,inlineQueue:l}=this.lexer,{pedantic:o,gfm:c}=this.options,p=c&&!o;if(!o&&i.lastToken?.type==="text"&&!r.listInterruptsParagraph.test(e))return;let a=e,u=s[1].trim(),h=u.length>1,f={type:"list",raw:"",ordered:h,start:h?+u.slice(0,-1):"",loose:!1,items:[]},d=r.listItemRegex(h?"\\\\d{1,9}\\\\"+u.slice(-1):o?"[*+-]":"\\\\"+u),{lineColumn:y,top:b}=i,E=[],O=!1,x=!this.options.pedantic&&this.fences===ir.prototype.fences&&!this.options.extensions?.block?.length,S=[];for(;e&&(s=d.exec(e))&&!t.hr.test(e);){let m="",R,C=y?.(e.length)??0,H=e;e=e.slice(s[0].length);let I=ot(s[2]),Y=s[1].length,v=o?Ot(I,Y):lt(I,C+Y,r),$=r.blankLine.test(v),A=$?ot(e):"",U=$?1:v.search(r.nonSpaceChar);U>4&&(U=1);let M=o?2:Y+U;if(o?m=v.replace(r.leadingSpaceTab,""):$||(v=v.slice(U),m=v),$&&r.blankLine.test(A))do e=e.slice(A.length+1),A=ot(e);while(e&&r.blankLine.test(A));else if(e){let Le=r.nextBulletRegex(M),Pe=r.hrRegex(M),fn=r.fencesBeginRegex(M),gn=(o?r.pedanticHeadingBeginRegex:r.headingBeginRegex)(M),kn=r.htmlBeginRegex(M),yr=r.blockquoteBeginRegex(M),de=!1,Z=o?-2:-1,Fe=0,tt=0,nt="";for(;e;){let $t=ot(e);if(A=o?$t.replace(r.listReplaceNesting,"  "):$t,Le.test(A)||yr.test(A)||fn.test(A)||gn.test(A)||kn.test(A)||Pe.test(A))break;let fe=o?A:lt(A,0,r);if(fe.search(r.nonSpaceChar)>=M||r.blankLine.test(A))m+=`\n`+fe.slice(M),de=!1;else{if($)break;let ae=p&&r.tableDelimiterRow.test(A);if(!o&&!de){let X=!1,te="";for(let K of m.slice(tt).split(`\n`)){if(nt=zn(nt,K,this.rules),Z===-2)continue;let ke=K.search(r.nonSpaceChar);if(tt+=K.length+1,te&&(ke<0||ke>=Z)){te=zn(te,K.slice(Z),this.rules);continue}if(te="",ae&&ke<0&&Z>0&&!Fe){X=!0;continue}if(X&&ke>=Z+4)continue;if(X=!1,Z>=0&&ke>=0){let ne=K.slice(ke);if(ke>=Z+4||Cn(ne,r,ae)||ae&&r.blockquoteListItemStart.test(ne)&&!r.listInterruptsParagraph.test(ne))continue}Z=-1;let re=ae?Ot(K,C+M):K,xe=re.includes("	")?re:In(re,Pe,this.rules),rt=xe.search(r.nonSpaceChar);if(rt<0)continue;let st=xe.slice(rt);if(rt<4&&Cn(st,r,ae)){Z=re.length-st.length;let ne=re.indexOf(">");ae&&ne>=0&&ne<Z&&(Z=ne),Fe=xe===re?Z+4:0}else if(ae&&xe!==re&&!r.blockquoteStart.test(re)){if(st[0]==="<"){let ne=xe+m.slice(tt-1);t.html.exec(ne)?.[0]===ne&&(te="?")}else te=r.blockquoteFenceOpen.exec(xe)?.[1]??"";Z=re.length-xe.length,Fe=0,X=!0}else rt<4&&"`~<".includes(st[0])&&(Z=-2)}if(te||nt&&nt!=="?")break;X&&(Z=-1)}let ge=v;if(!o&&!m.includes(`\n`)&&!v.includes("	")&&(ge=In(v,Pe,this.rules),r.blankLine.test(ge)))break;let Ct=!de&&ge.replace(r.tabCharGlobal,"    ").search(r.nonSpaceChar)>=4;if(!de){if(Ct&&Z<0||fn.test(ge)||gn.test(ge)||kn.test(ge)||Pe.test(ge))break;if(!o){let X=v.replace(r.nestedContainerMarkers,"");if(t.fences.test(X)||t.heading.test(X)||t.hr.test(X))break}}let zt=!o&&r.listSetextUnderline.test(A)&&(Ct||de||!A.includes("	")&&t.lheading.test(`${v}\n${A}`))?" ".repeat(Ct?Fe:Z>=0&&!Fe?0:4)+A.trimStart():A;ae&&((R??(R=new Set)).add(m.length+1),zt=A.trimStart());let It=!o&&!de&&fe.startsWith("    ")?t.list.exec(v):null;if(It?.[2]){let X=It[1].length,te=lt(It[2],X,r),K=te.search(r.nonSpaceChar);K>0&&K<=4&&!r.nestedBlockMarker.test(te.slice(K))&&fe.search(r.nonSpaceChar)>=X+K&&r.listInterruptsParagraph.test(fe.slice(X+K))&&(zt=`    ${fe}`)}m+=`\n`+zt,tt=m.length+1,de=!0}$=r.blankLine.test(A),e=e.slice($t.length+1),v=fe.slice(M)}}let ve=H.slice(0,H.length-e.length);if(f.loose||(f.loose=O,O=r.doubleBlankLine.test(ve)),R||p&&m.includes("	")&&m.split(`\n`).some(Le=>r.tableDelimiterRow.test(Le.trimStart().replace(r.nestedContainerMarkers,"")))){let Le=f.items.length;E[Le]=Pe=>R?.has(f.items[Le].text.length-Pe)?-1:C+M}f.items.push({type:"list_item",raw:ve,task:!!c&&r.listIsTask.test(m),loose:!1,text:m,tokens:[]}),x&&S.push(M)}let w=f.items.at(-1);if(w)w.raw=_t(w.raw),w.text=_t(w.text);else return;f.raw=_t(a.slice(0,a.length-e.length));let G=[];for(let m=0;m<f.items.length;m++){let R=f.items[m];i.top=!1,G.push(l.length),i.lineColumn=E[m];try{R.tokens=this.lexer.blockTokens(R.text,[])}finally{i.lineColumn=y,i.top=b}if(x&&R.raw.includes("	")&&R.tokens.some(C=>C.type==="code")&&Hs(R.tokens,R.text,R.raw,S[m],r),!f.loose){for(let C of R.tokens)if(C.type==="space"&&r.anyLine.test(C.raw)){f.loose=!0;break}}}for(let m=0;m<f.items.length;m++){let R=f.items[m],C=R.tokens[0];if(R.task&&(C?.type==="text"||C?.type==="paragraph")){R.text=R.text.replace(r.listReplaceTask,""),C.raw=C.raw.replace(r.listReplaceTask,""),C.text=C.text.replace(r.listReplaceTask,"");for(let I=G[m];I<l.length;I++)if(l[I].tokens===C.tokens){l[I].src=l[I].src.replace(r.listReplaceTask,"");break}let H=r.listTaskCheckbox.exec(R.raw);if(H){let I={type:"checkbox",raw:H[0]+" ",checked:H[0][1]==="x"||H[0][1]==="X"};R.checked=I.checked,f.loose?C.tokens?(C.raw=I.raw+C.raw,C.text=I.raw+C.text,C.tokens.unshift(I)):R.tokens.unshift({type:"paragraph",raw:I.raw,text:I.raw,tokens:[I]}):R.tokens.unshift(I)}}else R.task&&(R.task=!1);if(f.loose){R.loose=!0;for(let H of R.tokens)H.type==="text"&&(H.type="paragraph")}}return f}}html(e){let t=this.rules.block.html.exec(e);if(t){let r=this.lexer.state.lastToken?.type;if(!this.options.pedantic&&(r==="paragraph"||r==="text")&&!this.rules.other.htmlBeginRegex(4).test(e))return;let s=Rn(t[0]);return{type:"html",block:!0,raw:s,pre:t[1]==="pre"||t[1]==="script"||t[1]==="style",text:s}}}def(e){let t=this.rules.block.def.exec(e);if(t){if(!this.rules.other.startAngleBracket.test(t[2])&&An(t[2],"()")!==-1)return;let r=dt(t[1],this.options.pedantic),s=t[2]?t[2].replace(this.rules.other.hrefBrackets,"$1").replace(this.rules.inline.anyPunctuation,"$1"):"",i=t[3]?t[3].substring(1,t[3].length-1).replace(this.rules.inline.anyPunctuation,"$1"):t[3];return{type:"def",tag:r,raw:se(t[0],`\n`),href:s,title:i}}}table(e){let{block:t,other:r}=this.rules,s;if(this.options.gfm&&!this.options.pedantic){let u=e.includes(`\n`)&&r.tableHeader.exec(e);if(!u)return;if(s=ct(u,this.rules),!s||at(e,this.lexer?.state)){this.lexer&&(this.lexer.state.rejectedTable=u[0]);return}}let i=t.table.exec(e);if(!i||(s??(s=ct(i,this.rules)),!s))return;let[l,o]=s,c=i[3]&&r.tableContent.test(i[3])?i[3].replace(r.tableRowBlankLine,"").split(`\n`):[],p=o.map(u=>r.tableAlignRight.test(u)?"right":r.tableAlignCenter.test(u)?"center":r.tableAlignLeft.test(u)?"left":null),a=(u,h)=>u.map((f,d)=>({text:f,tokens:this.lexer.inline(f),header:h,align:p[d]}));return{type:"table",raw:se(i[0],`\n`),header:a(l,!0),align:p,rows:c.map(u=>a(Bt(u,l.length),!1))}}lheading(e){let{block:t,other:r}=this.rules,s=(!this.options.pedantic&&this.lexer?.state.lastToken?.type==="def"?t.lheadingAfterDef:t.lheading).exec(e);if(s){if(this.options.gfm&&!this.options.pedantic&&r.tableDelimiter.test(s[1]))for(let l=0,o;(o=s[1].indexOf(`\n`,l))>=0;l=o+1){let c=r.tableHeader.exec(s[1].slice(l));if(c&&!at(e.slice(l),this.lexer?.state)){if(ct(c,this.rules)){this.lexer&&(this.lexer.state.lheadingTableStop=e.length-l);return}break}}let i=s[1].trim();return!this.options.pedantic&&i.includes(`\n`)&&(i=i.replace(r.setextContinuationIndent,`\n`)),{type:"heading",raw:se(s[0],`\n`),depth:s[2].charAt(0)==="="?1:2,text:i,tokens:this.lexer.inline(i)}}}paragraph(e){let{block:t,other:r}=this.rules,s=this.lexer.state.rejectedTable,i=(s&&e.startsWith(s)?Mr(t.paragraph):t.paragraph).exec(e);if(i){let l=i[1].endsWith(`\n`)?i[1].slice(0,-1):i[1],o=l.indexOf(`\n`)===-1&&l.charCodeAt(0)>32?l:l.replace(r.leadingSpaceTabGlobal,"");return{type:"paragraph",raw:i[0],text:o,tokens:this.lexer.inline(o)}}}text(e){let{block:t,other:r}=this.rules,s=t.text.exec(e);if(s){let i=this.lexer?.state,l=this.options.gfm&&!this.options.pedantic,o=r.textIndentedContinuation.exec(e.slice(s[0].length))?.[0]??"",c=s[0]+o;if(o&&l){let a=c.lastIndexOf(`\n`),u=e.slice(a+1);ct(r.tableHeader.exec(u),this.rules)&&!at(u,i)&&(c=c.slice(0,a))}let p=c;return l&&(o||at(e,i)||i?.inBlockquote&&i.lastToken?.type==="text")?p=c.replace(r.leadingSpaceTabGlobal,""):o&&(p=s[0]+o.replace(r.codeRemoveIndent,"")),{type:"text",raw:c,text:p,tokens:this.lexer.inline(p)}}}escape(e){if(e.charCodeAt(0)!==92)return;let t=this.rules.inline.escape.exec(e);if(t)return{type:"escape",raw:t[0],text:t[1]}}tag(e){if(e.charCodeAt(0)!==60)return;if(this.rules.inline.tag===tn){let r=nr(this,e);if(r&&!en(r,r.src.length-e.length))return}let t=this.rules.inline.tag.exec(e);if(t)return!this.lexer.state.inLink&&this.rules.other.startATag.test(t[0])?this.lexer.state.inLink=!0:this.lexer.state.inLink&&this.rules.other.endATag.test(t[0])&&(this.lexer.state.inLink=!1),!this.lexer.state.inRawBlock&&this.rules.other.startPreScriptTag.test(t[0])?this.lexer.state.inRawBlock=!0:this.lexer.state.inRawBlock&&this.rules.other.endPreScriptTag.test(t[0])&&(this.lexer.state.inRawBlock=!1),{type:"html",raw:t[0],inLink:this.lexer.state.inLink,inRawBlock:this.lexer.state.inRawBlock,block:!1,text:t[0]}}link(e){if(this.lexer.state.linkParenPossible===!1)return;let t=e.charCodeAt(0);if(t!==91&&t!==33)return;let r=this.rules.inline.link.exec(e);if(r){let s=r[0].charAt(0)==="!"?2:1;if(!this.options.pedantic&&vn(e,r[1],s,this.rules,this))return;let i=r[2].trim();if(!this.options.pedantic&&this.rules.other.startAngleBracket.test(i)){if(!this.rules.other.endAngleBracket.test(i))return;let p=se(i.slice(0,-1),"\\\\");if((i.length-p.length)%2===0)return}else{let p=An(r[2],"()");if(p===-2)return;if(p>-1){let a=(r[0].charAt(0)==="!"?5:4)+r[1].length+p;r[2]=r[2].substring(0,p),r[0]=r[0].substring(0,a).trim(),r[3]=""}}let l=se(r[0].slice(0,-1),"\\\\");if((r[0].length-l.length)%2===0)return;let o=r[2],c="";if(this.options.pedantic){let p=this.rules.other.pedanticHrefTitle.exec(o);p&&(o=p[1],c=p[3])}else c=r[3]?r[3].slice(1,-1):"";return this.options.pedantic&&(o=o.trim()),this.rules.other.startAngleBracket.test(o)&&(this.options.pedantic&&!this.rules.other.endAngleBracket.test(i)?o=o.slice(1):o=o.slice(1,-1)),$n(r,{href:o&&o.replace(this.rules.inline.anyPunctuation,"$1"),title:c&&c.replace(this.rules.inline.anyPunctuation,"$1")},r[0],this.lexer,this.rules)}}reflink(e,t){let r=e.charCodeAt(0);if(r!==91&&r!==33)return;let s;if((s=this.rules.inline.reflink.exec(e))||(s=this.rules.inline.nolink.exec(e))){let i=s[0].charAt(0)==="!"?2:1;if(!this.options.pedantic&&vn(e,s[1],i,this.rules,this))return;let l=t[dt(s[2]||s[1],this.options.pedantic)];if(!l){let o=s[0].charAt(0);return{type:"text",raw:o,text:o}}return $n(s,l,s[0],this.lexer,this.rules)}}emStrong(e,t,r=""){let s=e[0];if(s!=="*"&&s!=="_")return;let i=t.length-e.length,l=er(this,t,s);if(l<=i)return;let o=this.rules.inline.emStrongLDelim.exec(e);if(!o||!o[1]&&!o[2]&&!o[3]&&!o[4])return;let c=r===s,p=i;for(;!this.options.pedantic&&p>0&&t[p-1]===s;)p--;let a=[...t.slice(Math.max(0,p-2),p)].at(-1)??"",u=a==="*"||a==="_"||this.rules.inline.punctuation.test(a);p<i&&(r=a);let h=p<i?u:r==="*"||r==="_"||this.rules.inline.punctuation.test(r);if(o[4]&&this.rules.other.unicodeAlphaNumeric.test(r))return;let f=o[1]||o[3]||"";if(!f||!r||h){let d=[...o[0]].length-1,y,b,E=d,O=0,x=0,S=0,w=0,G=s==="*"?"_":"*",m=i-p+d,R=!this.options.pedantic&&!!a.trim()&&(!!f||s==="*"&&!u),C=s==="*"?this.rules.inline.emStrongRDelimAst:this.rules.inline.emStrongRDelimUnd,H=i+d;if(l<H)return;t=t.slice(-1*e.length+d);let I=l-H;for(C.lastIndex=0;(o=C.exec(t))!==null&&!(o.index>I);){if(y=o[1]||o[2]||o[3]||o[4]||o[5]||o[6],!y)continue;b=[...y].length;let Y=b>E-d,v=b<=x&&!!((S+b)%3||!(S%3||b%3));if(v){for(;w<o.index&&t[w]!==G;)w++;v=w>=o.index}if(o[3]||o[4]){E+=b;continue}else if((o[5]||o[6]||R&&Y)&&m%3&&!((m+b)%3)){if(c&&(o[5]||o[6]))break;v?(O-=b,x-=b):(O+=b,!this.options.pedantic&&(o[5]||o[6])&&(x+=b,S=b));continue}if(v&&E<=b){if(b!==x||C.lastIndex>I)break;x=0,O-=b,I=t.indexOf(s,C.lastIndex);continue}if(E-=b,Y&&(x=0),E>0)continue;b=Math.min(b,b+E+O);let $=[...o[0]][0].length,A=e.slice(0,d+o.index+$+b);if(Math.min(d,b)%2){let M=A.slice(1,-1);return{type:"em",raw:A,text:M,tokens:this.lexer.inlineTokens(M)}}let U=A.slice(2,-2);return{type:"strong",raw:A,text:U,tokens:this.lexer.inlineTokens(U)}}}}codespan(e){if(e.charCodeAt(0)!==96)return;let t=this.rules.inline.code.exec(e);if(t){let r=t[2].replace(this.rules.other.newLineCharGlobal," "),s=this.rules.other.nonSpaceChar.test(r),i=this.rules.other.startingSpaceChar.test(r)&&this.rules.other.endingSpaceChar.test(r);return s&&i&&(r=r.substring(1,r.length-1)),{type:"codespan",raw:t[0],text:r}}}br(e){let t=e.charCodeAt(0);if(t!==32&&t!==92&&t!==10)return;let r=this.rules.inline.br.exec(e);if(r)return{type:"br",raw:r[0]}}del(e,t,r=""){if(e.charCodeAt(0)!==126)return;let s=t.length-e.length,i=tr(this,t);if(i<=s)return;let l=this.rules.inline.delLDelim.exec(e);if(l&&(!l[1]||!r||r==="*"||r==="_"||s>0&&t[s-1]==="_"||this.rules.inline.punctuation.test(r))){let o=[...l[0]].length-1,c,p,a=o,u=this.rules.inline.delRDelim,h=s+o;if(i<h)return;t=t.slice(-1*e.length+o);let f=i-h;for(u.lastIndex=0;(l=u.exec(t))!==null&&!(l.index>f);){if(c=l[1]||l[2]||l[3]||l[4]||l[5]||l[6],!c||(p=[...c].length,p!==o))continue;if(l[3]||l[4]){a+=p;continue}if(a-=p,a>0)continue;p=Math.min(p,p+a);let d=[...l[0]][0].length,y=e.slice(0,o+l.index+d+p),b=y.slice(o,-o);return{type:"del",raw:y,text:b,tokens:this.lexer.inlineTokens(b)}}}}autolink(e){if(e.charCodeAt(0)!==60)return;let t=this.rules.inline.autolink.exec(e);if(t){let r,s;return t[2]==="@"?(r=t[1],s="mailto:"+r):(r=t[1],s=r),{type:"link",raw:t[0],text:r,href:s,autolink:!0,tokens:[{type:"text",raw:r,text:r}]}}}url(e){let t;if(t=this.rules.inline.url.exec(e)){let r,s;return t[2]==="@"?(r=t[0],s="mailto:"+r):(r=t[0].slice(0,Ps(t[0])),t[1]==="www."?s="http://"+r:s=r),{type:"link",raw:r,text:r,href:s,autolink:!0,tokens:[{type:"text",raw:r,text:r}]}}}inlineText(e){return lr(e,this.rules.inline.text,this.lexer.state.inRawBlock)}};function lr(n,e,t){let r=e.exec(n);if(r)return{type:"text",raw:r[0],text:t?r[0]:Is(r[0]),escaped:t}}var Ke,Me,Be,L,Ge,Dt,or,ht,Ht,ar,cr,Qe,Re,Q=(Re=class{constructor(e){be(this,L);z(this,"tokens");z(this,"options");z(this,"state");z(this,"inlineQueue");z(this,"tokenizer");be(this,Ke);be(this,Me);be(this,Be,!1);this.tokens=[],this.tokens.links=Object.create(null),this.options=e||$e,this.options.tokenizer=this.options.tokenizer||new P,this.tokenizer=this.options.tokenizer,this.tokenizer.options=this.options,this.tokenizer.lexer=this,this.inlineQueue=[],this.state={inLink:!1,inRawBlock:!1,linkEmitted:!1,linkParenPossible:!0,top:!0,inBlockquote:!1};let t={other:T,block:it.normal,inline:ye.normal};this.options.pedantic?(t.block=it.pedantic,t.inline=ye.pedantic):this.options.gfm&&(t.block=it.gfm,this.options.breaks?t.inline=ye.breaks:t.inline=ye.gfm),this.tokenizer.rules=t}static get rules(){return{block:it,inline:ye}}static lex(e,t){return new Re(t).lex(e)}static lexInline(e,t){let r=new Re(t);return e.includes("\\r")&&(e=e.replace(T.carriageReturn,`\n`)),r.inlineTokens(e)}lex(e){e=e.replace(T.carriageReturn,`\n`),this.blockTokens(e,this.tokens);for(let t=0;t<this.inlineQueue.length;t++){let r=this.inlineQueue[t];this.state.inRawBlock=!1,this.inlineTokens(r.src,r.tokens)}return this.inlineQueue=[],this.tokens}blockTokens(e,t=[],r=!1){this.tokenizer.lexer=this;let s=this.state.lastToken;this.options.pedantic&&(e=e.replace(T.tabCharGlobal,"    ").replace(T.spaceLine,""));let i=!1,l=0,o=1/0,c,p=this.options.gfm&&!this.options.pedantic&&this.tokenizer.paragraph===P.prototype.paragraph;for(;e;){if(e.length<o)o=e.length;else{B(this,L,Qe).call(this,e.charCodeAt(0));break}this.state.lastToken=t.at(-1);let a;if(this.options.extensions?.block?.some(h=>(a=h.call({lexer:this},e,t))?(e=e.substring(a.raw.length),t.push(a),i=!1,!0):!1))continue;if(a=this.tokenizer.space(e)){e=e.substring(a.raw.length);let h=t.at(-1);a.raw.length===1&&h!==void 0?(h.raw+=a.raw,h===ce(this,Me)&&_e(this,Be,a.raw===`\n`)):(t.push(a),i=!1);continue}if(a=this.tokenizer.code(e)){e=e.substring(a.raw.length);let h=t.at(-1);h?.type==="paragraph"||h?.type==="text"?(B(this,L,Ge).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.at(-1).src=h.text,i&&a.raw.includes(`\n`)&&T.lheadingContInterrupt.test(a.raw)&&(i=!1)):(t.push(a),i=!1);continue}if(a=this.tokenizer.fences(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.heading(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.hr(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.blockquote(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.list(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.html(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(a=this.tokenizer.def(e)){e=e.substring(a.raw.length);let h=t.at(-1);h?.type==="paragraph"||h?.type==="text"?(B(this,L,Ge).call(this,h,a.raw),h.text+=`\n`+a.raw,this.inlineQueue.at(-1).src=h.text,i&&a.raw.includes(`\n`)&&T.lheadingContInterrupt.test(a.raw)&&(i=!1)):(this.tokens.links[a.tag]||(this.tokens.links[a.tag]={href:a.href,title:a.title}),t.push(a),i=!1);continue}if(a=this.tokenizer.table(e)){e=e.substring(a.raw.length),t.push(a),i=!1;continue}if(i&&e.length<l&&(i=!1,l=0),!i){if(a=this.tokenizer.lheading(e)){e=e.substring(a.raw.length),t.push(a),l=0;continue}this.state.lheadingTableStop?(l=this.state.lheadingTableStop,this.state.lheadingTableStop=void 0):l=0}let u=e;if(this.options.extensions?.startBlock){let h=1/0,f=e.slice(1),d;this.options.extensions.startBlock.forEach(y=>{d=y.call({lexer:this},f),typeof d=="number"&&d>=0&&(h=Math.min(h,d))}),h<1/0&&h>=0&&(u=e.substring(0,h+1))}if(this.state.top&&(a=this.tokenizer.paragraph(u))){let h=t.at(-1);(r||h===c&&p)&&h?.type==="paragraph"?(B(this,L,Ge).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.pop(),this.inlineQueue.at(-1).src=h.text,c=h):(t.push(a),c=a),r=u.length!==e.length,e=e.substring(a.raw.length),i=!1;continue}if(a=this.tokenizer.text(e)){e=e.substring(a.raw.length),e.indexOf(`\n`,1)!==-1&&(ce(this,Ke)??_e(this,Ke,!this.options.pedantic&&this.tokenizer.lheading===P.prototype.lheading&&this.tokenizer.space===P.prototype.space&&this.tokenizer.code===P.prototype.code&&this.tokenizer.hr===P.prototype.hr&&this.tokenizer.list===P.prototype.list&&this.tokenizer.html===P.prototype.html&&this.tokenizer.def===P.prototype.def&&this.tokenizer.table===P.prototype.table&&this.tokenizer.text===P.prototype.text),ce(this,Ke)&&(i?T.lheadingLineInterrupt.test(a.raw)&&(i=!1):!T.lheadingStartBlocker.test(a.raw)&&!T.lheadingLineInterrupt.test(a.raw)&&(i=!0)));let h=t.at(-1);h?.type==="text"?(B(this,L,Ge).call(this,h,a.raw),h.text+=`\n`+a.text,this.inlineQueue.pop(),this.inlineQueue.at(-1).src=h.text):t.push(a);continue}if(e){B(this,L,Qe).call(this,e.charCodeAt(0));break}}return this.state.top=!0,this.state.rejectedTable=void 0,this.state.lastToken=s,t}inline(e,t=[]){return this.inlineQueue.push({src:e,tokens:t}),t}inlineTokens(e,t=[]){this.tokenizer.lexer=this;let r=this.state.linkParenPossible;this.state.linkParenPossible=e.includes(")");try{return B(this,L,or).call(this,e,t)}finally{this.state.linkParenPossible=r}}},Ke=new WeakMap,Me=new WeakMap,Be=new WeakMap,L=new WeakSet,Ge=function(e,t){let r=e===ce(this,Me)?ce(this,Be):e.raw.endsWith(`\n`);e.raw+=(r?"":`\n`)+t,_e(this,Me,e),_e(this,Be,t.length>0?t.endsWith(`\n`):!0)},Dt=function(e){if(!e.includes("["))return!1;let t=this.tokenizer.rules.inline.link;for(let r of e.matchAll(this.tokenizer.rules.inline.blockSkip))if(t.test(r[0])&&e.charAt(r.index-1)!=="!")return!0;for(let r of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)){let s=r[0],i=s.lastIndexOf("[");if(!(s.charAt(0)==="!"||!Object.hasOwn(this.tokens.links,dt(s.slice(i+1,-1),this.options.pedantic)))&&!(i>1&&B(this,L,Dt).call(this,s.slice(1,i-1))))return!0}return!1},or=function(e,t){let r=e.includes("*")||e.includes("_")||e.includes("~"),s=e.indexOf("<"),i=s!==-1&&e.indexOf("<",s+1)!==-1?{src:e,currentSrc:e}:void 0,l=this.tokenizer.emStrong===P.prototype.emStrong&&this.tokenizer.del===P.prototype.del,o=r||this.options.hooks?.emStrongMask||!l?B(this,L,cr).call(this,e,i):e;if(!r&&!i)return B(this,L,Ht).call(this,e,o,t,!1);let c=r&&l&&!this.options.extensions?.inline?.length&&this.tokenizer.escape===P.prototype.escape&&this.tokenizer.tag===P.prototype.tag&&this.tokenizer.link===P.prototype.link&&this.tokenizer.reflink===P.prototype.reflink&&this.tokenizer.codespan===P.prototype.codespan&&this.tokenizer.br===P.prototype.br&&this.tokenizer.autolink===P.prototype.autolink&&this.tokenizer.url===P.prototype.url&&this.tokenizer.inlineText===P.prototype.inlineText,p=this.tokenizer;_s(p,r?o:void 0,i);try{return B(this,L,Ht).call(this,e,o,t,c,i)}finally{Es(p)}},ht=function(e,t){let r=e.at(-1);r?.type==="text"&&!!r.escaped===this.state.inRawBlock?(r.raw+=t,r.text+=t):e.push({type:"text",raw:t,text:t,escaped:this.state.inRawBlock})},Ht=function(e,t,r,s,i){let l=this.tokenizer.url===P.prototype.url&&this.tokenizer.inlineText===P.prototype.inlineText&&Cs(this.tokenizer.rules.inline),o=e.length,c=l&&e.includes("@")?e.matchAll(l.bare):void 0,p=c?.next().value,a=!1,u="",h=1/0,f=-1;for(;e;){if(i&&(i.currentSrc=e),e.length<h)h=e.length;else{B(this,L,Qe).call(this,e.charCodeAt(0));break}a||(u=""),a=!1;let d;if(this.options.extensions?.inline?.some(x=>(d=x.call({lexer:this},e,r))?(e=e.substring(d.raw.length),r.push(d),!0):!1))continue;if(d=this.tokenizer.escape(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.tag(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.link(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.reflink(e,this.tokens.links)){e=e.substring(d.raw.length);let x=r.at(-1);d.type==="text"&&x?.type==="text"?(x.raw+=d.raw,x.text+=d.text):r.push(d);continue}let y=s?e[0]:"";if(y==="*"||y==="_"){let x=t.length-e.length;if(er(this.tokenizer,t,y)<=x){let S=1;for(;S<e.length&&e.charCodeAt(S)===y.charCodeAt(0);)S++;B(this,L,ht).call(this,r,e.substring(0,S)),e=e.substring(S),u=y,a=!0;continue}else if(x>=f){let S=!1;if(y==="_"&&c&&!this.state.inLink){for(;p&&p.index+p[0].length<=x;)p=c.next().value;S=!!p&&p.index+p[1].length<=x}if(!S){let w=1;for(;w<e.length&&e.charCodeAt(w)===y.charCodeAt(0);)w++;if(f=x+w,w>2){let G=Ms(this.tokenizer,t,y,x+w),m=w-G;if(m>0){B(this,L,ht).call(this,r,e.slice(0,m)),e=e.slice(m),y!=="_"&&(u=y),a=!0;continue}}}}}else if(y==="~"){let x=t.length-e.length;if(tr(this.tokenizer,t)<=x){let S=1;for(;S<e.length&&e.charCodeAt(S)===126;)S++;B(this,L,ht).call(this,r,e.substring(0,S)),e=e.substring(S),u=y,a=!0;continue}}if(d=this.tokenizer.emStrong(e,t,u)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.codespan(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.br(e)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.del(e,t,u)){e=e.substring(d.raw.length),r.push(d);continue}if(d=this.tokenizer.autolink(e)){e=e.substring(d.raw.length),r.push(d);continue}let b=1/0,E=1/0;if(c&&!this.state.inLink){let x=o-e.length;for(;p&&p.index+p[0].length<=x;)p=c.next().value;p&&(b=p.index+p[1].length-x,E=p.index+p[0].length-x)}if(!this.state.inLink&&(!l||b<=0||l.urlStart.test(e))&&(d=this.tokenizer.url(e))){e=e.substring(d.raw.length),r.push(d);continue}let O=e;if(this.options.extensions?.startInline){let x=1/0,S=e.slice(1),w;this.options.extensions.startInline.forEach(G=>{w=G.call({lexer:this},S),typeof w=="number"&&w>=0&&(x=Math.min(x,w))}),x<1/0&&x>=0&&(O=e.substring(0,x+1))}if(b>0&&E<O.length&&(O=O.slice(0,b)),d=l?lr(O,l.text,this.state.inRawBlock):this.tokenizer.inlineText(O),d){if(e=e.substring(d.raw.length),d.raw.slice(-1)!=="_"){let S=d.raw,w=S.charCodeAt(S.length-1);u=w>=56320&&w<=57343&&S.length>=2&&S.charCodeAt(S.length-2)>=55296&&S.charCodeAt(S.length-2)<=56319?S.slice(-2):S.slice(-1)}a=!0;let x=r.at(-1);x?.type==="text"?(x.raw+=d.raw,x.text+=d.text):r.push(d);continue}if(e){B(this,L,Qe).call(this,e.charCodeAt(0));break}}return r},ar=function(e,t,r){let{blockSkip:s,tag:i,autolink:l}=this.tokenizer.rules.inline,o=i===tn,c=l===sr,p=r&&e!==t,a="",u=0,h;for(s.lastIndex=0;h=s.exec(e);){let f=h.index+(h[2]?h[2].length:0),d=h.index+h[0].length;if(e.charAt(f)==="<"){let y=!o||!r||en(r,f),b=!c||!r||h[0]!=="<"||p&&(r.lastGt??(r.lastGt=t.lastIndexOf(">")))>f;if(!y&&!b){s.lastIndex=f+1;continue}let E=t.slice(f),O=y&&i.exec(E)||b&&l.exec(E);if(!O){s.lastIndex=f+1;continue}d=f+O[0].length,s.lastIndex=d}a+=e.slice(u,f)+"["+"a".repeat(d-f-2)+"]",u=d}return a+e.slice(u)},cr=function(e,t){let r=e;if(this.tokens.links&&e.includes("[")){let s=this.tokenizer.rules.inline.reflinkSearch,i=l=>{let o=l.lastIndexOf("[");if(!Object.hasOwn(this.tokens.links,dt(l.slice(o+1,-1),this.options.pedantic)))return l;if(o>1&&l.charAt(0)!=="!"){let c=l.slice(1,o-1);if(B(this,L,Dt).call(this,c))return"["+c.replace(s,i)+"]["+"a".repeat(l.length-o-2)+"]"}return"["+"a".repeat(l.length-2)+"]"};r=r.replace(s,i)}return r=r.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode,(s,i,l)=>l?"+".repeat(s.length):i?i+s.slice(i.length,-i.length).replaceAll("`","+")+i:s),r=B(this,L,ar).call(this,r,e,t),r=this.options.hooks?.emStrongMask?.call({lexer:this},r)??r,r},Qe=function(e){let t="Infinite loop on byte: "+e;if(this.options.silent)console.error(t);else throw new Error(t)},Re);function Zt(n,e=!1){let t;for(let r=0;r<n.length;r++){let s=n[r],i=s;if(s.type==="codespan"||s.type==="escape"||e&&s.type==="text"){let l=N(s.text,!0);l!==s.text&&(i={...s,text:l})}else if(s.type==="link"&&s.autolink){let l=N(s.text,!0),o=s.tokens,c=o&&(o.length===1&&o[0].type==="text"&&o[0].text===s.text?l!==s.text?[{...o[0],text:l}]:o:Zt(o,!0));(l!==s.text||c!==o)&&(i=c!==o?{...s,text:l,tokens:c}:{...s,text:l})}else if("tokens"in s&&s.tokens){let l=Zt(s.tokens,e);l!==s.tokens&&(i={...s,tokens:l})}i!==s?(t||(t=n.slice(0,r)),t.push(i)):t&&t.push(s)}return t||n}var ft=class{constructor(n){z(this,"options");z(this,"parser");this.options=n||$e}space(n){return""}code({text:n,lang:e,escaped:t}){let r=(e||"").trim().match(T.notSpaceStart)?.[0],s=n?n.replace(T.endingNewline,"")+`\n`:"";return r?\'<pre><code class="language-\'+N(r)+\'">\'+(t?s:N(s,!0))+`</code></pre>\n`:"<pre><code>"+(t?s:N(s,!0))+`</code></pre>\n`}blockquote({tokens:n}){return`<blockquote>\n${this.parser.parse(n)}</blockquote>\n`}html({text:n}){return n}def(n){return""}heading({tokens:n,depth:e}){return`<h${e}>${this.parser.parseInline(n)}</h${e}>\n`}hr(n){return`<hr>\n`}list(n){let e=n.ordered,t=n.start,r="";for(let l=0;l<n.items.length;l++){let o=n.items[l];r+=this.listitem(o)}let s=e?"ol":"ul",i=e&&t!==1?\' start="\'+t+\'"\':"";return"<"+s+i+`>\n`+r+"</"+s+`>\n`}listitem(n){return`<li>${this.parser.parse(n.tokens)}</li>\n`}checkbox({checked:n}){return"<input "+(n?\'checked="" \':"")+\'disabled="" type="checkbox"> \'}paragraph({tokens:n}){return`<p>${this.parser.parseInline(n)}</p>\n`}table(n){let e="",t="";for(let s=0;s<n.header.length;s++)t+=this.tablecell(n.header[s]);e+=this.tablerow({text:t});let r="";for(let s=0;s<n.rows.length;s++){let i=n.rows[s];t="";for(let l=0;l<i.length;l++)t+=this.tablecell(i[l]);r+=this.tablerow({text:t})}return r&&(r=`<tbody>${r}</tbody>`),`<table>\n<thead>\n`+e+`</thead>\n`+r+`</table>\n`}tablerow({text:n}){return`<tr>\n${n}</tr>\n`}tablecell(n){let e=this.parser.parseInline(n.tokens),t=n.header?"th":"td";return(n.align?`<${t} align="${n.align}">`:`<${t}>`)+e+`</${t}>\n`}strong({tokens:n}){return`<strong>${this.parser.parseInline(n)}</strong>`}em({tokens:n}){return`<em>${this.parser.parseInline(n)}</em>`}codespan({text:n}){return`<code>${N(n,!0)}</code>`}br(n){return"<br>"}del({tokens:n}){return`<del>${this.parser.parseInline(n)}</del>`}link({href:n,title:e,text:t,tokens:r,autolink:s}){let i=s?N(t,!0):this.parser.parseInline(r),l=Sn(n);if(l===null)return i;n=N(l,s);let o=\'<a href="\'+n+\'"\';return e&&(o+=\' title="\'+N(e)+\'"\'),o+=">"+i+"</a>",o}image({href:n,title:e,text:t,tokens:r}){r&&(t=this.parser.parseInline(Zt(r),this.parser.textRenderer));let s=Sn(n);if(s===null)return N(t);n=s;let i=`<img src="${N(n)}" alt="${N(t)}"`;return e&&(i+=` title="${N(e)}"`),i+=">",i}text(n){return"tokens"in n&&n.tokens?this.parser.parseInline(n.tokens):"escaped"in n&&n.escaped?n.text:N(n.text)}},nn=class{constructor(){z(this,"parser")}strong({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}em({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}codespan({text:n}){return n}del({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}html({text:n}){return n}text({text:n}){return n}link({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}image({text:n,tokens:e}){return e?this.parser.parseInline(e,this):n}br(){return`\n`}checkbox({raw:n}){return n}},ee=class jt{constructor(e){z(this,"options");z(this,"renderer");z(this,"textRenderer");this.options=e||$e,this.options.renderer=this.options.renderer||new ft,this.renderer=this.options.renderer,this.renderer.options=this.options,this.renderer.parser=this,this.textRenderer=new nn,this.textRenderer.parser=this}static parse(e,t){return new jt(t).parse(e)}static parseInline(e,t){return new jt(t).parseInline(e)}parse(e){this.renderer.parser=this;let t="";for(let r=0;r<e.length;r++){let s=e[r],i=this.options.extensions?.renderers;if(i&&Object.hasOwn(i,s.type)&&i[s.type]){let o=s,c=i[o.type].call({parser:this},o);if(c!==!1||!["space","hr","heading","code","table","blockquote","list","checkbox","html","def","paragraph","text"].includes(o.type)){t+=c===!1?"":c??"";continue}}let l=s;switch(l.type){case"space":{t+=this.renderer.space(l);break}case"hr":{t+=this.renderer.hr(l);break}case"heading":{t+=this.renderer.heading(l);break}case"code":{t+=this.renderer.code(l);break}case"table":{t+=this.renderer.table(l);break}case"blockquote":{t+=this.renderer.blockquote(l);break}case"list":{t+=this.renderer.list(l);break}case"checkbox":{t+=this.renderer.checkbox(l);break}case"html":{t+=this.renderer.html(l);break}case"def":{t+=this.renderer.def(l);break}case"paragraph":{t+=this.renderer.paragraph(l);break}case"text":{t+=this.renderer.text(l);break}default:{let o=\'Token with "\'+l.type+\'" type was not found.\';if(this.options.silent)return console.error(o),"";throw new Error(o)}}}return t}parseInline(e,t=this.renderer){t.parser=this;let r="";for(let s=0;s<e.length;s++){let i=e[s],l=this.options.extensions?.renderers;if(l&&Object.hasOwn(l,i.type)&&l[i.type]){let c=l[i.type].call({parser:this},i);if(c!==!1||!["escape","html","link","image","checkbox","strong","em","codespan","br","del","text"].includes(i.type)){r+=c===!1?"":c??"";continue}}let o=i;switch(o.type){case"escape":{r+=t.text(o);break}case"html":{r+=t.html(o);break}case"link":{r+=t.link(o);break}case"image":{r+=t.image(o);break}case"checkbox":{r+=t.checkbox(o);break}case"strong":{r+=t.strong(o);break}case"em":{r+=t.em(o);break}case"codespan":{r+=t.codespan(o);break}case"br":{r+=t.br(o);break}case"del":{r+=t.del(o);break}case"text":{r+=t.text(o);break}default:{let c=\'Token with "\'+o.type+\'" type was not found.\';if(this.options.silent)return console.error(c),"";throw new Error(c)}}}return r}},pt,we=(pt=class{constructor(n){z(this,"options");z(this,"block");this.options=n||$e}preprocess(n){return n}postprocess(n){return n}processAllTokens(n){return n}emStrongMask(n){return n}provideLexer(n=this.block){return n?Q.lex:Q.lexInline}provideParser(n=this.block){return n?ee.parse:ee.parseInline}},z(pt,"passThroughHooks",new Set(["preprocess","postprocess","processAllTokens","emStrongMask"])),z(pt,"passThroughHooksRespectAsync",new Set(["preprocess","postprocess","processAllTokens"])),pt),js=new Set(["options","parser"]),Ns=new Set(["options","rules","lexer"]),Ws=new Set(["options","block"]);function pe(n,e){if(Array.isArray(e))for(let t=0;t<e.length;t++)n.push(e[t]);else n.push(e)}var Oe,Te,Nt,pr,Ln,rn=(Ln=class{constructor(...n){be(this,Te);be(this,Oe,0);z(this,"defaults",Wt());z(this,"options",this.setOptions);z(this,"parse",B(this,Te,Nt).call(this,!0));z(this,"parseInline",B(this,Te,Nt).call(this,!1));z(this,"Parser",ee);z(this,"Renderer",ft);z(this,"TextRenderer",nn);z(this,"Lexer",Q);z(this,"Tokenizer",P);z(this,"Hooks",we);this.use(...n)}walkTokens(n,e){return this.walkTokensWithExtensions(n,e,this.defaults.extensions)}walkTokensWithExtensions(n,e,t){let r=[];for(let s of n)switch(pe(r,e.call(this,s)),s.type){case"table":{let i=s;for(let l of i.header)pe(r,this.walkTokensWithExtensions(l.tokens,e,t));for(let l of i.rows)for(let o of l)pe(r,this.walkTokensWithExtensions(o.tokens,e,t));break}case"list":{let i=s;pe(r,this.walkTokensWithExtensions(i.items,e,t));break}default:{let i=s,l=t?.childTokens&&Object.hasOwn(t.childTokens,i.type)?t.childTokens[i.type]:void 0;l?l.forEach(o=>{if(i[o]){let c=i[o].flat(1/0);pe(r,this.walkTokensWithExtensions(c,e,t))}}):i.tokens&&pe(r,this.walkTokensWithExtensions(i.tokens,e,t))}}return r}use(...n){let e=this.defaults.extensions||{renderers:Object.create(null),childTokens:Object.create(null)};return n.forEach(t=>{let r={...t};if(r.async=this.defaults.async||r.async||!1,t.extensions&&(t.extensions.forEach(s=>{if(!s.name)throw new Error("extension name required");if("renderer"in s&&s.renderer){let i=s.renderer,l=e.renderers[s.name];l?e.renderers[s.name]=function(...o){let c=i.apply(this,o);return c===!1&&(c=l.apply(this,o)),c}:e.renderers[s.name]=i}if("tokenizer"in s&&s.tokenizer){if(!s.level||s.level!=="block"&&s.level!=="inline")throw new Error("extension level must be \'block\' or \'inline\'");let i=e[s.level];i?i.unshift(s.tokenizer):e[s.level]=[s.tokenizer],s.start&&(s.level==="block"?e.startBlock?e.startBlock.push(s.start):e.startBlock=[s.start]:s.level==="inline"&&(e.startInline?e.startInline.push(s.start):e.startInline=[s.start]))}"childTokens"in s&&s.childTokens&&(e.childTokens[s.name]=s.childTokens)}),r.extensions=e),t.renderer){let s=this.defaults.renderer||new ft(this.defaults);for(let i in t.renderer){if(!(i in s)||i in Object.prototype)throw new Error(`renderer \'${i}\' does not exist`);if(js.has(i))continue;let l=i,o=t.renderer[l];if(o===void 0)continue;let c=s[l];s[l]=(...p)=>{let a=o.apply(s,p);return a===!1&&(a=c.apply(s,p)),a===!1?"":a??""}}r.renderer=s}if(t.tokenizer){let s=this.defaults.tokenizer||new P(this.defaults);for(let i in t.tokenizer){if(!(i in s)||i in Object.prototype)throw new Error(`tokenizer \'${i}\' does not exist`);if(Ns.has(i))continue;let l=i,o=t.tokenizer[l];if(o===void 0)continue;let c=s[l];s[l]=(...p)=>{let a=o.apply(s,p);return a===!1&&(a=c.apply(s,p)),a}}r.tokenizer=s}if(t.hooks){let s=this.defaults.hooks||new we;for(let i in t.hooks){if(!(i in s)||i in Object.prototype)throw new Error(`hook \'${i}\' does not exist`);if(Ws.has(i))continue;let l=i,o=t.hooks[l];if(o===void 0)continue;let c=s[l];if(we.passThroughHooks.has(i)){let p=we.passThroughHooksRespectAsync.has(i);s[l]=function(a){let u=(this&&typeof this=="object"?"options"in this&&this.options?this:"lexer"in this?this.lexer?.options?.hooks:void 0:void 0)??s;if(p&&u.options.async)return(async()=>{let f=await o.call(u,a);return c.call(u,f)})();let h=o.call(u,a);return c.call(u,h)}}else s[l]=function(...p){let a=this&&typeof this=="object"&&this.options?this:s;if(a.options.async)return(async()=>{let h=await o.apply(a,p);return h===!1&&(h=await c.apply(a,p)),h})();let u=o.apply(a,p);return u===!1&&(u=c.apply(a,p)),u}}r.hooks=s}if(t.walkTokens){let s=this.defaults.walkTokens,i=t.walkTokens;r.walkTokens=function(l){let o=[];return pe(o,i.call(this,l)),s&&pe(o,s.call(this,l)),o}}this.defaults={...this.defaults,...r}}),this}setOptions(n){return this.defaults={...this.defaults,...n},this}lexer(n,e){return Q.lex(n,e??this.defaults)}parser(n,e){return ee.parse(n,e??this.defaults)}},Oe=new WeakMap,Te=new WeakSet,Nt=function(n){return(e,t)=>{let r={...t},s={...this.defaults,...r},i=B(this,Te,pr).call(this,!!s.silent,!!s.async);if(this.defaults.async===!0&&r.async===!1)return i(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));if(typeof e>"u"||e===null)return i(new Error("marked(): input parameter is undefined or null"));if(typeof e!="string")return i(new Error("marked(): input parameter is of type "+Object.prototype.toString.call(e)+", string expected"));if(s.hooks&&((s.async||ce(this,Oe)||s.hooks!==this.defaults.hooks)&&Object.getPrototypeOf(s.hooks)===we.prototype&&(s.hooks=Object.assign(Object.create(we.prototype),s.hooks)),s.hooks.options=s,s.hooks.block=n),s.async)return(async()=>{let o=s.hooks?await s.hooks.preprocess(e):e,c=await(s.hooks?await s.hooks.provideLexer(n):n?Q.lex:Q.lexInline)(o,s),p=s.hooks?await s.hooks.processAllTokens(c):c;s.walkTokens&&await Promise.all(this.walkTokensWithExtensions(p,s.walkTokens,s.extensions));let a=await(s.hooks?await s.hooks.provideParser(n):n?ee.parse:ee.parseInline)(p,s);return s.hooks?await s.hooks.postprocess(a):a})().catch(i);let l=s.hooks;try{l&&(Lt(this,Oe)._++,e=l.preprocess(e));let o=(s.hooks?s.hooks.provideLexer(n):n?Q.lex:Q.lexInline)(e,s);s.hooks&&(o=s.hooks.processAllTokens(o)),s.walkTokens&&this.walkTokensWithExtensions(o,s.walkTokens,s.extensions);let c=(s.hooks?s.hooks.provideParser(n):n?ee.parse:ee.parseInline)(o,s);return s.hooks&&(c=s.hooks.postprocess(c)),c}catch(o){return i(o)}finally{l&&Lt(this,Oe)._--}}},pr=function(n,e){return t=>{let r=t instanceof Error?t:new Error(String(t)),s=r.message+`\nPlease report this to https://github.com/markedjs/marked.`;if(n){let i="<p>An error occurred:</p><pre>"+N(s,!0)+"</pre>";return e?Promise.resolve(i):i}try{r.message=s}catch{}if(e)return Promise.reject(r);throw r}},Ln),Ae=new rn;function _(n,e){return Ae.parse(n,e)}function Fs(n,e){return Ae.parseInline(n,e)}_.options=_.setOptions=function(n){return Ae.setOptions(n),_.defaults=Ae.defaults,Pn(_.defaults),_};_.getDefaults=Wt;_.defaults=$e;function Gs(...n){return Ae.use(...n),_.defaults=Ae.defaults,Pn(_.defaults),_}_.use=Gs;_.walkTokens=function(n,e){return Ae.walkTokens(n,e)};_.parseInline=Fs;_.Parser=ee;_.parser=ee.parse;_.Renderer=ft;_.TextRenderer=nn;_.Lexer=Q;_.lexer=Q.lex;_.Tokenizer=P;_.Hooks=we;_.parse=_;var ri=_.options,si=_.setOptions,ii=_.walkTokens,li=_.parseInline;var oi=ee.parse,ai=Q.lex;var hr=n=>n,ur=new rn({extensions:[{name:"annotation",level:"inline",start:n=>n.search(/==|!?\\[\\[/),tokenizer(n){let e=/^(!?)\\[\\[([^[\\]|]+)(?:\\|([^[\\]]*))?\\]\\]/.exec(n);if(e){let[r,s,i,l]=e;return s?{type:"text",raw:r,text:r}:{type:"wiki",raw:r,href:i.trim(),text:l||i}}let t=/^==(?![=\\s])(.+?)(?<!\\s)==(?!=)/.exec(n);if(t)return{type:"mark",raw:t[0],tokens:this.lexer.inlineTokens(t[1])}}}]});var oe=window.document,fr=oe.getElementById("article")?.textContent;if(!fr)throw Error("缺少分享内容。");var q=JSON.parse(fr);if(q?.version!==1||!Array.isArray(q.steps)||!q.steps.length||!Array.isArray(q.nodes)||!Array.isArray(q.sources))throw Error("分享内容损坏或版本不支持。");var gr=new Map(q.nodes.map(n=>[n.nodeId,n])),cn=new Map(q.sources.map(n=>[n.sourceId,n])),Qs=new Map(q.steps.map(n=>[n.stepId,n])),le=new Map,bt=new Map,sn=[];for(let n of q.steps)le.has(n.nodeId)||le.set(n.nodeId,[]),le.get(n.nodeId).push(n),sn.length=n.depth,n.depth&&bt.set(n,sn.at(-1)),sn.push(n);var Ne=n=>gr.get(n.nodeId),kr=n=>"L"+n.start+(n.start===n.end?"":"–"+n.end);function k(n,e,t="",r=""){let s=n.ownerDocument.createElement(e);return s.className=t,s.textContent=r,n.append(s),s}function D(n,e,t,r=""){let s=k(n,"button",r,e);return s.onclick=t,s}function ln(n,e,t){if(!/^https:\\/\\/github\\.com\\/[\\w.-]+\\/[\\w.-]+\\/blob\\/[0-9a-f]{40}\\/[^?#]+#L\\d+(?:-L\\d+)?$/.test(t)){n.append(e);return}let r=k(n,"a","",e);r.href=t,r.target="_blank",r.rel="noopener noreferrer"}function Ve(n,e){for(let t of hr(e))switch(t.type){case"space":break;case"br":k(n,"br");break;case"strong":case"em":case"del":case"mark":case"blockquote":Ve(k(n,t.type),t.tokens);break;case"heading":case"paragraph":Ve(k(n,t.type==="heading"?"h3":"p"),t.tokens);break;case"code":k(k(n,"pre"),"code","",t.text);break;case"codespan":k(n,"code","",t.text);break;case"list":{let r=k(n,t.ordered?"ol":"ul");for(let s of t.items)Ve(k(r,"li"),s.tokens);break}case"escape":n.append(t.text);break;case"text":t.tokens?Ve(n,t.tokens):n.append(t.text);break;case"link":{let r=t.href.slice(6);t.href.startsWith("#node=")&&gr.has(r)?D(n,t.text,()=>br(r),"link"):ln(n,t.text,t.href);break}default:n.append(t.raw)}}function Ce(n,e,t=""){if(!e)return;let r=k(n,"div","md "+t);try{Ve(r,Q.lex(e,ur.defaults))}catch{r.textContent=e}}var ue=k(oe.body,"header"),mt=D(ue,"☰",()=>Tt(!oe.body.classList.contains("open")),"icon");mt.title="切换大纲";mt.setAttribute("aria-label",mt.title);k(ue,"b","brand","Code Outline");var Us=D(ue,"←",()=>dn(-1),"icon"),Xs=D(ue,"→",()=>dn(1),"icon");Us.title="后退";Xs.title="前进";k(ue,"h1","",q.title);var Ks=D(ue,"◐",()=>{let n=getComputedStyle(oe.documentElement).colorScheme==="dark";oe.documentElement.dataset.theme=n?"light":"dark"},"icon");Ks.title="切换明暗主题";var wt=D(ue,"复制定位",()=>{ti()},"copy"),pn=k(oe.body,"main"),Rt=k(pn,"nav"),At=k(pn,"article");D(pn,"关闭大纲",()=>Tt(!1),"shade");var hn=()=>matchMedia("(max-width: 760px)").matches;function Tt(n){if(!hn()){oe.body.classList.toggle("hide");return}oe.body.classList.toggle("open",n),n?J.get(j)?.name.focus():mt.focus()}var un=k(Rt,"section","intro");k(un,"h2","",q.title);Ce(un,q.intro);Ce(un,q.scene,"scene");var xr=k(Rt,"div","treebar");k(xr,"strong","","分析大纲 · "+q.steps.length);var Js=D(xr,"折叠全部",()=>{let n=!V.size;if(V.clear(),n)for(let[e,t]of J)t.arrow&&V.add(e);yt()},"link"),Vs=k(Rt,"div","tree"),J=new Map,V=new Set,j=q.steps[0],ze;for(let[n,e]of q.steps.entries()){let t=Ne(e),r=k(Vs,"div","item");r.style.paddingLeft=Math.min(e.depth*14,100)+"px";let s;q.steps[n+1]?.depth>e.depth?(s=D(r,"⌄",()=>{V.has(e)?V.delete(e):V.add(e),yt()},"fold"),s.setAttribute("aria-label","展开或折叠 "+t.title)):k(r,"span","dot","·");let i=D(r,"",()=>Ie(e),"name");k(i,"span","caption",t.title),k(i,"small","",kr(t)+(t.note?"  "+t.note:"")),t.lines.length&&k(i,"small","","批注 · "+t.lines.map(([l])=>"L"+l).join("、")),J.set(e,{row:r,name:i,arrow:s})}function yt(){let n=1/0;for(let[e,{row:t,arrow:r,name:s}]of J){e.depth<=n&&(n=1/0),t.hidden=e.depth>n,!t.hidden&&V.has(e)&&(n=e.depth),r&&(r.textContent=V.has(e)?"›":"⌄",r.setAttribute("aria-expanded",String(!V.has(e))));let i=e===j&&!on.textContent;t.classList.toggle("current",i),i?s.setAttribute("aria-current","true"):s.removeAttribute("aria-current")}Js.textContent=V.size?"展开全部":"折叠全部"}var on=k(At,"div","error"),W=k(At,"section","summary"),je=k(At,"div","file"),F=k(At,"div","code");F.tabIndex=0;F.setAttribute("aria-label","源码");function br(n){let e=le.get(n)?.[0];e&&Ie(e)}function Ys(){W.replaceChildren(),je.replaceChildren();let n=Ne(j),e=cn.get(n.sourceId),t=k(W,"div","meta");k(t,"span","badge",n.kind),k(t,"span","",kr(n)),n.status!=="未标记"&&k(t,"span","status",n.status),n.field&&k(t,"span","",n.field);let r=le.get(n.nodeId);if(r.length>1)for(let[l,o]of r.entries())D(t,"引用 "+(l+1),()=>Ie(o),o===j?"active":"");k(W,"h2","",n.title),Ce(W,n.note),Ce(W,j.context,"context");for(let l of j.objects)k(W,"p","context",l);if(n.detail){let l=k(W,"details");l.open=!0,k(l,"summary","","详细笔记"),Ce(l,n.detail)}function s(l,o,c){o?D(l,c+" ↗",()=>br(o),"link"):k(l,"small",""," · 未随本页分享")}if(n.lines.length){let l=k(W,"div","choices");k(l,"small","","行批注");for(let[o]of n.lines)D(l,"L"+o,()=>Ie(j,o))}n.call!==void 0&&s(W,n.call,"进入定义"),j.via!==void 0&&s(W,j.via,"进入路径 · 调用点");for(let l of n.evidence){let o=k(W,"div","evidence");k(o,"strong","","L"+l.line+" · "+l.kind+" "+l.label),s(o,l.target,"查看关联"),l.url&&ln(o,"查看依据 ↗",l.url),Ce(o,l.note)}if(ze){let l=mr(e,ze);if(l.length>1){let o=k(W,"div","choices");k(o,"small","","L"+ze+" 的分析");for(let c of l)D(o,c.title,()=>Ie(c===n?j:le.get(c.nodeId)[0],ze),c===n?"active":"")}}k(je,"b","",e.path);let i=k(je,"span","",e.repo+" @ "+e.sha.slice(0,8));i.title=e.sha,n.url&&ln(je,"GitHub ↗",n.url),W.scrollTop=0}var et=new Map;for(let n of q.sources)et.set(n,{ranges:[],max:[],notes:new Map,offsets:[],size:0});for(let n of q.nodes){let e=et.get(cn.get(n.sourceId));e.ranges.push(n);for(let[t,r]of n.lines)e.notes.has(t)||e.notes.set(t,[]),e.notes.get(t).push([n,r])}for(let[n,e]of et){e.ranges.sort((t,r)=>t.start-r.start);for(let t of e.ranges)e.max.push(Math.max(t.end,e.max.at(-1)??0));for(let t of n.segments)e.offsets.push(e.size),e.size+=t.lines.length+1;e.size--}function mr(n,e){let t=et.get(n),r=[],s=0,i=t.ranges.length;for(;s<i;){let l=s+i>>1;t.ranges[l].start<=e?s=l+1:i=l}for(let l=s-1;l>=0&&t.max[l]>=e;l--)t.ranges[l].end>=e&&r.push(t.ranges[l]);return r.sort((l,o)=>l.end-l.start-(o.end-o.start))}function ei(n,e){let t=/(\\/\\/.*|\\/\\*.*?(?:\\*\\/|$)|"(?:\\\\.|[^"\\\\])*"|\\b(?:if|else|for|while|switch|case|break|return|static|const|struct|enum|unsigned|int|void|char|bool|long|let|fn|mut|pub|impl|match|true|false|NULL)\\b|\\b\\d+\\b|\\b\\w+(?=\\())/g,r=0;for(let s of e.matchAll(t)){let i=s.index;n.append(e.slice(r,i)),r=i+s[0].length,k(n,"span",s[0][0]==="/"?"comment":s[0][0]===\'"\'?"string":e[r]==="("?"function":"keyword",s[0])}n.append(e.slice(r))}var dr,He=0,Ze=0,Je=new Map;function an(n){let e=Ne(j),t=cn.get(e.sourceId),r=et.get(t),s=ze??e.start,i=t.segments.findIndex(c=>c.start<=s&&c.start+c.lines.length>s),l=r.offsets[i]+s-t.segments[i].start;if(n!==void 0||t!==dr||!Je.has(s)){F.style.setProperty("--digits",String(t.segments.at(-1).start+t.segments.at(-1).lines.length-1).length+3+"ch"),dr=t,Je.clear(),F.replaceChildren(),He=Math.max(0,Math.min(r.size-400,n??l-90)),Ze=Math.min(r.size,He+400),He&&D(F,"↑ 上一段源码",()=>an(He-380),"load");for(let[c,p]of t.segments.entries()){let a=r.offsets[c];if(a>Ze)break;a>He&&a<=Ze&&k(F,"div","gap","⋯  未分享的行  ⋯");for(let u=Math.max(0,He-a);u<Math.min(Ze-a,p.lines.length);u++){let h=p.start+u,f=k(F,"div","row");Je.set(h,f),D(f,String(h),()=>{let y=Ne(j);Ie(y.start<=h&&y.end>=h?j:le.get(mr(t,h)[0].nodeId)[0],h)},"number").setAttribute("aria-label","定位 L"+h),ei(k(f,"code"),p.lines[u]);for(let[y,b]of r.notes.get(h)??[]){f.classList.add("annotated");let E=k(f,"aside");D(E,y.title,()=>Ie(le.get(y.nodeId)[0],h),"link"),Ce(E,b)}}}Ze<r.size&&D(F,"下一段源码 ↓",()=>an(Ze-20),"load")}for(let[c,p]of Je)p.classList.toggle("selected",c>=e.start&&c<=e.end),p.classList.toggle("target",s===c),s===c?p.setAttribute("aria-current","location"):p.removeAttribute("aria-current");if(n!==void 0){F.scrollTop=0;return}let o=Je.get(s);F.scrollTop+=o.getBoundingClientRect().top-F.getBoundingClientRect().top-Math.min(120,F.clientHeight*.28),F.scrollLeft=0}function wr(n,e){let t=Ne(n);return"#node="+n.nodeId+"&source="+t.sourceId+"&step="+n.stepId+(e?"&line="+e:"")}function Ie(n,e){hn()&&oe.body.classList.contains("open")&&Tt(!1);let t=wr(n,e);location.protocol==="about:"?(St[Ye]!==t&&St.splice(++Ye,1/0,t),We()):location.hash===t?We():location.hash=t}var St=[""],Ye=0;function dn(n){if(location.protocol!=="about:"){history.go(n);return}St[Ye+n]!==void 0&&(Ye+=n,We())}function We(){let n=new URLSearchParams((St[Ye]||location.hash).slice(1)),e=n.get("node"),t=n.get("step"),r=t?Qs.get(t):e?le.get(e)?.[0]:location.hash?void 0:q.steps[0],s=n.has("line")?Number(n.get("line")):void 0,i=o=>{on.textContent=o,W.hidden=je.hidden=F.hidden=!0,wt.disabled=!0,yt()};if(!r||e&&r.nodeId!==e)return i("此节点或步骤已移除，请从大纲重新选择。");let l=Ne(r);if(n.has("source")&&n.get("source")!==l.sourceId)return i("源码版本已变化，旧定位已失效。");if(s!==void 0&&(!n.has("source")||!Number.isSafeInteger(s)||s<l.start||s>l.end))return i("行号已失效或缺少原始版本信息。");W.hidden=je.hidden=F.hidden=!1,wt.disabled=!1,on.textContent="",j=r,ze=s;for(let o=bt.get(r);o;o=bt.get(o))V.delete(o);yt(),Ys(),an(),J.get(j).row.scrollIntoView?.({block:"nearest"})}async function ti(){let n=wr(j,ze),e=location.protocol==="https:"&&window.top===window.self?location.origin+location.pathname+n:n;try{await navigator.clipboard.writeText(e),wt.textContent="已复制",window.setTimeout(()=>wt.textContent="复制定位",1500)}catch{let t=k(ue,"input");t.value=e,t.setAttribute("aria-label","复制定位"),t.select(),t.onblur=()=>t.remove()}}window.addEventListener("hashchange",We);window.addEventListener("pageshow",We);window.addEventListener("keydown",n=>{if(n.altKey&&["ArrowLeft","ArrowRight"].includes(n.key)){n.preventDefault(),dn(n.key==="ArrowLeft"?-1:1);return}if(n.key==="Escape"&&hn()){Tt(!1);return}if(!Rt.contains(n.target)||!n.key.startsWith("Arrow"))return;n.preventDefault();let e=[...J.keys()].filter(s=>!J.get(s).row.hidden),t=e.find(s=>J.get(s).row.contains(n.target))??j,r=e.indexOf(t);if(n.key==="ArrowRight"||n.key==="ArrowLeft"){let s=n.key==="ArrowRight";if(J.get(t)?.arrow&&V.has(t)===s){J.get(t).arrow.click();return}let i=s?e[r+1]:bt.get(t);i&&J.get(i).name.focus()}else{let s=e[r+(n.key==="ArrowDown"?1:-1)];s&&J.get(s).name.focus()}});history.scrollRestoration="manual";We();})();\n\n/*!\n# License information\n\n## Contribution License Agreement\n\nIf you contribute code to this project, you are implicitly allowing your code\nto be distributed under the MIT license. You are also implicitly verifying that\nall code is your original work. `</legalese>`\n\n## Marked\n\nCopyright (c) 2018+, MarkedJS (https://github.com/markedjs/)\nCopyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n\n## Markdown\n\nCopyright © 2004, John Gruber\nhttp://daringfireball.net/\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n* Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n\nThis software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.\n\n*/'}<\/script></body></html>`;
 }
 
 // src/share-modal.ts
@@ -19019,7 +19067,7 @@ var Sharing = class {
     try {
       this.library.rename(old, path);
     } catch (e) {
-      new import_obsidian33.Notice("更新分享映射失败 · " + String(e));
+      new import_obsidian34.Notice("更新分享映射失败 · " + String(e));
     }
   }
   open(origin2, view, prior) {
@@ -19059,7 +19107,7 @@ var Sharing = class {
                   modal.close();
                   this.manage();
                 } catch (e) {
-                  new import_obsidian33.Notice(String(e));
+                  new import_obsidian34.Notice(String(e));
                 }
               };
               confirm.open();
@@ -19080,12 +19128,12 @@ var Sharing = class {
           modal.close();
           this.manage();
         } catch (e) {
-          new import_obsidian33.Notice(String(e));
+          new import_obsidian34.Notice(String(e));
         }
       };
       modal.open();
     } catch (e) {
-      new import_obsidian33.Notice(String(e));
+      new import_obsidian34.Notice(String(e));
     }
   }
 };
@@ -19233,7 +19281,7 @@ var ShareModal = class extends CodeOutlineModal {
       };
       publish.onclick = () => {
         if (preview.local.length) {
-          new import_obsidian33.Notice("本地 Git 来源仅可离线保存，请移除并重新预览。");
+          new import_obsidian34.Notice("本地 Git 来源仅可离线保存，请移除并重新预览。");
           return;
         }
         const valid2 = () => {
@@ -19260,9 +19308,9 @@ var ShareModal = class extends CodeOutlineModal {
             if (!ack.checked || !this.contentEl.isConnected || result !== this.result || this.revision !== this.service.revision())
               throw Error("已取消或内容已变化，请重新预览。");
           });
-          new import_obsidian33.Notice("已保存 · " + file2);
+          new import_obsidian34.Notice("已保存 · " + file2);
         } catch (e) {
-          new import_obsidian33.Notice(String(e));
+          new import_obsidian34.Notice(String(e));
         } finally {
           save.disabled = !ack.checked;
         }
@@ -19432,7 +19480,7 @@ var TransferService = class {
 var import_commands6 = require("@codemirror/commands");
 var import_state5 = require("@codemirror/state");
 var import_view3 = require("@codemirror/view");
-var import_obsidian34 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 function freshId(used) {
   let id;
   do {
@@ -19446,7 +19494,7 @@ function freshId(used) {
 function createOutlineWrites(ctx) {
   function unchanged(view, snapshot) {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
-    new import_obsidian34.Notice("笔记已变化，请重新打开后再保存");
+    new import_obsidian35.Notice("笔记已变化，请重新打开后再保存");
     return false;
   }
   function commit(view, tree2, build, id, parentId, deleting, keepPosition = false, reassigned, form) {
@@ -19487,7 +19535,7 @@ function createOutlineWrites(ctx) {
       });
       return true;
     } catch (err) {
-      new import_obsidian34.Notice(err instanceof Error ? err.message : "未能更新大纲");
+      new import_obsidian35.Notice(err instanceof Error ? err.message : "未能更新大纲");
       return false;
     }
   }
@@ -19502,7 +19550,7 @@ function createOutlineWrites(ctx) {
     const path = filePath(view);
     return { tree: tree2, save: (id, title) => {
       if (filePath(view) !== path) {
-        new import_obsidian34.Notice("笔记已切换，请重新打开。");
+        new import_obsidian35.Notice("笔记已切换，请重新打开。");
         return false;
       }
       return commit(view, tree2, () => tree2.splitOutline(id, title), id, "");
@@ -19515,7 +19563,7 @@ function createOutlineWrites(ctx) {
 }
 
 // src/plugin/outline-forms.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian40 = require("obsidian");
 
 // src/detail-editor.ts
 function detailEditor(parent, app, initial, path) {
@@ -19547,13 +19595,14 @@ function detailEditor(parent, app, initial, path) {
     }
     renderer = noteRenderer(app, path(), true);
     const target = preview.createDiv();
-    void renderer.markdown(target, input.value)?.then(() => {
+    void renderer.renderMarkdown(target, input.value)?.then(() => {
       if (target.parentElement === preview) preview.scrollTop = atEnd ? preview.scrollHeight : top;
     });
   };
   const select = (mode) => {
     for (const button5 of modes.querySelectorAll("button"))
       button5.setAttribute("aria-pressed", String(button5.dataset.mode === mode));
+    body.dataset.mode = mode;
     input.hidden = mode === "preview";
     preview.hidden = mode === "edit";
     refresh();
@@ -19577,10 +19626,10 @@ function detailEditor(parent, app, initial, path) {
 }
 
 // src/editor-window.ts
-var import_obsidian35 = require("obsidian");
+var import_obsidian36 = require("obsidian");
 var EDITOR_VIEW = "code-outline-editor";
 function editorView(leaf) {
-  return new class extends import_obsidian35.ItemView {
+  return new class extends import_obsidian36.ItemView {
     constructor() {
       super(...arguments);
       this.closed = false;
@@ -19634,7 +19683,7 @@ async function openEditorWindow(app, root2, caption, release) {
     return leaf;
   } catch (error) {
     leaf?.detach();
-    new import_obsidian35.Notice("无法打开独立编辑窗口：" + String(error));
+    new import_obsidian36.Notice("无法打开独立编辑窗口：" + String(error));
   }
 }
 
@@ -19713,6 +19762,8 @@ function outlineSourcePicker(root2, create, context, close) {
     fresh.setAttribute("aria-pressed", String(!move));
     existing.setAttribute("aria-pressed", String(move));
     create.hidden = move;
+    const focus = root2.querySelector(".co-editor-focus");
+    if (focus) focus.hidden = move;
     if (move) panel ?? (panel = splitForm(root2, context, close));
     if (panel) panel.form.hidden = !move;
     if (move) panel?.focus();
@@ -19738,7 +19789,7 @@ var SplitOutlineModal = class extends CodeOutlineModal {
 };
 
 // src/declaration-picker.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 function parseRange(ref, text) {
   const match = /^L?(\d+)(?:\s*[-–]\s*L?(\d+))?$/i.exec(text.trim());
   if (!match) throw Error("请输入行号或范围，例如 12 或 12-36。");
@@ -19843,7 +19894,7 @@ var PromoteFieldModal = class extends CodeOutlineModal {
       try {
         if (this.save(read2().choice)) this.close();
       } catch (e) {
-        new import_obsidian36.Notice(String(e));
+        new import_obsidian37.Notice(String(e));
       }
     };
   }
@@ -19928,7 +19979,7 @@ function structureEditor(form, initial) {
 }
 
 // src/archive-panel.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   const { service, source } = ctx;
   const panel = form.createDiv({ cls: "co-archive" });
@@ -20048,11 +20099,11 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   }, save: async (value, again) => {
     if (busy) return;
     if (!plan || plan.analysis.ref.url !== value.ref.url) {
-      new import_obsidian37.Notice(previewError || "请等待归档预览完成。");
+      new import_obsidian38.Notice(previewError || "请等待归档预览完成。");
       return;
     }
     if (plan.ambiguous) {
-      new import_obsidian37.Notice("请选择目标笔记。");
+      new import_obsidian38.Notice("请选择目标笔记。");
       return;
     }
     busy = true;
@@ -20071,7 +20122,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
       close();
       ctx.done(node, link, again, reopen);
     } catch (e) {
-      new import_obsidian37.Notice(String(e));
+      new import_obsidian38.Notice(String(e));
     } finally {
       busy = false;
       form.inert = false;
@@ -20080,7 +20131,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
 }
 
 // src/modal.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 var OutlineModal = class extends CodeOutlineModal {
   constructor(app, store, initial, editing, parents, saveValue, remove, newBlock = false, descendants2 = [], defining, findDuplicates, archive, split) {
     super(app);
@@ -20108,7 +20159,7 @@ var OutlineModal = class extends CodeOutlineModal {
   }
   sameNote() {
     if (!this.origin || filePath(this.origin) === this.path) return true;
-    new import_obsidian38.Notice("原笔记已切换，请回到原笔记后再保存。");
+    new import_obsidian39.Notice("原笔记已切换，请回到原笔记后再保存。");
     return false;
   }
   finish() {
@@ -20123,7 +20174,7 @@ var OutlineModal = class extends CodeOutlineModal {
     const caption = this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码";
     header2.createEl("h2", { text: caption });
     const popout = header2.createEl("button", { type: "button", cls: "co-editor-popout", attr: { title: "在独立窗口继续编辑，返回原页查看代码" } });
-    (0, import_obsidian38.setIcon)(popout, "external-link");
+    (0, import_obsidian39.setIcon)(popout, "external-link");
     popout.createSpan({ text: "独立窗口" });
     const focus = header2.createEl("button", { type: "button", cls: "co-editor-focus", text: "专注写作", attr: { "aria-pressed": "false" } });
     const form = root2.createEl("form", { cls: "co-node-form" });
@@ -20234,7 +20285,7 @@ var OutlineModal = class extends CodeOutlineModal {
         option2.dataset.group = kind2;
         option2.setAttribute("aria-pressed", String(style[kind2] === key3));
         if (kind2 === "color") option2.createSpan({ cls: "co-swatch" }).dataset.color = key3;
-        else (0, import_obsidian38.setIcon)(option2, key3 === "none" ? "minus" : key3);
+        else (0, import_obsidian39.setIcon)(option2, key3 === "none" ? "minus" : key3);
         option2.onclick = () => {
           Object.assign(style, { [kind2]: key3 });
           group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === option2)));
@@ -20387,12 +20438,12 @@ var OutlineModal = class extends CodeOutlineModal {
         notes: notes2,
         selectRange: (next, whole) => {
           if (this.editing && this.initial.declaration) {
-            new import_obsidian38.Notice("声明范围固定，可添加普通子节点记录局部源码。");
+            new import_obsidian39.Notice("声明范围固定，可添加普通子节点记录局部源码。");
             return false;
           }
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
-            new import_obsidian38.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
+            new import_obsidian39.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
             return false;
           }
           if (whole && !kind) updateKind("function");
@@ -20408,7 +20459,7 @@ var OutlineModal = class extends CodeOutlineModal {
             try {
               encodeAnnotation(parseRef(current), line, text);
             } catch (e) {
-              new import_obsidian38.Notice(String(e));
+              new import_obsidian39.Notice(String(e));
               return false;
             }
             noteSource = current;
@@ -20452,25 +20503,25 @@ var OutlineModal = class extends CodeOutlineModal {
       if (!this.routing?.active() && !this.sameNote()) return;
       const ref = parseRef(url.value.trim());
       if (!ref) {
-        new import_obsidian38.Notice("请输入包含完整提交 SHA 和行号的源码链接");
+        new import_obsidian39.Notice("请输入包含完整提交 SHA 和行号的源码链接");
         url.focus();
         return;
       }
       const draft = preview.querySelector(".co-line-input");
       if (draft?.value.trim()) {
-        new import_obsidian38.Notice("请先保存或取消行批注，再保存节点。");
+        new import_obsidian39.Notice("请先保存或取消行批注，再保存节点。");
         draft.focus();
         return;
       }
       if (!compatible(ref)) {
-        new import_obsidian38.Notice("新链接不包含原行批注，未保存修改。");
+        new import_obsidian39.Notice("新链接不包含原行批注，未保存修改。");
         return;
       }
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
       if (recursion && !recursion(ref, "", "", true)) return;
       if (!confirmRange.hidden && !confirmBox.checked) {
-        new import_obsidian38.Notice("请确认范围外的子节点。");
+        new import_obsidian39.Notice("请确认范围外的子节点。");
         confirmBox.focus();
         return;
       }
@@ -20478,17 +20529,17 @@ var OutlineModal = class extends CodeOutlineModal {
       try {
         structureValue = structure.read(ref, title.value.trim());
       } catch (e) {
-        new import_obsidian38.Notice(e instanceof Error ? e.message : String(e));
+        new import_obsidian39.Notice(e instanceof Error ? e.message : String(e));
         return;
       }
       if (!title.value.trim() && structureValue.declaration) title.value = structureValue.declaration.name;
       if (!this.routing?.active() && !title.value.trim()) {
-        new import_obsidian38.Notice("请填写标题");
+        new import_obsidian39.Notice("请填写标题");
         title.focus();
         return;
       }
       if (/<!-- co-(?:style|type|status) /.test(note2.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
-        new import_obsidian38.Notice("注释中包含插件保留的格式标记。");
+        new import_obsidian39.Notice("注释中包含插件保留的格式标记。");
         return;
       }
       const value = {
@@ -20599,7 +20650,7 @@ var DeleteModal = class extends CodeOutlineModal {
     } else hint.textContent = "这个节点没有子节点。";
     confirm.onclick = () => {
       if (this.preview && revision2 !== this.revision?.()) {
-        new import_obsidian38.Notice("笔记有变化，请重新核对引用。");
+        new import_obsidian39.Notice("笔记有变化，请重新核对引用。");
         load();
         return;
       }
@@ -20676,11 +20727,11 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url || !sameFile(n.entry.ref, draft.ref) || !ctx.writes.unchanged(view, tree.text)) {
-      new import_obsidian39.Notice("源码节点已变化，请重新选择。");
+      new import_obsidian40.Notice("源码节点已变化，请重新选择。");
       return false;
     }
     if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type|status) /.test(draft.note)) {
-      new import_obsidian39.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
+      new import_obsidian40.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
       return false;
     }
     const used = new Map(tree.byId);
@@ -20695,7 +20746,7 @@ function createOutlineForms(ctx) {
         const plan = tree.split(n, draft, allocate);
         return ctx.writes.commit(view, tree, () => plan.changes, entry.id, sibling, void 0, false, plan.parents);
       } catch (e) {
-        new import_obsidian39.Notice(e instanceof Error ? e.message : "拆分失败");
+        new import_obsidian40.Notice(e instanceof Error ? e.message : "拆分失败");
         return false;
       }
     }
@@ -20705,7 +20756,7 @@ function createOutlineForms(ctx) {
     if (draft.mode === "child") {
       const parent = tree.byId.get(parentId);
       if (!parent || parent.index < n.index || parent.index > n.index + n.count || !contains(parent.entry.ref, draft.ref)) {
-        new import_obsidian39.Notice("父节点范围已改变，请重新选择。");
+        new import_obsidian40.Notice("父节点范围已改变，请重新选择。");
         return false;
       }
     }
@@ -20723,7 +20774,7 @@ function createOutlineForms(ctx) {
       }, id, value.parentId, void 0, true, void 0, value));
       ctx.writes.placed(view, value, saved);
       if (saved && ctx.reader?.view === view && !ctx.reader.includesNode(value.parentId))
-        new import_obsidian39.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
+        new import_obsidian40.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = ctx.tree(view).byId.get(id);
         window.setTimeout(() => {
@@ -20739,7 +20790,7 @@ function createOutlineForms(ctx) {
   function changeStatus(view, entry, after) {
     const tree = ctx.tree(view), node = tree.byId.get(entry.id);
     if (!node || node.entry.ref.url !== entry.ref.url || node.entry.status !== entry.status) {
-      new import_obsidian39.Notice("节点状态已变化，请重新选择。");
+      new import_obsidian40.Notice("节点状态已变化，请重新选择。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
@@ -20754,7 +20805,7 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.ref.url !== entry.ref.url || n.entry.lineNotes.get(line) !== entry.lineNotes.get(line)) {
-      new import_obsidian39.Notice("批注已变化，请重新展开源码。");
+      new import_obsidian40.Notice("批注已变化，请重新展开源码。");
       return false;
     }
     const lineNotes = new Map(n.entry.lineNotes);
@@ -20768,7 +20819,7 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian39.Notice("节点已变化，请重新打开");
+      new import_obsidian40.Notice("节点已变化，请重新打开");
       return;
     }
     const { ref, title, note: note2, detail, id, lineNotes, style, kind, target, status } = n.entry;
@@ -20794,7 +20845,7 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian39.Notice("节点已变化，请重新打开");
+      new import_obsidian40.Notice("节点已变化，请重新打开");
       return;
     }
     const path = filePath(view);
@@ -20812,7 +20863,7 @@ function createOutlineForms(ctx) {
     const notes2 = tree.nodes.slice(n.index, n.index + n.count + 1).reduce((sum, node) => sum + node.entry.lineNotes.size, 0);
     new DeleteModal(ctx.app, n.entry.title, n.count, (subtree) => {
       if (filePath(view) !== path) {
-        new import_obsidian39.Notice("笔记已切换，请重新打开。");
+        new import_obsidian40.Notice("笔记已切换，请重新打开。");
         return false;
       }
       return ctx.writes.commit(view, tree, () => tree.remove(n, subtree), entry.id, "", subtree ? "subtree" : "only");
@@ -20822,7 +20873,7 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.block !== entry.id) {
-      new import_obsidian39.Notice("大纲已变化，请重新选择。");
+      new import_obsidian40.Notice("大纲已变化，请重新选择。");
       return;
     }
     new OutlineTitleModal(
@@ -20835,18 +20886,18 @@ function createOutlineForms(ctx) {
     const tree = ctx.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number - 1)) {
-      new import_obsidian39.Notice("请在代码块或属性之外插入源码");
+      new import_obsidian40.Notice("请在代码块或属性之外插入源码");
       return;
     }
     const marker = !after && tree.blocked(line.from);
     const first = separate && marker && marker.supported ? marker.first : void 0;
     if (marker && first === void 0) {
-      new import_obsidian39.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
+      new import_obsidian40.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
       return;
     }
     const target = after ? tree.byId.get(after.id) : !pastedUrl ? tree.nodes.find((n) => n.entry.from === first || n.entry.from <= line.from && n.entry.to >= line.from) : void 0;
     if (after && target?.entry.from !== after.from) {
-      new import_obsidian39.Notice("节点已变化，请重新添加");
+      new import_obsidian40.Notice("节点已变化，请重新添加");
       return;
     }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
@@ -20887,7 +20938,7 @@ function createOutlineForms(ctx) {
 // src/plugin/archive-actions.ts
 var import_commands7 = require("@codemirror/commands");
 var import_view4 = require("@codemirror/view");
-var import_obsidian40 = require("obsidian");
+var import_obsidian41 = require("obsidian");
 function createArchiveActions(ctx) {
   function archiveOnly(view, initial = {}, after) {
     const archive = archiveContext(view, true, after);
@@ -20899,7 +20950,7 @@ function createArchiveActions(ctx) {
     const source = view && line && !view.state.readOnly && !line.text.trim() && view.state.selection.main.empty && view.state.selection.ranges.length === 1 && inProse(doc.toString(), pos) ? view : void 0;
     const selection = source?.state.selection;
     return { service: ctx.archives, source, only, done: (node, link, again, reopen) => {
-      const open = () => void ctx.openIndexed(node, view).catch((e) => new import_obsidian40.Notice(String(e)));
+      const open = () => void ctx.openIndexed(node, view).catch((e) => new import_obsidian41.Notice(String(e)));
       let failed = false;
       if (view && view.dom.isConnected && filePath(view) === node.path) {
         const n = ctx.tree(view).byId.get(node.entry.id);
@@ -20912,8 +20963,8 @@ function createArchiveActions(ctx) {
       if (link && source && node.path !== path) {
         try {
           const workspace = ctx.app.workspace;
-          const active = workspace.getActiveViewOfType(import_obsidian40.MarkdownView)?.editor?.cm;
-          if (active !== source && workspace.activeLeaf?.view.getViewType() !== EDITOR_VIEW || !selection || !source.state.selection.eq(selection) || !source.dom.isConnected || source.state.doc !== doc || source.state.readOnly || filePath(source) !== path)
+          const active = workspace.getActiveViewOfType(import_obsidian41.MarkdownView)?.editor?.cm;
+          if (active !== source && workspace.getActiveViewOfType(import_obsidian41.ItemView)?.getViewType() !== EDITOR_VIEW || !selection || !source.state.selection.eq(selection) || !source.dom.isConnected || source.state.doc !== doc || source.state.readOnly || filePath(source) !== path)
             throw Error("原笔记已变化");
           const resolved = ctx.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path);
           if (!resolved || resolved.path !== node.path) throw Error("尚无法确认引用目标");
@@ -20924,7 +20975,7 @@ function createArchiveActions(ctx) {
           failed = true;
         }
       }
-      archiveNotice(node, open, failed ? () => void retryLink(ctx.app, node).catch((e) => new import_obsidian40.Notice(String(e))) : void 0);
+      archiveNotice(node, open, failed ? () => void retryLink(ctx.app, node).catch((e) => new import_obsidian41.Notice(String(e))) : void 0);
       if (reopen && !after) open();
       after?.(node);
       if (again && !failed) window.setTimeout(() => archiveOnly(source), 0);
@@ -20934,7 +20985,7 @@ function createArchiveActions(ctx) {
 }
 
 // src/plugin/reader-actions.ts
-var import_obsidian45 = require("obsidian");
+var import_obsidian46 = require("obsidian");
 
 // src/reader-path.ts
 function steps(frame, index, entries = frame.branch) {
@@ -20999,7 +21050,7 @@ function fieldHover(host, list, renderer, edit) {
     } });
     const dot = trigger.createSpan({ cls: "co-field-status", attr: { "aria-hidden": "true" } });
     if (entry.status) styleStatus(dot, entry.status);
-    const panel = doc.createElement("div");
+    const panel = doc.adoptNode(createDiv());
     panel.className = "co-field-card";
     panel.tabIndex = -1;
     panel.setAttribute("role", "dialog");
@@ -21101,7 +21152,7 @@ function fieldHover(host, list, renderer, edit) {
 }
 
 // src/comparison.ts
-var import_obsidian41 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 var import_commands8 = require("@codemirror/commands");
 var ComparisonPane = class {
   constructor(app, host, destination2, store, actions) {
@@ -21144,7 +21195,7 @@ var ComparisonPane = class {
     const controls = head.createDiv({ cls: "co-compare-controls" });
     const button5 = (name3, icon, run) => {
       const b = controls.createEl("button", { type: "button", cls: "co-reader-control", attr: { title: name3, "aria-label": name3 } });
-      (0, import_obsidian41.setIcon)(b, icon);
+      (0, import_obsidian42.setIcon)(b, icon);
       b.onclick = run;
       return b;
     };
@@ -21193,7 +21244,7 @@ var ComparisonPane = class {
     const children = descendants(rows, at2, localDefinitions(rows, () => snapshot));
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
-      new import_obsidian41.Notice("对照笔记已变化，请重新选择后保存。");
+      new import_obsidian42.Notice("对照笔记已变化，请重新选择后保存。");
       return false;
     };
     this.dispose = renderPreview(body, entry.ref, this.store, void 0, () => this.actions.edit(this.view, entry), {
@@ -21239,11 +21290,11 @@ var ComparisonPane = class {
 };
 
 // src/reader.ts
-var import_obsidian42 = require("obsidian");
+var import_obsidian43 = require("obsidian");
 var import_commands9 = require("@codemirror/commands");
 function control(host, icon, title, run) {
   const b = host.createEl("button", { type: "button", cls: "co-reader-control", attr: { title, "aria-label": title } });
-  (0, import_obsidian42.setIcon)(b, icon);
+  (0, import_obsidian43.setIcon)(b, icon);
   b.onclick = run;
   return b;
 }
@@ -21305,7 +21356,7 @@ var FunctionReader = class extends CodeOutlineModal {
         const tail = continuation(this.pathFrames(), this.trail.length, route, current);
         drawRoute(box.createDiv(), route, (n, line) => {
           const token = ++this.navigationId, guard2 = service.guard();
-          void service.visit(n, route, line, () => this.live && this.navigationId === token && guard2()).catch((e) => new import_obsidian42.Notice(String(e) + " 请重新选择路径。"));
+          void service.visit(n, route, line, () => this.live && this.navigationId === token && guard2()).catch((e) => new import_obsidian43.Notice(String(e) + " 请重新选择路径。"));
         }, current, tail.map((n) => ({ ...n, visit: () => this.visitStep(n.index, n.entry) })));
         if (!box.querySelector("[aria-current]")) box.createDiv({ text: "当前位置 · " + current.entry.title });
         this.revealRouteStep();
@@ -21388,7 +21439,7 @@ var FunctionReader = class extends CodeOutlineModal {
     const service = this.actions.entries;
     if (service) {
       const trace = this.traceButton = control(bar, "route", "追溯入口", () => service.show(this.currentNode(), trace));
-      const toggle3 = this.routeToggle = control(bar, "waypoints", "入口路径", () => {
+      this.routeToggle = control(bar, "waypoints", "入口路径", () => {
         box.hidden = !box.hidden;
         this.drawEntryRoute();
       });
@@ -21547,7 +21598,7 @@ var FunctionReader = class extends CodeOutlineModal {
   focusStep(entry) {
     const node = this.byId.get(entry.id);
     if (node?.ref.url === entry.ref.url) this.locate(node, void 0, false);
-    else new import_obsidian42.Notice("阅读节点已移除或源码已变化，请重新打开。");
+    else new import_obsidian43.Notice("阅读节点已移除或源码已变化，请重新打开。");
   }
   revealRouteStep() {
     const list = this.routeBox?.querySelector(".co-entry-route");
@@ -21726,7 +21777,7 @@ var FunctionReader = class extends CodeOutlineModal {
     try {
       dest = this.checked(prior, focus);
     } catch (e) {
-      new import_obsidian42.Notice(String(e));
+      new import_obsidian43.Notice(String(e));
       return;
     }
     if (arrival) this.ahead = [];
@@ -21760,7 +21811,7 @@ var FunctionReader = class extends CodeOutlineModal {
       this.ahead = [];
       this.updateButtons();
       this.drawPaths();
-      new import_obsidian42.Notice(String(e));
+      new import_obsidian43.Notice(String(e));
     }
   }
   openAccess(dest, focus, line, restoreList) {
@@ -21810,13 +21861,13 @@ var FunctionReader = class extends CodeOutlineModal {
       const dest = call.kind === "call" ? await resolveTarget(this.hostApp, this.view, call.target) : { view: this.view, entry: call };
       if (!this.live || token !== this.navigationId || this.view.state.doc.toString() !== snapshot) return;
       if (call.kind === "call" && dest.view === this.view && dest.entry.id === this.root.id)
-        new import_obsidian42.Notice("已定位到当前定义 " + dest.entry.title + "。如需修改，请在调用点选择「更改定义关联」。");
+        new import_obsidian43.Notice("已定位到当前定义 " + dest.entry.title + "。如需修改，请在调用点选择「更改定义关联」。");
       this.openDestination(dest, call.kind === "call" ? {
         call: { path: this.file, entry: call },
         definition: { path: filePath(dest.view), entry: dest.entry }
       } : void 0);
     } catch (error) {
-      if (this.live && token === this.navigationId) new import_obsidian42.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
+      if (this.live && token === this.navigationId) new import_obsidian43.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
     }
   }
   navigationGuard() {
@@ -21904,11 +21955,11 @@ var FunctionReader = class extends CodeOutlineModal {
     }
     nav.jump(start2, entry.id === owner.id && (entry.kind === "function" || declaration(entry)?.field === "") ? start2 : end2, false);
   }
-  locate(entry, target, record = true) {
+  locate(entry, target, record2 = true) {
     if (!this.byId.has(entry.id)) return;
     ++this.navigationId;
-    if (record) this.accessLine = void 0;
-    if (!target && record) this.record(entry);
+    if (record2) this.accessLine = void 0;
+    if (!target && record2) this.record(entry);
     const owner = this.panelFor(entry);
     const next = owner.id === this.root.id ? void 0 : { id: owner.id, url: owner.ref.url };
     const switchPane = next?.id !== this.panel?.id;
@@ -21956,7 +22007,7 @@ var FunctionReader = class extends CodeOutlineModal {
     const rows = rowsFor(parseEntries(this.snapshot));
     const at2 = rows.findIndex((r) => r.entry.id === this.root.id);
     if (at2 < 0) {
-      new import_obsidian42.Notice("阅读节点已移除，已返回笔记。");
+      new import_obsidian43.Notice("阅读节点已移除，已返回笔记。");
       this.close();
       return;
     }
@@ -22019,7 +22070,7 @@ var FunctionReader = class extends CodeOutlineModal {
       const snapshot = this.snapshot, view = this.view;
       new FieldGroupModal(this.hostApp, layout.fields, fields, rename, (name3) => {
         if (!this.live || this.view !== view || this.root.id !== outline.id || view.state.doc.toString() !== snapshot) {
-          new import_obsidian42.Notice("笔记已变化，请重新打开分组。");
+          new import_obsidian43.Notice("笔记已变化，请重新打开分组。");
           return false;
         }
         if (!this.actions.group?.(fields, name3)) return false;
@@ -22174,7 +22225,7 @@ var FunctionReader = class extends CodeOutlineModal {
         if (icon !== "none" && (layout || entry.kind !== "block" || icon !== "layers")) {
           const symbol = title.createSpan();
           if (icon === "square-function") symbol.addClass("co-reader-symbol");
-          (0, import_obsidian42.setIcon)(symbol, icon);
+          (0, import_obsidian43.setIcon)(symbol, icon);
         }
         const caption = layout && decl?.field || row.displayTitle || entry.title;
         title.createSpan({ text: caption });
@@ -22199,7 +22250,7 @@ var FunctionReader = class extends CodeOutlineModal {
           if (!layout) {
             badge.setAttribute("aria-label", badge.title || statusLabel(entry.status));
             badge.empty();
-            (0, import_obsidian42.setIcon)(badge, analysisStatuses[entry.status].icon);
+            (0, import_obsidian43.setIcon)(badge, analysisStatuses[entry.status].icon);
           }
           if (this.actions.status) badge.onclick = () => this.actions.status?.(entry);
         }
@@ -22252,7 +22303,7 @@ var FunctionReader = class extends CodeOutlineModal {
           const action = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
           const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
           if (layout) go.textContent = action;
-          else (0, import_obsidian42.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
+          else (0, import_obsidian43.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
           go.onclick = () => void this.follow(call);
         }
         const isRoot = entry.id === root2.id;
@@ -22361,7 +22412,7 @@ var FunctionReader = class extends CodeOutlineModal {
     }
     const fresh = () => {
       if (this.view.state.doc.toString() === this.snapshot && !this.view.state.readOnly) return true;
-      new import_obsidian42.Notice("笔记已变化，请重新确认后保存。");
+      new import_obsidian43.Notice("笔记已变化，请重新确认后保存。");
       return false;
     };
     this.dispose = renderPreview(this.source, root2.ref, this.store, void 0, () => this.actions.edit(root2), {
@@ -22457,7 +22508,7 @@ var FunctionReader = class extends CodeOutlineModal {
 };
 
 // src/reading-map.ts
-var import_obsidian43 = require("obsidian");
+var import_obsidian44 = require("obsidian");
 var ReadingMap = class extends CodeOutlineModal {
   constructor(host, view, index, current, pick, store, resume) {
     super(host);
@@ -22499,7 +22550,7 @@ var ReadingMap = class extends CodeOutlineModal {
         await this.pick(n, line, state2);
         if (this.live) this.close();
       } catch (e) {
-        if (this.live) new import_obsidian43.Notice(String(e));
+        if (this.live) new import_obsidian44.Notice(String(e));
       } finally {
         this.busy = false;
       }
@@ -22563,7 +22614,7 @@ var ReadingMap = class extends CodeOutlineModal {
             const selected = catalog.current({ path, entry: this.current });
             state.center = selected.entry.kind === "function" ? selected : caller(catalog, selected);
           } catch (e) {
-            new import_obsidian43.Notice(String(e));
+            new import_obsidian44.Notice(String(e));
           }
         }
         this.dispose = drawTree(result, status, state, catalog, snap, () => tree.click(), async (branch2, n, l, proof) => {
@@ -22613,7 +22664,7 @@ var ReadingMap = class extends CodeOutlineModal {
             col.createEl("h3", { text: (left ? "调用者" : "调用目标") + " · " + edges.length });
             if (edges.length) graph.addClass(left ? "co-has-in" : "co-has-out");
             else col.createDiv({ cls: "co-parent-help", text: "暂无已关联调用" });
-            for (const { from, site, to, record } of edges) {
+            for (const { from, site, to, record: record2 } of edges) {
               const n = left ? from : to;
               const item = col.createDiv("co-map-edge");
               const b = card(item, n, () => {
@@ -22626,11 +22677,11 @@ var ReadingMap = class extends CodeOutlineModal {
                 b.disabled = true;
                 b.createSpan({ text: n === center ? "递归调用" : "循环路径，已停止" });
               }
-              if (record) b.createSpan({ text: record.kind + " · " + record.condition });
+              if (record2) b.createSpan({ text: record2.kind + " · " + record2.condition });
               const version2 = sameRevision(site.entry.ref, to.entry.ref) ? "" : " · 跨版本";
-              const link = item.createEl("button", { type: "button", text: (record ? "实现 L" + record.line : "调用 " + label(site.entry.ref)) + version2, cls: "co-map-site" });
+              const link = item.createEl("button", { type: "button", text: (record2 ? "实现 L" + record2.line : "调用 " + label(site.entry.ref)) + version2, cls: "co-map-site" });
               link.title = site.path + " · " + site.entry.ref.path;
-              link.onclick = () => void choose(site, record?.line);
+              link.onclick = () => void choose(site, record2?.line);
             }
           };
           side(true);
@@ -22638,10 +22689,10 @@ var ReadingMap = class extends CodeOutlineModal {
           focus.createEl("h3", { text: "当前节点" });
           card(focus, center, () => void choose(center)).createSpan({ text: "打开阅读" });
           side(false);
-          for (const { from, to, site, record } of candidates) {
+          for (const { from, to, site, record: record2 } of candidates) {
             if (center !== from && center !== to) continue;
             const version2 = sameRevision(site.entry.ref, to.entry.ref) ? "" : " · 跨版本";
-            result.createEl("button", { cls: "co-map-site", text: "待确认 · " + (center === from ? to : from).entry.title + " · " + record.condition + " · L" + record.line + version2 }).onclick = () => void choose(site, record.line);
+            result.createEl("button", { cls: "co-map-site", text: "待确认 · " + (center === from ? to : from).entry.title + " · " + record2.condition + " · L" + record2.line + version2 }).onclick = () => void choose(site, record2.line);
           }
           result.scrollTop = 0;
         };
@@ -22661,14 +22712,14 @@ var ReadingMap = class extends CodeOutlineModal {
 };
 
 // src/reference-insert.ts
-var import_obsidian44 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 var import_commands10 = require("@codemirror/commands");
 async function copyCard(node) {
   try {
     await navigator.clipboard.writeText(cardText(node));
-    new import_obsidian44.Notice("已复制行内节点，粘贴到正文后可点击展开。");
+    new import_obsidian45.Notice("已复制行内节点，粘贴到正文后可点击展开。");
   } catch (e) {
-    new import_obsidian44.Notice(e instanceof Error ? e.message : "无法访问剪贴板");
+    new import_obsidian45.Notice(e instanceof Error ? e.message : "无法访问剪贴板");
   }
 }
 var InsertPreview = class extends CodeOutlineModal {
@@ -22698,7 +22749,7 @@ var InsertPreview = class extends CodeOutlineModal {
           await this.insert(card, () => this.live);
           if (this.live) this.close();
         } catch (e2) {
-          if (this.live) new import_obsidian44.Notice(String(e2));
+          if (this.live) new import_obsidian45.Notice(String(e2));
         } finally {
           busy = false;
         }
@@ -22715,7 +22766,7 @@ function insertReference(app, index, view, active) {
   const { doc, selection } = view.state, pos = selection.main.head, path = filePath(view);
   const text = doc.toString();
   if (!path || selection.ranges.length !== 1 || !selection.main.empty || !inProse(text, pos)) {
-    new import_obsidian44.Notice("请将单个光标放在笔记正文中。");
+    new import_obsidian45.Notice("请将单个光标放在笔记正文中。");
     return;
   }
   let catalog;
@@ -22739,7 +22790,7 @@ function insertReference(app, index, view, active) {
 function basketTarget(app, inReader) {
   if (inReader) return { hint: "请回到总结笔记，在正文空行运行「打开摘录篮」后插入。" };
   const active = () => {
-    const md = app.workspace.getActiveViewOfType(import_obsidian44.MarkdownView);
+    const md = app.workspace.getActiveViewOfType(import_obsidian45.MarkdownView);
     return md?.getMode() === "source" ? md.editor.cm : void 0;
   };
   const view = active();
@@ -22886,7 +22937,7 @@ function createReading(ctx) {
     const snapshot = withReuse({ nodes: ctx.tree(view).nodes.map(({ entry }) => ({ entry, path })), failed: [] });
     const selected = snapshot.nodes.find((n) => n.shared && n.entry.id === id && n.entry.ref.sha === sha);
     if (!selected || url && selected.entry.ref.url !== url) {
-      new import_obsidian45.Notice("共享版本已变化，请重新查找。");
+      new import_obsidian46.Notice("共享版本已变化，请重新查找。");
       return;
     }
     const nodes = snapshot.nodes.filter((n) => n.shared?.root === selected.shared.root && n.entry.ref.sha === sha);
@@ -22894,7 +22945,7 @@ function createReading(ctx) {
     new SharedReader(ctx.app, ctx.store, nodes, id, (node, copy) => {
       const entry = ctx.tree(view).byId.get(node.entry.id)?.entry;
       if (!view.dom.isConnected || path !== filePath(view) || !entry || entry.ref.url !== node.shared?.origin.url) {
-        new import_obsidian45.Notice("原分析已变化，请重新打开。");
+        new import_obsidian46.Notice("原分析已变化，请重新打开。");
         return;
       }
       if (copy) return void copyCard({ path, entry });
@@ -22956,14 +23007,14 @@ function createReading(ctx) {
       const node = new ReferenceCatalog(ctx.app, snapshot.nodes, snapshot.failed).current({ path, entry });
       ctx.favorites.toggle(node);
     } catch (e) {
-      new import_obsidian45.Notice(String(e));
+      new import_obsidian46.Notice(String(e));
     }
   }
   return { read: read2, shared, visitEntry, openIndexed, overview, favorite };
 }
 
 // src/plugin/definition-actions.ts
-var import_obsidian46 = require("obsidian");
+var import_obsidian47 = require("obsidian");
 function createDefinitions(ctx) {
   function references(view, entry) {
     const path = filePath(view);
@@ -23008,14 +23059,14 @@ function createDefinitions(ctx) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.kind !== "call" || n.entry.ref.url !== entry.ref.url || n.entry.target !== entry.target) {
-      new import_obsidian46.Notice("调用点已变化，请重新选择。");
+      new import_obsidian47.Notice("调用点已变化，请重新选择。");
       return;
     }
     const call = n.entry, parentId = n.parent?.entry.id || "", path = filePath(view);
     const link = (target) => tree.edit(n, { ...call, target, parentId });
     new DefinitionModal(ctx.app, ctx.store, call, tree.nodes.map((n2) => n2.entry), (action) => {
       if (filePath(view) !== path) {
-        new import_obsidian46.Notice("笔记已切换，请重新打开。");
+        new import_obsidian47.Notice("笔记已切换，请重新打开。");
         return false;
       }
       if (!ctx.writes.unchanged(view, tree.text)) return false;
@@ -23028,7 +23079,7 @@ function createDefinitions(ctx) {
       const initial = { ref: action.ref, parentId: call.id, title: call.title, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map() };
       new OutlineModal(ctx.app, ctx.store, initial, false, tree.parents(void 0, n.block), (value) => {
         if (value.kind !== "function") {
-          new import_obsidian46.Notice("请保持节点类型为函数定义。");
+          new import_obsidian47.Notice("请保持节点类型为函数定义。");
           return false;
         }
         const id = freshId(tree.byId);
@@ -23038,7 +23089,7 @@ function createDefinitions(ctx) {
       }, void 0, false, [], call, (ref) => ctx.writes.duplicates(view, ref)).openFor(view);
       return true;
     }, ctx.index, view, () => {
-      if (ctx.writes.unchanged(view, tree.text)) void deep(view, call).catch((e) => new import_obsidian46.Notice(String(e)));
+      if (ctx.writes.unchanged(view, tree.text)) void deep(view, call).catch((e) => new import_obsidian47.Notice(String(e)));
     }, proposed).open();
   }
   async function deep(view, entry) {
@@ -23060,7 +23111,7 @@ function createDefinitions(ctx) {
       if (coversCall(node.entry.ref, n.entry.ref)) return linkDefinition(view, n.entry, void 0, node);
       const parentId = n.parent?.entry.id || "";
       if (ctx.writes.commit(view, tree, () => tree.edit(n, { ...n.entry, parentId, target }), entry.id, parentId, void 0, true))
-        void ctx.openIndexed(node, view, ctx.reader).catch((e) => new import_obsidian46.Notice(String(e)));
+        void ctx.openIndexed(node, view, ctx.reader).catch((e) => new import_obsidian47.Notice(String(e)));
     };
     if (definitions3.length) {
       new IndexModal(ctx.app, "关联并进入已有定义", async () => ({ ...snapshot, nodes: definitions3 }), async (choice2) => {
@@ -23068,12 +23119,12 @@ function createDefinitions(ctx) {
       }, "", true).open();
       return;
     }
-    if (!ref) new import_obsidian46.Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
+    if (!ref) new import_obsidian47.Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
     ctx.archiveOnly(void 0, { ref, title: entry.title, kind: "function" }, (node) => {
       try {
         connect(node);
       } catch (e) {
-        new import_obsidian46.Notice(String(e));
+        new import_obsidian47.Notice(String(e));
       }
     });
   }
@@ -23081,12 +23132,12 @@ function createDefinitions(ctx) {
 }
 
 // src/plugin/relation-actions.ts
-var import_obsidian50 = require("obsidian");
+var import_obsidian51 = require("obsidian");
 
 // src/field-access-modal.ts
 var import_commands11 = require("@codemirror/commands");
-var import_obsidian47 = require("obsidian");
-var message = (err) => new import_obsidian47.Notice(err instanceof Error ? err.message : String(err));
+var import_obsidian48 = require("obsidian");
+var message = (err) => new import_obsidian48.Notice(err instanceof Error ? err.message : String(err));
 var option = (el, text, value) => el.createEl("option", { text }).value = value;
 function button4(el, text, run, cls = "") {
   const b = el.createEl("button", { type: "button", text, cls });
@@ -23227,7 +23278,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       revert.textContent = "撤销";
       revert.onclick = () => {
         if (!view.dom.isConnected || view.state.doc !== after || view.state.readOnly || !(0, import_commands11.undo)(view)) {
-          new import_obsidian47.Notice("笔记已变化，请在原笔记中撤销。");
+          new import_obsidian48.Notice("笔记已变化，请在原笔记中撤销。");
           return;
         }
         revert.disabled = true;
@@ -23235,7 +23286,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       };
       fragment.append(revert);
     }
-    new import_obsidian47.Notice(fragment, 8e3);
+    new import_obsidian48.Notice(fragment, 8e3);
   }
   forward(root2, nodes, rows) {
     const { entry, path } = this.node;
@@ -23297,13 +23348,13 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const create = button4(controls, "从声明归档…", () => {
         const ref = parseRef(query.value.trim());
         if (!ref || !sameRevision(ref, source.ref)) {
-          new import_obsidian47.Notice("请粘贴同仓库、同提交的字段声明永久链接。");
+          new import_obsidian48.Notice("请粘贴同仓库、同提交的字段声明永久链接。");
           return;
         }
         this.actions.create(ref, (n) => {
           if (!this.live || !editor.contains(query)) return;
           if (!declaration(n.entry)?.field) {
-            new import_obsidian47.Notice("已归档，请选择具体字段后关联。");
+            new import_obsidian48.Notice("已归档，请选择具体字段后关联。");
             return;
           }
           query.value = declaration(n.entry).qualified;
@@ -23367,10 +23418,10 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       }
       if (selected) button4(editor, "保留待处理选区", () => {
         if (!write2(pendingKey, [selected, ...other(selected)])) {
-          new import_obsidian47.Notice("本机存储不可用，选区未保存。");
+          new import_obsidian48.Notice("本机存储不可用，选区未保存。");
           return;
         }
-        new import_obsidian47.Notice("已保存在本机，重新打开此节点的字段关联即可继续。");
+        new import_obsidian48.Notice("已保存在本机，重新打开此节点的字段关联即可继续。");
         this.close();
       }, "co-keep-access");
       render(prior && rows.find((r) => r.access === prior && !r.error)?.target, !!initial);
@@ -23378,7 +23429,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const save = button4(controls, prior ? "更新关联" : "保存关联", () => void saveAccess(), "mod-cta co-access-save");
       const saveAccess = async () => {
         if (!candidates.value) {
-          new import_obsidian47.Notice("请选择字段。");
+          new import_obsidian48.Notice("请选择字段。");
           return;
         }
         const chosen = choices[Number(candidates.value)];
@@ -23511,7 +23562,7 @@ async function fieldTypeTargets(app, store, snapshot, field, inferred) {
 }
 
 // src/structure-graph-view.ts
-var import_obsidian48 = require("obsidian");
+var import_obsidian49 = require("obsidian");
 
 // src/structure-graph.ts
 var structural = ["内嵌", "指针", "保护", "依赖"];
@@ -23532,14 +23583,14 @@ var StructureGraph = class {
       if (!this.fields.has(parent)) this.fields.set(parent, []);
       this.fields.get(parent).push(n);
     }
-    for (const { source, target, record, error } of relationIndex(nodes, catalog)) {
-      if (!structural.includes(record.kind)) continue;
+    for (const { source, target, record: record2, error } of relationIndex(nodes, catalog)) {
+      if (!structural.includes(record2.kind)) continue;
       if (error || !target || !valid2(source) || !valid2(target)) {
-        this.problems.push(source.entry.title + " L" + record.line + " · " + (error ?? "来源或目标声明无效"));
+        this.problems.push(source.entry.title + " L" + record2.line + " · " + (error ?? "来源或目标声明无效"));
         continue;
       }
       const from = this.card(source), to = this.card(target);
-      const edge = { source, target, record, from, to };
+      const edge = { source, target, record: record2, from, to };
       for (const card of /* @__PURE__ */ new Set([from, to])) {
         if (!this.adjacent.has(card)) this.adjacent.set(card, []);
         this.adjacent.get(card).push(edge);
@@ -23594,7 +23645,7 @@ var StructureGraphView = class extends CodeOutlineModal {
       for (const text of g2.problems) issues.createDiv({ text });
     }
     const bar = root2.createDiv("co-flex");
-    bar.createEl("button", { text: "重新检查" }).onclick = () => void this.reload().then(() => this.close(), (e) => new import_obsidian48.Notice(String(e)));
+    bar.createEl("button", { text: "重新检查" }).onclick = () => void this.reload().then(() => this.close(), (e) => new import_obsidian49.Notice(String(e)));
     const filter = (title, options) => {
       const select = bar.createEl("select", { attr: { "aria-label": title } });
       for (const text of options) select.createEl("option", { text }).value = text;
@@ -23646,7 +23697,7 @@ var StructureGraphView = class extends CodeOutlineModal {
     const links = root2.createDiv("co-graph-links");
     const guard2 = (fn2) => void this.check().then((c) => {
       if (root2.isConnected) fn2(c);
-    }).catch((e) => new import_obsidian48.Notice(String(e)));
+    }).catch((e) => new import_obsidian49.Notice(String(e)));
     let lines = () => {
     };
     const draw = () => {
@@ -23793,7 +23844,7 @@ var StructureGraphView = class extends CodeOutlineModal {
 };
 
 // src/relation-modal.ts
-var import_obsidian49 = require("obsidian");
+var import_obsidian50 = require("obsidian");
 
 // src/relation-picker.ts
 function relationPicker(form, source, nodes, kind, changed2, inferred) {
@@ -23911,7 +23962,7 @@ var RelationModal = class extends CodeOutlineModal {
   onOpen() {
     this.live = true;
     this.contentEl.addClass("co-modal", "co-access-modal", "co-relations", "co-reading-map");
-    void this.draw().catch((e) => new import_obsidian49.Notice(String(e)));
+    void this.draw().catch((e) => new import_obsidian50.Notice(String(e)));
   }
   async snapshot() {
     const { nodes, failed, conflicts } = await this.index.refresh(this.view);
@@ -23996,11 +24047,11 @@ var RelationModal = class extends CodeOutlineModal {
     extra.createEl("button", { text: "预览依据" }).onclick = () => {
       const ref = parseRef(proof.value.trim());
       if (ref) show(ref);
-      else new import_obsidian49.Notice("请填写有效永久链接。");
+      else new import_obsidian50.Notice("请填写有效永久链接。");
     };
     save.onclick = async () => {
       const target = picker.target();
-      if (!target) return new import_obsidian49.Notice("请选择目标节点。");
+      if (!target) return new import_obsidian50.Notice("请选择目标节点。");
       saving = true;
       save.disabled = true;
       try {
@@ -24021,13 +24072,13 @@ var RelationModal = class extends CodeOutlineModal {
         if (!link) throw Error("目标链接无法唯一解析。");
         if (this.commit(editRelation(source, prior, { input, target: current, link }))) this.close();
       } catch (err) {
-        new import_obsidian49.Notice(String(err));
+        new import_obsidian50.Notice(String(err));
       } finally {
         saving = false;
         save.disabled = !picker.target();
       }
     };
-    if (decl) root2.createEl("button", { text: "展开关系图" }).onclick = () => void graphView().catch((e2) => new import_obsidian49.Notice(String(e2)));
+    if (decl) root2.createEl("button", { text: "展开关系图" }).onclick = () => void graphView().catch((e2) => new import_obsidian50.Notice(String(e2)));
     const graph = root2.createDiv("co-map-graph");
     const incoming = graph.createDiv("co-map-in"), center = graph.createDiv("co-map-center"), outgoing = graph.createDiv("co-map-out");
     incoming.createEl("h3", { text: "指向本节点" });
@@ -24044,7 +24095,7 @@ var RelationModal = class extends CodeOutlineModal {
       const b = item.createEl("button", { cls: "co-map-node", text: r.kind + " · " + (dest?.entry.title || r.link) });
       b.disabled = !!error;
       const symbol = !!symbolTarget(r.kind) || r.kind === "宏定义";
-      b.onclick = () => void this.visit(dest, !own && symbol ? r.line : void 0).then(() => this.close(), (e2) => new import_obsidian49.Notice(String(e2)));
+      b.onclick = () => void this.visit(dest, !own && symbol ? r.line : void 0).then(() => this.close(), (e2) => new import_obsidian50.Notice(String(e2)));
       item.createDiv({ text: error || r.condition + (!sameRevision(from.entry.ref, target.entry.ref) ? " · 跨版本" : "") });
       if (!own && symbol) item.createDiv({ text: from.entry.ref.repo + " · " + from.entry.ref.path + " · " + from.entry.ref.sha.slice(0, 8) });
       if (!error) item.createEl("button", { text: "来源 L" + r.line }).onclick = () => show(fileRange(from.entry.ref, r.line, r.line));
@@ -24065,7 +24116,7 @@ var RelationModal = class extends CodeOutlineModal {
       item.createEl("button", { text: "解除", cls: "co-relation-remove" }).onclick = () => {
         void this.snapshot().then(({ source: fresh }) => {
           if (this.live && this.commit(editRelation(fresh, r))) this.close();
-        }).catch((err) => new import_obsidian49.Notice(String(err)));
+        }).catch((err) => new import_obsidian50.Notice(String(err)));
       };
     }
     const empty2 = !incoming.querySelector("button") && !outgoing.querySelector("button");
@@ -24088,7 +24139,7 @@ function createRelations(ctx) {
   function relations2(view, entry, inferred, selection) {
     const path = filePath(view), tree = ctx.tree(view), node = tree.byId.get(entry.id);
     if (!path || !node || entry.ref.url !== node.entry.ref.url || node.entry.detail !== entry.detail) {
-      new import_obsidian50.Notice("请重新选择来源。");
+      new import_obsidian51.Notice("请重新选择来源。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
@@ -24100,12 +24151,12 @@ function createRelations(ctx) {
         const current = catalog.current({ path, entry });
         const row = relationIndex([current], catalog).find((r) => r.record.raw === selection);
         if (!row?.target || row.error) {
-          new import_obsidian50.Notice(row?.error || "引用已变化，请重新选择。");
+          new import_obsidian51.Notice(row?.error || "引用已变化，请重新选择。");
           relations2(view, entry);
           return;
         }
         await ctx.openIndexed(row.target, view, reader);
-      }).catch((e) => new import_obsidian50.Notice(String(e)));
+      }).catch((e) => new import_obsidian51.Notice(String(e)));
       return;
     }
     new RelationModal(
@@ -24145,7 +24196,7 @@ function createRelations(ctx) {
       } else if (!result.search && !result.confirm && nodes.length === 1 && !snapshot.failed.length) {
         await visit(nodes[0]);
       } else if (!nodes.length) {
-        new import_obsidian50.Notice(snapshot.failed.length ? "索引不完整，请检查笔记后重试。" : "未找到同仓库、同提交的类型定义，请先归档数据结构。");
+        new import_obsidian51.Notice(snapshot.failed.length ? "索引不完整，请检查笔记后重试。" : "未找到同仓库、同提交的类型定义，请先归档数据结构。");
       } else {
         const title = result.search ? "查找类型定义 · " + (name3 || entry.title) : "选择类型定义 · " + name3;
         const hint = result.confirm ? "已记录的关系与字段类型名称不同，请核对目标。" : result.search ? "未找到明确的定义。可修改搜索词，或先用「按源码归档」记录该版本的类型定义。" : "请核对定义所在的文件和行号。";
@@ -24154,7 +24205,7 @@ function createRelations(ctx) {
         }).open();
       }
     } catch (error) {
-      if (current()) new import_obsidian50.Notice(error instanceof Error ? error.message : "无法打开类型定义。");
+      if (current()) new import_obsidian51.Notice(error instanceof Error ? error.message : "无法打开类型定义。");
     }
   }
   async function visitAccess(view, current, target, line, back) {
@@ -24175,24 +24226,24 @@ function createRelations(ctx) {
   function fieldAccess(view, entry, selection) {
     const path = filePath(view);
     if (!path) {
-      new import_obsidian50.Notice("请先保存来源笔记。");
+      new import_obsidian51.Notice("请先保存来源笔记。");
       return;
     }
     const current = ctx.tree(view).byId.get(entry.id)?.entry;
     if (!current || current.ref.url !== entry.ref.url || current.detail !== entry.detail) {
-      new import_obsidian50.Notice("节点已变化，请重新选择。");
+      new import_obsidian51.Notice("节点已变化，请重新选择。");
       return;
     }
     new FieldAccessModal(ctx.app, view, ctx.index, { entry: current, path }, {
       excerpt: (n) => {
         if (!ctx.basket.status(n).checked && !ctx.basket.toggle(n)) return;
-        new import_obsidian50.Notice("已加入来源步骤 · " + n.entry.title + "，在专题注解中选择访问。");
+        new import_obsidian51.Notice("已加入来源步骤 · " + n.entry.title + "，在专题注解中选择访问。");
       },
       create: (ref, done) => ctx.archiveOnly(void 0, { ref }, done),
       commit: (source, detail) => {
         const tree = ctx.tree(view), node = tree.byId.get(entry.id);
         if (filePath(view) !== path || !node || node.entry.ref.url !== source.entry.ref.url || node.entry.detail !== source.entry.detail) {
-          new import_obsidian50.Notice("来源已变化，未覆盖原笔记。请重新打开关联窗口。");
+          new import_obsidian51.Notice("来源已变化，未覆盖原笔记。请重新打开关联窗口。");
           return false;
         }
         if (detail === node.entry.detail) return true;
@@ -24208,7 +24259,7 @@ function createRelations(ctx) {
 // src/plugin/node-actions.ts
 var import_commands12 = require("@codemirror/commands");
 var import_state6 = require("@codemirror/state");
-var import_obsidian53 = require("obsidian");
+var import_obsidian54 = require("obsidian");
 
 // src/version.ts
 var MAX_CANDIDATES = 30;
@@ -24679,7 +24730,7 @@ var FileVersionModal = class extends CodeOutlineModal {
 };
 
 // src/transfer-modal.ts
-var import_obsidian51 = require("obsidian");
+var import_obsidian52 = require("obsidian");
 var TransferModal = class extends CodeOutlineModal {
   constructor(app, view, entry, service, mode = "copy", completed = () => {
   }) {
@@ -24801,12 +24852,12 @@ var TransferModal = class extends CodeOutlineModal {
         const result = await this.service.run(plan, snapshot, this.view);
         if (!result.ok) {
           const message2 = result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") + "。请勿重启插件，先运行「恢复上次跨笔记转移」。" : "");
-          new import_obsidian51.Notice(message2, 15e3);
+          new import_obsidian52.Notice(message2, 15e3);
           if (this.live) status.textContent = message2;
           clearPlan();
           return;
         }
-        new import_obsidian51.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
+        new import_obsidian52.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
         this.completed();
         if (this.live) this.close();
       } catch (e) {
@@ -24838,7 +24889,7 @@ var TransferModal = class extends CodeOutlineModal {
 };
 
 // src/version-modal.ts
-var import_obsidian52 = require("obsidian");
+var import_obsidian53 = require("obsidian");
 var VersionModal = class extends CodeOutlineModal {
   constructor(app, store, nodes, save, batch, initial = "") {
     super(app, "version");
@@ -25063,7 +25114,7 @@ var VersionModal = class extends CodeOutlineModal {
       try {
         if (this.save(choose())) this.close();
       } catch (e) {
-        new import_obsidian52.Notice(e instanceof Error ? e.message : String(e));
+        new import_obsidian53.Notice(e instanceof Error ? e.message : String(e));
       }
     };
     check();
@@ -25080,7 +25131,7 @@ function createNodeActions(ctx) {
   function order(view, entry, request, root2) {
     const tree = ctx.tree(view), n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url) {
-      new import_obsidian53.Notice("节点已变化，请重新选择。");
+      new import_obsidian54.Notice("节点已变化，请重新选择。");
       return;
     }
     try {
@@ -25102,7 +25153,7 @@ function createNodeActions(ctx) {
         case "copyCard":
           return void copyCard({ path: filePath(view), entry: n.entry });
         case "copyLink":
-          return void navigator.clipboard.writeText(blockLink(filePath(view), n.entry)).then(() => new import_obsidian53.Notice("已复制节点引用"), () => new import_obsidian53.Notice("无法访问剪贴板"));
+          return void navigator.clipboard.writeText(blockLink(filePath(view), n.entry)).then(() => new import_obsidian54.Notice("已复制节点引用"), () => new import_obsidian54.Notice("无法访问剪贴板"));
         case "access":
           return ctx.fieldAccess(view, n.entry);
         case "incoming":
@@ -25119,7 +25170,7 @@ function createNodeActions(ctx) {
           const line = request.line, lineNotes = new Map(n.entry.lineNotes), note2 = lineNotes.get(line);
           if (note2 !== entry.lineNotes.get(line) || !note2 && request.type === "promote") throw Error("批注已变化。");
           if (declaration(n.entry)?.field === "")
-            return void promoteField(view, tree, n.entry, line, note2 || "").catch((e) => new import_obsidian53.Notice(String(e)));
+            return void promoteField(view, tree, n.entry, line, note2 || "").catch((e) => new import_obsidian54.Notice(String(e)));
           if (request.type === "field" || !note2) throw Error("请选择结构体中的字段声明。");
           lineNotes.delete(line);
           const id = freshId(tree.byId);
@@ -25138,7 +25189,7 @@ function createNodeActions(ctx) {
           const changes = tree.sortChildren(n);
           if (!changes.length || ctx.writes.commit(view, tree, () => changes, entry.id, n.parent?.entry.id || "", void 0, true)) {
             ctx.orders.manual(view, entry.id, false);
-            new import_obsidian53.Notice("子节点已按源码行号整理，后续按行号插入。");
+            new import_obsidian54.Notice("子节点已按源码行号整理，后续按行号插入。");
           }
           return;
         }
@@ -25156,7 +25207,7 @@ function createNodeActions(ctx) {
       const host = reader?.contentEl || view.dom;
       window.setTimeout(() => host.querySelector('.co-grip[data-order-id="' + entry.id + '"]')?.focus({ preventScroll: true }), 0);
     } catch (err) {
-      new import_obsidian53.Notice(err instanceof Error ? err.message : "调整顺序失败");
+      new import_obsidian54.Notice(err instanceof Error ? err.message : "调整顺序失败");
     }
   }
   async function promoteField(view, tree, entry, line, note2) {
@@ -25175,7 +25226,7 @@ function createNodeActions(ctx) {
       const draft = { ref, note: note2, title: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" };
       const result = archiveEdit(analysis, draft, choice2);
       if (!result.changes.length) {
-        new import_obsidian53.Notice("该字段已记录。");
+        new import_obsidian54.Notice("该字段已记录。");
         return true;
       }
       const lineNotes = new Map(entry.lineNotes);
@@ -25187,7 +25238,7 @@ function createNodeActions(ctx) {
   }
   function transfer(view, entry) {
     if (ctx.transfers.running || ctx.transfers.needsRecovery) {
-      new import_obsidian53.Notice("请先完成正在执行的操作或恢复上次转移。");
+      new import_obsidian54.Notice("请先完成正在执行的操作或恢复上次转移。");
       return;
     }
     new TransferModal(ctx.app, view, entry, ctx.transfers, "copy", () => ctx.index.clear()).open();
@@ -25206,7 +25257,7 @@ function createNodeActions(ctx) {
         ctx.index.clear();
         ctx.library.changed();
         ctx.bridge.changed();
-        new import_obsidian53.Notice("迁移完成，可一次撤销。打开源码知识库切换版本。");
+        new import_obsidian54.Notice("迁移完成，可一次撤销。打开源码知识库切换版本。");
         return true;
       },
       manual: (e, sha) => version2(view, e, sha)
@@ -25222,22 +25273,22 @@ function createNodeActions(ctx) {
         const saved = ctx.writes.commit(view, tree, () => [plan.change], plan.id, "", void 0, true, plan.parents);
         if (saved) {
           ctx.index.clear();
-          new import_obsidian53.Notice("已新建迁移大纲，原分析保持不变。");
+          new import_obsidian54.Notice("已新建迁移大纲，原分析保持不变。");
         }
         return saved;
       }, (input) => migrateFile(view, entry, input), initial).open();
     } catch (e) {
-      new import_obsidian53.Notice(e instanceof Error ? e.message : String(e));
+      new import_obsidian54.Notice(e instanceof Error ? e.message : String(e));
     }
   }
   return { order, version: version2, migrateFile, transfer };
 }
 
 // src/plugin/external-editor.ts
-var import_obsidian55 = require("obsidian");
+var import_obsidian56 = require("obsidian");
 
 // src/candidate-review.ts
-var import_obsidian54 = require("obsidian");
+var import_obsidian55 = require("obsidian");
 var location2 = (ref) => ref.path + " " + label(ref) + " · " + ref.sha.slice(0, 8);
 var note = (n) => n.entry.title + " · " + nodeKey(n) + " · " + label(n.entry.ref);
 var CandidateReview = class extends CodeOutlineModal {
@@ -25264,7 +25315,7 @@ var CandidateReview = class extends CodeOutlineModal {
     this.load();
   }
   load(id) {
-    void this.draw(id).catch((e) => new import_obsidian54.Notice(String(e), 9e3));
+    void this.draw(id).catch((e) => new import_obsidian55.Notice(String(e), 9e3));
   }
   // Live editors and cached file stamps can both hide external edits. Check
   // only the notes involved in this decision, without saving other editors.
@@ -25399,7 +25450,7 @@ var CandidateReview = class extends CodeOutlineModal {
         draft.checked = check.checked = false;
       };
       controls.createEl("button", { text: "查看依据" }).onclick = () => {
-        if (!draft.evidence) return new import_obsidian54.Notice("请先配对赋值依据。");
+        if (!draft.evidence) return new import_obsidian55.Notice("请先配对赋值依据。");
         const ref = batch.items[+draft.evidence].ref;
         new ProofModal(this.app, this.store, ref, location2(ref)).open();
       };
@@ -25517,7 +25568,7 @@ var CandidateReview = class extends CodeOutlineModal {
           if (choices.length && origin2) await verify2(await writingIntent(batch, origin2, choices, catalog, results, proofHash));
         }
         await delivery.save(next);
-        new import_obsidian54.Notice(next.state + " · " + batch.id);
+        new import_obsidian55.Notice(next.state + " · " + batch.id);
         if (live()) this.load(batch.id);
       } catch (e) {
         status.textContent = String(e) + (dispatched ? " 写入已发出，请重新核对回执。" : "");
@@ -25538,7 +25589,7 @@ function createExternalEditor(ctx) {
   function register() {
     const local = ctx.store.local = new LocalGit(ctx.app);
     ctx.addCommand({ id: "local-git", name: "配置本机 Git 仓库与编辑器", callback: () => new GitSettings(ctx.app, local).open() });
-    ctx.store.openEditor = (ref) => void ctx.bridge.jump(local, ref).then((result) => new import_obsidian55.Notice(result), (error) => {
+    ctx.store.openEditor = (ref) => void ctx.bridge.jump(local, ref).then((result) => new import_obsidian56.Notice(result), (error) => {
       const message2 = createFragment();
       message2.append(String(error) + " ");
       const copy = createEl("button");
@@ -25546,13 +25597,13 @@ function createExternalEditor(ctx) {
       copy.onclick = async () => {
         try {
           await navigator.clipboard.writeText(ref.url);
-          new import_obsidian55.Notice("已复制永久链接。");
+          new import_obsidian56.Notice("已复制永久链接。");
         } catch {
-          new import_obsidian55.Notice(ref.url, 15e3);
+          new import_obsidian56.Notice(ref.url, 15e3);
         }
       };
       message2.append(copy);
-      new import_obsidian55.Notice(message2, 15e3);
+      new import_obsidian56.Notice(message2, 15e3);
     });
     ctx.app.workspace.onLayoutReady?.(() => ctx.bridge.restore());
     ctx.addCommand({ id: "review-candidates", name: "审核编辑器候选", callback: () => new CandidateReview(
@@ -25567,15 +25618,15 @@ function createExternalEditor(ctx) {
       ["enable-vim", "启用本机 Vim 联动并复制目录", () => ctx.bridge.enable()],
       ["disable-vim", "停用本机 Vim 联动并清除索引", () => ctx.bridge.disable()],
       ["review-vim", "处理 Vim 草稿", () => ctx.bridge.retry()]
-    ]) ctx.addCommand({ id, name: name3, callback: () => void action().catch((e) => new import_obsidian55.Notice(String(e))) });
+    ]) ctx.addCommand({ id, name: name3, callback: () => void action().catch((e) => new import_obsidian56.Notice(String(e))) });
     ctx.registerObsidianProtocolHandler?.("code-outline", (data) => {
       const ref = parseRef(data.url || "");
       if (!ref) {
-        new import_obsidian55.Notice("请输入带提交 SHA 和行号的源码永久链接。");
+        new import_obsidian56.Notice("请输入带提交 SHA 和行号的源码永久链接。");
         return;
       }
       if (data.mode === "record") ctx.archiveOnly(void 0, { ref, note: (data.note || "").replace(/[\r\n]/g, " ") });
-      else if (data.mode === "jump") void jumpSource(ref).catch((e) => new import_obsidian55.Notice(String(e)));
+      else if (data.mode === "jump") void jumpSource(ref).catch((e) => new import_obsidian56.Notice(String(e)));
       else lookupSource(ref, data.mode);
     });
   }
@@ -25610,7 +25661,7 @@ function createExternalEditor(ctx) {
       if (mode === "references") noteLinks(void 0, current);
       else if (mode === "copy") {
         await navigator.clipboard.writeText(blockLink(current.path, current.entry));
-        new import_obsidian55.Notice("已复制节点引用");
+        new import_obsidian56.Notice("已复制节点引用");
       } else await ctx.openIndexed(current);
     }).open();
   }
@@ -25627,17 +25678,17 @@ function createExternalEditor(ctx) {
 }
 
 // src/plugin/commands.ts
-var import_obsidian56 = require("obsidian");
+var import_obsidian57 = require("obsidian");
 function registerCommands(ctx) {
   const active = () => {
-    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian56.MarkdownView);
+    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian57.MarkdownView);
     const view = md && md.editor.cm;
     if (!view) {
-      new import_obsidian56.Notice("请先打开 Markdown 笔记");
+      new import_obsidian57.Notice("请先打开 Markdown 笔记");
       return;
     }
     if (md?.getMode() !== "source" || view.state.readOnly) {
-      new import_obsidian56.Notice("请先切换到编辑视图");
+      new import_obsidian57.Notice("请先切换到编辑视图");
       return;
     }
     return view;
@@ -25647,7 +25698,7 @@ function registerCommands(ctx) {
     if (view) ctx.noteLinks(view);
   } });
   ctx.addCommand({ id: "archive-source", name: "按源码归档", callback: () => {
-    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian56.MarkdownView);
+    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian57.MarkdownView);
     const view = md?.getMode() === "source" ? md.editor.cm : void 0;
     ctx.archiveOnly(view);
   } });
@@ -25660,12 +25711,12 @@ function registerCommands(ctx) {
     if (!view) return;
     const { doc, selection } = view.state, path = filePath(view);
     if (!path || selection.ranges.length !== 1) {
-      new import_obsidian56.Notice("请在一篇笔记中选择一段正文。");
+      new import_obsidian57.Notice("请在一篇笔记中选择一段正文。");
       return;
     }
     const range = selection.main;
     if (selectionOnly && range.empty) {
-      new import_obsidian56.Notice("选区已变化，请重新选择。");
+      new import_obsidian57.Notice("选区已变化，请重新选择。");
       return;
     }
     const links = noteReferences(doc.toString(), range.empty ? 0 : range.from, range.empty ? doc.length : range.to);
@@ -25699,7 +25750,7 @@ function registerCommands(ctx) {
   } });
   ctx.addCommand({ id: "check-format", name: "检查笔记格式版本", callback: () => {
     const view = active();
-    if (view) new import_obsidian56.Notice(ctx.tree(view).formatReport(), 1e4);
+    if (view) new import_obsidian57.Notice(ctx.tree(view).formatReport(), 1e4);
   } });
   const openReader = (resume) => {
     const view = active();
@@ -25708,13 +25759,13 @@ function registerCommands(ctx) {
     const pos = view.state.selection.main.head;
     const last = resume && readingState(ctx.app, view).last();
     const previous = last && tree.byId.get(last);
-    if (last && !previous) new import_obsidian56.Notice("上次阅读的节点已移除，回到光标附近。");
+    if (last && !previous) new import_obsidian57.Notice("上次阅读的节点已移除，回到光标附近。");
     const node = previous || tree.nodes.find((n) => n.entry.from <= pos && n.entry.to >= pos) || tree.nodes.find((n) => n.entry.from >= pos) || tree.nodes.at(-1);
     if (node) ctx.read(view, node.entry);
-    else new import_obsidian56.Notice("请先添加源码节点。");
+    else new import_obsidian57.Notice("请先添加源码节点。");
   };
   const search = (pending2) => {
-    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian56.MarkdownView);
+    const md = ctx.app.workspace.getActiveViewOfType(import_obsidian57.MarkdownView);
     const view = md?.editor?.cm;
     const title = (pending2 ? "全局分析进度" : "全库源码节点搜索") + (ctx.library.version ? " · " + ctx.library.version.slice(-40, -32) : "");
     const resolve2 = async (node) => {
@@ -25766,7 +25817,7 @@ function registerCommands(ctx) {
     ctx.index.clear();
     ctx.bridge.changed();
     ctx.library.changed();
-    void ctx.index.refresh().then((s) => new import_obsidian56.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian56.Notice("索引重建失败"));
+    void ctx.index.refresh().then((s) => new import_obsidian57.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian57.Notice("索引重建失败"));
   } });
   ctx.addCommand({ id: "transfer-subtree", name: "复制或移动当前源码子树到其他笔记", callback: () => {
     const view = active();
@@ -25774,7 +25825,7 @@ function registerCommands(ctx) {
     const pos = view.state.selection.main.head;
     const node = ctx.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
     if (!node) {
-      new import_obsidian56.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
+      new import_obsidian57.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
       return;
     }
     ctx.nodes.transfer(view, node.entry);
@@ -25790,13 +25841,13 @@ function registerCommands(ctx) {
     if (!view) return;
     const pos = view.state.selection.main.head, node = ctx.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
     if (node) ctx.nodes.version(view, node.entry);
-    else new import_obsidian56.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
+    else new import_obsidian57.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
   } });
   ctx.addCommand({ id: "recover-transfer", name: "恢复上次跨笔记转移", callback: () => {
     void ctx.transfers.recover().then((result) => {
       ctx.index.clear();
-      new import_obsidian56.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
-    }, (e) => new import_obsidian56.Notice(e instanceof Error ? e.message : String(e), 1e4));
+      new import_obsidian57.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
+    }, (e) => new import_obsidian57.Notice(e instanceof Error ? e.message : String(e), 1e4));
   } });
   ctx.addCommand({ id: "analysis-map", name: "打开分析目录与调用关系", callback: () => {
     if (ctx.reader) return ctx.overview(ctx.reader.view, ctx.reader.currentEntry());
@@ -25811,7 +25862,7 @@ function registerCommands(ctx) {
   ctx.addCommand({ id: "resume-vault-reader", name: "继续全库上次阅读", callback: async () => {
     const last = lastReading(ctx.app);
     if (!last) {
-      new import_obsidian56.Notice("本库暂无阅读记录。");
+      new import_obsidian57.Notice("本库暂无阅读记录。");
       return;
     }
     const previous = ctx.reader;
@@ -25821,19 +25872,19 @@ function registerCommands(ctx) {
       if (dest.entry.ref.url !== last.url) throw Error("上次阅读的源码已变化，请重新选择。");
       ctx.read(dest.view, dest.entry);
     } catch (e) {
-      new import_obsidian56.Notice(String(e));
+      new import_obsidian57.Notice(String(e));
     }
   } });
   ctx.addRibbonIcon("list-tree", "添加源码", open);
   ctx.addCommand({ id: "add-source", name: "添加源码", callback: open });
   ctx.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
-    void ctx.store.clear().then(() => new import_obsidian56.Notice("源码缓存已清除"), () => new import_obsidian56.Notice("本地缓存清除失败，请重试"));
+    void ctx.store.clear().then(() => new import_obsidian57.Notice("源码缓存已清除"), () => new import_obsidian57.Notice("本地缓存清除失败，请重试"));
   } });
 }
 
 // src/plugin/editor.ts
 var import_view5 = require("@codemirror/view");
-var import_obsidian57 = require("obsidian");
+var import_obsidian58 = require("obsidian");
 function registerEditor(ctx) {
   ctx.registerEditorExtension([
     ctx.refs.extension(),
@@ -25874,7 +25925,7 @@ function registerEditor(ctx) {
     }),
     import_view5.EditorView.domEventHandlers({
       paste: (event, view) => {
-        if (!view.state.field(import_obsidian57.editorLivePreviewField, false)) return false;
+        if (!view.state.field(import_obsidian58.editorLivePreviewField, false)) return false;
         const selection = view.state.selection;
         if (selection.ranges.length !== 1 || !selection.main.empty) return false;
         const line = view.state.doc.lineAt(selection.main.head);
@@ -25892,7 +25943,7 @@ function registerEditor(ctx) {
 }
 
 // src/plugin/workspace.ts
-var import_obsidian58 = require("obsidian");
+var import_obsidian59 = require("obsidian");
 function createWorkspace(ctx) {
   let modal;
   function openBasket(focus) {
@@ -25929,9 +25980,9 @@ function createWorkspace(ctx) {
     ctx.registerView?.(KNOWLEDGE_VIEW, (leaf) => ctx.library.create(leaf));
     ctx.addCommand({ id: "manage-shares", name: "管理与更新分享", callback: () => ctx.sharing.manage() });
     ctx.addCommand({ id: "open-excerpt-basket", name: "打开摘录篮", callback: () => openBasket() });
-    const showLibrary = () => void ctx.library.show().catch((e) => new import_obsidian58.Notice(String(e)));
+    const showLibrary = () => void ctx.library.show().catch((e) => new import_obsidian59.Notice(String(e)));
     ctx.addCommand({ id: "knowledge-library", name: "打开源码知识库", callback: showLibrary });
-    ctx.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void ctx.library.show(true).catch((e) => new import_obsidian58.Notice(String(e))) });
+    ctx.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void ctx.library.show(true).catch((e) => new import_obsidian59.Notice(String(e))) });
     ctx.addRibbonIcon("library", "打开源码知识库", showLibrary);
     const vault = ctx.app.vault;
     if (!vault) return;
@@ -25948,7 +25999,7 @@ function createWorkspace(ctx) {
 }
 
 // src/main.ts
-var CodeOutlinePlugin = class extends import_obsidian59.Plugin {
+var CodeOutlinePlugin = class extends import_obsidian60.Plugin {
   constructor() {
     super(...arguments);
     this.store = new SourceStore();

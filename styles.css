@@ -221,7 +221,7 @@
   .co-entry .co-row:not(:hover,:focus-within) .co-left :is(.co-call-target,.co-site-location) {opacity:0;pointer-events:none}
 }
 @container (min-width:621px) {
-  .co-entry .co-row:has(.co-note-empty) {grid-template-columns:minmax(0,1fr) 7em 12em}
+  .co-entry .co-row.co-row-empty-note {grid-template-columns:minmax(0,1fr) 7em 12em}
 }
 
 /* A flow shows one level. Keep notes, source anchors and drill-down controls aligned. */
@@ -459,7 +459,7 @@
 .co-preview .co-embedded-title[aria-expanded=false]::before {content:"▸"}
 .co-preview .co-embedded-label {font-weight:550;margin-inline-end:.5em}
 .co-preview .co-embedded-note {color:var(--co-soft)}
-.co-preview .co-embedded:has(> .co-embedded-note) button.co-embedded-title {flex:none;gap:0}
+.co-preview .co-embedded.co-linked-brief button.co-embedded-title {flex:none;gap:0}
 .co-preview .co-embedded > .co-embedded-note {flex:1;min-width:0;overflow-wrap:anywhere;cursor:pointer}
 .co-preview .co-embedded-note code {
   font:.95em var(--co-mono);line-height:inherit;white-space:pre-wrap;overflow-wrap:anywhere;
@@ -625,12 +625,13 @@
 }
 /* One folding control per call. Its linked definition has its own reading row. */
 .co-preview :is(.co-call-tag,.co-site-title,.co-definition-info) {display:none}
-.co-preview .co-definition-row {display:contents}
+.co-preview .co-definition-row {display:none}
+.co-preview .co-definition-row.co-with-target {display:inline-flex;flex:none}
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-linked-call {
   container:co-linked / inline-size;flex-wrap:wrap;row-gap:0;
 }
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) :is(.co-site-title,.co-call-tag) {display:inline}
-.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-embedded-label:has(+ .co-site-title) {display:none}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-embedded-label.co-alt-caption {display:none}
 .co-preview :is(.co-call-tag,.co-definition-tag) {flex:none;font-size:.86em;font-weight:600;white-space:nowrap}
 .co-preview :is(.co-site-title,.co-definition-title) {font:500 .9em var(--co-mono)}
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-row {
@@ -644,15 +645,14 @@
 .co-preview .co-definition-file {max-width:8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .co-preview :is(.co-definition-file,.co-definition-range) {font:.85em var(--co-mono);color:var(--co-soft);white-space:nowrap}
 .co-preview .co-definition-body {flex:1;min-width:0;overflow-wrap:anywhere}
-.co-preview .co-definition-body:not(:empty,:has(a)) {
+.co-preview .co-definition-body:not(:empty,.co-linked-brief) {
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
 .co-preview .co-definition-title:not(:last-child) {margin-inline-end:.55em}
 .co-preview .co-definition-row button.co-call-target {color:inherit;align-self:center}
 @container co-linked (max-width:31em) {
-  .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {display:contents}
-  .co-preview .co-linked-call .co-definition-row {flex-wrap:wrap;row-gap:0}
-  .co-preview .co-definition-row .co-call-target {margin-inline-start:auto}
+  .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {flex-wrap:wrap;row-gap:0}
+  .co-preview .co-definition-row button.co-call-target {align-self:flex-start}
   .co-preview .co-definition-body {order:1;flex-basis:100%}
   .co-preview .co-definition-body:empty {display:none}
 }
@@ -1109,7 +1109,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
   container:co-editor / inline-size;display:flex;flex-direction:column;height:100%;min-height:260px;
   font-size:clamp(14px,1.05vw,16px);background:var(--co-bg);
 }
-.co-node-editor [hidden] {display:none!important}
+body .co-modal.co-node-editor [hidden] {display:none}
 .co-editor-header,.co-detail-bar {display:flex;align-items:center;gap:.55em;flex-wrap:wrap}
 .co-editor-header {padding:0 2em .75em 0;border-bottom:1px solid var(--co-line)}
 .co-editor-header h2 {font-size:1.22em;margin:0}
@@ -1120,7 +1120,6 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-editor-popout svg {width:1.08em;height:1.08em}
 .co-editor-header button:is(.co-editor-popout,.co-editor-focus):hover {background:var(--co-tint)}
 .co-editor-header button.co-editor-focus {margin-inline-start:auto}
-.co-node-editor:has(.co-node-form[hidden]) .co-editor-focus {display:none}
 .co-node-editor .co-outline-modes {margin-top:.7em}
 .co-node-editor .co-split-outline {overflow:auto}
 .co-node-form {min-height:0;flex:1;display:flex;flex-direction:column}
@@ -1157,7 +1156,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-detail-preview :is(pre,table) {max-width:100%;overflow:auto}
 @container co-detail (max-width:560px) {
   .co-detail-body {grid-auto-flow:row}
-  .co-node-editor:not(.co-writing) .co-detail-body:has(textarea:not([hidden]) + .co-detail-preview:not([hidden])) > * {height:clamp(9em,22vh,20em)}
+  .co-node-editor:not(.co-writing) .co-detail-body[data-mode=split] > * {height:clamp(9em,22vh,20em)}
 }
 @container co-editor (max-width:800px) {
   .co-editor-body {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0}
@@ -1343,7 +1342,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 }
 .co-reader button.co-type-jump code,.co-entry button.co-type-jump code {
   background:none;color:inherit;padding:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;
-  font-family:var(--co-mono);text-decoration:underline dotted;text-underline-offset:.2em;
+  font-family:var(--co-mono);border-bottom:1px dotted currentColor;
 }
 .co-type-jump svg {width:1em;height:1em;display:block}
 :is(.co-reader,.co-entry) button.co-type-jump:hover {background:var(--co-tint)}
@@ -1467,7 +1466,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-knowledge .co-k-head input, .co-knowledge select {
   flex: 1; min-width: 0; max-width: 100%; font: inherit; text-overflow: ellipsis;
 }
-.co-knowledge [hidden] { display:none !important; }
+body .co-knowledge [hidden] { display:none; }
 .co-knowledge .co-k-filters {gap: 2px; padding: 3px; border-radius: 8px; background: var(--background-primary-alt); flex-wrap: wrap;}
 .co-knowledge .co-k-filters button, .co-knowledge button.co-k-node, .co-knowledge summary {
   display: flex; align-items: center; height: auto; gap: 6px; margin: 0; border: 0;
@@ -1568,7 +1567,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
   inset-inline-start:calc((var(--co-k-depth) - 1) * var(--co-k-step) + 10px);
   border-inline-start:1px solid var(--background-modifier-border);
 }
-.co-k-entries .co-k-row:has(> .co-k-node) {
+.co-k-entries .co-k-row.co-k-node-row {
   display:grid; grid-template-columns:20px minmax(5.5em,1fr) minmax(2.6em,max-content) 20px minmax(3.2em,max-content);
   gap:0; padding-inline-start:calc(var(--co-k-depth) * var(--co-k-step)); border-radius:5px;
 }
@@ -1580,8 +1579,8 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-k-entries .co-k-row > .co-k-site {
   grid-column:5; display:grid; justify-content:end; justify-items:end; padding-inline-end:3px;
 }
-.co-k-entries .co-k-row:has(> .co-k-node:hover) {background:var(--background-modifier-hover);}
-.co-k-entries .co-k-row:has(> .co-k-node[aria-current="true"]) {
+.co-k-entries .co-k-row.co-k-node-row:hover {background:var(--background-modifier-hover);}
+.co-k-entries .co-k-row.co-k-current {
   background:var(--background-modifier-active-hover); box-shadow:inset 2px 0 var(--interactive-accent);
 }
 .co-knowledge .co-k-entries button.co-k-node:is(:hover,[aria-current="true"]) {
