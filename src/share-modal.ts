@@ -1,7 +1,10 @@
+import {PagesModal} from "./share-publish-modal";
+import {IndexModal} from "./index-modal";
+import {pin} from "./excerpt";
 import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {CodeOutlineModal} from "./modal-base";
-import {ReferenceCatalog} from "./reference-catalog";
+import {ReferenceCatalog,nodeKey} from "./reference-catalog";
 import type {VaultIndex} from "./vault-index";
 import type {SourceStore} from "./source";
 import {shareBindings,publicId,selectRecords,ShareLibrary,type Origin,type Manifest,type Registry,type Selection} from "./share-selection";
@@ -22,7 +25,7 @@ export class Sharing {
   }
   manage(){
     try{
-      const list=Object.values(this.library.load().shares);
+      const registry=this.library.load(),list=Object.values(registry.shares);
       const modal=new CodeOutlineModal(this.app),el=modal.contentEl;
       el.createEl("h2",{text:"管理与更新分享"});
       if(!list.length)el.createEl("p",{text:"在节点菜单、摘录篮或流程中开始分享。"});
@@ -30,11 +33,44 @@ export class Sharing {
         const row=el.createDiv("co-ref-actions");
         row.createSpan({text:s.title+" · "+s.shareId.slice(0,8)});
         row.createEl("button",{text:"更新分享"}).onclick=()=>{modal.close();this.open(s.origin,undefined,s);};
+        if(registry.publications?.[s.shareId])row.createEl("button",{text:"发布状态与链接"}).onclick=()=>
+          new PagesModal(this.app,this.library,s.shareId).open();
+        const details=el.createEl("details");
+        details.createEl("summary",{text:"重新绑定已移动的节点"});
+        for(const key of new Set(s.bindings.map(b=>b.key))){
+          const item=details.createDiv({text:key});
+          item.createEl("button",{text:"重新绑定"}).onclick=()=>new IndexModal(this.app,"选择移动后的同一分析",
+            ()=>this.index.refresh(),async node=>{
+              const target=nodeKey(node);
+              if(node.duplicateId||node.shared)throw Error("请选择唯一、原始的分析。");
+              const confirm=new CodeOutlineModal(this.app);
+              confirm.contentEl.createEl("p",{text:"将 "+key+" 的公开 ID 绑定到 "+target+"？此操作影响引用它的所有分享。"});
+              confirm.contentEl.createEl("button",{text:"确认重新绑定"}).onclick=()=>{
+                try{this.library.rebind(key,target,pin(node));confirm.close();modal.close();this.manage();}
+                catch(e){new Notice(String(e));}
+              };
+              confirm.open();
+            }).open();
+        }
       }
+      const backup=el.createEl("details");
+      backup.createEl("summary",{text:"备份与恢复本机清单"});
+      backup.createEl("p",{text:"JSON 含私人笔记路径、选择、公开 ID 和发布记录，请妥善保管，切勿上传。仅在空清单中恢复本人可信备份。"});
+      const raw=backup.createEl("textarea",{attr:{rows:"6","aria-label":"分享清单 JSON"}});
+      raw.value=list.length?JSON.stringify(registry):"";
+      raw.readOnly=!!list.length;
+      if(list.length)backup.createEl("button",{text:"全选备份文本"}).onclick=()=>raw.select();
+      else backup.createEl("button",{text:"恢复清单"}).onclick=()=>{
+        try{this.library.restore(raw.value);modal.close();this.manage();}
+        catch(e){new Notice(String(e));}
+      };
       modal.open();
     }catch(e){new Notice(String(e));}
   }
 }
+// Publication checks may update remote state while the preview remains open.
+function selectionState({nodes,sources,shares}:Registry){return JSON.stringify([nodes,sources,shares]);}
+
 export type Result={preview:Preview;html:string;bytes:number;manifest:Manifest};
 class ShareModal extends CodeOutlineModal {
   private epoch=0;
@@ -45,6 +81,7 @@ class ShareModal extends CodeOutlineModal {
   private shareId:string;
   private filename!:HTMLInputElement;
   private title!:HTMLInputElement;
+  private autoTitle=true;
   private intro!:HTMLTextAreaElement;
   private list!:HTMLElement;
   private reader!:HTMLElement;
@@ -60,10 +97,11 @@ class ShareModal extends CodeOutlineModal {
     const el=this.contentEl;
     el.createEl("h2",{text:this.prior?"更新分享":"分享源码分析"});
     this.title=el.createEl("input",{attr:{placeholder:"公开标题","aria-label":"公开标题"}});
-    this.title.value=this.prior?.title??"";
+    this.title.value=this.prior?.title??"";this.autoTitle=!this.prior;
     this.intro=el.createEl("textarea",{attr:{placeholder:"公开简介（可选）","aria-label":"公开简介",rows:"2"}});
     this.intro.value=this.prior?.intro??"";
-    this.title.oninput=this.intro.oninput=()=>this.invalidate();
+    this.title.oninput=()=>{this.autoTitle=false;this.invalidate();};
+    this.intro.oninput=()=>this.invalidate();
     const body=el.createDiv("co-share-body");
     this.list=body.createDiv("co-share-list");
     this.reader=body.createDiv("co-share-reader");
@@ -87,18 +125,29 @@ class ShareModal extends CodeOutlineModal {
     const token=this.epoch,{service:s,origin}=this;
     this.report.textContent="正在核对来源…";
     try{
-      this.registry=s.library.load();this.baseline=JSON.stringify(this.registry);
+      const stored=s.library.load(),baseline=selectionState(stored);
+      if(this.baseline&&this.baseline!==baseline)throw Error("本机清单已变化，请从管理与更新分享重新打开。");
+      this.registry??=stored;this.baseline=baseline;
       this.revision=s.revision();
       const snap=await s.index.refresh(this.view,origin.type==="basket"?undefined:origin.path);
       if(token!==this.epoch)return;
       if(this.revision!==s.revision()&&retries)return this.refresh(retries-1);
       if(this.revision!==s.revision())throw Error("读取期间笔记已变化，请重新预览。");
       this.catalog=new ReferenceCatalog(s.app,snap.nodes,snap.failed,snap.conflicts);
+      const before=this.selectionData;
       const data=this.selectionData=selectRecords(origin,this.catalog,snap.requestedText,
-        this.selectionData?shareBindings(this.selectionData.rows):this.prior?.bindings);
-      if(!this.title.value)this.title.value=data.rows[0]?.node?.entry.title??"源码分析";
+        before?shareBindings(before.rows):this.prior?.bindings);
+      if(before&&this.prior){
+        const previous=new Map(this.prior.bindings.map(b=>[b.stepId,b]));
+        const now=new Set(data.rows.map(r=>r.stepId));
+        data.removed=this.prior.bindings.filter(b=>b.selected&&!now.has(b.stepId)).map(b=>b.key);
+        for(const row of data.rows)if(!previous.has(row.stepId))row.change="新增候选";
+      }
+      if(this.autoTitle)this.title.value=data.rows.find(r=>r.selected)?.node?.entry.title??"源码分析";
       this.list.empty();
-      if(data.removed)this.list.createDiv({text:"已移除 "+data.removed+" 项，请核对。"});
+      for(const key of data.removed)this.list.createDiv({text:"已移除或匹配失效 · "+key});
+      if(origin.type==="flow"&&data.origin.type==="flow"&&origin.block!==data.origin.block)
+        this.list.createDiv({text:"流程引言、注解或顺序有变化，请核对。"});
       for(const [i,r] of data.rows.entries()){
         const label=this.list.createEl("label");
         label.style.paddingInlineStart=Math.min(r.depth,6)*12+"px";
@@ -138,7 +187,18 @@ class ShareModal extends CodeOutlineModal {
       const check=this.report.createEl("label"),ack=check.createEl("input",{type:"checkbox"});
       check.append("我已核对源码、正文、敏感信息及以上排除项");
       const save=this.actions.createEl("button",{text:"保存 HTML",cls:"mod-cta"});
-      save.disabled=true;ack.onchange=()=>save.disabled=!ack.checked;
+      const publish=this.actions.createEl("button",{text:"发布到 GitHub Pages"});
+      save.disabled=publish.disabled=true;
+      ack.onchange=()=>{save.disabled=publish.disabled=!ack.checked;};
+      publish.onclick=()=>{
+        if(preview.local.length){new Notice("本地 Git 来源仅可离线保存，请移除并重新预览。");return;}
+        const valid=()=>{
+          if(!ack.checked||!this.contentEl.isConnected||this.result!==result||this.revision!==this.service.revision())
+            throw Error("笔记或选择已变化，请重新预览。");
+        };
+        new PagesModal(this.service.app,this.service.library,this.shareId,{html,local:preview.local,valid,
+          scope:title+" · "+a.nodes.length+" 节点 / "+a.sources.length+" 文件",remember:()=>this.remember(result)}).open();
+      };
       save.onclick=async()=>{
         save.disabled=true;
         try{
@@ -159,8 +219,10 @@ class ShareModal extends CodeOutlineModal {
   }
   private remember(result:Result){
     if(result!==this.result||this.revision!==this.service.revision())throw Error("内容已变化，请重新预览。");
-    if(JSON.stringify(this.service.library.load())!==this.baseline)throw Error("本机清单已变化，请重新打开。");
+    const stored=this.service.library.load();
+    if(selectionState(stored)!==this.baseline)throw Error("本机清单已变化，请重新打开。");
+    this.registry.publications=stored.publications;this.registry.pages=stored.pages;
     this.registry.shares[this.shareId]=result.manifest;
-    this.service.library.save(this.registry);this.baseline=JSON.stringify(this.registry);
+    this.service.library.save(this.registry);this.baseline=selectionState(this.registry);
   }
 }

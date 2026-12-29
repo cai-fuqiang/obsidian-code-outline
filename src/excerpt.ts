@@ -7,7 +7,7 @@ import type {IndexedNode} from "./vault-index";
 export type Arrival={call:IndexedNode;definition:IndexedNode};
 export type Pin={path:string;id:string;url:string;kind?:Kind;target?:string;qualified?:string};
 export type Choice={node:Pin;via?:{call:Pin;definition:Pin};lastTitle?:string};
-const pin=({path,entry:e}:IndexedNode):Pin=>({
+export const pin=({path,entry:e}:IndexedNode):Pin=>({
   path,id:e.id,url:e.ref.url,kind:e.kind,target:e.target,qualified:declaration(e)?.qualified
 });
 const choice=(node:IndexedNode,via?:Arrival):Choice=>({

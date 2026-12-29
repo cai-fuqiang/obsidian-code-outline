@@ -21,3 +21,26 @@
 node tests/share-example.cjs /path/to/linux/fs/namei.c /tmp
 node tests/share-browser.cjs /tmp
 ```
+
+## 个人 GitHub Pages
+
+不发布时无需 GitHub 账号或 CLI。首次配置前请检查仓库及其历史，仓库和页面都将公开。
+
+1. 安装 [GitHub CLI](https://cli.github.com/)，在终端运行 `gh auth login` 登录 github.com。用 `gh auth status` 核对账号。插件借用 CLI 授权，需要读取账号、仓库、Pages、文件内容以及写入 Contents 的权限。不要把令牌写进笔记。
+2. 自行准备一个仅存放分享内容的个人公开仓库，例如 `alice/source-notes`。在目标分支（例如 `main`）的根目录或 `docs` 目录放置空的 `.nojekyll`，保留其他文件不动。它让 Pages 直接发布 HTML。可自行添加站点首页。
+3. 在仓库 Settings → Pages 的 Build and deployment 中选择 Deploy from a branch，再选同一分支及 `/ (root)` 或 `/docs`。保存并核对 GitHub 显示的站点网址。参考 [Pages 发布来源](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
+4. 在预览核对清单后点「发布到 GitHub Pages」，填写仓库、分支和目录。核对基址，例如 `https://alice.github.io/source-notes/`。站点仓库 `alice/alice.github.io` 使用 `https://alice.github.io/`。首版使用标准 github.io 地址，暂不支持自定义域名、组织仓库和自定义工作流。
+5. 点「校验配置」。核对目标仓库、分支、相对路径、公开内容和字节数，勾选确认后点「确认公开发布」。仅写入 `articles/<shareId>/index.html`，选择 docs 时仓库路径前加 `docs/`，公开网址不加。不会创建仓库、修改 Pages 配置、补写首页或上传其他文章。每篇上限 24 MiB。本地 Git 或配置了本地映射的来源不能通过该按钮发布。
+6. 「已上传」表示仓库已接收文件。「部署中」表示尚未在公开页面核对到对应版本。稍后运行「管理与更新分享 → 发布状态与链接 → 继续检查」。显示「已上线」后可复制分享链接。打开公开文章选中具体行，再点「复制定位」给读者。部署失败时检查仓库的 Pages 构建日志、发布来源和访问权限。
+
+## 更新与恢复
+
+- 用「管理与更新分享 → 更新分享」打开原记录，重新预览。标题改名不影响网址，新增项默认不勾选。改动提交会生成新的源码标识，旧行链接显示失效。相同来源的多次引用按注解和来源区分，多个重复步骤同时改写无法唯一识别时请重新选择。再次从节点菜单新建会产生另一篇文章。
+- 运行插件期间重命名笔记可更新本机映射。跨笔记移动或离线改名后若找不到原节点，用「重新绑定已移动的节点」明确选择同一分析。重新绑定会影响引用它的分享，复制出的新分析应保留新 ID。流程引用损坏时先在原总结修复双链，摘录失效时核对调用关系。
+- 本机清单按笔记库隔离。换设备前在「备份与恢复本机清单」全选并复制 JSON 到私密文件，另行备份笔记。在新设备的空清单粘贴并恢复，只使用自己的可信备份。清单包含私有路径、标题、选择和远端版本，不能随分享页分发。
+- 网络中断时先「继续检查」，再重试同一篇。上传使用 [GitHub Contents API](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents)，只在远端文件 SHA 与记录一致时更新。首次已有同名文件、远端被删改、分支保护或并发写入冲突都应停止并查看仓库历史。可先保存本地 HTML。确认需保留他人修改时请另建分享。切勿手动改清单中的 SHA 绕过校验。
+- 如需恢复内容，在「发布状态与链接」中预览上一个成功版本，核对后重新发布。历史文件来自仓库已有的 Git 对象，需要该对象仍可读取。重新发布不会回写本机 Markdown。
+
+## 撤下页面
+
+在自己的仓库核对分享 ID 和分支，仅删除对应的 `articles/<shareId>/index.html`（或 `docs/articles/<shareId>/index.html`）。等待重新部署，在匿名窗口验证旧地址。不要删除整个目录、其他文章或关闭整个站点。删除不会自动清理历史提交、搜索引擎缓存或读者已下载的副本。

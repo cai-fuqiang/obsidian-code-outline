@@ -69,7 +69,7 @@ const bar=el(document.body,"header");
 const toggle=button(bar,"☰",()=>drawer(!document.body.classList.contains("open")),"icon");
 toggle.title="切换大纲";toggle.setAttribute("aria-label",toggle.title);
 el(bar,"b","brand","Code Outline");
-const back=button(bar,"←",()=>history.back(),"icon"),forward=button(bar,"→",()=>history.forward(),"icon");
+const back=button(bar,"←",()=>travel(-1),"icon"),forward=button(bar,"→",()=>travel(1),"icon");
 back.title="后退";forward.title="前进";
 el(bar,"h1","",data.title);
 const theme=button(bar,"◐",()=>{
@@ -112,6 +112,7 @@ for(const [i,s] of data.steps.entries()){
   const name=button(row,"",()=>go(s),"name");
   el(name,"span","caption",n.title);
   el(name,"small","",range(n)+(n.note?"  "+n.note:""));
+  if(n.lines.length)el(name,"small","","批注 · "+n.lines.map(([l])=>"L"+l).join("、"));
   items.set(s,{row,name,arrow});
 }
 function refreshTree(){
@@ -121,7 +122,7 @@ function refreshTree(){
     row.hidden=s.depth>hidden;
     if(!row.hidden&&folded.has(s))hidden=s.depth;
     if(arrow){arrow.textContent=folded.has(s)?"›":"⌄";arrow.setAttribute("aria-expanded",String(!folded.has(s)));}
-    if(s===current)name.setAttribute("aria-current","true");else name.removeAttribute("aria-current");
+    if(s===current&&!error.textContent)name.setAttribute("aria-current","true");else name.removeAttribute("aria-current");
   }
   foldAll.textContent=folded.size?"展开全部":"折叠全部";
 }
@@ -149,6 +150,11 @@ function describe(){
   }
   function target(box:HTMLElement,id:string|undefined,name:string){
     if(id)button(box,name+" ↗",()=>jump(id),"link");else el(box,"small",""," · 未随本页分享");
+  }
+  if(n.lines.length){
+    const links=el(summary,"div","choices");
+    el(links,"small","","行批注");
+    for(const [l] of n.lines)button(links,"L"+l,()=>go(current,l));
   }
   if(n.call!==undefined)target(summary,n.call,"进入定义");
   if(current.via!==undefined)target(summary,current.via,"进入路径 · 调用点");
@@ -261,12 +267,18 @@ function go(s:Step,l?:number){
   if(small()&&document.body.classList.contains("open"))drawer(false);
   const hash=fragment(s,l);
   if(location.protocol==="about:"){
-    previewHash=hash;restore();
+    if(previewHistory[cursor]!==hash)previewHistory.splice(++cursor,Infinity,hash);
+    restore();
   }else if(location.hash===hash)restore();else location.hash=hash;
 }
-let previewHash="";
+const previewHistory=[""];
+let cursor=0;
+function travel(delta:number){
+  if(location.protocol!=="about:"){history.go(delta);return;}
+  if(previewHistory[cursor+delta]!==undefined){cursor+=delta;restore();}
+}
 function restore(){
-  const params=new URLSearchParams((previewHash||location.hash).slice(1)),key=params.get("node"),step=params.get("step");
+  const params=new URLSearchParams((previewHistory[cursor]||location.hash).slice(1)),key=params.get("node"),step=params.get("step");
   const s=step?steps.get(step):key?occurrences.get(key)?.[0]:!location.hash?data.steps[0]:undefined;
   const l=params.has("line")?Number(params.get("line")):undefined;
   const fail=(message:string)=>{
@@ -289,13 +301,16 @@ async function copyPosition(){
   const hash=fragment(current,line);
   const url=location.protocol==="https:"&&window.top===window.self?location.origin+location.pathname+hash:hash;
   try{await navigator.clipboard.writeText(url);copy.textContent="已复制";setTimeout(()=>copy.textContent="复制定位",1500);}
-  catch{prompt("复制定位",url);}
+  catch{
+    const fallback=el(bar,"input");fallback.value=url;fallback.setAttribute("aria-label","复制定位");
+    fallback.select();fallback.onblur=()=>fallback.remove();
+  }
 }
 window.addEventListener("hashchange",restore);
 window.addEventListener("pageshow",restore);
 window.addEventListener("keydown",e=>{
   if(e.altKey&&["ArrowLeft","ArrowRight"].includes(e.key)){
-    e.preventDefault();if(e.key==="ArrowLeft")history.back();else history.forward();return;
+    e.preventDefault();travel(e.key==="ArrowLeft"?-1:1);return;
   }
   if(e.key==="Escape"&&small()){drawer(false);return;}
   if(!nav.contains(e.target as Node)||!e.key.startsWith("Arrow"))return;

@@ -2,7 +2,7 @@ const {buildSync} = require('esbuild');
 const fs = require('node:fs');
 const config = {
   bundle: true, platform: 'browser', format: 'cjs', target: 'es2020',
-  external: ['fs', 'os', 'child_process', 'path', 'obsidian', '@codemirror/*'], charset: 'utf8', logLevel: 'warning'
+  external: ['crypto', 'fs', 'os', 'child_process', 'path', 'obsidian', '@codemirror/*'], charset: 'utf8', logLevel: 'warning'
 };
 // The exported page must run without the host, including on file://.
 const browser = buildSync({

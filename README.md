@@ -1,4 +1,4 @@
-# Code Outline 1.3.1
+# Code Outline 1.3.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -17,6 +17,8 @@ Code Outline helps you read source code and write notes alongside it in Obsidian
 4. To explore a complete call chain, copy [VFS-Call-Chain.md](examples/VFS-Call-Chain.md) into your vault. Hover over the first line range and click the book icon to open the reader.
 
 **Data access**　Uncached public links fetch source files from GitHub. You can map a trusted local repository to read commits with the Git executable instead. The optional Vim integration exchanges notes and jump requests through a local cache directory. The plugin indexes Markdown files for cross-note navigation and writes to the clipboard when you copy a reference.
+
+**Share with a browser.** Right-click a node or open a saved flow to preview a selection. Export an offline HTML file, or explicitly publish that page to your own GitHub Pages repository through the authenticated GitHub CLI. [Sharing guide](docs/how-to/share.md)
 
 ## 中文说明
 
@@ -43,6 +45,7 @@ Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永�
 | 找到以前的分析和未解决的问题 | [源码知识库侧边栏](#源码知识库侧边栏) · [检查和修复引用](#检查和修复引用) |
 | 写一篇可回溯的专题 | [流程视图与行内引用](#流程视图与行内引用) · [统一摘录篮](#统一摘录篮) · [编辑已保存的流程](#编辑已保存的流程) · [白板流程图](#白板流程图) |
 | 整理已有笔记或跟进新版代码 | [跨笔记复制与移动子树](#跨笔记复制与移动子树) · [对比与迁移源码版本](#对比与迁移源码版本) |
+| 给没有 Obsidian 的读者分享分析 | [分享源码分析](#分享源码分析) · [个人 Pages 发布与更新](docs/how-to/share.md#个人-github-pages) |
 | 从编辑器直接记录 | [Vim 与 Neovim](#vim-与-neovim) · [本机 Git 与双向跳转](#本机-git-与双向跳转) |
 | 排查问题或参与开发 | [数据保存与格式兼容](#数据保存与格式兼容) · [常见问题](#常见问题) · [构建与验证](#构建与验证) · [版本记录](CHANGELOG.md) |
 
@@ -59,6 +62,7 @@ Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永�
 - 为建立跨笔记索引和检查引用，插件会列出库内的 Markdown 文件并读取笔记。复制命令只向系统剪贴板写入内容。
 - 配置本机 Git 映射后，插件使用 Node.js 文件系统接口核对仓库和工作树文件，使用 `execFile` 直接运行 `git` 来验证仓库并读取指定提交。请只映射可信仓库。
 - 启用 Vim / Neovim 联动后，插件在 `~/.cache/code-outline/` 下的专用目录读写索引、草稿、跳转请求和回执。索引包含笔记路径、源码位置和注释。详见[本机 Git 与双向跳转](#本机-git-与双向跳转)。
+- 分享预览读取选中记录及固定版本源码，不自动加载笔记附件。保存的 HTML 为明文。可选 Pages 功能会通过 GitHub CLI 查询当前账号、仓库和 Pages 状态，确认后上传本页，并匿名读取公开网址核对部署。清单不存储 GitHub 令牌。
 - 插件采用 [MIT 许可证](LICENSE)。
 
 ### 从社区插件或 GitHub 安装
@@ -90,7 +94,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.3.1 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.3.2 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -462,6 +466,8 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 
 核对后勾选确认，点「保存 HTML」。文件保存在笔记库根目录，遇到同名文件请换名。浏览器打开后，点节点选范围，点行号再点「复制定位」。离线文件只复制 `#` 开头的片段，接在同一文件地址后面即可。详细步骤见[离线分享](docs/how-to/share.md)。
 
+可选「发布到 GitHub Pages」。先在自己的独立公开仓库完成分支发布设置，插件通过本机已登录的 `gh` 校验配置。只有再次确认公开后才上传这一篇 HTML。含本地 Git 来源的页面仅可离线保存。发布记录和 ID 映射保存在本机，换设备前请[备份清单](docs/how-to/share.md#更新与恢复)。
+
 ## 统一摘录篮
 
 同一笔记库中的流程视图、函数阅读器和结构体阅读器共用一个摘录篮。它临时保存你选中的步骤，方便跨函数、跨文件收集素材。
@@ -794,7 +800,7 @@ Node 测试会模拟 Obsidian 宿主、网络等环境。内核联测依赖相�
 
 同步递增 `manifest.json` 和 `package.json` 中的 `x.y.z` 版本，运行 `npm install --package-lock-only` 同步锁文件，更新 README 和 [版本记录](CHANGELOG.md)，然后推送到 `main`。工作流比较这次推送前后的版本，每次推送最多发布一个版本。发布说明取自版本记录中对应的二级标题，缺少该节时使用 GitHub 自动生成的说明。
 
-- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.3.1`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
+- 版本递增时，以本次推送的源码提交创建同名标签（例如 `1.3.2`），为三个安装文件生成 GitHub 构建来源证明并公开发布。
 - 版本不变时只同步安装分支。版本回退、两个文件版本不一致、同名标签指向其他提交时停止。重新运行不会覆盖已有公开 Release。
 - 仓库需要允许 GitHub Actions 写入 `plugin`、版本标签和 Releases。发布失败时可在 Actions 中重新运行原工作流。若留下草稿，请先核对草稿和附件。
 

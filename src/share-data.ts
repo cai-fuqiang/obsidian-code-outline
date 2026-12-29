@@ -28,9 +28,9 @@ export function union(refs:Ref[]){
 }
 
 // Host paths, credentials and private coordinates should never reach a renderer.
-const secret=/(?:\b(?:gh[pousr]_|github_pat_|AKIA)[\w-]{8,}|-----BEGIN [\w ]*PRIVATE KEY|(?:password|passwd|api[_-]?key|secret|access[_-]?token|token|authorization)\s*[:=]\s*["']?[^\s"']{4,}|bearer\s+[\w.-]{5,}|https?:\/\/[^/\s]+@|(?:file|obsidian|co-git):\/\/|\b[a-z]:[\\/]|\\\\[^\\\s]+\\|(?:~|^|[\s("'=])\/(?:Users|Volumes|home|root|private|var|etc|tmp|mnt|opt|usr|srv|data)\/|#\^|\^co-[\w-]+|\[\[)/im;
+const secret=/(?:\b(?:gh[pousr]_|github_pat_|AKIA)[\w-]{8,}|-----BEGIN [\w ]*PRIVATE KEY|(?:password|passwd|api[_-]?key|secret|access[_-]?token|token|authorization)\s*[:=]\s*["']?[^\s"']{4,}|bearer\s+[\w.-]{5,}|https?:\/\/[^/\s]+@|(?:file|obsidian|co-git):\/\/|\b[a-z]:[\\/]|\\\\[^\\\s]+\\|(?<![\w.-])\/(?:Users|Volumes|home|root|private|var|etc|tmp|mnt|opt|usr|srv|data)\/|~\/|(?:^|[\s(="'\x60])\/(?![/*])[\w.-]+\/[\w.-]|#\^|\^co-[\w-]+)/im;
 function guard(value:string,where:string){
-  if(secret.test(value))throw Error(where+" 可能包含本机路径、凭证或未转换引用，请修订或取消勾选。");
+  if(secret.test(value)||/(?:^|\s)(?:https?:\/\/[^\s]*[?&](?:key|sig|auth|token)=)/i.test(value))throw Error(where+" 可能包含本机路径、凭证或未转换引用，请修订或取消勾选。");
   return value;
 }
 
@@ -66,6 +66,7 @@ export async function generate(selection:Selection,meta:{title:string;intro:stri
       })
       .replace(/<[/!]?[a-zA-Z][^>\n]*>/g,()=>{warn("已排除 HTML 标签");return "";});
     if(/https?:\/\/|(?:javascript|data):/i.test(cleaned))warn("请检查外部地址或协议文本");
+    if(cleaned.includes("[["))throw Error(where+" 有未转换双链，请修订或取消勾选。");
     return guard(cleaned,where);
   };
   const flowPath=origin.type==="flow"?origin.path:"";

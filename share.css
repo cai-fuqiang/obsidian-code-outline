@@ -9,3 +9,8 @@
 .co-share-reader iframe{display:block;width:100%;height:100%;border:1px solid var(--background-modifier-border);border-radius:8px}
 .co-share-report{font-size:var(--font-ui-small);max-height:22vh;white-space:pre-wrap}
 @media(max-width:740px){.co-share-body{grid-template-columns:1fr;grid-template-rows:32% 1fr}}
+.co-pages-dialog label{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:12px 0}
+.co-pages-dialog input:not([type=checkbox]){flex:1;min-width:0}
+.co-pages-dialog iframe{width:100%;height:42vh;border:1px solid var(--background-modifier-border)}
+.co-pages-dialog p,.co-pages-dialog .co-share-report{overflow-wrap:anywhere}
+.co-pages-dialog .co-share-report{margin-top:12px;color:var(--text-muted)}

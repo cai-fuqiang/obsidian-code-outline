@@ -91,3 +91,31 @@ test("exclusive save keeps existing bytes on collision and cancellation",async t
   await assert.rejects(a.writeNew(dir,"cancel","cancel",()=>{throw Error("cancel")}));
   assert.deepEqual(fs.readdirSync(dir),["page.html"]);assert.equal(fs.readFileSync(dir+"/page.html","utf8"),"old");
 });
+
+test("cross-note call cycle is finite, only explicit targets resolve, same path across commits stays distinct",async()=>{
+  const {ref}=require("./reference-fixture.cjs");
+  const make=(id,other,sha)=>[
+    "- [fn]("+ref("1-L4",sha)+") <!-- co-type function --> ^co-"+id,
+    "  - [call]("+ref("2",sha)+") <!-- co-type call --> [["+other+"#^co-"+other+"|函数定义]] ^co-use"
+  ].join("\n");
+  const nodes=[...a.indexedEntries("A.md",make("A","B","a")),...a.indexedEntries("B.md",make("B","A","b"))];
+  const c=new a.ReferenceCatalog({},nodes);
+  const basket=new a.Excerpt(nodes),o={type:"basket",choices:basket.review(c).map(r=>r.item)};
+  const s=a.selectRecords(o,c),calls=[];
+  const loader=new a.SourceStore(async url=>{calls.push(url);return "A\nB\nC\nD"});
+  const {article:x}=await a.generate(s,meta,a.emptyRegistry(),c,loader);
+  assert.equal(x.nodes[1].call,x.nodes[2].nodeId);assert.equal(x.nodes[3].call,x.nodes[0].nodeId);
+  assert.equal(calls.length,2);assert.equal(x.sources.length,2);
+  s.rows[2].selected=false;
+  assert.equal((await generate(s,c)).article.nodes[1].call,"");
+});
+
+test("local mapping gets separate warning and a private source cannot be fetched publicly",async()=>{
+  const c=catalog(),s=a.selectRecords({...root,type:"single"},c,md);
+  const local={get:async()=>Array(3000).fill("local"),local:{mapping:()=>({root:"/Users/alice/repo"})}};
+  const preview=await a.generate(s,meta,a.emptyRegistry(),c,local);
+  assert.equal(preview.local.length,1);assert.doesNotMatch(a.shareHTML(preview.article),/alice\/repo/);
+  const privateDoc=md.replaceAll("https://github.com/","co-git://");
+  const privateCatalog=catalog(privateDoc);
+  await assert.rejects(generate(a.selectRecords(root,privateCatalog,privateDoc),privateCatalog),/未绑定/);
+});

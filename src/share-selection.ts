@@ -1,8 +1,9 @@
+import {hash,type Pages,type Publication} from "./share-pages";
 import type {App} from "obsidian";
 import {OutlineTree} from "./tree";
 import {ReferenceCatalog,nodeKey} from "./reference-catalog";
 import {parseReferences,type ReferenceBlock} from "./reference-format";
-import {Excerpt,type Choice} from "./excerpt";
+import {Excerpt,type Choice,type Pin} from "./excerpt";
 import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
 import type {IndexedNode} from "./vault-index";
@@ -10,29 +11,26 @@ import type {Life} from "./lifecycle";
 
 export const publicId=()=>crypto.randomUUID();
 export type Origin={type:"tree"|"single";path:string;id:string}|{type:"basket";choices:Choice[]}
-  |{type:"flow";path:string;from:number;signature:string};
+  |{type:"flow";path:string;from:number;signature:string;block?:string};
 export type Binding={key:string;stepId:string;signature:string;url:string;digest:string;selected:boolean};
 export type Manifest={shareId:string;title:string;intro:string;origin:Origin;bindings:Binding[]};
-export type Registry={version:1;nodes:Record<string,string>;sources:Record<string,string>;shares:Record<string,Manifest>};
+export type Registry={version:1;pages?:Pages;publications?:Record<string,Publication>;nodes:Record<string,string>;sources:Record<string,string>;shares:Record<string,Manifest>};
 export const emptyRegistry=():Registry=>({version:1,nodes:{},sources:{},shares:{}});
 export type Row={node?:IndexedNode;key:string;depth:number;error?:string;context?:string;life?:Life[];
   via?:string;stepId:string;selected:boolean;change:string;signature:string};
-export type Selection={rows:Row[];scene:string;removed:number;origin:Origin};
+export type Selection={rows:Row[];scene:string;removed:string[];origin:Origin};
 export const identify=(ids:Record<string,string>,key:string)=>ids[key]??=publicId();
 
-// Only a local change hint. Never used to authenticate a remote file.
 function fingerprint(value:unknown){
-  const s=JSON.stringify(value);
-  let h=0x811c9dc5;
-  for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
-  return String(h>>>0);
+  return hash(JSON.stringify(value));
 }
 export function digest(n:IndexedNode){
   const e=n.entry;
   return fingerprint([e.title,e.note,e.status,e.kind,e.target,e.detail,e.fieldGroup,e.fieldType,e.unknownMetadata,[...e.lineNotes]]);
 }
-export function flowOrigin(path:string,b:ReferenceBlock):Origin{
-  return {type:"flow",path,from:b.from,signature:fingerprint(b.links.map(l=>l.link))};
+export function flowOrigin(path:string,b:ReferenceBlock):Extract<Origin,{type:"flow"}>{
+  return {type:"flow",path,from:b.from,signature:fingerprint(b.links.map(l=>l.link)),
+    block:fingerprint([b.context?.markdown,b.links.map(l=>[l.link,l.depth,l.context?.markdown,l.context?.life?.raw])])};
 }
 class SavedBasket extends Excerpt {
   constructor(items:Choice[]){super();this.items=items;this.reindex();}
@@ -47,10 +45,12 @@ export function selectRecords(origin:Origin,catalog:ReferenceCatalog,text="",pre
       list.push({node,key:item.node.path+"#^"+item.node.id,via,depth,error,signature:via??""});
     }
   }else if(origin.type==="flow"){
-    const {path,signature,from}=origin;
+    const {path,signature,from,block:priorBlock}=origin;
     const flows=parseReferences(text).filter(b=>b.kind==="flow");
     const exact=flows.filter(b=>fingerprint(b.links.map(l=>l.link))===signature);
-    const block=exact.length===1?exact[0]:!previous?exact.find(b=>b.from===from):flows.length===1?flows[0]:undefined;
+    const same=exact.filter(b=>flowOrigin(path,b).block===priorBlock);
+    const block=same.length===1?same[0]:exact.length===1?exact[0]:!previous?exact.find(b=>b.from===from):
+      flows.length===1?flows[0]:undefined;
     if(!block)throw Error("流程已变化或不能唯一识别，请从原流程重新选择。");
     origin=flowOrigin(path,block);
     scene=block.context?.markdown??"";
@@ -87,7 +87,7 @@ export function selectRecords(origin:Origin,catalog:ReferenceCatalog,text="",pre
       old.digest!==digest(r.node)||old.signature!==r.signature?"改写":"";
     return {...r,stepId:old?.stepId??publicId(),selected:old?.selected??!previous,change};
   });
-  return {rows,scene,origin,removed:previous?.filter(b=>b.selected&&!matched.has(b)).length??0};
+  return {rows,scene,origin,removed:previous?.filter(b=>b.selected&&!matched.has(b)).map(b=>b.key)??[]};
 }
 export function shareBindings(rows:Row[]):Binding[]{
   return rows.map(r=>({stepId:r.stepId,key:r.key,signature:r.signature,selected:r.selected,
@@ -105,6 +105,39 @@ export class ShareLibrary {
     return data;
   }
   save(data:Registry){writeState(this.storage(),this.key,JSON.stringify(data));}
+  restore(raw:string){
+    if(Object.keys(this.load().shares).length)throw Error("已有分享，请先核对清单。");
+    const data=JSON.parse(raw) as Registry;
+    const uuid=(v:string)=>typeof v==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+    if(data?.version!==1||!data.nodes||!data.sources||!data.shares||
+      ![...Object.values(data.nodes),...Object.values(data.sources)].every(uuid)||
+      Object.entries(data.shares).some(([k,v])=>!uuid(k)||k!==v.shareId||typeof v.title!=="string"||
+        !["flow","single","tree","basket"].includes(v.origin.type)||!v.bindings.every(b=>uuid(b.stepId)&&typeof b.key==="string")))
+      throw Error("无效的分享清单。");
+    this.save(data);
+  }
+  rebind(key:string,target:string,pin:Pin){
+    const data=this.load();
+    if(!data.nodes[key]||(key!==target&&data.nodes[target]))throw Error("原绑定不存在或目标已有公开 ID。");
+    if(key!==target){data.nodes[target]=data.nodes[key];delete data.nodes[key];}
+    for(const s of Object.values(data.shares)){
+      const origin=s.origin;
+      if(origin.type==="basket"){
+        for(const it of origin.choices){
+          for(const p of [it.node,it.via?.call,it.via?.definition]){
+            if(p&&p.path+"#^"+p.id===key)Object.assign(p,pin);
+          }
+        }
+      }else if(origin.type!=="flow"&&origin.path+"#^"+origin.id===key){
+        origin.path=pin.path;origin.id=pin.id;
+      }
+      for(const b of s.bindings){
+        if(b.key===key)b.key=target;
+        if(b.signature===key)b.signature=target;
+      }
+    }
+    this.save(data);
+  }
   rename(old:string,next:string){
     const data=this.load();
     if(!Object.keys(data.shares).length)return;
