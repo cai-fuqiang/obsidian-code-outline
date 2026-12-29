@@ -607,6 +607,7 @@ test("persistent ranges share the gutter priority and survive hover, folding and
   assert.equal(number(15).querySelectorAll(".co-range-bracket").length,3);
   assert.equal(q(number(15),".co-range-start.co-range-end").dataset.color,"green");
   assert(q(number(18),".co-range-end"));assert(q(number(19),".co-range-start"));
+  assert.deepEqual(Array.from(code.querySelectorAll(".co-range-boundary"),r=>+r.dataset.line),[19]);
   const outer=el('[data-node="co-outer"] .co-embedded-title');
   assert.equal(q(outer,".co-embedded-summary").dataset.range,"L14–18");
   assert(!root().querySelector(".co-annotation-card"));

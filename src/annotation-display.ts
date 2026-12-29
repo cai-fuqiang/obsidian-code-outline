@@ -49,8 +49,11 @@ export function initialRanges(host:HTMLElement){
 // The range label remains visible even when more intervals share a line.
 function drawBrackets(children:RangeActions["children"],rows:ReadonlyMap<number,HTMLElement>){
   const ends=[0,0,0];
+  const lastLines=new Set(children.map(child=>child.ref.end));
   const ordered=[...children].sort((a,b)=>a.ref.start-b.ref.start || b.ref.end-a.ref.end);
   for(const {ref,style} of ordered){
+    // A shared edge needs a divider even if the bracket lanes are full.
+    if(lastLines.has(ref.start-1))rows.get(ref.start)?.classList.add("co-range-boundary");
     const lane=ends.findIndex(end=>end<ref.start);
     if(lane<0)continue;
     ends[lane]=ref.end;

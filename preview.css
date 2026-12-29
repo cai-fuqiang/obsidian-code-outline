@@ -212,6 +212,11 @@
 .co-preview .co-show-ranges .co-preview-row[data-color]:not(.co-folded-code,.co-fold-preview,.co-target,.co-picked,.co-field-hover,:hover) {
   background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 6%,var(--co-bg));
 }
+/* Keep adjacent blocks distinct without moving the code or its annotations. */
+.co-preview .co-show-ranges .co-preview-row:not([hidden],.co-folded-code) + .co-range-boundary:not(.co-folded-code,.co-field-hover) {
+  box-shadow:inset 0 1px color-mix(in srgb,var(--co-accent,var(--co-purple)) 45%,var(--co-bg)),
+    inset 0 3px var(--co-bg);
+}
 .co-preview .co-show-ranges .co-preview-row[data-color] a.co-preview-number {align-self:stretch}
 .co-preview .co-show-ranges .co-expanded .co-embedded-summary[data-range]::before {
   content:attr(data-range);margin-inline-end:.55em;font:.9em var(--co-mono);white-space:nowrap;
