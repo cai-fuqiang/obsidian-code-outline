@@ -32,6 +32,7 @@ import { SourceStore } from "./source";
 type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
   focusLine?:number;
+  routeSite?:string;
   via?:Arrival;
   restoreList?:()=>void;
   grouped:boolean;closedGroups:Set<string>;
@@ -91,6 +92,7 @@ export class FunctionReader extends CodeOutlineModal {
   private ahead:Frame[]=[];
   private crumbs!:HTMLElement;
   private route?:Route;
+  private routeSite?:string;
   private routeTarget?:IndexedNode;
   private routeBox?:HTMLElement;
   private routeToggle?:HTMLButtonElement;
@@ -258,12 +260,16 @@ export class FunctionReader extends CodeOutlineModal {
   }
 
   private currentNode(){return {path:this.file,entry:this.currentEntry()};}
-  selectRoute(route?:Route,target?:IndexedNode,line?:number,jump=true){
+  selectRoute(route?:Route,target?:IndexedNode,line?:number,focus?:Entry){
     // An entry can have several routes. Opening that entry alone selects none.
     this.route=target?undefined:route;
     this.routeTarget=target??route?.edges.at(-1)?.to??route?.root;
     if(this.routeBox)this.routeBox.hidden=!this.routeTarget;
-    if(jump){this.accessLine=line;this.locate(this.root,undefined,false);}
+    if(focus){
+      this.routeSite=line!==undefined&&focus.kind==="call"?focus.id:undefined;
+      this.accessLine=line;this.locate(focus,undefined,false);
+      if(focus.id!==this.root.id)this.actions.visited?.(this.view,focus);
+    }
     this.drawEntryRoute();
   }
   private drawEntryRoute=()=>{
@@ -343,7 +349,7 @@ export class FunctionReader extends CodeOutlineModal {
   }
 
   private frame():Frame {
-    return {view:this.view,file:this.file,entry:this.root,via:this.via,focusLine:this.nav?.line()??this.resumeFocus,active:this.active,panel:this.panel,
+    return {view:this.view,file:this.file,entry:this.root,via:this.via,routeSite:this.routeSite,focusLine:this.nav?.line()??this.resumeFocus,active:this.active,panel:this.panel,
       grouped:this.grouped,closedGroups:this.closedGroups,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
@@ -367,6 +373,7 @@ export class FunctionReader extends CodeOutlineModal {
     this.storage=readingState(this.hostApp,view);
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
+    this.routeSite=prior?.routeSite;
     this.panel=prior ? prior.panel : saved?.panel;
     this.pendingJump=false;this.accessLine=undefined;
     this.state=prior ? prior.position : saved?.position;
@@ -590,7 +597,7 @@ export class FunctionReader extends CodeOutlineModal {
       else this.renderTree();
       return;
     }
-    if(wasClosed||!this.itemById.has(entry.id)) this.renderTree();
+    if(wasClosed||this.routeSite===old||this.routeSite===entry.id||!this.itemById.has(entry.id)) this.renderTree();
     else {
       this.itemById.get(old)?.classList.remove("is-active");
       this.itemById.get(entry.id)?.classList.add("is-active");
@@ -779,7 +786,10 @@ export class FunctionReader extends CodeOutlineModal {
         const {entry,site,snippet}=row;
         const nested=site&&row.parent===site.id;
         const branch=nested?site:entry;
-        const folded=this.collapsed.has(entry.id)||this.collapsed.has(branch.id);
+        // Keep the call line visible in the source. Only the merged definition's
+        // children are temporarily hidden, independent of saved tree folds.
+        const atSite=row.hasChildren&&site?.id===this.active&&this.routeSite===this.active;
+        const folded=atSite||this.collapsed.has(entry.id)||this.collapsed.has(branch.id);
         skip=folded ? row.depth : Infinity;
         const line=this.list.createDiv({cls:"co-reader-item"});
         const {kind,color,icon}=layout?{kind:entry.kind,...entry.style}:rowAppearance(row);
@@ -801,6 +811,7 @@ export class FunctionReader extends CodeOutlineModal {
         if (row.hasChildren||folded) {
           const arrow=control(line,folded?"chevron-right":"chevron-down",folded?"展开分支":"收起分支",()=>{
             if(folded){
+              if(atSite)this.routeSite=undefined;
               this.collapsed.delete(branch.id);
               this.collapsed.delete(entry.id);
             }else this.collapsed.add(branch.id);

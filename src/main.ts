@@ -372,10 +372,24 @@ export default class CodeOutlinePlugin extends Plugin {
       return this.overview(dest.view,dest.entry,state);
     }
     if(action==="link")return this.linkDefinition(dest.view,dest.entry);
-    const active=reader??this.read(dest.view,dest.entry);
+    // A route line focuses the site inside its caller. Making the site the
+    // outline root would also prevent merging it with its nested definition.
+    let root=dest.entry;
+    if(route&&line!==undefined&&node.entry.kind==="call"){
+      const edges=route.selected?[...route.edges,route.selected]:route.edges;
+      const from=edges.find(e=>e.site.path===node.path&&e.site.entry.id===node.entry.id)?.from;
+      if(from?.entry.kind==="function"){
+        let owner=this.tree(dest.view).byId.get(dest.entry.id)?.parent;
+        while(owner&&owner.entry.kind!=="function")owner=owner.parent;
+        if(!owner||owner.entry.id!==from.entry.id||owner.entry.ref.url!==from.entry.ref.url||
+           !contains(owner.entry.ref,dest.entry.ref))throw Error("调用归属已变化，请重新选择路径。");
+        root=owner.entry;
+      }
+    }
+    const active=reader??this.read(dest.view,root);
     const same=reader&&reader.view===dest.view&&reader.currentEntry().id===dest.entry.id&&line===undefined;
-    if(reader&&!same)reader.openDestination(dest,undefined,true);
-    active.selectRoute(route,target,line,!same);
+    if(reader&&!same)reader.openDestination({view:dest.view,entry:root},undefined,true);
+    active.selectRoute(route,target,line,same?undefined:dest.entry);
   }
 
   private async openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {

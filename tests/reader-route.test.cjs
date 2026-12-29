@@ -118,7 +118,9 @@ test("tracing in reader keeps real history, jumps to a verified site and returns
   click('.co-reader [title="后退"]');await wait();
   assert.equal(r.root.id,"co-end");assert.equal(code().scrollTop,87);assert.equal(r.nav.line(),42);
   click(".co-reader-route .co-entry-line");await wait();
-  assert.equal(r.root.id,"co-call");
+  assert.equal(r.root.id,"co-move");
+  assert.equal(r.currentEntry().id,"co-call");assert.equal(r.nav.line(),3);
+  assert(document.querySelector('.co-reader .co-preview-row[data-line="8"]'));
   click('.co-reader [title="后退"]');await wait();assert.equal(r.root.id,"co-end");
   const changed=a.state.doc.toString().replace("Def#^co-def","Def#^co-other");
   a.dispatch({changes:{from:0,to:a.state.doc.length,insert:changed}});
@@ -133,4 +135,49 @@ test("sidebar tree starts at the selected definition, independent of active note
   assert.match(tree.querySelector(".co-map-node").textContent,/__d_move/);
   assert.equal(tree.querySelector('[aria-label="展开方向"]').value,"in");
   assert.match(tree.querySelector(".co-call-row").textContent,/L3/);
+});
+
+test("route lines keep caller context and merge nested call sites with their definitions",async t=>{
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(110)});
+  const {p,open}=setup(t);
+  const note=[
+    "- [new()]("+ref("50-L58")+") <!-- co-type function --> ^co-new",
+    "  - [template_path()]("+ref(55)+") <!-- co-type call --> [[#^co-path|函数定义]] ^co-path-site",
+    "    - [template_path()]("+ref("70-L84")+") <!-- co-type function --> ^co-path",
+    "      - [vm_config_value()]("+ref(80)+") <!-- co-type call --> [[#^co-value|函数定义]] ^co-value-site",
+    "        - [vm_config_value()]("+ref("92-L106")+") <!-- co-type function --> ^co-value",
+    "          - [config]("+ref(95)+") <!-- co-type block --> ^co-config"
+  ].join("\n");
+  const view=open("Factory.md",note);
+  const graph=await p.library.entries.fresh(),value=graph.catalog.locate("Factory.md","co-value");
+  const route=graph.trace(value).next().groups[0].routes[0];
+  await p.library.entries.visit(value,route);await wait();
+  const r=p.reader;
+  const jump=async line=>{
+    const button=[...document.querySelectorAll(".co-reader-route .co-entry-line")].find(b=>b.textContent==="L"+line);
+    assert(button);button.click();await wait();
+  };
+  const check=(owner,site,line,start,end)=>{
+    assert.equal(r.root.id,"co-"+owner);
+    assert.equal(r.currentEntry().id,"co-"+site+"-site");
+    assert.equal(document.querySelector(".co-reader-route [aria-current]").textContent,"当前 · L"+line);
+    const rows=[...document.querySelectorAll(".co-reader-item")];
+    assert.equal(rows.filter(row=>row.dataset.node==="co-"+site||row.dataset.node==="co-"+site+"-site").length,1);
+    const active=document.querySelector(".co-reader-item.is-active");
+    assert.equal(active.dataset.site,"co-"+site+"-site");
+    assert(active.querySelector('[title="展开分支"]'));
+    assert(!document.querySelector('.co-reader-item[data-node="co-config"]'));
+    for(const n of [start,end])assert(document.querySelector('.co-reader .co-preview-row[data-line="'+n+'"]'));
+    assert.equal(document.querySelector(".co-reader .co-preview-row.co-target").dataset.line,String(line));
+  };
+  await jump(80);check("path","value",80,70,84);
+  await jump(55);check("new","path",55,50,58);
+  click('.co-reader [title="后退"]');await wait();check("path","value",80,70,84);
+  click('.co-reader [title="前进"]');await wait();check("new","path",55,50,58);
+  click('.co-reader-item.is-active [title="展开分支"]');
+  assert(document.querySelector('.co-reader-item[data-node="co-config"]'));
+  assert.equal(r.nav.line(),55);
+  click('.co-reader-route .co-entry-function:last-child');await wait();
+  assert.equal(r.root.id,"co-value");
+  assert.equal(view.state.doc.toString(),note);
 });
