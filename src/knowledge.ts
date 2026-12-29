@@ -331,6 +331,7 @@ export class KnowledgePanel {
   }
   private entryView(host:HTMLElement,visible:Set<IndexedNode>,target?:IndexedNode){
     const graph=this.graph!,service=this.library.entries,tree=graph.tree;
+    host.addClass("co-k-entries");
     const sections=graph.sections();
     const marked=new Set([...graph.manual].map(identity));
     for(const [id,name] of service.marks)if(!marked.has(id)){
@@ -350,13 +351,18 @@ export class KnowledgePanel {
         const line=last.record?.line??last.site.entry.ref.start;
         const go=(to:IndexedNode,line?:number)=>void service.visit(to,route,line).catch(e=>new Notice(String(e)));
         b.onclick=()=>go(node);
-        const site=row.createEl("button",{type:"button",cls:"co-k-trace",text:(back?"循环 · ":"")+(last.record?"条件 ":"")+"L"+line});
+        const site=row.createEl("button",{type:"button",cls:"co-k-trace co-k-site"});
+        if(back)site.createSpan({text:"循环"});
+        if(last.record)site.createSpan({text:"条件"});
+        site.createSpan({text:"L"+line});
         site.title=[last.site.entry.ref.path,last.record?.condition,last.record?.evidence?.url].filter(Boolean).join("\n");
         site.onclick=()=>go(last.site,line);
       }
       const count=tree.group(branch).total;
       if(back||!count)return;
       const children=box.createDiv("co-k-indent co-k-downstream");
+      // The section already indents the route root by one level.
+      children.style.setProperty("--co-k-depth",String(route.edges.length+2));
       const toggle=iconButton(row,"chevron-right","展开下游 "+node.entry.title,()=>{
         this.expand.set(key,!!children.hidden);this.persistFolds();update();
       });

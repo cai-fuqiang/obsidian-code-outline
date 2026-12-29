@@ -411,3 +411,31 @@ test("entry view remembers downstream folds and independent scroll, menu works f
   input("walk_component");q(".co-k-node").dispatchEvent(new window.KeyboardEvent("keydown",{key:"F10",shiftKey:true}));await tick();
   assert(byText(popup(),"追溯入口"));assert(byText(popup(),"设为阅读入口"));
 });
+test("entry tree keeps leaf and branch rows together, including deep cycle call sites",async t=>{
+  const {docs,panel,q,opened,el}=setup(t);
+  const call=(name,line)=>'  - ['+name+'()](URL'+line+') <!-- co-type call --> [[#^co-'+name+'-a|函数定义]] ^co-site-'+line+'\n';
+  const fn=(name,range,body)=>root(name+'()',range,'a','factory.rs',name,'v1',body);
+  docs["Factory.md"]=[
+    fn("handle","1-L10",call("init",2)),
+    fn("init","11-L20",call("validate",12)+call("create",14)),
+    fn("validate","21-L30",""),
+    fn("create","31-L40",call("init",35))
+  ].join('\n');
+  await panel.reload();
+  q('[data-layout="entries"]').click();
+  for(const name of ["handle","init","create"])q('[aria-label="展开下游 '+name+'()"]').click();
+  const group=q(".co-k-entries .co-k-downstream .co-k-downstream");
+  const [leaf,branch]=group.querySelectorAll(":scope > .co-k-row");
+  assert.equal(leaf.querySelector(".co-k-text").textContent,"validate()");
+  assert.equal(leaf.querySelector("[aria-expanded]"),null);
+  assert.equal(branch.querySelector("[aria-expanded]").getAttribute("aria-expanded"),"true");
+  const deep=group.querySelector(".co-k-downstream");
+  assert.equal(deep.style.getPropertyValue("--co-k-depth"),"4");
+  assert.equal(deep.querySelector("[aria-expanded]"),null);
+  const site=deep.querySelector(".co-k-site");
+  assert.match(site.textContent,/循环.*L35/);
+  site.click();await tick();
+  assert.equal(opened[0].entry.id,"co-site-35");
+  q('[data-layout="list"]').click();
+  assert.equal(el.querySelector(".co-k-entries"),null);
+});
