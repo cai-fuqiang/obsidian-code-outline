@@ -1,3 +1,8 @@
+import type {EditorView} from "@codemirror/view";
+import type {WorkspaceLeaf} from "obsidian";
+import {filePath} from "./definitions";
+import {detailEditor} from "./detail-editor";
+import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
 import {structureEditor} from "./structure-editor";
@@ -25,6 +30,26 @@ export class OutlineModal extends CodeOutlineModal {
   private alive = false;
   private manualTitle = false;
   private previewUrl = "";
+  private origin?:EditorView;
+  private path="";
+  private detached?:WorkspaceLeaf;
+  private details?:ReturnType<typeof detailEditor>;
+  openFor(view?:EditorView){
+    this.origin=view;
+    this.path=view?filePath(view):"";
+    this.open();
+  }
+
+  private sameNote(){
+    if(!this.origin || filePath(this.origin)===this.path)return true;
+    new Notice("原笔记已切换，请回到原笔记后再保存。");
+    return false;
+  }
+
+  private finish(){
+    if(this.detached)this.detached.detach();
+    else this.close();
+  }
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
@@ -35,19 +60,27 @@ export class OutlineModal extends CodeOutlineModal {
 
   onOpen(): void {
     this.alive = true;
-    const root = this.contentEl;
-    root.empty();
-    root.addClass("co-modal");
-    root.createEl("h2", { text: this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码" });
-    const form = root.createEl("form");
-    const field = (label: string) => {
-      const row = form.createDiv({ cls: "co-form-field" });
+    this.modalEl.addClass("co-dialog-editor");
+    const root=this.contentEl.createDiv("co-modal co-node-editor");
+    const header=root.createDiv("co-editor-header");
+    const caption=this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码";
+    header.createEl("h2",{text:caption});
+    const popout=header.createEl("button",{type:"button",cls:"co-editor-popout",attr:{title:"在独立窗口继续编辑，返回原页查看代码"}});
+    setIcon(popout,"external-link");
+    popout.createSpan({text:"独立窗口"});
+    const focus=header.createEl("button",{type:"button",cls:"co-editor-focus",text:"专注写作",attr:{"aria-pressed":"false"}});
+    const form=root.createEl("form",{cls:"co-node-form"});
+    const body=form.createDiv("co-editor-body");
+    const source=body.createDiv("co-editor-source");
+    const fields=body.createDiv("co-editor-fields");
+    const field = (label: string,host=fields) => {
+      const row = host.createDiv({ cls: "co-form-field" });
       return row.createEl("label", { text: label });
     };
-    const url = field("源码永久链接 · 从一行开始").createEl("input", { type: "text" });
+    const url = field("源码永久链接 · 从一行开始",source).createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
-    const preview = form.createDiv({ cls: "co-form-preview" });
+    const preview = source.createDiv({ cls: "co-form-preview" });
     const title = field(this.newBlock ? "节点标题" : "标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
     this.manualTitle = !!title.value;
@@ -55,11 +88,35 @@ export class OutlineModal extends CodeOutlineModal {
     const note = field("简注").createEl("input", { type: "text" });
     note.value = this.initial.note || "";
     note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
+    const details=this.details=detailEditor(fields,this.app,this.initial.detail||"",()=>this.routing?.destination()||this.path);
+    const detail=details.input;
+    const writing=(active:boolean)=>{
+      root.classList.toggle("co-writing",active);
+      focus.textContent=active?"返回表单":"专注写作";
+      focus.setAttribute("aria-pressed",String(active));
+      if(active)details.focus();
+    };
+    focus.onclick=()=>writing(!root.classList.contains("co-writing"));
+    popout.onclick=async()=>{
+      if(popout.disabled||form.inert)return;
+      popout.disabled=true;
+      const code=preview.querySelector<HTMLElement>(".co-preview-code");
+      const top=code?.scrollTop,left=code?.scrollLeft;
+      const leaf=await openEditorWindow(this.app,root,title.value||caption,()=>this.dispose());
+      if(!leaf){popout.disabled=false;return;}
+      // Move the live form, including unfinished line annotations, before releasing the modal.
+      this.detached=leaf;
+      popout.remove();
+      this.close();
+      details.refresh();
+      if(code){code.scrollTop=top||0;code.scrollLeft=left||0;}
+      if(url.value||root.classList.contains("co-writing"))details.focus();else url.focus();
+    };
     const outlineTitle=this.newBlock ? field("大纲标题").createEl("input",{type:"text",cls:"co-outline-input"}) : undefined;
     if (outlineTitle) outlineTitle.placeholder="留空使用首个节点的标题";
     let kind=this.initial.kind;
     const style = {...(this.initial.style || kindStyle(kind))};
-    const typeRow=form.createDiv({cls:"co-type-row"});
+    const typeRow=fields.createDiv({cls:"co-type-row"});
     typeRow.createSpan({text:"节点类型"});
     const type=kindSelector(typeRow,kind,"co-type");
     type.disabled=this.defining||!!this.initial.declaration;
@@ -68,11 +125,11 @@ export class OutlineModal extends CodeOutlineModal {
       const d=this.initial.declaration;
       typeRow.textContent=(d.field?"字段 · "+d.name+"."+d.field:"数据结构 · "+d.name)+" · 声明范围固定";
     }
-    const structure=structureEditor(form,this.initial);
+    const structure=structureEditor(fields,this.initial);
     let archiveDeclaration:Declaration|undefined;
     const updateStructure=()=>structure.update(archiveDeclaration?!archiveDeclaration.field:kind==="struct"||!!this.initial.declaration,archiveDeclaration);
     const linked=typeRow.createSpan({cls:"co-link-status"});
-    const duplicates=this.findDuplicates && !this.editing?form.createDiv({cls:"co-parent-help co-duplicate-hint"}):undefined;
+    const duplicates=this.findDuplicates && !this.editing?fields.createDiv({cls:"co-parent-help co-duplicate-hint"}):undefined;
     let duplicateToken=0;
     const checkDuplicates=()=>{
       if(!duplicates||!this.findDuplicates)return;
@@ -99,7 +156,7 @@ export class OutlineModal extends CodeOutlineModal {
       checkDuplicates();
     };
     type.onchange=()=>updateKind(type.value as Kind || undefined);
-    const controls = form.createDiv({cls:"co-style-controls"});
+    const controls = fields.createDiv({cls:"co-style-controls"});
     for (const kind of ["color","icon"] as const) {
       const group = controls.createDiv({cls:"co-choice"});
       group.createSpan({text:kind === "color" ? "颜色" : "图标"});
@@ -126,7 +183,7 @@ export class OutlineModal extends CodeOutlineModal {
     }
     const parentSelect = field("父节点").createEl("select", {cls:"co-parent-select"});
     let selectedId = this.parents.some(p => p.id === this.initial.parentId) ? this.initial.parentId! : "";
-    const path = form.createDiv({ cls: "co-parent-path" });
+    const path = fields.createDiv({ cls: "co-parent-path" });
     const updatePath = () => {
       const parent = this.parents.find(p => p.id === parentSelect.value);
       path.textContent = parent ? parent.path + " · " + parent.ref.path + " · " + parent.id : "顶层（无父节点）";
@@ -187,20 +244,16 @@ export class OutlineModal extends CodeOutlineModal {
       updatePlacement();
       placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
     }
-    form.append(typeRow,structure.panel,controls);
+    fields.append(typeRow,structure.panel,controls);
     const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
     fillStatusSelect(analysis,this.initial.status);
-    if (this.editing) form.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
-    const detail = field("详细注释 · Markdown").createEl("textarea");
-    detail.value = this.initial.detail || "";
-    detail.rows = 3;
-    detail.placeholder = "可使用列表、引用、代码块和 Obsidian 标注";
-    const feedback = form.createDiv({cls:"co-parent-help"});
-    const diff=form.createDiv({cls:"co-parent-help"});
-    const confirmRange=form.createEl("label",{cls:"co-range-confirm"});
+    if (this.editing) fields.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
+    const feedback = fields.createDiv({cls:"co-parent-help"});
+    const diff=fields.createDiv({cls:"co-parent-help"});
+    const confirmRange=fields.createEl("label",{cls:"co-range-confirm"});
     const confirmBox=confirmRange.createEl("input",{type:"checkbox"});
     confirmRange.createSpan({text:"确认调整范围。下列子节点将保留原链接和层级。"});
-    const affected=form.createDiv({cls:"co-parent-help"});
+    const affected=fields.createDiv({cls:"co-parent-help"});
     const review = (next:Ref|null) => {
       const previous=this.initial.ref;
       const excluded=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
@@ -221,7 +274,7 @@ export class OutlineModal extends CodeOutlineModal {
         const row=input?.closest<HTMLElement>(".co-form-field");
         if(row)local.push(row);
       }
-      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.close(),(name,selected)=>{
+      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.finish(),(name,selected)=>{
         archiveDeclaration=selected;
         updateStructure();
         declarationTitle=name;
@@ -292,16 +345,18 @@ export class OutlineModal extends CodeOutlineModal {
     const actions = form.createDiv({ cls: "co-form-actions" });
     if (this.remove) {
       const remove = actions.createEl("button", {text:"删除节点…",type:"button",cls:"co-danger-link"});
-      remove.onclick = () => { this.close(); this.remove?.(); };
+      remove.onclick = () => { if(this.sameNote()){this.finish(); this.remove?.();} };
     }
     const cancel = actions.createEl("button", { text: "取消", type: "button" });
-    cancel.onclick = () => this.close();
+    cancel.onclick = () => this.finish();
     if (!this.editing && !this.defining) {
       const next = actions.createEl("button", { text: "保存并继续", type: "button" });
       next.onclick = () => submit(true);
     }
-    actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
+    const save=actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
     const submit = (again: boolean) => {
+      if(root.classList.contains("co-writing"))writing(false);
+      if(!this.routing?.active()&&!this.sameNote())return;
       const ref = parseRef(url.value.trim());
       if (!ref) { new Notice("请输入包含完整提交 SHA 和行号的源码链接"); url.focus(); return; }
       const draft = preview.querySelector<HTMLInputElement>(".co-line-input");
@@ -313,7 +368,7 @@ export class OutlineModal extends CodeOutlineModal {
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
-      if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");return; }
+      if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");confirmBox.focus();return; }
       let structureValue:Partial<FormValue>;
       try{structureValue=structure.read(ref,title.value.trim());}
       catch(e){new Notice(e instanceof Error?e.message:String(e));return;}
@@ -326,16 +381,21 @@ export class OutlineModal extends CodeOutlineModal {
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
       if(this.routing?.active()){void this.routing.save(value,again);return;}
-      if (this.saveValue(value, again)) this.close();
+      if (this.saveValue(value, again)) this.finish();
     };
-    form.addEventListener("submit", event => { event.preventDefault(); submit(false); });
+    form.addEventListener("submit", event => { event.preventDefault(); if(!event.submitter||event.submitter===save)submit(false); });
     updatePreview();
-    if (this.split) outlineSourcePicker(root,form,this.split,()=>this.close());
+    if (this.split) outlineSourcePicker(root,form,this.split,()=>this.finish());
     if (url.value) note.focus(); else url.focus();
 
   }
 
   onClose(): void {
+    if(!this.detached)this.dispose();
+  }
+
+  private dispose(){
+    this.details?.dispose();
     this.routing?.dispose();
     this.alive = false;
     if (this.timer) window.clearTimeout(this.timer);

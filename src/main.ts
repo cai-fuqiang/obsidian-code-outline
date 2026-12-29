@@ -1,5 +1,6 @@
 import {TreeState} from "./call-tree";
 import type {EntryVisit} from "./entry-paths";
+import {EDITOR_VIEW,editorView} from "./editor-window";
 import {ANNOTATION_VIEW,annotationView} from "./annotation-window";
 import {CandidateReview} from "./candidate-review";
 import {hasDispatch} from "./relations";
@@ -102,6 +103,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node),this.favorites,visit=>this.visitEntry(visit));
+    this.registerView?.(EDITOR_VIEW,editorView);
     this.registerView?.(ANNOTATION_VIEW,annotationView);
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
@@ -443,7 +445,7 @@ export default class CodeOutlinePlugin extends Plugin {
         const saved=this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
         if(saved)refresh?.();
         return saved;
-      },undefined,false,[],true,ref=>this.duplicates(view,ref)).open();
+      },undefined,false,[],true,ref=>this.duplicates(view,ref)).openFor(view);
       return true;
     },this.index,view,()=>{
       if(this.unchanged(view,tree.text))void this.deep(view,call).catch(e=>new Notice(String(e)));
@@ -635,7 +637,7 @@ export default class CodeOutlinePlugin extends Plugin {
       return saved;
     };
     if (!more&&draft.kind!=="struct") return save(initial,false);
-    new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).open();
+    new OutlineModal(this.app,this.store,initial,false,tree.parents(undefined,n.block),save).openFor(view);
     return true;
   }
 
@@ -1001,7 +1003,7 @@ export default class CodeOutlinePlugin extends Plugin {
       value => this.placed(view,value,this.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId,undefined,false,undefined,value)),
       () => { if (this.unchanged(view, tree.text)) this.remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
-    ).open();
+    ).openFor(view);
   }
 
   private remove(view: EditorView, entry: Entry): void {
@@ -1041,7 +1043,7 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private archiveOnly(view?:EditorView,initial:Partial<FormValue>={},after?:(node:IndexedNode)=>void) {
     const ctx=this.archiveContext(view,true,after);
-    new OutlineModal(this.app,this.store,initial,false,[],()=>false,undefined,true,[],false,undefined,ctx).open();
+    new OutlineModal(this.app,this.store,initial,false,[],()=>false,undefined,true,[],false,undefined,ctx).openFor(view);
   }
 
   private archiveContext(view?:EditorView,only=false,after?:(node:IndexedNode)=>void):ArchiveContext {
@@ -1063,7 +1065,9 @@ export default class CodeOutlinePlugin extends Plugin {
       }
       if(link&&source&&node.path!==path) {
         try{
-          if((this.app.workspace.getActiveViewOfType(MarkdownView)?.editor as {cm?:EditorView})?.cm!==source||
+          const workspace=this.app.workspace;
+          const active=(workspace.getActiveViewOfType(MarkdownView)?.editor as {cm?:EditorView})?.cm;
+          if((active!==source && workspace.activeLeaf?.view.getViewType()!==EDITOR_VIEW)||
             !selection||!source.state.selection.eq(selection)||!source.dom.isConnected||source.state.doc!==doc||source.state.readOnly||filePath(source)!==path)
             throw Error("原笔记已变化");
           const resolved=this.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);
@@ -1109,6 +1113,6 @@ export default class CodeOutlinePlugin extends Plugin {
       return true;
     },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref),
       !after && preferredParent===undefined?this.archiveContext(view):undefined,
-      separate && preferredParent==="" && tree.nodes.length ? this.splitContext(view,tree) : undefined).open();
+      separate && preferredParent==="" && tree.nodes.length ? this.splitContext(view,tree) : undefined).openFor(view);
   }
 }

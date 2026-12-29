@@ -108,7 +108,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   refresh.onclick=()=>void update();
   if(!ref())void update();
   const choice=(key:string)=>options.querySelector<HTMLSelectElement>(".co-archive-"+key)?.value;
-  return {active,update,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
+  return {active,update,destination:()=>plan?.path,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
     if(busy)return;
     if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice(previewError||"请等待归档预览完成。");return;}
     if(plan.ambiguous){new Notice("请选择目标笔记。");return;}

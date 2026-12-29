@@ -208,7 +208,7 @@ test("inline selection prefill and first-time definition from permanent link",as
   assert.equal(q(".co-field-search").value,"d_seq");
   type(".co-field-search",ref(h,2).url);
   await click(".co-access-bar button");
-  await click(".co-archive-mode ~ .co-form-actions .mod-cta");
+  await click(".co-node-form:has(.co-archive-mode) > .co-form-actions .mod-cta");
   assert.equal(texts.size>=2,true);assert.equal(v.state.doc.toString(),text);
   await click(".co-access-save");
   assert.equal(api.accesses(api.parseEntries(v.state.doc.toString())[2].detail).length,1);

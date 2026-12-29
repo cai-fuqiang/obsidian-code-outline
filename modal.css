@@ -263,3 +263,78 @@
 .co-entry-route details {max-width:100%; font-size:.9em;}
 .co-entry-route summary {cursor:pointer;}
 .co-entry-paths .co-entry-actions {padding-top:.6em; border-top:1px solid var(--co-line);}
+
+/* Keep the code and the notes independently scrollable, with Save outside both panes. */
+.modal.co-dialog-editor {width:min(1220px,96vw);max-width:none;height:min(900px,92vh)}
+.co-dialog-editor .modal-content {min-height:0;flex:1;overflow:auto;height:100%}
+.co-editor-window {height:100%;overflow:auto}
+.co-node-editor {
+  container:co-editor / inline-size;display:flex;flex-direction:column;height:100%;min-height:260px;
+  font-size:clamp(14px,1.05vw,16px);background:var(--co-bg);
+}
+.co-node-editor [hidden] {display:none!important}
+.co-editor-header,.co-detail-bar {display:flex;align-items:center;gap:.55em;flex-wrap:wrap}
+.co-editor-header {padding:0 2em .75em 0;border-bottom:1px solid var(--co-line)}
+.co-editor-header h2 {font-size:1.22em;margin:0}
+.co-editor-header button:is(.co-editor-popout,.co-editor-focus) {
+  display:flex;align-items:center;gap:.4em;height:auto;cursor:pointer;color:var(--co-purple);
+  background:none;border:1px solid var(--co-line);border-radius:6px;box-shadow:none;padding:.36em .68em;font-size:.9em;
+}
+.co-editor-popout svg {width:1.08em;height:1.08em}
+.co-editor-header button:is(.co-editor-popout,.co-editor-focus):hover {background:var(--co-tint)}
+.co-editor-header button.co-editor-focus {margin-inline-start:auto}
+.co-node-editor:has(.co-node-form[hidden]) .co-editor-focus {display:none}
+.co-node-editor .co-outline-modes {margin-top:.7em}
+.co-node-editor .co-split-outline {overflow:auto}
+.co-node-form {min-height:0;flex:1;display:flex;flex-direction:column}
+.co-editor-body {display:grid;grid-template-columns:1.12fr 1fr;min-height:0;flex:1;gap:1.15em}
+.co-editor-fields,.co-editor-source {min-width:0;min-height:0;overflow:auto;padding:0 5px .8em;overscroll-behavior:contain}
+.co-editor-source {display:flex;flex-direction:column}
+.co-editor-source .co-form-preview {flex:1;min-height:12em;display:flex;flex-direction:column}
+.co-editor-source .co-form-preview:empty {display:none}
+.co-editor-source .co-preview {margin:0;display:flex;flex-direction:column;max-height:100%;overflow:auto}
+.co-editor-source .co-preview > :not(.co-preview-code) {flex:none}
+.co-editor-source .co-preview .co-preview-code {max-height:none;min-height:6em}
+.co-editor-source .co-preview-toolbar {flex-wrap:wrap}
+.co-node-form > .co-form-actions {margin:0;padding:.8em 0 0;border-top:1px solid var(--co-line)}
+.co-detail-editor {container:co-detail / inline-size;margin-top:1em}
+.co-detail-bar {font-size:.9em;font-weight:550;margin-bottom:.45em}
+.co-detail-modes {display:flex;gap:2px;margin-left:auto;padding:2px;border-radius:7px;background:var(--co-rail)}
+.co-detail-modes button {
+  font:inherit;font-weight:500;cursor:pointer;background:none;box-shadow:none;color:var(--co-soft);
+  padding:.27em .75em;height:auto;border-radius:5px;
+}
+.co-detail-modes button:hover {background:var(--co-hover)}
+.co-detail-modes button[aria-pressed=true] {background:var(--co-bg);color:var(--co-purple);box-shadow:0 1px 3px #12102120}
+.co-detail-body {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:.65em;padding:3px;margin:-3px}
+.co-node-editor .co-detail-body textarea,.co-detail-preview {
+  height:clamp(12em,36vh,32em);min-height:8em;line-height:1.6;resize:vertical;overflow:auto;
+}
+.co-detail-body textarea {font-family:var(--co-mono)}
+.co-detail-preview {
+  border:1px solid var(--co-line);border-radius:6px;padding:.6em .9em;overflow-wrap:anywhere;
+  user-select:text;white-space:normal;background:var(--co-sub);
+}
+.co-detail-preview .markdown-rendered > :first-child {margin-top:0}
+.co-detail-preview .markdown-rendered > :last-child {margin-bottom:0}
+.co-detail-preview :is(pre,table) {max-width:100%;overflow:auto}
+@container co-detail (max-width:560px) {
+  .co-detail-body {grid-auto-flow:row}
+  .co-node-editor:not(.co-writing) .co-detail-body:has(textarea:not([hidden]) + .co-detail-preview:not([hidden])) > * {height:clamp(9em,22vh,20em)}
+}
+@container co-editor (max-width:800px) {
+  .co-editor-body {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0}
+  .co-editor-source {max-height:36vh;display:block;padding-bottom:0}
+  .co-editor-source .co-form-preview {min-height:0}
+  .co-editor-source .co-preview .co-preview-code {max-height:24vh}
+  .co-editor-fields {border-top:1px solid var(--co-line)}
+}
+
+/* The writing view uses the same inputs and keeps the form's save actions available. */
+.co-writing .co-editor-source,.co-writing .co-outline-modes,
+.co-writing .co-editor-fields > :not(.co-detail-editor) {display:none}
+.co-writing .co-editor-body {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.co-writing .co-editor-fields {border:0}
+.co-writing .co-detail-editor {display:flex;flex-direction:column;height:calc(100% - 1em)}
+.co-writing .co-detail-body {flex:1;min-height:0;grid-auto-rows:minmax(0,1fr)}
+.co-node-editor.co-writing .co-detail-body :is(textarea,.co-detail-preview) {height:100%;resize:none}
