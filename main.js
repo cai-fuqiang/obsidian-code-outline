@@ -1240,6 +1240,15 @@ function declaration(e) {
 function hasDeclaration(e) {
   return e.unknownMetadata.some((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
 }
+function correctedMarker(entry, ref, token) {
+  const d = declaration(entry);
+  if (!d || !sameFile(entry.ref, ref)) throw Error("声明范围只能在同一文件、同一提交内调整。");
+  if (/^<!-- co-(decl struct|field) /.test(token))
+    return token.replace(/ \d+ \d+ -->$/, " " + ref.start + " " + ref.end + " -->");
+  const selected = /^<!-- co-selected (\d+) (\d+) -->$/.exec(token);
+  if (selected && (Number(selected[1]) < ref.start || Number(selected[2]) > ref.end)) return "";
+  return token;
+}
 function members(statement) {
   if (/[(){}:=#\\]/.test(statement)) return [];
   const parts2 = statement.trim().split(",");
@@ -1392,8 +1401,15 @@ function writeHeader(value, id, indent, original, current) {
     const decl = value.declaration ? declarationMarker(value.declaration, value.selection || value.ref) : "";
     return indent + "- [" + title + "](" + value.ref.url + ")" + note2 + custom + type + status + decl + datatype + " ^" + id;
   }
-  if (hasDeclaration(current) && (current.ref.url !== value.ref.url || current.kind !== value.kind))
-    throw Error("结构体与字段的声明范围和类型固定。请另行归档新声明，或添加普通子节点。");
+  const resize = hasDeclaration(current) && current.ref.url !== value.ref.url;
+  if (resize || hasDeclaration(current) && current.kind !== value.kind) {
+    const prior = declaration(current), next = value.declaration;
+    if (!prior || !next || next.ref.url !== value.ref.url || prior.name !== next.name || prior.field !== (next.field || "") || current.kind !== value.kind && (prior.field || value.kind !== "struct"))
+      throw Error("请在编辑窗口调整声明范围，结构名和字段路径不能修改。");
+    validateDeclaration(next, value.ref);
+    for (const line of value.lineNotes.keys()) if (line < value.ref.start || line > value.ref.end)
+      throw Error("新范围不包含「" + current.title + "」的行批注 L" + line + "。");
+  }
   const old = heading.exec(original)?.groups;
   if (!old || old.id !== id) throw Error("节点格式已变化，无法安全写回。");
   const { rawNote, tokens } = parts(old.body);
@@ -1412,7 +1428,10 @@ function writeHeader(value, id, indent, original, current) {
     else if (key3 === "datatype" && changeType) body += datatype;
     else if (key3 === "fieldset" && changeGroup) body += marker;
     else if (key3 === "status" && !keepStatus) body += status;
-    else body += raw;
+    else if (resize && ["decl", "field", "selected"].includes(key3)) {
+      const token = correctedMarker(current, value.ref, raw.trimStart());
+      if (token) body += raw.slice(0, raw.indexOf("<")) + token;
+    } else body += raw;
   }
   if (changeType && !current.fieldType) body += datatype;
   if (changeGroup && !current.fieldGroup) body += marker;
@@ -2413,6786 +2432,16 @@ function archiveEdit(a4, value, choice2) {
 }
 
 // src/order.ts
-var import_state = require("@codemirror/state");
-var import_obsidian8 = require("obsidian");
-var orderChanged = import_state.StateEffect.define();
-var OrderControls = class {
-  constructor(app, run) {
-    this.app = app;
-    this.run = run;
-    this.cache = /* @__PURE__ */ new Map();
-  }
-  addField(view, entry, line) {
-    this.run(view, entry, { type: "field", line });
-  }
-  scope(view) {
-    return noteScope(this.app, view.state.field(import_obsidian8.editorInfoField, false)?.file?.path);
-  }
-  settings(scope) {
-    let prefs = this.cache.get(scope);
-    if (!prefs) {
-      prefs = { numbered: false, manual: /* @__PURE__ */ new Set() };
-      if (scope) try {
-        const raw = JSON.parse(readState(window.localStorage, "order:" + scope) || "{}");
-        prefs.numbered = raw.numbered === true;
-        if (Array.isArray(raw.manual)) {
-          for (const id of raw.manual)
-            if (typeof id === "string") prefs.manual.add(id);
-        }
-      } catch {
-      }
-      this.cache.set(scope, prefs);
-    }
-    return prefs;
-  }
-  save(view) {
-    const scope = this.scope(view), prefs = this.settings(scope);
-    if (scope) try {
-      writeState(window.localStorage, "order:" + scope, JSON.stringify({ numbered: prefs.numbered, manual: [...prefs.manual] }));
-    } catch {
-    }
-  }
-  manual(view, id, enabled = true) {
-    if (!id) return;
-    const prefs = this.settings(this.scope(view));
-    if (enabled) prefs.manual.add(id);
-    else prefs.manual.delete(id);
-    this.save(view);
-  }
-  toggleNumbers(view) {
-    const prefs = this.settings(this.scope(view));
-    prefs.numbered = !prefs.numbered;
-    this.save(view);
-    view.dispatch({ effects: orderChanged.of(null) });
-  }
-  clear() {
-    if (this.drag?.target) delete this.drag.target.dataset.coDrop;
-    this.drag = void 0;
-  }
-  bind(view, row, line, slot, numbered, root2, projected = false) {
-    const { entry, ordinal } = row;
-    const fixed = projected || entry.id === root2;
-    const handle = slot.createEl("button", { type: "button", cls: "co-grip" });
-    handle.dataset.orderId = entry.id;
-    handle.title = projected ? "节点操作" : fixed ? "子节点排序" : "拖动排序 · Shift 跨层级 · 右键更多操作";
-    handle.setAttribute("aria-label", (projected ? "节点操作 " : "调整顺序 ") + entry.title);
-    (0, import_obsidian8.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
-    let number2;
-    const showNumber = (on2) => {
-      if (!on2) {
-        number2?.remove();
-        number2 = void 0;
-        return;
-      }
-      if (number2) return;
-      number2 = slot.createSpan({ cls: "co-ordinal", text: ordinal.split(".").at(-1) });
-      handle.after(number2);
-      number2.title = ordinal;
-      number2.setAttribute("aria-label", "编号 " + ordinal);
-    };
-    showNumber(numbered);
-    const run = (request) => this.run(view, entry, request, root2);
-    const menu = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const popup = new import_obsidian8.Menu();
-      const item = (label2, action) => popup.addItem((i) => i.setTitle(label2).onClick(action));
-      if (!fixed) {
-        for (const [type, label2] of [
-          ["up", "上移"],
-          ["down", "下移"],
-          ["first", "移到最前"],
-          ["last", "移到最后"],
-          ["chooseBefore", "移到指定节点之前…"],
-          ["chooseAfter", "移到指定节点之后…"],
-          ["edit", "修改父节点…"]
-        ])
-          item(label2, () => run({ type }));
-        popup.addSeparator();
-      }
-      item("复制…", () => {
-        const copy = new import_obsidian8.Menu();
-        copy.addItem((i) => i.setTitle("普通双链").onClick(() => run({ type: "copyLink" })));
-        copy.addItem((i) => i.setTitle("可展开卡片").onClick(() => run({ type: "copyCard" })));
-        copy.showAtMouseEvent(event);
-      });
-      item("只分享此节点", () => run({ type: "share" }));
-      item("分享子树", () => run({ type: "shareTree" }));
-      item("谁引用了它", () => run({ type: "incoming" }));
-      const decl = declaration(entry);
-      if (!decl || decl.field) item(decl ? "已记录访问" : "关联字段", () => run({ type: "access" }));
-      if (entry.kind === "function" && !row.parent) item("管理函数版本组…", () => run({ type: "group" }));
-      if (entry.kind === "call") {
-        item("进入或关联定义", () => run({ type: "associate" }));
-        item("标为待分析", () => run({ type: "later" }));
-      }
-      for (const [line2, note2] of entry.lineNotes)
-        item((declaration(entry)?.field === "" ? "提升行批注为字段" : "提升行批注为节点") + " · L" + line2 + " " + note2.slice(0, 20), () => run({ type: "promote", line: line2 }));
-      popup.addSeparator();
-      if (!projected && !decl?.field) item("拆分为独立大纲…", () => run({ type: "splitOutline" }));
-      item("复制 / 移动子树到其他笔记…", () => run({ type: "transfer" }));
-      if (projected) {
-        popup.showAtMouseEvent(event);
-        return;
-      }
-      if (row.hasChildren) item("按源码行号整理子节点", () => run({ type: "sort" }));
-      const manual = this.settings(this.scope(view)).manual.has(entry.id);
-      item(manual ? "新子节点改为按源码行号插入" : "新子节点改为手动排序", () => {
-        this.manual(view, entry.id, !manual);
-        new import_obsidian8.Notice(manual ? "新子节点将按源码行号插入。" : "新子节点将追加到末尾。");
-      });
-      popup.showAtMouseEvent(event);
-    };
-    handle.onclick = menu;
-    line.addEventListener("contextmenu", (event) => {
-      if (!event.target.closest("a,input,textarea,select,.co-reader-detail,.co-note,.co-reader-note")) menu(event);
-    });
-    if (projected) return showNumber;
-    if (!fixed) {
-      handle.draggable = true;
-      handle.ondragstart = (e) => {
-        if (!e.dataTransfer) return;
-        e.stopPropagation();
-        this.clear();
-        this.drag = { view, root: root2, row, doc: view.state.doc };
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("application/x-code-outline-node", entry.id);
-      };
-      handle.ondragend = () => this.clear();
-      line.addEventListener("keydown", (e) => {
-        if (e.isComposing || e.ctrlKey || e.metaKey || !e.target.matches(".co-grip,.co-title,.co-reader-name")) return;
-        if (e.key === "Escape" && e.target === handle) {
-          e.preventDefault();
-          e.stopPropagation();
-          line.querySelector(".co-title,.co-reader-name")?.focus();
-          return;
-        }
-        let type;
-        if (e.altKey && e.key === "ArrowUp") type = e.shiftKey ? "first" : "up";
-        if (e.altKey && e.key === "ArrowDown") type = e.shiftKey ? "last" : "down";
-        if (e.key === "Tab" && !e.altKey && e.target === handle) type = e.shiftKey ? "outdent" : "indent";
-        if (!type) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (type === "outdent" && root2 && row.parent === root2) return;
-        run({ type });
-      });
-    }
-    const drop = (e) => {
-      const d = this.drag;
-      if (!d || d.view !== view || d.root !== root2) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (d.target) delete d.target.dataset.coDrop;
-      const rect = line.getBoundingClientRect();
-      const y = (e.clientY - rect.top) / Math.max(1, rect.height);
-      const type = e.shiftKey && y >= 0.25 && y <= 0.75 ? "inside" : y < 0.5 ? "before" : "after";
-      const allowed = d.doc === view.state.doc && d.row.block === row.block && d.row.entry.id !== entry.id && !row.ordinal.startsWith(d.row.ordinal + ".") && (!fixed || type === "inside") && (e.shiftKey || d.row.parent === row.parent);
-      if (e.dataTransfer) e.dataTransfer.dropEffect = allowed ? "move" : "none";
-      if (e.type === "drop") {
-        this.clear();
-        if (allowed) this.run(view, d.row.entry, { type, target: entry.id, cross: e.shiftKey }, root2);
-      } else if (allowed) {
-        line.dataset.coDrop = type;
-        d.target = line;
-      }
-    };
-    line.ondragover = drop;
-    line.ondrop = drop;
-    line.ondragleave = (e) => {
-      if (!(e.relatedTarget instanceof line.ownerDocument.defaultView.Node) || !line.contains(e.relatedTarget)) delete line.dataset.coDrop;
-    };
-    return showNumber;
-  }
-};
-
-// src/folds.ts
-var flags = ["group", "tree", "source", "detail", "lastSource", "inline"];
-function read(key3, entries) {
-  try {
-    const saved = JSON.parse(readState(window.localStorage, key3) || "[]");
-    if (!Array.isArray(saved)) return [];
-    const urls = new Map(entries.map((e) => [e.id, e.ref.url]));
-    return saved.filter((row) => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string" && urls.get(row[0]) === row[1] && row.every((value) => typeof value === "string"));
-  } catch {
-    return [];
-  }
-}
-function write(key3, rows) {
-  try {
-    writeState(window.localStorage, key3, JSON.stringify(rows));
-  } catch {
-  }
-}
-function loadFolds(scope, entries, ui) {
-  if (!scope || !entries.length) return;
-  for (const [id, , ...prefs] of read("outline:" + scope, entries)) {
-    for (const flag of flags) if (prefs.includes(flag)) ui[flag].add(id);
-  }
-}
-function saveFolds(scope, entries, ui) {
-  if (!scope) return;
-  const rows = [];
-  for (const { id, ref } of entries) {
-    const prefs = flags.filter((flag) => ui[flag].has(id));
-    if (prefs.length) rows.push([id, ref.url, ...prefs]);
-  }
-  write("outline:" + scope, rows);
-}
-function sectionFolds(scope, parent, children) {
-  const key3 = "sections:" + JSON.stringify([scope, parent.id, parent.ref.url]);
-  return {
-    load: () => scope && children.length ? read(key3, children).map(([id]) => id) : [],
-    save: (ids2) => {
-      if (!scope) return;
-      const folded = new Set(ids2);
-      write(key3, children.filter((e) => folded.has(e.id)).map((e) => [e.id, e.ref.url]));
-    }
-  };
-}
-
-// src/outline.ts
 var import_state2 = require("@codemirror/state");
-var import_view = require("@codemirror/view");
+var import_obsidian8 = require("obsidian");
 
-// src/flow.ts
-var import_obsidian10 = require("obsidian");
-
-// src/excerpt-basket.ts
-var import_obsidian9 = require("obsidian");
-
-// src/excerpt.ts
-var pin = ({ path, entry: e }) => ({
-  path,
-  id: e.id,
-  url: e.ref.url,
-  kind: e.kind,
-  target: e.target,
-  qualified: declaration(e)?.qualified
-});
-var choice = (node, via) => ({
-  node: pin(node),
-  via: via && { call: pin(via.call), definition: pin(via.definition) },
-  lastTitle: node.entry.title
-});
-var key = (p) => p.path + "#^" + p.id;
-var choiceKey = ({ node, via }) => JSON.stringify([key(node), via && key(via.call)]);
-function verify(p, current) {
-  if (key(current) !== key(p) || current.url !== p.url) throw Error("节点已更换源码");
-  if (current.kind !== p.kind || current.target !== p.target) throw Error("节点类型或调用关系已变化");
-  if (current.qualified !== p.qualified) throw Error("字段或结构体已变化");
-}
-function resolve(catalog, p) {
-  const node = catalog.locate(p.path, p.id);
-  verify(p, pin(node));
-  return node;
-}
-function verifyArrival(catalog, node, via) {
-  const call = resolve(catalog, via.call), definition2 = resolve(catalog, via.definition);
-  if (catalog.definition(call) !== definition2 || node !== definition2 && !catalog.ancestors(node).includes(definition2)) throw Error("调用关系已变化");
-}
-var uncertain = "按本文顺序 · 当前无可验证的调用关系";
-function relation2(catalog, previous, node, index) {
-  if (!node) return "引用失效";
-  if (!index) return "本段入口";
-  if (!previous) return "关联待确认";
-  if (!sameRevision(previous.entry.ref, node.entry.ref)) return "跨版本 · 按本文顺序";
-  const target = catalog.definition(previous);
-  const ancestors = catalog.ancestors(node);
-  if (target) {
-    const line = "L" + previous.entry.ref.start;
-    if (target === node) return "调用 · " + line;
-    if (catalog.owner(node) === target) return "进入 " + target.entry.title + " · " + line + " · 已省略中间节点";
-  }
-  const distance = ancestors.indexOf(previous);
-  if (distance >= 0) return distance === 0 ? "包含" : "包含 · 已省略中间层级";
-  if (previous.entry.kind === "call") return uncertain;
-  if (previous !== node && ancestors[0] && ancestors[0] === catalog.ancestors(previous)[0]) {
-    return previous.entry.kind === "flow" && node.entry.kind === "flow" ? "同级控制流 · 按本文顺序" : "同级 · 按本文顺序";
-  }
-  return uncertain;
-}
-function stepContext(catalog, node) {
-  const owner = catalog.owner(node);
-  const parts2 = owner ? [owner.entry.title] : [];
-  if (node.entry.kind === "call") {
-    const target = catalog.definition(node);
-    parts2.push("L" + node.entry.ref.start);
-    parts2.push(target ? "已关联 " + target.entry.title + (sameRevision(node.entry.ref, target.entry.ref) ? "" : "（跨版本）") : node.entry.target ? "调用目标失效" : node.entry.implementations ? "条件实现 · " + node.entry.implementations : "未关联定义");
-  }
-  return parts2.join(" · ");
-}
-var Excerpt = class {
-  constructor(nodes = []) {
-    this.positions = /* @__PURE__ */ new Map();
-    this.counts = /* @__PURE__ */ new Map();
-    this.revision = 0;
-    this.items = nodes.map((n) => choice(n));
-    this.reindex();
-  }
-  reindex() {
-    this.positions.clear();
-    this.counts.clear();
-    this.items.forEach((item, i) => {
-      this.positions.set(choiceKey(item), i);
-      const id = key(item.node);
-      this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
-    });
-  }
-  changed() {
-    this.reindex();
-    this.revision++;
-  }
-  get size() {
-    return this.items.length;
-  }
-  status(node, via) {
-    const next = choice(node, via);
-    const count = this.counts.get(key(next.node)) ?? 0;
-    const i = this.positions.get(choiceKey(next));
-    if (i === void 0) return { checked: false, count, stale: false };
-    const old = this.items[i];
-    try {
-      verify(old.node, next.node);
-      if (old.via && next.via) {
-        verify(old.via.call, next.via.call);
-        verify(old.via.definition, next.via.definition);
-      }
-      return { checked: true, count, stale: false };
-    } catch {
-      return { checked: false, count, stale: true, item: old };
-    }
-  }
-  toggle(node, via) {
-    const item = choice(node, via), i = this.positions.get(choiceKey(item));
-    if (i === void 0) this.items.push(item);
-    else if (this.status(node, via).stale) return false;
-    else this.items.splice(i, 1);
-    this.changed();
-    return true;
-  }
-  move(i, by) {
-    if (i < 0 || i >= this.size || i + by < 0 || i + by >= this.size) return;
-    const [item] = this.items.splice(i, 1);
-    this.items.splice(i + by, 0, item);
-    this.changed();
-  }
-  remove(i) {
-    if (this.items[i]) {
-      this.items.splice(i, 1);
-      this.changed();
-    }
-  }
-  clear() {
-    this.items = [];
-    this.changed();
-  }
-  replacement(i, node, catalog) {
-    const current = catalog.current(node);
-    verify(pin(node), pin(current));
-    const next = choice(current), old = this.items[i];
-    if (old.via) {
-      try {
-        verifyArrival(catalog, current, old.via);
-        next.via = old.via;
-      } catch {
-      }
-    }
-    const conflict2 = this.positions.get(choiceKey(next));
-    if (conflict2 !== void 0 && conflict2 !== i) throw Error("已选为第 " + (conflict2 + 1) + " 步，请选择其他节点。");
-    return next;
-  }
-  replace(i, next) {
-    this.items[i] = next;
-    this.changed();
-  }
-  review(catalog) {
-    const stack = [];
-    let previous;
-    return this.items.map((item, i) => {
-      let node;
-      try {
-        node = resolve(catalog, item.node);
-        if (item.via) verifyArrival(catalog, node, item.via);
-      } catch (e) {
-        const error = e instanceof Error ? e.message : String(e);
-        stack.length = 0;
-        previous = void 0;
-        return { item, node: void 0, depth: 0, error, label: error, context: "" };
-      }
-      const chain = catalog.ancestors(node);
-      while (stack.length && (!chain.includes(stack.at(-1)) || !sameRevision(stack.at(-1).entry.ref, node.entry.ref))) stack.pop();
-      const depth = stack.length;
-      const label2 = relation2(catalog, previous, node, i);
-      previous = node;
-      stack.push(node);
-      return { item, node, depth, error: "", label: label2, context: stepContext(catalog, node) };
-    });
-  }
-};
-
-// src/excerpt-basket.ts
-function validPin(p) {
-  return p && typeof p.path === "string" && !!p.path && typeof p.id === "string" && /^co-[a-zA-Z0-9-]+$/.test(p.id) && typeof p.url === "string" && parseRef(p.url)?.url === p.url && (p.kind === void 0 || typeof p.kind === "string" && Object.hasOwn(kinds, p.kind)) && (p.target === void 0 || typeof p.target === "string" && !!targetParts(p.target)) && (p.qualified === void 0 || typeof p.qualified === "string");
-}
-function validChoice(value) {
-  const item = value;
-  return item && validPin(item.node) && (item.lastTitle === void 0 || typeof item.lastTitle === "string") && (item.via === void 0 || item.via && validPin(item.via.call) && validPin(item.via.definition));
-}
-function parseDraft(raw) {
-  try {
-    const data = JSON.parse(raw);
-    if (data.version === 1 && Array.isArray(data.items) && data.items.every(validChoice)) return data.items;
-  } catch {
-  }
-}
-var ExcerptBasket = class extends Excerpt {
-  constructor(app, storage = () => window.localStorage) {
-    super();
-    this.storage = storage;
-    this.listeners = /* @__PURE__ */ new Set();
-    this.unread = false;
-    this.locked = false;
-    this.warning = "";
-    this.key = "excerpt-basket:" + noteScope(app, "basket");
-    let raw;
-    try {
-      const store = storage();
-      if (!store) throw Error();
-      raw = readState(store, this.key);
-    } catch {
-      this.unread = true;
-      this.warning = "未能读取本机草稿，本次选择暂未保存，重启可能丢失。";
-      return;
-    }
-    if (raw == null) return;
-    this.loadDraft(parseDraft(raw));
-  }
-  loadDraft(items2) {
-    this.unread = false;
-    this.conflict = void 0;
-    if (items2) {
-      this.items = items2;
-      this.reindex();
-      this.warning = "";
-    } else {
-      this.locked = true;
-      this.warning = "摘录草稿损坏或版本不支持，已保留原数据。重置后可重新选择。";
-    }
-  }
-  subscribe(update) {
-    this.listeners.add(update);
-    update();
-    return () => {
-      this.listeners.delete(update);
-    };
-  }
-  notify() {
-    for (const update of this.listeners) update();
-  }
-  // After a failed read, a working setItem alone is not enough to save safely.
-  // A confirmation applies only to the exact draft shown to the user.
-  canWrite(store, decision) {
-    if (!this.unread) return true;
-    const raw = readState(store, this.key);
-    if (decision && this.conflict?.raw !== raw) {
-      this.conflict = void 0;
-      this.warning = "本机草稿已变化，本次修改未保存，请重试保存后再核对。";
-      return false;
-    }
-    if (raw == null) return true;
-    const items2 = parseDraft(raw);
-    if (!this.revision || decision === "restore") {
-      this.loadDraft(items2);
-      this.revision++;
-      return false;
-    }
-    if (items2?.length === 0 || decision === "overwrite") return true;
-    this.conflict = { raw, items: items2 };
-    const warning = (items2 ? "本机已有 " + items2.length + " 步草稿。" : "本机草稿损坏或版本不支持。") + "已保留原数据，本次修改未保存，重启可能丢失。";
-    if (this.warning !== warning) new import_obsidian9.Notice(warning);
-    this.warning = warning;
-    return false;
-  }
-  save(decision) {
-    if (this.locked) return;
-    try {
-      const store = this.storage();
-      if (!store) throw Error();
-      if (this.canWrite(store, decision)) {
-        writeState(store, this.key, JSON.stringify({ version: 1, items: this.items }));
-        this.unread = false;
-        this.conflict = void 0;
-        this.warning = "";
-      }
-    } catch {
-      this.conflict = void 0;
-      const warning = this.size || !this.revision ? "摘录未保存到本机，重启可能丢失。" : "清空未保存，重启可能恢复旧草稿。";
-      if (this.warning !== warning) new import_obsidian9.Notice(warning);
-      this.warning = warning;
-    }
-    this.notify();
-  }
-  changed() {
-    super.changed();
-    this.save();
-  }
-  clear() {
-    this.locked = false;
-    super.clear();
-  }
-  toggle(node, via) {
-    return !this.locked && super.toggle(node, via);
-  }
-  dispose() {
-    this.listeners.clear();
-  }
-};
-function bindBasket(button5, basket) {
-  const badge = button5.createSpan({ cls: "co-basket-count", attr: { "aria-live": "polite" } });
-  return basket.subscribe(() => {
-    badge.textContent = String(basket.size);
-    button5.title = "打开摘录篮 · " + basket.size + " 步" + (basket.warning ? " · " + basket.warning : "");
-    button5.setAttribute("aria-label", button5.title);
-  });
-}
-function basketCheck(parent, { basket, open }, node, via) {
-  const box = parent.createEl("input", { type: "checkbox", cls: "co-excerpt-check" });
-  const update = () => {
-    const { checked, count, stale } = basket.status(node, via);
-    box.checked = checked;
-    parent.closest(".co-flow-step")?.classList.toggle("co-in-basket", checked);
-    box.indeterminate = stale;
-    const others = count - Number(checked);
-    box.title = "摘录 " + node.entry.title + " · L" + node.entry.ref.start + (stale ? " · 来源已变化，打开摘录篮核对" : others ? " · 其他入口已选 " + others + " 次" : "");
-    box.setAttribute("aria-label", box.title);
-  };
-  box.onchange = () => {
-    if (!basket.toggle(node, via)) {
-      update();
-      open(basket.status(node, via).item);
-    }
-  };
-  update();
-  return update;
-}
-
-// src/flow.ts
-function level({ rows, state }) {
-  const index = /* @__PURE__ */ new Map();
-  const children = /* @__PURE__ */ new Map();
-  for (const row of rows) {
-    index.set(row.entry.id, row);
-    const parent = row.parent ?? "";
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent).push(row.entry);
-  }
-  let focus = state.focus ?? "";
-  if (state.focus === void 0 || !children.has(focus)) {
-    focus = "";
-    while (true) {
-      const list = children.get(focus);
-      if (list.length !== 1 || !children.has(list[0].id)) break;
-      focus = list[0].id;
-    }
-  }
-  const path = [];
-  for (let id = focus; id; id = index.get(id).parent ?? "") path.push(index.get(id).entry);
-  const steps2 = children.get(focus);
-  const sortable = steps2.length > 1 && steps2.every((e) => sameFile(e.ref, steps2[0].ref));
-  if (sortable && state.byLine) steps2.sort((a4, b) => a4.ref.start - b.ref.start);
-  return { path: path.reverse(), steps: steps2, children, sortable };
-}
-function renderFlow(body, view, actions) {
-  const { path, steps: steps2, children, sortable } = level(view);
-  const focus = path.at(-1);
-  const go = (id) => actions.navigate({ ...view.state, focus: id });
-  const control2 = (parent, cls, text, title, run) => {
-    const button5 = parent.createEl("button", { cls, text, attr: { type: "button", title, "aria-label": title } });
-    button5.onmousedown = (e) => e.preventDefault();
-    button5.onclick = (e) => {
-      e.stopPropagation();
-      run();
-    };
-    return button5;
-  };
-  const code = (parent, entry) => {
-    const cls = "co-flow-code";
-    const read2 = actions.read;
-    return read2 ? control2(parent, cls, entry.title, "进入函数阅读 · " + entry.title, () => read2(entry)) : parent.createSpan({ cls, text: entry.title });
-  };
-  const frame = body.createDiv({ cls: "co-flow-view" });
-  const head = frame.createDiv({ cls: "co-flow-head" });
-  const selecting = view.state.selecting && actions.excerpt;
-  const checks = [];
-  const checkbox = (parent, entry) => {
-    if (selecting) checks.push(basketCheck(parent, selecting, { path: selecting.path, entry }));
-  };
-  const trail = head.createEl("nav", { cls: "co-flow-path", attr: { "aria-label": "流程路径" } });
-  const crumb = (id, text, title) => {
-    const back = control2(trail, "co-flow-crumb", text, "返回 " + title, () => go(id));
-    back.dataset.crumb = id;
-    (0, import_obsidian10.setIcon)(trail.createSpan({ attr: { "aria-hidden": "true" } }), "chevron-right");
-  };
-  if (focus && (selecting || children.get("").length > 1)) crumb("", "顶层", "顶层");
-  for (const [i, e] of path.slice(0, -1).entries()) {
-    const text = e.kind === "call" && e.title === path[i + 1].title ? "调用 " + label(e.ref) : e.title;
-    crumb(e.id, text, e.title + " · " + label(e.ref));
-  }
-  if (focus && selecting) checkbox(trail, focus);
-  if (focus) code(trail, focus).setAttribute("aria-current", "location");
-  else trail.createSpan({ text: "顶层" });
-  const meta2 = head.createDiv({ cls: "co-flow-meta" });
-  meta2.createSpan({ text: steps2.length + " 项" });
-  const byLine = sortable && !!view.state.byLine;
-  if (sortable) {
-    const order = control2(
-      meta2,
-      "co-flow-order",
-      byLine ? "源码行号" : "笔记顺序",
-      byLine ? "恢复笔记顺序" : "临时按源码行号排列",
-      () => actions.navigate({ ...view.state, focus: focus?.id ?? "", byLine: !byLine })
-    );
-    (0, import_obsidian10.setIcon)(order.createSpan(), "arrow-up-down");
-  } else meta2.createSpan({ text: "笔记顺序" });
-  if (actions.excerpt) {
-    const toggle2 = control2(
-      meta2,
-      "co-flow-select",
-      selecting ? "收起选择" : "选择步骤",
-      selecting ? "收起并保留选择" : "将节点加入摘录篮",
-      () => actions.navigate({ ...view.state, selecting: !selecting })
-    );
-    toggle2.setAttribute("aria-pressed", String(!!selecting));
-  }
-  if (focus?.note) actions.markdown(head.createDiv({ cls: "co-flow-intro" }), focus.note);
-  const list = frame.createEl("ol", { cls: "co-flow-list", attr: { "aria-label": "本层节点" } });
-  for (const [i, entry] of steps2.entries()) {
-    const row = list.createEl("li", { cls: "co-flow-step" });
-    row.dataset.step = entry.id;
-    const number2 = row.createSpan({ cls: "co-flow-number", text: selecting ? "" : String(i + 1) });
-    if (selecting) {
-      number2.addClass("co-selecting");
-      checkbox(number2, entry);
-    } else number2.setAttribute("aria-hidden", "true");
-    if (entry.kind) {
-      row.dataset.kind = entry.kind;
-      number2.title = kinds[entry.kind].label;
-    }
-    const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
-    if (entry.kind && entry.kind !== "block") {
-      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "call" ? "调用" : entry.kind === "function" ? "定义" : kinds[entry.kind].label });
-    }
-    if (entry.note) actions.markdown(main.createDiv({ cls: "co-flow-summary" }), entry.note);
-    code(entry.note ? row : main, entry);
-    const count = children.get(entry.id)?.length;
-    if (count) {
-      const next = control2(row, "co-flow-next", count + " 项", "查看子流程 · " + entry.title, () => go(entry.id));
-      (0, import_obsidian10.setIcon)(next.createSpan(), "chevron-right");
-    }
-    const ref = row.createEl("a", { cls: "co-flow-ref", text: label(entry.ref), attr: {
-      href: entry.ref.url,
-      target: "_blank",
-      rel: "noopener noreferrer",
-      title: entry.ref.path + " · 在 GitHub 打开"
-    } });
-    if (entry.ref.repo.startsWith("local:")) {
-      ref.title = "在编辑器中打开";
-      ref.onclick = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        actions.openEditor?.(editorRange(entry));
-      };
-    } else ref.onclick = (e) => e.stopPropagation();
-  }
-  if (selecting) return selecting.basket.subscribe(() => checks.forEach((update) => update()));
-}
-
-// src/outline.ts
-var import_obsidian14 = require("obsidian");
-
-// src/annotation-window.ts
-var import_obsidian11 = require("obsidian");
-var ANNOTATION_VIEW = "code-outline-annotation";
-var opening = /* @__PURE__ */ new WeakMap();
-function annotationContent(panel, entry, render, line) {
-  const section = (cls, text) => {
-    const part = panel.createDiv({ cls });
-    if (render) render.markdown(part, text);
-    else part.textContent = text;
-  };
-  if (entry.note) section("co-annotation-brief", entry.note);
-  if (entry.detail) section("co-annotation-detail", accessDetail(entry.detail));
-  if (entry.lineNotes.size) {
-    const list = panel.createDiv({ cls: "co-annotation-lines" });
-    for (const [n, note2] of [...entry.lineNotes].sort(([a4], [b]) => a4 - b)) {
-      const row = list.createDiv();
-      if (n === line) row.classList.add("is-current");
-      row.createSpan({ text: "L" + n });
-      row.createSpan({ text: note2 });
-    }
-  }
-  if (entry.target) return panel.createDiv({ cls: "co-annotation-link", text: "关联定义 · " + entry.target });
-  if (!entry.note && !entry.detail && !entry.lineNotes.size && !entry.target)
-    panel.createDiv({ cls: "co-annotation-link", text: entry.ref.path + " · " + entry.ref.sha.slice(0, 8) });
-}
-function annotationButton(host, app, path, entry, line, close) {
-  const title = "在独立窗口打开注释";
-  const button5 = host.createEl("button", { type: "button", cls: "co-annotation-popout", attr: { title, "aria-label": title + " · " + entry.title } });
-  (0, import_obsidian11.setIcon)(button5, "external-link");
-  button5.onclick = async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (button5.disabled) return;
-    button5.disabled = true;
-    let leaf;
-    try {
-      leaf = app.workspace.openPopoutLeaf({ size: { width: 840, height: 760 } });
-      opening.set(leaf, entry);
-      await leaf.setViewState({ type: ANNOTATION_VIEW, active: true, state: { path, id: entry.id, line } });
-      close?.();
-    } catch (error) {
-      leaf?.detach();
-      new import_obsidian11.Notice("无法打开注释窗口：" + String(error));
-    } finally {
-      if (leaf) opening.delete(leaf);
-      button5.disabled = false;
-    }
-  };
-  return button5;
-}
-function annotationView(leaf) {
-  return new class extends import_obsidian11.ItemView {
-    constructor() {
-      super(...arguments);
-      this.caption = "注释";
-    }
-    getViewType() {
-      return ANNOTATION_VIEW;
-    }
-    getDisplayText() {
-      return this.caption;
-    }
-    getIcon() {
-      return "message-square-text";
-    }
-    getState() {
-      return this.location ? { ...this.location } : {};
-    }
-    async setState({ path, id, line }) {
-      this.release?.();
-      this.release = void 0;
-      this.caption = "注释";
-      this.contentEl.empty();
-      const location3 = this.location = { path, id, line };
-      let entry = opening.get(leaf);
-      if (!entry) {
-        const file2 = path && this.app.vault.getFileByPath(path);
-        if (file2) {
-          const text = await this.app.vault.cachedRead(file2).catch(() => "");
-          if (this.location !== location3) return;
-          const matches = parseEntries(text).filter((e) => e.id === id);
-          if (matches.length === 1) entry = matches[0];
-        }
-      }
-      if (!entry) {
-        this.contentEl.createDiv({ text: "无法定位原注释，请从阅读器重新打开。" });
-        return;
-      }
-      this.caption = entry.title + " · 注释";
-      const panel = this.contentEl.createDiv({ cls: "co-annotation-window" });
-      panel.createEl("h2", { text: entry.title });
-      const info = panel.createDiv({ cls: "co-annotation-origin" });
-      info.createSpan({ text: entry.ref.path + " · " + label(entry.ref) });
-      if (entry.status) styleStatus(info.createSpan(), entry.status);
-      const render = noteRenderer(this.app, path);
-      this.release = render.unload;
-      annotationContent(panel, entry, render, line);
-    }
-    async onClose() {
-      this.location = void 0;
-      this.release?.();
-    }
-  }(leaf);
-}
-
-// src/annotation-display.ts
-function initialMode(host) {
-  try {
-    return readState(host.ownerDocument.defaultView?.localStorage, "annotation-mode") === "simple" ? "simple" : "detailed";
-  } catch {
-    return "detailed";
-  }
-}
-function modeSwitch(actions, code, mode, onChange) {
-  const group = actions.createDiv({ cls: "co-annotation-mode", attr: { role: "group", "aria-label": "注释显示模式" } });
-  const buttons = /* @__PURE__ */ new Map();
-  const update = (value) => {
-    code.dataset.annotationMode = value;
-    buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(k === value)));
-  };
-  for (const [id, text] of [["simple", "简洁"], ["detailed", "详细"]]) {
-    const b = group.createEl("button", { type: "button", text });
-    buttons.set(id, b);
-    b.onclick = (event) => {
-      event.stopPropagation();
-      if (code.dataset.annotationMode === id) return;
-      const mark = bookmark(code, "");
-      update(id);
-      onChange(id);
-      restorePosition(code, mark);
-      try {
-        writeState(code.ownerDocument.defaultView?.localStorage, "annotation-mode", id);
-      } catch {
-      }
-    };
-  }
-  update(mode);
-  return group;
-}
-function initialRanges(host) {
-  try {
-    return readState(host.ownerDocument.defaultView?.localStorage, "show-ranges") === "true";
-  } catch {
-    return false;
-  }
-}
-function drawBrackets(children, rows) {
-  const ends = [0, 0, 0];
-  const lastLines = new Set(children.map((child) => child.ref.end));
-  const ordered = [...children].sort((a4, b) => a4.ref.start - b.ref.start || b.ref.end - a4.ref.end);
-  for (const { ref, style } of ordered) {
-    if (lastLines.has(ref.start - 1)) rows.get(ref.start)?.classList.add("co-range-boundary");
-    const lane = ends.findIndex((end2) => end2 < ref.start);
-    if (lane < 0) continue;
-    ends[lane] = ref.end;
-    for (let n = ref.start; n <= ref.end; n++) {
-      const number2 = rows.get(n)?.querySelector(".co-preview-number");
-      if (!number2) continue;
-      const rail = number2.createSpan({ cls: "co-range-bracket", attr: { "aria-hidden": "true" } });
-      rail.dataset.color = style.color;
-      rail.style.setProperty("--co-lane", String(lane));
-      if (n === ref.start) rail.addClass("co-range-start");
-      if (n === ref.end) rail.addClass("co-range-end");
-    }
-  }
-}
-function rangeSwitch(actions, code, children, rows, marked, enabled, onChange) {
-  const button5 = actions.createEl("button", { type: "button", cls: "co-toggle-ranges", text: "代码范围" });
-  button5.title = "常显所有节点的代码范围";
-  let drawn = false;
-  const update = () => {
-    button5.setAttribute("aria-pressed", String(enabled));
-    code.classList.toggle("co-show-ranges", enabled);
-    if (!enabled && !drawn) return;
-    if (!drawn) {
-      drawBrackets(children, rows);
-      drawn = true;
-    }
-    for (const [line, color] of marked) {
-      const row = rows.get(line);
-      if (!row) continue;
-      if (enabled) row.dataset.color = color;
-      else delete row.dataset.color;
-    }
-  };
-  button5.onclick = (event) => {
-    event.stopPropagation();
-    const mark = bookmark(code, "");
-    enabled = !enabled;
-    update();
-    onChange(enabled);
-    restorePosition(code, mark);
-    try {
-      writeState(code.ownerDocument.defaultView?.localStorage, "show-ranges", String(enabled));
-    } catch {
-    }
-  };
-  update();
-}
-function annotationHover(root2, code, tools, rows, tree, renderer) {
-  const doc = root2.ownerDocument;
-  const entries = new Map(tools.children.map((e) => [e.id, e]));
-  const trigger = (node) => {
-    const el = node;
-    if (!el?.closest || el.closest(".co-embedded-actions,button.co-embedded-status,.co-call-target,.co-embedded-note a")) return null;
-    return el.closest(".co-embedded,.co-line-note-text,.co-track");
-  };
-  let card, anchor;
-  let timer;
-  let release, observer;
-  const highlighted = [];
-  const previewFold = (target, entry) => {
-    const toggle2 = target.querySelector(".co-embedded-title");
-    if (!toggle2) return;
-    const { start: start2, end: end2 } = entry.ref;
-    const expanded2 = toggle2.getAttribute("aria-expanded") === "true";
-    const last = expanded2 ? end2 : start2;
-    for (let n = start2; n <= last; n++) {
-      const row = rows.get(n);
-      if (!row || row.hidden) continue;
-      highlighted.push({ row, color: row.dataset.color });
-      row.dataset.color = entry.style.color;
-      row.classList.add("co-fold-preview");
-    }
-    highlighted[0]?.row.classList.add("co-fold-start");
-    highlighted[highlighted.length - 1]?.row.classList.add("co-fold-end");
-    target.classList.add("co-fold-anchor");
-    tree?.highlight(entry.id);
-    return expanded2 ? "点击折叠" : "点击展开";
-  };
-  const close = () => {
-    window.clearTimeout(timer);
-    for (const { row, color } of highlighted) {
-      row.classList.remove("co-fold-preview", "co-fold-start", "co-fold-end");
-      if (color === void 0) delete row.dataset.color;
-      else row.dataset.color = color;
-    }
-    highlighted.length = 0;
-    anchor?.classList.remove("co-fold-anchor");
-    tree?.highlight();
-    observer?.disconnect();
-    observer = void 0;
-    release?.();
-    release = void 0;
-    card?.remove();
-    card = void 0;
-    anchor = void 0;
-    doc.removeEventListener("keydown", escape, true);
-  };
-  function escape(e) {
-    if (e.key === "Escape" && !e.isComposing) {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  }
-  const leave = () => {
-    if (!card) return close();
-    window.clearTimeout(timer);
-    timer = window.setTimeout(close, 180);
-  };
-  const show = (target, entry, action) => {
-    if (!target.isConnected || target.closest("[hidden]")) return close();
-    const panel = card = root2.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
-    panel.dataset.color = entry.style.color;
-    const render = renderer?.();
-    release = render?.unload;
-    const line = Number(target.closest("[data-line]")?.dataset.line) || void 0;
-    const linked = entries.get(entry.id);
-    const section = (item, content2, current) => {
-      const part = panel.createDiv({ cls: "co-annotation-section" });
-      part.dataset.color = item.style.color;
-      const meta2 = part.createDiv({ cls: "co-annotation-meta" });
-      meta2.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
-      meta2.createSpan({ text: label(item.ref) });
-      if (item === entry && action) meta2.createSpan({ text: action });
-      if (item.status) styleStatus(meta2.createSpan(), item.status);
-      if (item === entry && tree && linked) {
-        meta2.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
-        if (linked.ancestors.length > 1) part.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
-      }
-      if (item !== entry && linked && tools.follow) {
-        const isCurrent = item.id === tools.entry.id && content2?.sourcePath === render?.sourcePath;
-        const actionButton = (text, run) => {
-          const button5 = meta2.createEl("button", { type: "button", cls: "co-annotation-action", text });
-          const activate = (event) => {
-            event.stopPropagation();
-            if (card !== panel) return;
-            close();
-            run(linked);
-          };
-          button5.onclick = activate;
-          return activate;
-        };
-        const follow = actionButton(isCurrent ? "定位当前定义" : "进入定义", tools.follow);
-        if (isCurrent && tools.relink) actionButton("更改定义关联", tools.relink);
-        part.addClass("co-annotation-definition");
-        part.onclick = (event) => {
-          const el = event.target;
-          if (el.closest("button,a") || event.defaultPrevented) return;
-          if (el !== part && !el.closest(".co-annotation-meta,.co-annotation-name,.co-annotation-path,.co-annotation-link")) return;
-          const selection = doc.getSelection();
-          if (selection && !selection.isCollapsed && part.contains(selection.anchorNode)) return;
-          follow(event);
-        };
-      }
-      if (content2?.app) {
-        const open = annotationButton(meta2, content2.app, content2.sourcePath, item, current, () => {
-          if (card === panel) close();
-        });
-        open.createSpan({ text: "独立窗口" });
-      }
-      if ((item !== entry || item.target || shortRustTitle(item)) && item.title.trim() && item.title !== label(item.ref))
-        part.createDiv({ cls: "co-annotation-name", text: item.title });
-      if (!sameFile(item.ref, entry.ref) && (item.note || item.detail || item.lineNotes.size))
-        part.createDiv({ cls: "co-annotation-path", text: item.ref.path });
-      return annotationContent(part, item, content2, current);
-    };
-    const link = section(entry, render, line);
-    if (linked) withDefinition(linked, tools, (definition2, sourcePath) => {
-      if (card !== panel) return;
-      link?.remove();
-      const content2 = sourcePath ? noteRenderer(render?.app, sourcePath) : render;
-      if (content2 !== render) release = () => {
-        render?.unload();
-        content2?.unload();
-      };
-      section(definition2, content2);
-    });
-    panel.onmouseenter = () => window.clearTimeout(timer);
-    panel.onmouseleave = leave;
-    panel.addEventListener("focusin", () => window.clearTimeout(timer));
-    panel.addEventListener("focusout", leave);
-    panel.tabIndex = 0;
-    let topLayer = false;
-    if (typeof panel.showPopover === "function") {
-      panel.setAttribute("popover", "manual");
-      try {
-        panel.showPopover();
-        topLayer = true;
-      } catch {
-        panel.removeAttribute("popover");
-      }
-    }
-    const position = () => {
-      if (!panel.isConnected) return;
-      const rect = target.getBoundingClientRect();
-      const box = root2.getBoundingClientRect();
-      const left = topLayer ? 0 : box.left, top = topLayer ? 0 : box.top;
-      const width2 = topLayer ? doc.documentElement.clientWidth : box.width;
-      const height = topLayer ? doc.documentElement.clientHeight : box.height;
-      const below = height - rect.bottom + top, above = rect.top - top;
-      const down = below >= Math.min(340, panel.scrollHeight + 12) || below >= above;
-      panel.style.maxHeight = Math.max(72, Math.min(410, (down ? below : above) - 14)) + "px";
-      panel.style.left = Math.max(6, Math.min(rect.left - left, width2 - panel.offsetWidth - 8)) + "px";
-      panel.style.top = Math.max(4, down ? rect.bottom - top + 5 : rect.top - top - panel.offsetHeight - 5) + "px";
-    };
-    position();
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(position);
-      observer.observe(panel);
-    }
-  };
-  const enter = (event) => {
-    const target = trigger(event.target);
-    if (!target) return;
-    if (anchor === target) {
-      if (card) window.clearTimeout(timer);
-      if (card || event.type !== "focusin") return;
-    }
-    close();
-    const owner = target.closest(".co-embedded,.co-line-note,.co-track");
-    const id = owner?.dataset.node || owner?.dataset.owner || "";
-    const entry = id === tools.entry.id ? tools.entry : entries.get(id);
-    if (!entry) return;
-    anchor = target;
-    const action = previewFold(target, entry);
-    doc.addEventListener("keydown", escape, true);
-    if (event.type === "focusin") show(target, entry, action);
-    else timer = window.setTimeout(() => show(target, entry, action), 240);
-  };
-  const exit = (event) => {
-    const target = trigger(event.target);
-    const next = event.relatedTarget;
-    if (target && target !== trigger(next)) leave();
-  };
-  code.addEventListener("mouseover", enter);
-  code.addEventListener("mouseout", exit);
-  code.addEventListener("focusin", enter);
-  code.addEventListener("focusout", exit);
-  code.addEventListener("scroll", close);
-  root2.addEventListener("click", closeOnAction, true);
-  function closeOnAction(e) {
-    if (!card?.contains(e.target)) close();
-  }
-  return () => {
-    close();
-    tree?.dispose();
-    root2.removeEventListener("click", closeOnAction, true);
-    code.removeEventListener("mouseover", enter);
-    code.removeEventListener("mouseout", exit);
-    code.removeEventListener("focusin", enter);
-    code.removeEventListener("focusout", exit);
-    code.removeEventListener("scroll", close);
-  };
-}
-
-// src/navigation.ts
-var import_obsidian12 = require("obsidian");
-function navigation({ rows, ref, lines, code, actions, folded, refresh, select, selected, onJump }) {
-  const doc = code.ownerDocument;
-  let focus = ref.start, hits = [], current = -1, revealed = false;
-  let syntax;
-  const scan = () => syntax ?? (syntax = scanSource(lines, ref.path));
-  const isC = supportsStructure(ref.path);
-  const tools = createDiv();
-  tools.className = "co-search";
-  tools.hidden = true;
-  code.before(tools);
-  const icon = (parent, name3, title, act) => {
-    const button5 = parent.createEl("button", { type: "button", cls: "co-preview-icon", attr: { title, "aria-label": title } });
-    (0, import_obsidian12.setIcon)(button5, name3);
-    button5.onclick = act;
-    return button5;
-  };
-  const input = tools.createEl("input", { type: "search", cls: "co-find", attr: { placeholder: "查找或 :行号", "aria-label": "函数内搜索" } });
-  const count = tools.createSpan({ cls: "co-hit-count", attr: { "aria-live": "polite" } });
-  const clear = () => {
-    for (const mark of code.querySelectorAll("mark.co-match")) {
-      const host = mark.parentNode;
-      mark.replaceWith(doc.createTextNode(mark.textContent || ""));
-      host?.normalize();
-    }
-    for (const r of code.querySelectorAll(".co-current,.co-target")) r.classList.remove("co-current", "co-target");
-  };
-  function paint(found) {
-    clear();
-    const grouped = /* @__PURE__ */ new Map();
-    found.forEach((hit, i) => {
-      const list = grouped.get(hit.line) || [];
-      list.push({ hit, i });
-      grouped.set(hit.line, list);
-    });
-    for (const [line, group] of grouped) {
-      const cell = rows.get(line)?.querySelector(".co-preview-text");
-      if (!cell) continue;
-      const walker = doc.createTreeWalker(cell, 4);
-      const texts = [];
-      while (walker.nextNode()) texts.push(walker.currentNode);
-      let offset = 0;
-      for (const node of texts) {
-        const text = node.data;
-        const fragment = createFragment();
-        let last = 0;
-        for (const { hit, i } of group) {
-          const a4 = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
-          if (b <= a4) continue;
-          fragment.append(text.slice(last, a4));
-          const mark = createEl("mark");
-          mark.className = "co-match";
-          mark.dataset.match = String(i);
-          mark.textContent = text.slice(a4, b);
-          fragment.append(mark);
-          last = b;
-        }
-        if (last) {
-          fragment.append(text.slice(last));
-          node.replaceWith(fragment);
-        }
-        offset += text.length;
-      }
-    }
-  }
-  function restore() {
-    if (revealed) {
-      revealed = false;
-      refresh?.();
-    }
-  }
-  function highlight2(line, end2) {
-    code.querySelectorAll(".co-target").forEach((el) => el.classList.remove("co-target"));
-    for (let n = line; n <= Math.min(end2, ref.end); n++) rows.get(n)?.classList.add("co-target");
-  }
-  function jump(line, end2 = line, record2 = true) {
-    const row = rows.get(line);
-    if (!row) {
-      new import_obsidian12.Notice("行号超出当前函数范围");
-      return;
-    }
-    if (record2) onJump?.(line);
-    focus = line;
-    if (row.hidden || row.classList.contains("co-folded-code")) {
-      revealed = true;
-      refresh?.(true);
-    }
-    highlight2(line, end2);
-    code.scrollTop += row.getBoundingClientRect().top - code.getBoundingClientRect().top - code.clientHeight / 3;
-  }
-  function close() {
-    searched = false;
-    restore();
-    clear();
-    tools.hidden = true;
-    hits = [];
-    current = -1;
-    input.value = "";
-    count.textContent = "";
-  }
-  function move(step, record2 = true) {
-    if (!hits.length) return;
-    current = (current + step + hits.length) % hits.length;
-    jump(hits[current].line, void 0, record2);
-    code.querySelectorAll(".co-current").forEach((el) => el.classList.remove("co-current"));
-    code.querySelectorAll('[data-match="' + current + '"]').forEach((el) => el.classList.add("co-current"));
-    const mark = code.querySelector(".co-current");
-    if (mark) {
-      const box = mark.getBoundingClientRect(), viewport = code.getBoundingClientRect();
-      if (box.left < viewport.left + 90 || box.right > viewport.right) code.scrollLeft += box.left - viewport.left - 100;
-    }
-    count.textContent = current + 1 + " / " + hits.length;
-  }
-  let searched = false;
-  function find(word = false, at2) {
-    hits = [];
-    current = -1;
-    const query = input.value;
-    const line = /^:(\d+)$/.exec(query);
-    if (line) {
-      if (rows.has(+line[1])) hits.push({ line: +line[1], col: 0, size: 0 });
-    } else if (query) {
-      for (const n of rows.keys()) {
-        const text = word && isC ? scan().clean[n - 1] : lines[n - 1];
-        for (let col = text.indexOf(query); col !== -1; col = text.indexOf(query, col + query.length)) {
-          if (word && (/\w/.test(text[col - 1] || "") || /\w/.test(text[col + query.length] || ""))) continue;
-          hits.push({ line: n, col, size: query.length });
-        }
-      }
-    }
-    restore();
-    paint(hits);
-    count.textContent = query ? "0 / " + hits.length : "";
-    if (hits.length) {
-      if (at2) current = hits.findIndex((h) => h.line === at2.line && h.col === at2.col) - 1;
-      move(1, !searched);
-      searched = true;
-    }
-  }
-  const open = () => {
-    tools.hidden = false;
-    input.focus({ preventScroll: true });
-    input.select();
-  };
-  icon(actions, "search", "函数内搜索", () => tools.hidden ? open() : close());
-  const prev = icon(tools, "chevron-up", "上一个", () => move(-1));
-  icon(tools, "chevron-down", "下一个", () => move(1));
-  icon(tools, "x", "关闭搜索", close);
-  tools.insertBefore(count, prev);
-  input.oninput = () => find();
-  tools.onkeydown = (e) => {
-    e.stopPropagation();
-    if (e.isComposing) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-    if (e.key === "Enter" && e.target === input) {
-      e.preventDefault();
-      move(e.shiftKey ? -1 : 1);
-    }
-  };
-  code.tabIndex = 0;
-  code.onkeydown = (e) => {
-    if (e.target !== code) return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      e.stopPropagation();
-      open();
-    }
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      close();
-    }
-  };
-  function point(e) {
-    const cell = e.target.closest(".co-preview-text");
-    if (!cell) return;
-    const line = Number(cell.closest(".co-preview-row")?.dataset.line);
-    if (!rows.has(line)) return;
-    const caret = doc.caretPositionFromPoint?.(e.clientX, e.clientY);
-    const prefix3 = doc.createRange();
-    prefix3.selectNodeContents(cell);
-    if (caret && cell.contains(caret.offsetNode)) prefix3.setEnd(caret.offsetNode, caret.offset);
-    else prefix3.collapse(true);
-    return { line, col: prefix3.toString().length };
-  }
-  code.onclick = (e) => {
-    const at2 = point(e);
-    if (!at2) return;
-    focus = at2.line;
-    if (!isC) return;
-    const pair2 = scan().pairAt(focus, at2.col) || scan().pairAt(focus, at2.col - 1);
-    if (pair2) {
-      close();
-      paint([pair2.open, pair2.close].map((p) => ({ line: p.line, col: p.column, size: 1 })));
-      count.textContent = "L" + pair2.open.line + " ↔ L" + pair2.close.line;
-      tools.hidden = false;
-    }
-  };
-  code.ondblclick = (e) => {
-    const at2 = point(e);
-    if (!at2) return;
-    const word = Array.from(lines[at2.line - 1].matchAll(/[A-Za-z_]\w*/g)).find((m) => m.index <= at2.col && m.index + m[0].length >= at2.col);
-    if (!word) return;
-    input.value = word[0];
-    tools.hidden = false;
-    find(true, { line: at2.line, col: word.index, size: word[0].length });
-  };
-  if (isC) icon(actions, "braces", "选择代码块，再点扩大", () => {
-    const range = selected(), first = range?.start ?? focus, last = range?.end ?? focus;
-    const block = scan().blockAt(first, last, !!range);
-    if (!block || block.start < ref.start || block.close.line > ref.end) {
-      new import_obsidian12.Notice("没有可确认的更大代码块，请手动选行。");
-      return;
-    }
-    select(block.start, block.close.line);
-  });
-  function restoreFocus(line) {
-    const row = rows.get(line);
-    if (!row || line === focus) return;
-    focus = line;
-    if (!row.classList.contains("co-target")) highlight2(line, line);
-  }
-  return { jump, highlight: highlight2, line: () => focus, restoreFocus, restore: close, folds: () => [...folded] };
-}
-
-// src/annotation-tree.ts
-var maxLevels = 4;
-function annotationTree(code, children, headers) {
-  const levels = children.reduce((max, e) => Math.max(max, Math.min(e.ancestors.length, maxLevels)), 1);
-  if (levels === 1) return;
-  code.classList.add("co-branching");
-  code.style.setProperty("--co-levels", String(levels));
-  const entries = new Map(children.map((e) => [e.id, e]));
-  const chips = /* @__PURE__ */ new Map();
-  const direct = /* @__PURE__ */ new Map();
-  const links = [];
-  for (const entry of children) {
-    const chip = headers.get(entry.id).parentElement;
-    const depth = entry.ancestors.length;
-    chips.set(entry.id, chip);
-    chip.dataset.depth = String(depth);
-    const rail = chip.createSpan({ cls: "co-branch", attr: { "aria-hidden": "true" } });
-    rail.style.setProperty("--co-level", String(Math.min(maxLevels, depth)));
-    const parentId = entry.ancestors[depth - 1];
-    const parent = headers.get(parentId)?.parentElement;
-    if (!parent) continue;
-    const siblings = direct.get(parentId) || [];
-    siblings.push(chip);
-    direct.set(parentId, siblings);
-    const line = rail.createSpan({ cls: "co-branch-link" });
-    line.dataset.parent = parentId;
-    if (depth > maxLevels) line.classList.add("co-branch-deep");
-    links.push({ parent, child: chip, line });
-  }
-  function layout() {
-    if (code.classList.contains("co-hide-annotations")) return;
-    const centers = /* @__PURE__ */ new Map();
-    for (const chip of chips.values()) {
-      if (chip.hidden) continue;
-      const rect = chip.getBoundingClientRect();
-      centers.set(chip, rect.top + rect.height / 2);
-    }
-    for (const { parent, child, line } of links) {
-      const from = centers.get(parent), to = centers.get(child);
-      line.hidden = from === void 0 || to === void 0;
-      if (from === void 0 || to === void 0) continue;
-      line.classList.toggle("co-branch-reverse", from > to);
-      line.style.height = Math.abs(to - from) + "px";
-    }
-  }
-  const Observer = code.ownerDocument.defaultView?.ResizeObserver;
-  const observer = Observer && new Observer(layout);
-  if (observer) {
-    observer.observe(code);
-    for (const chip of chips.values()) observer.observe(chip);
-    for (const el of code.querySelectorAll(".co-annotations,.co-selection,.co-line-note")) observer.observe(el);
-  }
-  const marked = [];
-  function highlight2(id) {
-    for (const chip of marked) chip.classList.remove("co-branch-ancestor", "co-branch-child");
-    marked.length = 0;
-    const entry = id && entries.get(id);
-    if (!entry) return;
-    for (const ancestor of entry.ancestors) {
-      const chip = chips.get(ancestor);
-      if (chip) {
-        chip.classList.add("co-branch-ancestor");
-        marked.push(chip);
-      }
-    }
-    for (const chip of direct.get(entry.id) || []) {
-      chip.classList.add("co-branch-child");
-      marked.push(chip);
-    }
-  }
-  return { layout, highlight: highlight2, dispose: () => observer?.disconnect() };
-}
-
-// node_modules/marked/lib/marked.esm.js
-function fe() {
-  return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
-}
-var j = fe();
-function Ue(a4) {
-  j = a4;
-}
-var ge = { exec: () => null };
-function le(a4) {
-  let e = [];
-  return (n) => {
-    let t2 = Math.max(0, Math.min(3, n - 1)), s = e[t2];
-    return s || (s = a4(t2), e[t2] = s), s;
-  };
-}
-var Ot = /(^|[^\[])\^/g;
-function g(a4, e = "") {
-  let n = typeof a4 == "string" ? a4 : a4.source, t2 = { replace: (s, r) => {
-    let i = typeof r == "string" ? r : r.source;
-    return i = i.replace(Ot, "$1"), n = n.replace(s, i), t2;
-  }, getRegex: () => new RegExp(n, e) };
-  return t2;
-}
-var Ke = ((a4 = "") => {
-  try {
-    return !!new RegExp("(?<=1)(?<!1)" + a4);
-  } catch {
-    return false;
-  }
-})();
-var Tt = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
-var wt = g(/^ *([^\n ].*)\n {0,3}(delimiter)/).replace("delimiter", Tt).getRegex();
-var Qe = /\[[\t\fxX\p{Z}]\]/u;
-var Pt = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: g(/^marker[ \t]+\S/, "u").replace("marker", Qe).getRegex(), listReplaceTask: g(/^marker[ \t]+/, "u").replace("marker", Qe).getRegex(), listTaskCheckbox: Qe, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: g(/^header(?:\n|$)/).replace("header", wt).getRegex(), tableDelimiter: /[:|]/, tableDelimiterRow: g(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace("delimiter", Tt).getRegex(), tableContent: /[^ \t\r\n]/, tableRowBlankLine: /\n[ \t]*$/, tableAlignChars: /^\||\|[ \t]*$/g, tableAlignRight: /^[ \t]*-+:[ \t]*$/, tableAlignCenter: /^[ \t]*:-+:[ \t]*$/, tableAlignLeft: /^[ \t]*:-+[ \t]*$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: Ot, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a4) => new RegExp(`^( {0,3}${a4})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: le((a4) => new RegExp(`^ {0,${a4}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#`)), htmlBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:</?(?:${Ve})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
-var on = /^(?:[ \t]*(?:\n|$))+/;
-var an = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
-var ln = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
-var Le = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
-var un = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
-var ue = / {0,3}#{1,6}(?:[ \t\n]|$)/;
-var yt = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
-var Ve = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
-var Je = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", Ve).getRegex();
-var St = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-var Re = (a4, e, n = Pt.listInterruptsParagraph) => g(a4).replace("listInterrupt", n).replace(/bull/g, yt).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, e).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/html/g, Je).getRegex();
-var xt = Re(St, ue);
-var cn = /^(?:bull |blockCode)/;
-var pn = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
-var hn = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
-var O = { ...Pt, lheadingStartBlocker: Re(cn, ue), lheadingLineInterrupt: Re(pn, ue), lheadingContInterrupt: Re(hn, ue) };
-var Ct = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
-var dn = /^[^\n]+/;
-var Ye = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
-var fn = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", Ye).replace("title", /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/).getRegex();
-var gn = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, yt).getRegex();
-var et = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
-var kn = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", et).replace("tag", Ve).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
-var Ee = (a4, e = ue, n = false) => g(Ct).replace("hr", Le).replace("heading", e).replace("|lheading", "").replace(n ? "table" : "|table", n ? O.tableHeader : "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a4).replace("html", Je).getRegex();
-var It = Ee(O.listInterruptsParagraph);
-var _t = Ee(O.listInterruptsParagraph, ue, true);
-function Lt(a4) {
-  return a4 === _t ? It : a4;
-}
-var tt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
-var mn = Ee(tt);
-var bt = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
-var Et = (a4) => g(/^(first)(?:next)*/).replace("first", g(bt).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(bt).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a4).getRegex();
-var xn = Et(mn);
-var nt = { blockquote: xn, code: an, def: fn, fences: ln, heading: un, hr: Le, html: kn, lheading: xt, lheadingAfterDef: g(xt).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: gn, newline: on, paragraph: It, table: ge, text: dn };
-var bn = g(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/).replace("header", wt).replace("hr", Le).replace("heading", ue).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", tt).replace("html", Je).getRegex();
-var Rn = { ...nt, table: bn, paragraph: _t };
-var At = / {0,3}#{1,6}(?:\s|$)/;
-var On = Re(St, At, /bull /);
-var Tn = { ...nt, blockquote: Et(Ee(tt, At)), html: g(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", et).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: ge, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: g(Ct).replace("hr", Le).replace("heading", ` *#{1,6} *[^
-]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("lheading", On).getRegex() };
-var wn = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
-var Pn = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
-var $t = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
-var yn = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
-var V = /[\p{P}\p{S}]/u;
-var ke = /[\s\p{P}\p{S}]/u;
-var me = /[^\s\p{P}\p{S}]/u;
-var Sn = g(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, ke).getRegex();
-var Cn = /[\p{Pi}\p{Ps}"']/u;
-var zt = /(?!~)[\p{P}\p{S}]/u;
-var In = /(?!~)[\s\p{P}\p{S}]/u;
-var _n = /(?:[^\s\p{P}\p{S}]|~)/u;
-var Ln = g(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", Ke ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex();
-var Mt = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
-var En = g(Mt, "u").replace(/punct/g, V).getRegex();
-var An = g(Mt, "u").replace(/punct/g, zt).getRegex();
-var $n = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/;
-var zn = g($n, "u").replace(/openQuote/g, Cn).replace(/punct/g, V).getRegex();
-var Bt = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)";
-var Mn = g(Bt, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
-var Bn = g(Bt, "gu").replace(/\(\?=\[\\s\]\|\$\)/g, "(?=~*(?:[\\s]|$))").replace(/\(\?=punctSpace\|\$\)/g, "(?=~*(?:punctSpace|$))").replace(/\(\?=notPunctSpace\)/g, `(?=~*${me.source})`).replace(/\(\?=punct\)/g, "(?=~*punct)").replace(/notPunctSpace/g, _n).replace(/punctSpace/g, In).replace(/punct/g, zt).getRegex();
-var Dn = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)";
-var qn = g(Dn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
-var Hn = g("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
-var jn = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)";
-var Fn = g(jn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
-var Nn = g(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, V).getRegex();
-var vn = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)";
-var Zn = g(vn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
-var Gn = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
-var Wn = g(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, V).getRegex();
-var Un = g(/^<(scheme:[^ \x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
-var Qn = g(et).replace("(?:-->|$)", "-->").getRegex();
-var Kn = g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", Qn).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
-var Dt = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
-var _e = g(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", Dt).getRegex();
-var Ae = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
-var Xn = g(/\((?:char)*\)/).replace("char", Ae).getRegex();
-var Vn = g(/\((?:char|p1)*\)/).replace("char", Ae).replace("p1", Xn).getRegex();
-var Jn = g(/\((?:char|p2)*\)/).replace("char", Ae).replace("p2", Vn).getRegex();
-var Yn = g(/(?!<)(?:char|p3)+/).replace("char", Ae).replace("p3", Jn).getRegex();
-var er = g(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", _e).replace("href", g(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", Yn).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/).getRegex();
-var tr = g(/^!?\[(label)\]\[(ref)\]/).replace("label", _e).replace("ref", Ye).getRegex();
-var nr = g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ye).getRegex();
-var Rt = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
-var rr = g(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", Dt).getRegex();
-var sr = g("reflink|nolink(?!\\()", "g").replace("reflink", g(/^!?\[(label)\]\[(ref)\]/).replace("label", rr).replace("ref", Rt).getRegex()).replace("nolink", g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Rt).getRegex()).getRegex();
-var rt = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
-var qt = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
-var Ht = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", qt).getRegex();
-var ir = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, Ht).getRegex();
-var st = { anyPunctuation: Gn, anyPunctuationOutsideCode: Wn, autolink: Un, blockSkip: Ln, br: $t, code: Pn, del: ge, delLDelim: ge, delRDelim: ge, emStrongLDelim: En, emStrongRDelimAst: Mn, emStrongRDelimUnd: Hn, escape: wn, link: er, nolink: nr, punctuation: Sn, reflink: tr, reflinkSearch: sr, tag: Kn, text: yn, url: ge };
-var or = { ...st, emStrongLDelim: zn, emStrongRDelimAst: qn, emStrongRDelimUnd: Fn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", _e).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", _e).getRegex() };
-function jt(a4) {
-  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a4 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a4 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a4 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", Ke ? "(?<![a-zA-Z])" : "").replace("protocol", rt).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", Ke ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
-}
-function Ft(a4) {
-  return g(a4).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
-}
-var Oe = { ...st, emStrongRDelimAst: Bn, emStrongLDelim: An, delLDelim: Nn, delRDelim: Zn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", ir).replace("protocol", rt).replace("email", g(Ht).replace("@", "(@)").getRegex()).getRegex(), del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: jt(true) };
-var Nt = { ...Oe, br: g($t).replace("{2,}", "*").getRegex(), text: Ft(Oe.text) };
-var Xe = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", qt).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", rt).getRegex(), text: jt(false) };
-var ar = { ...Xe, text: Ft(Xe.text) };
-function vt(a4) {
-  if (a4.url === Oe.url) {
-    if (a4.text === Oe.text) return Xe;
-    if (a4.text === Nt.text) return ar;
-  }
-}
-var Te = { normal: nt, gfm: Rn, pedantic: Tn };
-var J = { normal: st, gfm: Oe, breaks: Nt, pedantic: or };
-var lr = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-var Zt = (a4) => lr[a4];
-function D(a4, e) {
-  if (e) {
-    if (O.escapeTest.test(a4)) return a4.replace(O.escapeReplace, Zt);
-  } else if (O.escapeTestNoEncode.test(a4)) return a4.replace(O.escapeReplaceNoEncode, Zt);
-  return a4;
-}
-function Wt(a4) {
-  return O.numericCharacterReference.test(a4) ? a4.replace(O.numericCharacterReferenceOrAmpersand, (e, n, t2) => {
-    if (n === void 0 && t2 === void 0) return "&amp;";
-    let s = n === void 0 ? Number.parseInt(t2, 16) : Number.parseInt(n, 10);
-    return s === 0 || s > 1114111 || s >= 55296 && s <= 57343 ? "�" : s === 38 ? "&amp;" : String.fromCodePoint(s);
-  }) : a4;
-}
-function it(a4) {
-  try {
-    a4 = encodeURI(a4).replace(O.percentDecode, "%");
-  } catch {
-    return null;
-  }
-  return a4;
-}
-function $e(a4, e) {
-  let t2 = a4.replace(O.findPipe, (s, r, i) => {
-    let o = r;
-    for (; i[o - 1] === "\\"; ) o--;
-    return (r - o) % 2 ? "|" : " |";
-  }).split(O.splitPipe);
-  if (O.tableContent.test(t2[0]) || t2.shift(), t2.length > 0 && !O.tableContent.test(t2[t2.length - 1]) && t2.pop(), e) for (t2.length > e && (t2.length = e); t2.length < e; ) t2.push("");
-  for (let s = 0; s < t2.length; s++) {
-    let r = t2[s], i = r.search(O.tableContent);
-    if (i === -1) {
-      t2[s] = "";
-      continue;
-    }
-    let o = r.length;
-    for (; !O.tableContent.test(r[o - 1]); ) o--;
-    t2[s] = r.slice(i, o).replace(O.slashPipe, "|");
-  }
-  return t2;
-}
-function Q(a4, e) {
-  let n = a4.length;
-  for (; n > 0 && a4[n - 1] === e; ) n--;
-  return a4.slice(0, n);
-}
-function ze(a4) {
-  let e = a4.length;
-  for (; e > 0; ) {
-    let n = a4.charCodeAt(e - 1);
-    if (n !== 32 && n !== 9 && n !== 10) break;
-    e--;
-  }
-  return a4.slice(0, e);
-}
-function ot(a4) {
-  let e = a4.split(`
-`), n = e.length - 1;
-  for (; n >= 0 && O.blankLine.test(e[n]); ) n--;
-  return e.length - n <= 2 ? a4 : e.slice(0, n + 1).join(`
-`);
-}
-function xe(a4, e = false) {
-  let n = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal, t2 = a4.trim().replace(n, " ").toLowerCase();
-  return t2.includes("ı") ? t2.split("ı").map((s) => s.toUpperCase().toLowerCase()).join("ı") : t2.toUpperCase().toLowerCase();
-}
-function at(a4, e) {
-  if (a4.indexOf(e[0]) === -1 && a4.indexOf(e[1]) === -1) return -1;
-  let n = 0;
-  for (let t2 = 0; t2 < a4.length; t2++) if (a4[t2] === "\\") t2++;
-  else if (a4[t2] === e[0]) n++;
-  else if (a4[t2] === e[1] && (n--, n < 0)) return t2;
-  return n > 0 ? -2 : -1;
-}
-var ur = `?!.,:*_'"~`;
-function cr(a4) {
-  return a4 >= 48 && a4 <= 57 || a4 >= 65 && a4 <= 90 || a4 >= 97 && a4 <= 122;
-}
-function Ut(a4) {
-  let e = a4.length, n;
-  for (; e > 0; ) {
-    let t2 = a4[e - 1];
-    if (t2 === ")") {
-      if (n === void 0) {
-        n = 0;
-        for (let s = 0; s < e; s++) a4[s] === "(" ? n-- : a4[s] === ")" && n++;
-      }
-      if (n <= 0) break;
-      n--, e--;
-    } else if (t2 === ";") {
-      let s = e - 2;
-      for (; s >= 0 && cr(a4.charCodeAt(s)); ) s--;
-      e = s >= 0 && s < e - 2 && a4[s] === "&" ? s : e - 1;
-    } else if (ur.includes(t2)) e--;
-    else break;
-  }
-  return e;
-}
-var te = /* @__PURE__ */ new WeakMap();
-function lt(a4) {
-  let e = { "*": -1, _: -1 }, n = -1, t2 = a4.length;
-  for (let s = 0; s < t2; s++) {
-    let r = a4[s];
-    if (r !== "*" && r !== "_" && r !== "~") continue;
-    let i = s === 0 ? `
-` : a4[s - 1], o = s + 1;
-    for (; o < t2 && a4[o] === r; ) o++;
-    i !== " " && i !== "	" && i !== `
-` && i !== "\r" && i !== "\f" && (r === "~" ? n = s : e[r] = s), s = o - 1;
-  }
-  return { maskedSrc: a4, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: n };
-}
-function Gt(a4) {
-  let e = { "*": [], _: [] }, n = { "*": [], _: [] }, t2 = a4.length;
-  for (let r = 0; r < t2; r++) {
-    let i = a4[r];
-    if (i !== "*" && i !== "_") continue;
-    let o = r === 0 ? `
-` : a4[r - 1], u2 = r + 1;
-    for (; u2 < t2 && a4[u2] === i; ) u2++;
-    o !== " " && o !== "	" && o !== `
-` && o !== "\r" && o !== "\f" && (e[i].push(r), n[i].push(u2 - r)), r = u2 - 1;
-  }
-  let s = { "*": [], _: [] };
-  for (let r of ["*", "_"]) {
-    let i = n[r], o = new Array(i.length), u2 = 0;
-    for (let c = i.length - 1; c >= 0; c--) u2 += i[c], o[c] = u2;
-    s[r] = o;
-  }
-  return { closerRunStarts: e, closerCharSuffix: s };
-}
-function Qt(a4, e, n) {
-  let t2 = e === void 0 ? {} : lt(e);
-  n && (t2.tag = n);
-  let s = te.get(a4);
-  s ? s.push(t2) : te.set(a4, [t2]);
-}
-function Kt(a4) {
-  let e = te.get(a4);
-  e && (e.pop(), e.length === 0 && te.delete(a4));
-}
-function Me(a4, e, n) {
-  let t2 = te.get(a4)?.at(-1);
-  return t2?.maskedSrc === e ? t2.lastPossibleEmStrongCloserIndex[n] : lt(e).lastPossibleEmStrongCloserIndex[n];
-}
-function Xt(a4, e, n, t2) {
-  let s = te.get(a4)?.at(-1), r;
-  s && s.maskedSrc === e ? (s.closerRunIndex || (s.closerRunIndex = Gt(e)), r = s.closerRunIndex) : r = Gt(e);
-  let i = r.closerRunStarts[n], o = 0, u2 = i.length;
-  for (; o < u2; ) {
-    let c = o + u2 >>> 1;
-    i[c] < t2 ? o = c + 1 : u2 = c;
-  }
-  return o < i.length ? r.closerCharSuffix[n][o] : 0;
-}
-function Be(a4, e) {
-  let n = te.get(a4)?.at(-1);
-  return n?.maskedSrc === e ? n.lastPossibleDelCloserIndex : lt(e).lastPossibleDelCloserIndex;
-}
-function ut(a4, e) {
-  let n = te.get(a4)?.at(-1)?.tag;
-  return n && n.currentSrc === e ? n : void 0;
-}
-function we(a4, e) {
-  let n = a4.lastGt ?? (a4.lastGt = a4.src.lastIndexOf(">"));
-  if (n <= e) return false;
-  let t2 = a4.src, s = t2.charCodeAt(e + 1);
-  return s === 63 ? (a4.lastPiEnd ?? (a4.lastPiEnd = t2.lastIndexOf("?>"))) >= e + 2 : s === 33 ? t2.charCodeAt(e + 2) === 45 && t2.charCodeAt(e + 3) === 45 ? (a4.lastCommentEnd ?? (a4.lastCommentEnd = t2.lastIndexOf("-->"))) >= e + 2 : t2.startsWith("<![CDATA[", e) ? (a4.lastCdataEnd ?? (a4.lastCdataEnd = t2.lastIndexOf("]]>"))) >= e + 9 : n >= e + 3 : true;
-}
-function De(a4, e = 0) {
-  let n = e, t2 = "";
-  for (let s of a4) if (s === "	") {
-    let r = 4 - n % 4;
-    t2 += " ".repeat(r), n += r;
-  } else t2 += s, n++;
-  return t2;
-}
-function ct(a4, e, n) {
-  let t2 = n.blockquoteFenceClose.exec(a4)?.[1];
-  return t2 && t2[0] === e[0] && t2.length >= e.length;
-}
-function Vt(a4, e) {
-  let n = 0, t2 = 0;
-  for (; a4[t2] === " " || a4[t2] === "	"; ) {
-    let s = a4[t2] === "	" ? 4 - n % 4 : 1;
-    if (n + s > e) return n < e ? " ".repeat(n + s - e) + a4.slice(t2 + 1) : a4.slice(t2);
-    n += s, t2++;
-  }
-  return a4.slice(t2);
-}
-function Jt(a4) {
-  let e = "", n = 0;
-  for (let t2 = 0; t2 < a4.length; t2++) {
-    let s = a4[t2], r = "", i = 0, o = 0, u2 = 0, c = 0, l = 0;
-    for (; l < s.length && u2 < c + 4; l++) if (s[l] === " " || s[l] === "	") u2 += s[l] === " " ? 1 : 4 - u2 % 4;
-    else if (s[l] === ">" && (!e || i < n)) r += " ".repeat(u2 - r.length) + ">", u2++, i++, o = l + 1, c = u2 + +(s[o] === " " || s[o] === "	");
-    else break;
-    i !== n && (e = "");
-    let h = i ? r + " ".repeat(u2 - r.length) + s.slice(l) : s, p = h.slice(c);
-    if (e) {
-      if (!ct(p, e, O)) {
-        s[o] === "	" && r.length % 4 !== 3 && (r += " ".repeat(4 - r.length % 4), o++), a4[t2] = r + s.slice(o);
-        continue;
-      }
-      e = "";
-    } else {
-      if (O.blockquoteListItemStart.test(p)) break;
-      e = O.blockquoteFenceOpen.exec(p)?.[1] ?? "", n = i;
-    }
-    a4[t2] = h;
-  }
-}
-var Ne = J.normal.tag;
-var ht = J.normal.autolink;
-function pr(a4, e) {
-  let n = "";
-  for (let t2 = 0; t2 < a4.length; t2++) {
-    if (a4[t2] === "`") {
-      let s = e.inline.code.exec(a4.slice(t2));
-      if (s) {
-        n += s[0], t2 += s[0].length - 1;
-        continue;
-      }
-    }
-    if (a4[t2] === "\\" && (a4[t2 + 1] === "[" || a4[t2 + 1] === "]")) {
-      n += a4[t2 + 1], t2++;
-      continue;
-    }
-    n += a4[t2];
-  }
-  return n;
-}
-function Yt(a4, e, n, t2, s) {
-  let r = e.href, i = e.title || null, o = pr(a4[1], s), u2 = a4[0].charAt(0) === "!", c = t2.state.inLink, l = t2.state.linkEmitted, h = t2.state.inRawBlock;
-  t2.state.inLink = true, t2.state.linkEmitted = false;
-  let p = t2.inlineTokens(a4[1]), f = t2.state.linkEmitted;
-  if (t2.state.linkEmitted = l, t2.state.inLink = c, !u2) {
-    if (f) {
-      t2.state.inRawBlock = h;
-      return;
-    }
-    t2.state.linkEmitted = true;
-  }
-  return { type: u2 ? "image" : "link", raw: n, href: r, title: i, text: o, tokens: p };
-}
-function hr(a4, e, n, t2) {
-  let s = n.other.indentCodeCompensation.exec(a4);
-  if (s === null) return e;
-  let r = s[1].length;
-  return e.split(`
-`).map((i) => {
-    let o = n.other.beginningSpace.exec(i);
-    if (o === null) return i;
-    let [u2] = o, c = u2.indexOf("	");
-    if (c !== -1 && c < r) {
-      if (t2) return " ".repeat(4 - r) + i.slice(c + 1);
-      if (a4[r] === "~") return i;
-    }
-    return i.slice(Math.min(u2.length, r));
-  }).join(`
-`);
-}
-function qe(a4, e, n) {
-  return a4.includes("	") ? a4.replace(n.leadingSpaceTab, (t2) => De(t2, e)) : a4;
-}
-function He(a4) {
-  let e = a4.indexOf(`
-`);
-  return e < 0 ? a4 : a4.slice(0, e);
-}
-function en(a4, e, n) {
-  let t2 = e.listTextInterrupt.exec(a4);
-  return !t2 || n && t2[0] === "|";
-}
-function tn(a4, e, { other: n }) {
-  if (a4 === "?") return a4;
-  if (a4) return ct(e, a4, n) ? "" : a4;
-  let t2 = 0;
-  for (; t2 < 3 && e[t2] === " "; ) t2++;
-  return e[t2] === "<" || e[t2] === ">" || n.blockquoteListItemStart.test(e) ? "?" : e[t2] !== "`" && e[t2] !== "~" ? "" : n.blockquoteFenceOpen.exec(e)?.[1] ?? "";
-}
-function dr(a4, e, n, t2, s) {
-  let r = n.split(`
-`), i = 0, o = 0;
-  for (let u2 of a4) {
-    if (!e.startsWith(u2.raw, i)) return;
-    let c = o, l = u2.raw.split(`
-`);
-    if (i += u2.raw.length, o += l.length - 1, u2.type !== "code" || u2.codeBlockStyle === "indented") continue;
-    let h = l.at(-1) ? l : l.slice(0, -1), p = s.blockquoteFenceOpen.exec(h[0])?.[1], f = s.blockquoteFenceClose.exec(h.at(-1))?.[1];
-    if (!p) continue;
-    let d = s.indentCodeCompensation.exec(u2.raw)?.[1].length ?? 0, P = r.slice(c + 1, c + h.length - (f?.[0] === p[0] && f.length >= p.length ? 1 : 0));
-    if (!P.some((L2) => L2.includes("	"))) continue;
-    let x = P.map((L2) => Vt(L2, t2 + d)).join(`
-`);
-    u2.text = !x || x.endsWith(`
-`) ? x + `
-` : x;
-  }
-}
-function nn(a4, e, n) {
-  let t2 = a4, s;
-  for (; !e.test(t2) && (s = n.other.nestedBlockMarker.exec(t2)); ) t2 = t2.slice(s[0].length);
-  return t2;
-}
-function rn(a4, e, n, t2, s) {
-  if (!e.includes("<")) return false;
-  let r = t2.inline.tag === Ne, i = t2.inline.autolink === ht, o = r || i ? ut(s, a4) ?? { src: a4, currentSrc: a4 } : void 0, u2 = o ? o.src.length - a4.length : 0, c = o ? o.lastGt ?? (o.lastGt = o.src.lastIndexOf(">")) : 0;
-  if (r && i && c <= u2 + n) return false;
-  for (let l = 0; l < e.length; l++) {
-    if (e[l] === "\\") {
-      l++;
-      continue;
-    }
-    if (e[l] === "`") {
-      let d = t2.inline.code.exec(e.slice(l));
-      if (d) {
-        l += d[0].length - 1;
-        continue;
-      }
-    }
-    if (e[l] !== "<") continue;
-    let h = u2 + n + l;
-    if (r && i && c <= h) return false;
-    let p = a4.slice(n + l), f = (!r || we(o, h) ? t2.inline.tag.exec(p) : null) || (!i || c > h ? t2.inline.autolink.exec(p) : null);
-    if (f) {
-      if (f[0].length > e.length - l) return true;
-      l += f[0].length - 1;
-    }
-  }
-  return false;
-}
-function pt(a4) {
-  if (!a4) return false;
-  let e = a4.length - 1;
-  for (; e >= 0 && a4[e].type === "space"; ) {
-    if (a4[e].raw.includes(`
-`)) return false;
-    e--;
-  }
-  let n = a4[e];
-  return !n || n.raw.endsWith(`
-`) ? false : n.type === "paragraph" || n.type === "text" || n.type === "def" ? true : n.type === "list" ? pt(n.items.at(-1)?.tokens) : n.type === "blockquote" ? pt(n.tokens) : false;
-}
-function je(a4, e) {
-  return e?.lineColumn?.(a4.length - a4.indexOf(`
-`) - 1) === -1;
-}
-function Fe(a4, e) {
-  if (!a4 || !e.other.tableDelimiter.test(a4[2])) return;
-  let n = $e(a4[1]), t2 = $e(a4[2]);
-  if (n.length === t2.length) return [n, t2];
-}
-var fr = /* @__PURE__ */ new Set(["code", "heading", "hr", "html", "table"]);
-var w = class a {
-  constructor(e) {
-    __publicField(this, "options");
-    __publicField(this, "rules");
-    __publicField(this, "lexer");
-    this.options = e || j;
-  }
-  space(e) {
-    let n = this.rules.block.newline.exec(e);
-    if (n && n[0].length > 0) return { type: "space", raw: n[0] };
-  }
-  code(e) {
-    let n = this.lexer?.state.lastToken?.type;
-    if (!this.options.pedantic && (n === "def" || this.options.gfm && (n === "paragraph" || n === "text"))) return;
-    let t2 = this.rules.block.code.exec(e);
-    if (t2) {
-      let s = this.options.pedantic ? t2[0] : ot(t2[0]), r = s.replace(this.rules.other.codeRemoveIndent, "");
-      return { type: "code", raw: s, codeBlockStyle: "indented", text: r };
-    }
-  }
-  fences(e) {
-    let n = this.rules.block.fences.exec(e);
-    if (n) {
-      let t2 = n[0], s = hr(t2, n[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
-      n[3] !== void 0 && (s === "" || s.endsWith(`
-`)) && (s += `
-`);
-      let r = n[2];
-      if (r) {
-        let i = 0, o = r.length;
-        for (; i < o && (r[i] === " " || r[i] === "	"); ) i++;
-        for (; o > i && (r[o - 1] === " " || r[o - 1] === "	"); ) o--;
-        r = r.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
-      }
-      return { type: "code", raw: t2, lang: r, text: s };
-    }
-  }
-  heading(e) {
-    let n = this.rules.block.heading.exec(e);
-    if (n) {
-      let t2 = n[2].trim();
-      if (this.rules.other.endingHash.test(t2)) {
-        let s = Q(t2, "#");
-        (this.options.pedantic || !s || this.rules.other.endingSpaceTabChar.test(s)) && (t2 = s.trim());
-      }
-      return { type: "heading", raw: Q(n[0], `
-`), depth: n[1].length, text: t2, tokens: this.lexer.inline(t2) };
-    }
-  }
-  hr(e) {
-    let n = this.rules.block.hr.exec(e);
-    if (n) return { type: "hr", raw: Q(n[0], `
-`) };
-  }
-  blockquote(e) {
-    let n = this.rules.block.blockquote.exec(e);
-    if (n) {
-      let t2 = Q(n[0], `
-`).split(`
-`), s = t2.length, r = [], i = [], { pedantic: o, gfm: u2 } = this.options, c = u2 && !o, { state: l } = this.lexer, { other: h } = this.rules, { top: p, lineColumn: f, inBlockquote: d, lastToken: P } = l, x = n[0].includes("	"), L2 = f && x ? /* @__PURE__ */ new Map() : void 0, $ = 0, k = 0, E = 0, m, z2 = "";
-      l.inBlockquote = true, l.lineColumn = L2 && ((b) => L2.get($ - 1 - b) ?? 0);
-      try {
-        for (; k < s; ) {
-          let b = m ? s : k;
-          for (; b < s && !h.blockquoteStart.test(t2[b]) && !(b > k && c && h.tableDelimiterRow.test(t2[b])); ) b++;
-          for (; b < s && h.blockquoteStart.test(t2[b]); ) b++;
-          let R2 = t2.slice(k, b);
-          x && !m && p && !d && Jt(R2);
-          let S = E;
-          for (let I = 0; I < R2.length; I++) {
-            let y = R2[I];
-            if (y[0] === ">" || h.blockquoteStart.test(y)) {
-              let T = y.indexOf(">") + 1;
-              y = y.slice(T);
-              let F = y[0] === " " || y[0] === "	";
-              if (x) {
-                let A2 = (f?.(e.length - S) ?? 0) + T;
-                y[0] === "	" && m?.type !== "blockquote" && (y = qe(y, A2, h)), L2?.set($, A2 + Number(F));
-              }
-              F && (y = y.slice(1));
-            } else !m && I && h.listSetextUnderline.test(y) ? y = "    " + y.trimStart() : m?.type === "list" && c && h.tableDelimiterRow.test(y) && (y = y.trimStart());
-            S += t2[k + I].length + 1, $ += y.length + 1, R2[I] = y;
-          }
-          let M = R2.join(`
-`);
-          if (m) {
-            let I = m.raw + z2, y = I + `
-` + M;
-            l.lastToken = i.at(-1), l.top = p;
-            let T = this[m.type](y);
-            i.push(T);
-            let F = T.raw.slice(I.length).split(`
-`).length - 1;
-            if (m.type === "blockquote") {
-              y.slice(T.raw.length) === `
-` && (F = R2.length);
-              let A2 = r.pop();
-              r.push(A2.slice(0, Math.max(0, A2.length - z2.length - m.text.length)) + T.text);
-            }
-            for (let A2 = 0; A2 < F; A2++) {
-              let pe = t2[k++];
-              E += pe.length + 1, m.type === "list" && r.push(h.blockquoteStart.test(pe) ? R2[A2] : pe);
-            }
-            if (m = void 0, k === s || !h.blockquoteStart.test(t2[k])) break;
-            continue;
-          }
-          if (k = b, E = S, r.push(M), l.top = true, l.lastToken = P, this.lexer.blockTokens(M, i, true), b === s) break;
-          let C = i.length - 1;
-          if (z2 = "", !o) for (; i[C]?.type === "space"; ) z2 = i[C--].raw + z2;
-          let G = i[C]?.type;
-          if (fr.has(G) || G === "list" && !o && !pt(i[C].items.at(-1)?.tokens)) break;
-          (G === "blockquote" || G === "list") && (m = i[C], i.length = C);
-        }
-      } finally {
-        l.lineColumn = f, l.top = p, l.inBlockquote = d, l.lastToken = P;
-      }
-      return { type: "blockquote", raw: e.slice(0, E - 1), tokens: i, text: r.join(`
-`) };
-    }
-  }
-  list(e) {
-    let { block: n, other: t2 } = this.rules, s = n.list.exec(e);
-    if (s) {
-      let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u2 } = this.options, c = u2 && !o;
-      if (!o && r.lastToken?.type === "text" && !t2.listInterruptsParagraph.test(e)) return;
-      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t2.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L2 = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
-      for (; e && (s = d.exec(e)) && !n.hr.test(e); ) {
-        let b = "", R2, S = P?.(e.length) ?? 0, M = e;
-        e = e.slice(s[0].length);
-        let C = He(s[2]), G = s[1].length, I = o ? De(C, G) : qe(C, S + G, t2), y = t2.blankLine.test(I), T = y ? He(e) : "", F = y ? 1 : I.search(t2.nonSpaceChar);
-        F > 4 && (F = 1);
-        let A2 = o ? 2 : G + F;
-        if (o ? b = I.replace(t2.leadingSpaceTab, "") : y || (I = I.slice(F), b = I), y && t2.blankLine.test(T)) do
-          e = e.slice(T.length + 1), T = He(e);
-        while (e && t2.blankLine.test(T));
-        else if (e) {
-          let he = t2.nextBulletRegex(A2), de = t2.hrRegex(A2), gt = t2.fencesBeginRegex(A2), kt = (o ? t2.pedanticHeadingBeginRegex : t2.headingBeginRegex)(A2), mt = t2.htmlBeginRegex(A2), sn = t2.blockquoteBeginRegex(A2), re = false, B = o ? -2 : -1, be = 0, ye = 0, Se = "";
-          for (; e; ) {
-            let ve = He(e);
-            if (T = o ? ve.replace(t2.listReplaceNesting, "  ") : ve, he.test(T) || sn.test(T) || gt.test(T) || kt.test(T) || mt.test(T) || de.test(T)) break;
-            let se = o ? T : qe(T, 0, t2);
-            if (se.search(t2.nonSpaceChar) >= A2 || t2.blankLine.test(T)) b += `
-` + se.slice(A2), re = false;
-            else {
-              if (y) break;
-              let ee = c && t2.tableDelimiterRow.test(T);
-              if (!o && !re) {
-                let N = false, W = "";
-                for (let v of b.slice(ye).split(`
-`)) {
-                  if (Se = tn(Se, v, this.rules), B === -2) continue;
-                  let oe = v.search(t2.nonSpaceChar);
-                  if (ye += v.length + 1, W && (oe < 0 || oe >= B)) {
-                    W = tn(W, v.slice(B), this.rules);
-                    continue;
-                  }
-                  if (W = "", ee && oe < 0 && B > 0 && !be) {
-                    N = true;
-                    continue;
-                  }
-                  if (N && oe >= B + 4) continue;
-                  if (N = false, B >= 0 && oe >= 0) {
-                    let U2 = v.slice(oe);
-                    if (oe >= B + 4 || en(U2, t2, ee) || ee && t2.blockquoteListItemStart.test(U2) && !t2.listInterruptsParagraph.test(U2)) continue;
-                  }
-                  B = -1;
-                  let X = ee ? De(v, S + A2) : v, ae = X.includes("	") ? X : nn(X, de, this.rules), Ce = ae.search(t2.nonSpaceChar);
-                  if (Ce < 0) continue;
-                  let Ie = ae.slice(Ce);
-                  if (Ce < 4 && en(Ie, t2, ee)) {
-                    B = X.length - Ie.length;
-                    let U2 = X.indexOf(">");
-                    ee && U2 >= 0 && U2 < B && (B = U2), be = ae === X ? B + 4 : 0;
-                  } else if (ee && ae !== X && !t2.blockquoteStart.test(X)) {
-                    if (Ie[0] === "<") {
-                      let U2 = ae + b.slice(ye - 1);
-                      n.html.exec(U2)?.[0] === U2 && (W = "?");
-                    } else W = t2.blockquoteFenceOpen.exec(ae)?.[1] ?? "";
-                    B = X.length - ae.length, be = 0, N = true;
-                  } else Ce < 4 && "`~<".includes(Ie[0]) && (B = -2);
-                }
-                if (W || Se && Se !== "?") break;
-                N && (B = -1);
-              }
-              let ie = I;
-              if (!o && !b.includes(`
-`) && !I.includes("	") && (ie = nn(I, de, this.rules), t2.blankLine.test(ie))) break;
-              let Ze = !re && ie.replace(t2.tabCharGlobal, "    ").search(t2.nonSpaceChar) >= 4;
-              if (!re) {
-                if (Ze && B < 0 || gt.test(ie) || kt.test(ie) || mt.test(ie) || de.test(ie)) break;
-                if (!o) {
-                  let N = I.replace(t2.nestedContainerMarkers, "");
-                  if (n.fences.test(N) || n.heading.test(N) || n.hr.test(N)) break;
-                }
-              }
-              let Ge = !o && t2.listSetextUnderline.test(T) && (Ze || re || !T.includes("	") && n.lheading.test(`${I}
-${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
-              ee && ((R2 ?? (R2 = /* @__PURE__ */ new Set())).add(b.length + 1), Ge = T.trimStart());
-              let We = !o && !re && se.startsWith("    ") ? n.list.exec(I) : null;
-              if (We?.[2]) {
-                let N = We[1].length, W = qe(We[2], N, t2), v = W.search(t2.nonSpaceChar);
-                v > 0 && v <= 4 && !t2.nestedBlockMarker.test(W.slice(v)) && se.search(t2.nonSpaceChar) >= N + v && t2.listInterruptsParagraph.test(se.slice(N + v)) && (Ge = `    ${se}`);
-              }
-              b += `
-` + Ge, ye = b.length + 1, re = true;
-            }
-            y = t2.blankLine.test(T), e = e.slice(ve.length + 1), I = se.slice(A2);
-          }
-        }
-        let pe = M.slice(0, M.length - e.length);
-        if (f.loose || (f.loose = $, $ = t2.doubleBlankLine.test(pe)), R2 || c && b.includes("	") && b.split(`
-`).some((he) => t2.tableDelimiterRow.test(he.trimStart().replace(t2.nestedContainerMarkers, "")))) {
-          let he = f.items.length;
-          L2[he] = (de) => R2?.has(f.items[he].text.length - de) ? -1 : S + A2;
-        }
-        f.items.push({ type: "list_item", raw: pe, task: !!u2 && t2.listIsTask.test(b), loose: false, text: b, tokens: [] }), k && E.push(A2);
-      }
-      let m = f.items.at(-1);
-      if (m) m.raw = ze(m.raw), m.text = ze(m.text);
-      else return;
-      f.raw = ze(l.slice(0, l.length - e.length));
-      let z2 = [];
-      for (let b = 0; b < f.items.length; b++) {
-        let R2 = f.items[b];
-        r.top = false, z2.push(i.length), r.lineColumn = L2[b];
-        try {
-          R2.tokens = this.lexer.blockTokens(R2.text, []);
-        } finally {
-          r.lineColumn = P, r.top = x;
-        }
-        if (k && R2.raw.includes("	") && R2.tokens.some((S) => S.type === "code") && dr(R2.tokens, R2.text, R2.raw, E[b], t2), !f.loose) {
-          for (let S of R2.tokens) if (S.type === "space" && t2.anyLine.test(S.raw)) {
-            f.loose = true;
-            break;
-          }
-        }
-      }
-      for (let b = 0; b < f.items.length; b++) {
-        let R2 = f.items[b], S = R2.tokens[0];
-        if (R2.task && (S?.type === "text" || S?.type === "paragraph")) {
-          R2.text = R2.text.replace(t2.listReplaceTask, ""), S.raw = S.raw.replace(t2.listReplaceTask, ""), S.text = S.text.replace(t2.listReplaceTask, "");
-          for (let C = z2[b]; C < i.length; C++) if (i[C].tokens === S.tokens) {
-            i[C].src = i[C].src.replace(t2.listReplaceTask, "");
-            break;
-          }
-          let M = t2.listTaskCheckbox.exec(R2.raw);
-          if (M) {
-            let C = { type: "checkbox", raw: M[0] + " ", checked: M[0][1] === "x" || M[0][1] === "X" };
-            R2.checked = C.checked, f.loose ? S.tokens ? (S.raw = C.raw + S.raw, S.text = C.raw + S.text, S.tokens.unshift(C)) : R2.tokens.unshift({ type: "paragraph", raw: C.raw, text: C.raw, tokens: [C] }) : R2.tokens.unshift(C);
-          }
-        } else R2.task && (R2.task = false);
-        if (f.loose) {
-          R2.loose = true;
-          for (let M of R2.tokens) M.type === "text" && (M.type = "paragraph");
-        }
-      }
-      return f;
-    }
-  }
-  html(e) {
-    let n = this.rules.block.html.exec(e);
-    if (n) {
-      let t2 = this.lexer.state.lastToken?.type;
-      if (!this.options.pedantic && (t2 === "paragraph" || t2 === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
-      let s = ot(n[0]);
-      return { type: "html", block: true, raw: s, pre: n[1] === "pre" || n[1] === "script" || n[1] === "style", text: s };
-    }
-  }
-  def(e) {
-    let n = this.rules.block.def.exec(e);
-    if (n) {
-      if (!this.rules.other.startAngleBracket.test(n[2]) && at(n[2], "()") !== -1) return;
-      let t2 = xe(n[1], this.options.pedantic), s = n[2] ? n[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", r = n[3] ? n[3].substring(1, n[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : n[3];
-      return { type: "def", tag: t2, raw: Q(n[0], `
-`), href: s, title: r };
-    }
-  }
-  table(e) {
-    let { block: n, other: t2 } = this.rules, s;
-    if (this.options.gfm && !this.options.pedantic) {
-      let h = e.includes(`
-`) && t2.tableHeader.exec(e);
-      if (!h) return;
-      if (s = Fe(h, this.rules), !s || je(e, this.lexer?.state)) {
-        this.lexer && (this.lexer.state.rejectedTable = h[0]);
-        return;
-      }
-    }
-    let r = n.table.exec(e);
-    if (!r || (s ?? (s = Fe(r, this.rules)), !s)) return;
-    let [i, o] = s, u2 = r[3] && t2.tableContent.test(r[3]) ? r[3].replace(t2.tableRowBlankLine, "").split(`
-`) : [], c = o.map((h) => t2.tableAlignRight.test(h) ? "right" : t2.tableAlignCenter.test(h) ? "center" : t2.tableAlignLeft.test(h) ? "left" : null), l = (h, p) => h.map((f, d) => ({ text: f, tokens: this.lexer.inline(f), header: p, align: c[d] }));
-    return { type: "table", raw: Q(r[0], `
-`), header: l(i, true), align: c, rows: u2.map((h) => l($e(h, i.length), false)) };
-  }
-  lheading(e) {
-    let { block: n, other: t2 } = this.rules, r = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? n.lheadingAfterDef : n.lheading).exec(e);
-    if (r) {
-      if (this.options.gfm && !this.options.pedantic && t2.tableDelimiter.test(r[1])) for (let o = 0, u2; (u2 = r[1].indexOf(`
-`, o)) >= 0; o = u2 + 1) {
-        let c = t2.tableHeader.exec(r[1].slice(o));
-        if (c && !je(e.slice(o), this.lexer?.state)) {
-          if (Fe(c, this.rules)) {
-            this.lexer && (this.lexer.state.lheadingTableStop = e.length - o);
-            return;
-          }
-          break;
-        }
-      }
-      let i = r[1].trim();
-      return !this.options.pedantic && i.includes(`
-`) && (i = i.replace(t2.setextContinuationIndent, `
-`)), { type: "heading", raw: Q(r[0], `
-`), depth: r[2].charAt(0) === "=" ? 1 : 2, text: i, tokens: this.lexer.inline(i) };
-    }
-  }
-  paragraph(e) {
-    let { block: n, other: t2 } = this.rules, s = this.lexer.state.rejectedTable, i = (s && e.startsWith(s) ? Lt(n.paragraph) : n.paragraph).exec(e);
-    if (i) {
-      let o = i[1].endsWith(`
-`) ? i[1].slice(0, -1) : i[1], u2 = o.indexOf(`
-`) === -1 && o.charCodeAt(0) > 32 ? o : o.replace(t2.leadingSpaceTabGlobal, "");
-      return { type: "paragraph", raw: i[0], text: u2, tokens: this.lexer.inline(u2) };
-    }
-  }
-  text(e) {
-    let { block: n, other: t2 } = this.rules, s = n.text.exec(e);
-    if (s) {
-      let r = this.lexer?.state, i = this.options.gfm && !this.options.pedantic, o = t2.textIndentedContinuation.exec(e.slice(s[0].length))?.[0] ?? "", u2 = s[0] + o;
-      if (o && i) {
-        let l = u2.lastIndexOf(`
-`), h = e.slice(l + 1);
-        Fe(t2.tableHeader.exec(h), this.rules) && !je(h, r) && (u2 = u2.slice(0, l));
-      }
-      let c = u2;
-      return i && (o || je(e, r) || r?.inBlockquote && r.lastToken?.type === "text") ? c = u2.replace(t2.leadingSpaceTabGlobal, "") : o && (c = s[0] + o.replace(t2.codeRemoveIndent, "")), { type: "text", raw: u2, text: c, tokens: this.lexer.inline(c) };
-    }
-  }
-  escape(e) {
-    if (e.charCodeAt(0) !== 92) return;
-    let n = this.rules.inline.escape.exec(e);
-    if (n) return { type: "escape", raw: n[0], text: n[1] };
-  }
-  tag(e) {
-    if (e.charCodeAt(0) !== 60) return;
-    if (this.rules.inline.tag === Ne) {
-      let t2 = ut(this, e);
-      if (t2 && !we(t2, t2.src.length - e.length)) return;
-    }
-    let n = this.rules.inline.tag.exec(e);
-    if (n) return !this.lexer.state.inLink && this.rules.other.startATag.test(n[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(n[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(n[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(n[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: n[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: n[0] };
-  }
-  link(e) {
-    if (this.lexer.state.linkParenPossible === false) return;
-    let n = e.charCodeAt(0);
-    if (n !== 91 && n !== 33) return;
-    let t2 = this.rules.inline.link.exec(e);
-    if (t2) {
-      let s = t2[0].charAt(0) === "!" ? 2 : 1;
-      if (!this.options.pedantic && rn(e, t2[1], s, this.rules, this)) return;
-      let r = t2[2].trim();
-      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(r)) {
-        if (!this.rules.other.endAngleBracket.test(r)) return;
-        let c = Q(r.slice(0, -1), "\\");
-        if ((r.length - c.length) % 2 === 0) return;
-      } else {
-        let c = at(t2[2], "()");
-        if (c === -2) return;
-        if (c > -1) {
-          let h = (t2[0].charAt(0) === "!" ? 5 : 4) + t2[1].length + c;
-          t2[2] = t2[2].substring(0, c), t2[0] = t2[0].substring(0, h).trim(), t2[3] = "";
-        }
-      }
-      let i = Q(t2[0].slice(0, -1), "\\");
-      if ((t2[0].length - i.length) % 2 === 0) return;
-      let o = t2[2], u2 = "";
-      if (this.options.pedantic) {
-        let c = this.rules.other.pedanticHrefTitle.exec(o);
-        c && (o = c[1], u2 = c[3]);
-      } else u2 = t2[3] ? t2[3].slice(1, -1) : "";
-      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(r) ? o = o.slice(1) : o = o.slice(1, -1)), Yt(t2, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: u2 && u2.replace(this.rules.inline.anyPunctuation, "$1") }, t2[0], this.lexer, this.rules);
-    }
-  }
-  reflink(e, n) {
-    let t2 = e.charCodeAt(0);
-    if (t2 !== 91 && t2 !== 33) return;
-    let s;
-    if ((s = this.rules.inline.reflink.exec(e)) || (s = this.rules.inline.nolink.exec(e))) {
-      let r = s[0].charAt(0) === "!" ? 2 : 1;
-      if (!this.options.pedantic && rn(e, s[1], r, this.rules, this)) return;
-      let i = n[xe(s[2] || s[1], this.options.pedantic)];
-      if (!i) {
-        let o = s[0].charAt(0);
-        return { type: "text", raw: o, text: o };
-      }
-      return Yt(s, i, s[0], this.lexer, this.rules);
-    }
-  }
-  emStrong(e, n, t2 = "") {
-    let s = e[0];
-    if (s !== "*" && s !== "_") return;
-    let r = n.length - e.length, i = Me(this, n, s);
-    if (i <= r) return;
-    let o = this.rules.inline.emStrongLDelim.exec(e);
-    if (!o || !o[1] && !o[2] && !o[3] && !o[4]) return;
-    let u2 = t2 === s, c = r;
-    for (; !this.options.pedantic && c > 0 && n[c - 1] === s; ) c--;
-    let l = [...n.slice(Math.max(0, c - 2), c)].at(-1) ?? "", h = l === "*" || l === "_" || this.rules.inline.punctuation.test(l);
-    c < r && (t2 = l);
-    let p = c < r ? h : t2 === "*" || t2 === "_" || this.rules.inline.punctuation.test(t2);
-    if (o[4] && this.rules.other.unicodeAlphaNumeric.test(t2)) return;
-    let f = o[1] || o[3] || "";
-    if (!f || !t2 || p) {
-      let d = [...o[0]].length - 1, P, x, L2 = d, $ = 0, k = 0, E = 0, m = 0, z2 = s === "*" ? "_" : "*", b = r - c + d, R2 = !this.options.pedantic && !!l.trim() && (!!f || s === "*" && !h), S = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, M = r + d;
-      if (i < M) return;
-      n = n.slice(-1 * e.length + d);
-      let C = i - M;
-      for (S.lastIndex = 0; (o = S.exec(n)) !== null && !(o.index > C); ) {
-        if (P = o[1] || o[2] || o[3] || o[4] || o[5] || o[6], !P) continue;
-        x = [...P].length;
-        let G = x > L2 - d, I = x <= k && !!((E + x) % 3 || !(E % 3 || x % 3));
-        if (I) {
-          for (; m < o.index && n[m] !== z2; ) m++;
-          I = m >= o.index;
-        }
-        if (o[3] || o[4]) {
-          L2 += x;
-          continue;
-        } else if ((o[5] || o[6] || R2 && G) && b % 3 && !((b + x) % 3)) {
-          if (u2 && (o[5] || o[6])) break;
-          I ? ($ -= x, k -= x) : ($ += x, !this.options.pedantic && (o[5] || o[6]) && (k += x, E = x));
-          continue;
-        }
-        if (I && L2 <= x) {
-          if (x !== k || S.lastIndex > C) break;
-          k = 0, $ -= x, C = n.indexOf(s, S.lastIndex);
-          continue;
-        }
-        if (L2 -= x, G && (k = 0), L2 > 0) continue;
-        x = Math.min(x, x + L2 + $);
-        let y = [...o[0]][0].length, T = e.slice(0, d + o.index + y + x);
-        if (Math.min(d, x) % 2) {
-          let A2 = T.slice(1, -1);
-          return { type: "em", raw: T, text: A2, tokens: this.lexer.inlineTokens(A2) };
-        }
-        let F = T.slice(2, -2);
-        return { type: "strong", raw: T, text: F, tokens: this.lexer.inlineTokens(F) };
-      }
-    }
-  }
-  codespan(e) {
-    if (e.charCodeAt(0) !== 96) return;
-    let n = this.rules.inline.code.exec(e);
-    if (n) {
-      let t2 = n[2].replace(this.rules.other.newLineCharGlobal, " "), s = this.rules.other.nonSpaceChar.test(t2), r = this.rules.other.startingSpaceChar.test(t2) && this.rules.other.endingSpaceChar.test(t2);
-      return s && r && (t2 = t2.substring(1, t2.length - 1)), { type: "codespan", raw: n[0], text: t2 };
-    }
-  }
-  br(e) {
-    let n = e.charCodeAt(0);
-    if (n !== 32 && n !== 92 && n !== 10) return;
-    let t2 = this.rules.inline.br.exec(e);
-    if (t2) return { type: "br", raw: t2[0] };
-  }
-  del(e, n, t2 = "") {
-    if (e.charCodeAt(0) !== 126) return;
-    let s = n.length - e.length, r = Be(this, n);
-    if (r <= s) return;
-    let i = this.rules.inline.delLDelim.exec(e);
-    if (!i) return;
-    if (!(i[1] || "") || !t2 || t2 === "*" || t2 === "_" || s > 0 && n[s - 1] === "_" || this.rules.inline.punctuation.test(t2)) {
-      let u2 = [...i[0]].length - 1, c, l, h = u2, p = this.rules.inline.delRDelim, f = s + u2;
-      if (r < f) return;
-      n = n.slice(-1 * e.length + u2);
-      let d = r - f;
-      for (p.lastIndex = 0; (i = p.exec(n)) !== null && !(i.index > d); ) {
-        if (c = i[1] || i[2] || i[3] || i[4] || i[5] || i[6], !c || (l = [...c].length, l !== u2)) continue;
-        if (i[3] || i[4]) {
-          h += l;
-          continue;
-        }
-        if (h -= l, h > 0) continue;
-        l = Math.min(l, l + h);
-        let P = [...i[0]][0].length, x = e.slice(0, u2 + i.index + P + l), L2 = x.slice(u2, -u2);
-        return { type: "del", raw: x, text: L2, tokens: this.lexer.inlineTokens(L2) };
-      }
-    }
-  }
-  autolink(e) {
-    if (e.charCodeAt(0) !== 60) return;
-    let n = this.rules.inline.autolink.exec(e);
-    if (n) {
-      let t2, s;
-      return n[2] === "@" ? (t2 = n[1], s = "mailto:" + t2) : (t2 = n[1], s = t2), { type: "link", raw: n[0], text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
-    }
-  }
-  url(e) {
-    let n;
-    if (n = this.rules.inline.url.exec(e)) {
-      let t2, s;
-      return n[2] === "@" ? (t2 = n[0], s = "mailto:" + t2) : (t2 = n[0].slice(0, Ut(n[0])), n[1] === "www." ? s = "http://" + t2 : s = t2), { type: "link", raw: t2, text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
-    }
-  }
-  inlineText(e) {
-    return dt(e, this.rules.inline.text, this.lexer.state.inRawBlock);
-  }
-};
-function dt(a4, e, n) {
-  let t2 = e.exec(a4);
-  if (t2) return { type: "text", raw: t2[0], text: n ? t2[0] : Wt(t2[0]), escaped: n };
-}
-var _e2, _t2, _n2, _a_instances, r_fn, o_fn, l_fn, i_fn, a_fn, u_fn, c_fn, s_fn, _a;
-var q = (_a = class {
-  constructor(e) {
-    __privateAdd(this, _a_instances);
-    __publicField(this, "tokens");
-    __publicField(this, "options");
-    __publicField(this, "state");
-    __publicField(this, "inlineQueue");
-    __publicField(this, "tokenizer");
-    __privateAdd(this, _e2);
-    __privateAdd(this, _t2);
-    __privateAdd(this, _n2, false);
-    this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e || j, this.options.tokenizer = this.options.tokenizer || new w(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
-    let n = { other: O, block: Te.normal, inline: J.normal };
-    this.options.pedantic ? (n.block = Te.pedantic, n.inline = J.pedantic) : this.options.gfm && (n.block = Te.gfm, this.options.breaks ? n.inline = J.breaks : n.inline = J.gfm), this.tokenizer.rules = n;
-  }
-  static get rules() {
-    return { block: Te, inline: J };
-  }
-  static lex(e, n) {
-    return new _a(n).lex(e);
-  }
-  static lexInline(e, n) {
-    let t2 = new _a(n);
-    return e.includes("\r") && (e = e.replace(O.carriageReturn, `
-`)), t2.inlineTokens(e);
-  }
-  lex(e) {
-    e = e.replace(O.carriageReturn, `
-`), this.blockTokens(e, this.tokens);
-    for (let n = 0; n < this.inlineQueue.length; n++) {
-      let t2 = this.inlineQueue[n];
-      this.state.inRawBlock = false, this.inlineTokens(t2.src, t2.tokens);
-    }
-    return this.inlineQueue = [], this.tokens;
-  }
-  blockTokens(e, n = [], t2 = false) {
-    this.tokenizer.lexer = this;
-    let s = this.state.lastToken;
-    this.options.pedantic && (e = e.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
-    let r = false, i = 0, o = 1 / 0, u2, c = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === w.prototype.paragraph;
-    for (; e; ) {
-      if (e.length < o) o = e.length;
-      else {
-        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
-        break;
-      }
-      this.state.lastToken = n.at(-1);
-      let l;
-      if (this.options.extensions?.block?.some((p) => (l = p.call({ lexer: this }, e, n)) ? (e = e.substring(l.raw.length), n.push(l), r = false, true) : false)) continue;
-      if (l = this.tokenizer.space(e)) {
-        e = e.substring(l.raw.length);
-        let p = n.at(-1);
-        l.raw.length === 1 && p !== void 0 ? (p.raw += l.raw, p === __privateGet(this, _t2) && __privateSet(this, _n2, l.raw === `
-`)) : (n.push(l), r = false);
-        continue;
-      }
-      if (l = this.tokenizer.code(e)) {
-        e = e.substring(l.raw.length);
-        let p = n.at(-1);
-        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
-` + l.text, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
-`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (n.push(l), r = false);
-        continue;
-      }
-      if (l = this.tokenizer.fences(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.heading(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.hr(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.blockquote(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.list(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.html(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.def(e)) {
-        e = e.substring(l.raw.length);
-        let p = n.at(-1);
-        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
-` + l.raw, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
-`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (this.tokens.links[l.tag] || (this.tokens.links[l.tag] = { href: l.href, title: l.title }), n.push(l), r = false);
-        continue;
-      }
-      if (l = this.tokenizer.table(e)) {
-        e = e.substring(l.raw.length), n.push(l), r = false;
-        continue;
-      }
-      if (r && e.length < i && (r = false, i = 0), !r) {
-        if (l = this.tokenizer.lheading(e)) {
-          e = e.substring(l.raw.length), n.push(l), i = 0;
-          continue;
-        }
-        this.state.lheadingTableStop ? (i = this.state.lheadingTableStop, this.state.lheadingTableStop = void 0) : i = 0;
-      }
-      let h = e;
-      if (this.options.extensions?.startBlock) {
-        let p = 1 / 0, f = e.slice(1), d;
-        this.options.extensions.startBlock.forEach((P) => {
-          d = P.call({ lexer: this }, f), typeof d == "number" && d >= 0 && (p = Math.min(p, d));
-        }), p < 1 / 0 && p >= 0 && (h = e.substring(0, p + 1));
-      }
-      if (this.state.top && (l = this.tokenizer.paragraph(h))) {
-        let p = n.at(-1);
-        (t2 || p === u2 && c) && p?.type === "paragraph" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
-` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, u2 = p) : (n.push(l), u2 = l), t2 = h.length !== e.length, e = e.substring(l.raw.length), r = false;
-        continue;
-      }
-      if (l = this.tokenizer.text(e)) {
-        e = e.substring(l.raw.length), e.indexOf(`
-`, 1) !== -1 && (__privateGet(this, _e2) ?? __privateSet(this, _e2, !this.options.pedantic && this.tokenizer.lheading === w.prototype.lheading && this.tokenizer.space === w.prototype.space && this.tokenizer.code === w.prototype.code && this.tokenizer.hr === w.prototype.hr && this.tokenizer.list === w.prototype.list && this.tokenizer.html === w.prototype.html && this.tokenizer.def === w.prototype.def && this.tokenizer.table === w.prototype.table && this.tokenizer.text === w.prototype.text), __privateGet(this, _e2) && (r ? O.lheadingLineInterrupt.test(l.raw) && (r = false) : !O.lheadingStartBlocker.test(l.raw) && !O.lheadingLineInterrupt.test(l.raw) && (r = true)));
-        let p = n.at(-1);
-        p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
-` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text) : n.push(l);
-        continue;
-      }
-      if (e) {
-        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
-        break;
-      }
-    }
-    return this.state.top = true, this.state.rejectedTable = void 0, this.state.lastToken = s, n;
-  }
-  inline(e, n = []) {
-    return this.inlineQueue.push({ src: e, tokens: n }), n;
-  }
-  inlineTokens(e, n = []) {
-    this.tokenizer.lexer = this;
-    let t2 = this.state.linkParenPossible;
-    this.state.linkParenPossible = e.includes(")");
-    try {
-      return __privateMethod(this, _a_instances, l_fn).call(this, e, n);
-    } finally {
-      this.state.linkParenPossible = t2;
-    }
-  }
-}, _e2 = new WeakMap(), _t2 = new WeakMap(), _n2 = new WeakMap(), _a_instances = new WeakSet(), r_fn = function(e, n) {
-  let t2 = e === __privateGet(this, _t2) ? __privateGet(this, _n2) : e.raw.endsWith(`
-`);
-  e.raw += (t2 ? "" : `
-`) + n, __privateSet(this, _t2, e), __privateSet(this, _n2, n.length > 0 ? n.endsWith(`
-`) : true);
-}, o_fn = function(e) {
-  if (!e.includes("[")) return false;
-  let n = this.tokenizer.rules.inline.link;
-  for (let t2 of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (n.test(t2[0]) && e.charAt(t2.index - 1) !== "!") return true;
-  for (let t2 of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
-    let s = t2[0], r = s.lastIndexOf("[");
-    if (!(s.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, xe(s.slice(r + 1, -1), this.options.pedantic))) && !(r > 1 && __privateMethod(this, _a_instances, o_fn).call(this, s.slice(1, r - 1)))) return true;
-  }
-  return false;
-}, l_fn = function(e, n) {
-  let t2 = e.includes("*") || e.includes("_") || e.includes("~"), s = e.indexOf("<"), r = s !== -1 && e.indexOf("<", s + 1) !== -1 ? { src: e, currentSrc: e } : void 0, i = this.tokenizer.emStrong === w.prototype.emStrong && this.tokenizer.del === w.prototype.del, o = t2 || this.options.hooks?.emStrongMask || !i ? __privateMethod(this, _a_instances, c_fn).call(this, e, r) : e;
-  if (!t2 && !r) return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, false);
-  let u2 = t2 && i && !this.options.extensions?.inline?.length && this.tokenizer.escape === w.prototype.escape && this.tokenizer.tag === w.prototype.tag && this.tokenizer.link === w.prototype.link && this.tokenizer.reflink === w.prototype.reflink && this.tokenizer.codespan === w.prototype.codespan && this.tokenizer.br === w.prototype.br && this.tokenizer.autolink === w.prototype.autolink && this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText, c = this.tokenizer;
-  Qt(c, t2 ? o : void 0, r);
-  try {
-    return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, u2, r);
-  } finally {
-    Kt(c);
-  }
-}, i_fn = function(e, n) {
-  let t2 = e.at(-1);
-  t2?.type === "text" && !!t2.escaped === this.state.inRawBlock ? (t2.raw += n, t2.text += n) : e.push({ type: "text", raw: n, text: n, escaped: this.state.inRawBlock });
-}, a_fn = function(e, n, t2, s, r) {
-  let i = this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText && vt(this.tokenizer.rules.inline), o = e.length, u2 = i && e.includes("@") ? e.matchAll(i.bare) : void 0, c = u2?.next().value, l = false, h = "", p = 1 / 0, f = -1;
-  for (; e; ) {
-    if (r && (r.currentSrc = e), e.length < p) p = e.length;
-    else {
-      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
-      break;
-    }
-    l || (h = ""), l = false;
-    let d;
-    if (this.options.extensions?.inline?.some((k) => (d = k.call({ lexer: this }, e, t2)) ? (e = e.substring(d.raw.length), t2.push(d), true) : false)) continue;
-    if (d = this.tokenizer.escape(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.tag(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.link(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.reflink(e, this.tokens.links)) {
-      e = e.substring(d.raw.length);
-      let k = t2.at(-1);
-      d.type === "text" && k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
-      continue;
-    }
-    let P = s ? e[0] : "";
-    if (P === "*" || P === "_") {
-      let k = n.length - e.length;
-      if (Me(this.tokenizer, n, P) <= k) {
-        let m = 1;
-        for (; m < e.length && e.charCodeAt(m) === P.charCodeAt(0); ) m++;
-        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
-        continue;
-      } else if (k >= f) {
-        let m = false;
-        if (P === "_" && u2 && !this.state.inLink) {
-          for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
-          m = !!c && c.index + c[1].length <= k;
-        }
-        if (!m) {
-          let z2 = 1;
-          for (; z2 < e.length && e.charCodeAt(z2) === P.charCodeAt(0); ) z2++;
-          if (f = k + z2, z2 > 2) {
-            let b = Xt(this.tokenizer, n, P, k + z2), R2 = z2 - b;
-            if (R2 > 0) {
-              __privateMethod(this, _a_instances, i_fn).call(this, t2, e.slice(0, R2)), e = e.slice(R2), P !== "_" && (h = P), l = true;
-              continue;
-            }
-          }
-        }
-      }
-    } else if (P === "~") {
-      let k = n.length - e.length;
-      if (Be(this.tokenizer, n) <= k) {
-        let m = 1;
-        for (; m < e.length && e.charCodeAt(m) === 126; ) m++;
-        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
-        continue;
-      }
-    }
-    if (d = this.tokenizer.emStrong(e, n, h)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.codespan(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.br(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.del(e, n, h)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    if (d = this.tokenizer.autolink(e)) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    let x = 1 / 0, L2 = 1 / 0;
-    if (u2 && !this.state.inLink) {
-      let k = o - e.length;
-      for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
-      c && (x = c.index + c[1].length - k, L2 = c.index + c[0].length - k);
-    }
-    if (!this.state.inLink && (!i || x <= 0 || i.urlStart.test(e)) && (d = this.tokenizer.url(e))) {
-      e = e.substring(d.raw.length), t2.push(d);
-      continue;
-    }
-    let $ = e;
-    if (this.options.extensions?.startInline) {
-      let k = 1 / 0, E = e.slice(1), m;
-      this.options.extensions.startInline.forEach((z2) => {
-        m = z2.call({ lexer: this }, E), typeof m == "number" && m >= 0 && (k = Math.min(k, m));
-      }), k < 1 / 0 && k >= 0 && ($ = e.substring(0, k + 1));
-    }
-    if (x > 0 && L2 < $.length && ($ = $.slice(0, x)), d = i ? dt($, i.text, this.state.inRawBlock) : this.tokenizer.inlineText($), d) {
-      if (e = e.substring(d.raw.length), d.raw.slice(-1) !== "_") {
-        let E = d.raw, m = E.charCodeAt(E.length - 1);
-        h = m >= 56320 && m <= 57343 && E.length >= 2 && E.charCodeAt(E.length - 2) >= 55296 && E.charCodeAt(E.length - 2) <= 56319 ? E.slice(-2) : E.slice(-1);
-      }
-      l = true;
-      let k = t2.at(-1);
-      k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
-      continue;
-    }
-    if (e) {
-      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
-      break;
-    }
-  }
-  return t2;
-}, u_fn = function(e, n, t2) {
-  let { blockSkip: s, tag: r, autolink: i } = this.tokenizer.rules.inline, o = r === Ne, u2 = i === ht, c = t2 && e !== n, l = "", h = 0, p;
-  for (s.lastIndex = 0; p = s.exec(e); ) {
-    let f = p.index + (p[2] ? p[2].length : 0), d = p.index + p[0].length;
-    if (e.charAt(f) === "<") {
-      let P = !o || !t2 || we(t2, f), x = !u2 || !t2 || p[0] !== "<" || c && (t2.lastGt ?? (t2.lastGt = n.lastIndexOf(">"))) > f;
-      if (!P && !x) {
-        s.lastIndex = f + 1;
-        continue;
-      }
-      let L2 = n.slice(f), $ = P && r.exec(L2) || x && i.exec(L2);
-      if (!$) {
-        s.lastIndex = f + 1;
-        continue;
-      }
-      d = f + $[0].length, s.lastIndex = d;
-    }
-    l += e.slice(h, f) + "[" + "a".repeat(d - f - 2) + "]", h = d;
-  }
-  return l + e.slice(h);
-}, c_fn = function(e, n) {
-  let t2 = e;
-  if (this.tokens.links && e.includes("[")) {
-    let s = this.tokenizer.rules.inline.reflinkSearch, r = (i) => {
-      let o = i.lastIndexOf("[");
-      if (!Object.hasOwn(this.tokens.links, xe(i.slice(o + 1, -1), this.options.pedantic))) return i;
-      if (o > 1 && i.charAt(0) !== "!") {
-        let u2 = i.slice(1, o - 1);
-        if (__privateMethod(this, _a_instances, o_fn).call(this, u2)) return "[" + u2.replace(s, r) + "][" + "a".repeat(i.length - o - 2) + "]";
-      }
-      return "[" + "a".repeat(i.length - 2) + "]";
-    };
-    t2 = t2.replace(s, r);
-  }
-  return t2 = t2.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (s, r, i) => i ? "+".repeat(s.length) : r ? r + s.slice(r.length, -r.length).replaceAll("`", "+") + r : s), t2 = __privateMethod(this, _a_instances, u_fn).call(this, t2, e, n), t2 = this.options.hooks?.emStrongMask?.call({ lexer: this }, t2) ?? t2, t2;
-}, s_fn = function(e) {
-  let n = "Infinite loop on byte: " + e;
-  if (this.options.silent) console.error(n);
-  else throw new Error(n);
-}, _a);
-function ft(a4, e = false) {
-  let n;
-  for (let t2 = 0; t2 < a4.length; t2++) {
-    let s = a4[t2], r = s;
-    if (s.type === "codespan" || s.type === "escape" || e && s.type === "text") {
-      let i = D(s.text, true);
-      i !== s.text && (r = { ...s, text: i });
-    } else if (s.type === "link" && s.autolink) {
-      let i = D(s.text, true), o = s.tokens, u2 = o && (o.length === 1 && o[0].type === "text" && o[0].text === s.text ? i !== s.text ? [{ ...o[0], text: i }] : o : ft(o, true));
-      (i !== s.text || u2 !== o) && (r = u2 !== o ? { ...s, text: i, tokens: u2 } : { ...s, text: i });
-    } else if ("tokens" in s && s.tokens) {
-      let i = ft(s.tokens, e);
-      i !== s.tokens && (r = { ...s, tokens: i });
-    }
-    r !== s ? (n || (n = a4.slice(0, t2)), n.push(r)) : n && n.push(s);
-  }
-  return n || a4;
-}
-var K = class {
-  constructor(e) {
-    __publicField(this, "options");
-    __publicField(this, "parser");
-    this.options = e || j;
-  }
-  space(e) {
-    return "";
-  }
-  code({ text: e, lang: n, escaped: t2 }) {
-    let s = (n || "").trim().match(O.notSpaceStart)?.[0], r = e ? e.replace(O.endingNewline, "") + `
-` : "";
-    return s ? '<pre><code class="language-' + D(s) + '">' + (t2 ? r : D(r, true)) + `</code></pre>
-` : "<pre><code>" + (t2 ? r : D(r, true)) + `</code></pre>
-`;
-  }
-  blockquote({ tokens: e }) {
-    return `<blockquote>
-${this.parser.parse(e)}</blockquote>
-`;
-  }
-  html({ text: e }) {
-    return e;
-  }
-  def(e) {
-    return "";
-  }
-  heading({ tokens: e, depth: n }) {
-    return `<h${n}>${this.parser.parseInline(e)}</h${n}>
-`;
-  }
-  hr(e) {
-    return `<hr>
-`;
-  }
-  list(e) {
-    let n = e.ordered, t2 = e.start, s = "";
-    for (let o = 0; o < e.items.length; o++) {
-      let u2 = e.items[o];
-      s += this.listitem(u2);
-    }
-    let r = n ? "ol" : "ul", i = n && t2 !== 1 ? ' start="' + t2 + '"' : "";
-    return "<" + r + i + `>
-` + s + "</" + r + `>
-`;
-  }
-  listitem(e) {
-    return `<li>${this.parser.parse(e.tokens)}</li>
-`;
-  }
-  checkbox({ checked: e }) {
-    return "<input " + (e ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
-  }
-  paragraph({ tokens: e }) {
-    return `<p>${this.parser.parseInline(e)}</p>
-`;
-  }
-  table(e) {
-    let n = "", t2 = "";
-    for (let r = 0; r < e.header.length; r++) t2 += this.tablecell(e.header[r]);
-    n += this.tablerow({ text: t2 });
-    let s = "";
-    for (let r = 0; r < e.rows.length; r++) {
-      let i = e.rows[r];
-      t2 = "";
-      for (let o = 0; o < i.length; o++) t2 += this.tablecell(i[o]);
-      s += this.tablerow({ text: t2 });
-    }
-    return s && (s = `<tbody>${s}</tbody>`), `<table>
-<thead>
-` + n + `</thead>
-` + s + `</table>
-`;
-  }
-  tablerow({ text: e }) {
-    return `<tr>
-${e}</tr>
-`;
-  }
-  tablecell(e) {
-    let n = this.parser.parseInline(e.tokens), t2 = e.header ? "th" : "td";
-    return (e.align ? `<${t2} align="${e.align}">` : `<${t2}>`) + n + `</${t2}>
-`;
-  }
-  strong({ tokens: e }) {
-    return `<strong>${this.parser.parseInline(e)}</strong>`;
-  }
-  em({ tokens: e }) {
-    return `<em>${this.parser.parseInline(e)}</em>`;
-  }
-  codespan({ text: e }) {
-    return `<code>${D(e, true)}</code>`;
-  }
-  br(e) {
-    return "<br>";
-  }
-  del({ tokens: e }) {
-    return `<del>${this.parser.parseInline(e)}</del>`;
-  }
-  link({ href: e, title: n, text: t2, tokens: s, autolink: r }) {
-    let i = r ? D(t2, true) : this.parser.parseInline(s), o = it(e);
-    if (o === null) return i;
-    e = D(o, r);
-    let u2 = '<a href="' + e + '"';
-    return n && (u2 += ' title="' + D(n) + '"'), u2 += ">" + i + "</a>", u2;
-  }
-  image({ href: e, title: n, text: t2, tokens: s }) {
-    s && (t2 = this.parser.parseInline(ft(s), this.parser.textRenderer));
-    let r = it(e);
-    if (r === null) return D(t2);
-    e = r;
-    let i = `<img src="${D(e)}" alt="${D(t2)}"`;
-    return n && (i += ` title="${D(n)}"`), i += ">", i;
-  }
-  text(e) {
-    return "tokens" in e && e.tokens ? this.parser.parseInline(e.tokens) : "escaped" in e && e.escaped ? e.text : D(e.text);
-  }
-};
-var Y = class {
-  constructor() {
-    __publicField(this, "parser");
-  }
-  strong({ text: e, tokens: n }) {
-    return n ? this.parser.parseInline(n, this) : e;
-  }
-  em({ text: e, tokens: n }) {
-    return n ? this.parser.parseInline(n, this) : e;
-  }
-  codespan({ text: e }) {
-    return e;
-  }
-  del({ text: e, tokens: n }) {
-    return n ? this.parser.parseInline(n, this) : e;
-  }
-  html({ text: e }) {
-    return e;
-  }
-  text({ text: e }) {
-    return e;
-  }
-  link({ text: e, tokens: n }) {
-    return n ? this.parser.parseInline(n, this) : e;
-  }
-  image({ text: e, tokens: n }) {
-    return n ? this.parser.parseInline(n, this) : e;
-  }
-  br() {
-    return `
-`;
-  }
-  checkbox({ raw: e }) {
-    return e;
-  }
-};
-var H = class a2 {
-  constructor(e) {
-    __publicField(this, "options");
-    __publicField(this, "renderer");
-    __publicField(this, "textRenderer");
-    this.options = e || j, this.options.renderer = this.options.renderer || new K(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new Y(), this.textRenderer.parser = this;
-  }
-  static parse(e, n) {
-    return new a2(n).parse(e);
-  }
-  static parseInline(e, n) {
-    return new a2(n).parseInline(e);
-  }
-  parse(e) {
-    this.renderer.parser = this;
-    let n = "";
-    for (let t2 = 0; t2 < e.length; t2++) {
-      let s = e[t2], r = this.options.extensions?.renderers;
-      if (r && Object.hasOwn(r, s.type) && r[s.type]) {
-        let o = s, u2 = r[o.type].call({ parser: this }, o);
-        if (u2 !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
-          n += u2 === false ? "" : u2 ?? "";
-          continue;
-        }
-      }
-      let i = s;
-      switch (i.type) {
-        case "space": {
-          n += this.renderer.space(i);
-          break;
-        }
-        case "hr": {
-          n += this.renderer.hr(i);
-          break;
-        }
-        case "heading": {
-          n += this.renderer.heading(i);
-          break;
-        }
-        case "code": {
-          n += this.renderer.code(i);
-          break;
-        }
-        case "table": {
-          n += this.renderer.table(i);
-          break;
-        }
-        case "blockquote": {
-          n += this.renderer.blockquote(i);
-          break;
-        }
-        case "list": {
-          n += this.renderer.list(i);
-          break;
-        }
-        case "checkbox": {
-          n += this.renderer.checkbox(i);
-          break;
-        }
-        case "html": {
-          n += this.renderer.html(i);
-          break;
-        }
-        case "def": {
-          n += this.renderer.def(i);
-          break;
-        }
-        case "paragraph": {
-          n += this.renderer.paragraph(i);
-          break;
-        }
-        case "text": {
-          n += this.renderer.text(i);
-          break;
-        }
-        default: {
-          let o = 'Token with "' + i.type + '" type was not found.';
-          if (this.options.silent) return console.error(o), "";
-          throw new Error(o);
-        }
-      }
-    }
-    return n;
-  }
-  parseInline(e, n = this.renderer) {
-    n.parser = this;
-    let t2 = "";
-    for (let s = 0; s < e.length; s++) {
-      let r = e[s], i = this.options.extensions?.renderers;
-      if (i && Object.hasOwn(i, r.type) && i[r.type]) {
-        let u2 = i[r.type].call({ parser: this }, r);
-        if (u2 !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(r.type)) {
-          t2 += u2 === false ? "" : u2 ?? "";
-          continue;
-        }
-      }
-      let o = r;
-      switch (o.type) {
-        case "escape": {
-          t2 += n.text(o);
-          break;
-        }
-        case "html": {
-          t2 += n.html(o);
-          break;
-        }
-        case "link": {
-          t2 += n.link(o);
-          break;
-        }
-        case "image": {
-          t2 += n.image(o);
-          break;
-        }
-        case "checkbox": {
-          t2 += n.checkbox(o);
-          break;
-        }
-        case "strong": {
-          t2 += n.strong(o);
-          break;
-        }
-        case "em": {
-          t2 += n.em(o);
-          break;
-        }
-        case "codespan": {
-          t2 += n.codespan(o);
-          break;
-        }
-        case "br": {
-          t2 += n.br(o);
-          break;
-        }
-        case "del": {
-          t2 += n.del(o);
-          break;
-        }
-        case "text": {
-          t2 += n.text(o);
-          break;
-        }
-        default: {
-          let u2 = 'Token with "' + o.type + '" type was not found.';
-          if (this.options.silent) return console.error(u2), "";
-          throw new Error(u2);
-        }
-      }
-    }
-    return t2;
-  }
-};
-var _a2;
-var Z = (_a2 = class {
-  constructor(e) {
-    __publicField(this, "options");
-    __publicField(this, "block");
-    this.options = e || j;
-  }
-  preprocess(e) {
-    return e;
-  }
-  postprocess(e) {
-    return e;
-  }
-  processAllTokens(e) {
-    return e;
-  }
-  emStrongMask(e) {
-    return e;
-  }
-  provideLexer(e = this.block) {
-    return e ? q.lex : q.lexInline;
-  }
-  provideParser(e = this.block) {
-    return e ? H.parse : H.parseInline;
-  }
-}, __publicField(_a2, "passThroughHooks", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"])), __publicField(_a2, "passThroughHooksRespectAsync", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"])), _a2);
-var gr = /* @__PURE__ */ new Set(["options", "parser"]);
-var kr = /* @__PURE__ */ new Set(["options", "rules", "lexer"]);
-var mr = /* @__PURE__ */ new Set(["options", "block"]);
-function ne(a4, e) {
-  if (Array.isArray(e)) for (let n = 0; n < e.length; n++) a4.push(e[n]);
-  else a4.push(e);
-}
-var _e3, _Pe_instances, t_fn, n_fn, _a3;
-var Pe = (_a3 = class {
-  constructor(...e) {
-    __privateAdd(this, _Pe_instances);
-    __privateAdd(this, _e3, 0);
-    __publicField(this, "defaults", fe());
-    __publicField(this, "options", this.setOptions);
-    __publicField(this, "parse", __privateMethod(this, _Pe_instances, t_fn).call(this, true));
-    __publicField(this, "parseInline", __privateMethod(this, _Pe_instances, t_fn).call(this, false));
-    __publicField(this, "Parser", H);
-    __publicField(this, "Renderer", K);
-    __publicField(this, "TextRenderer", Y);
-    __publicField(this, "Lexer", q);
-    __publicField(this, "Tokenizer", w);
-    __publicField(this, "Hooks", Z);
-    this.use(...e);
-  }
-  walkTokens(e, n) {
-    return this.walkTokensWithExtensions(e, n, this.defaults.extensions);
-  }
-  walkTokensWithExtensions(e, n, t2) {
-    let s = [];
-    for (let r of e) switch (ne(s, n.call(this, r)), r.type) {
-      case "table": {
-        let i = r;
-        for (let o of i.header) ne(s, this.walkTokensWithExtensions(o.tokens, n, t2));
-        for (let o of i.rows) for (let u2 of o) ne(s, this.walkTokensWithExtensions(u2.tokens, n, t2));
-        break;
-      }
-      case "list": {
-        let i = r;
-        ne(s, this.walkTokensWithExtensions(i.items, n, t2));
-        break;
-      }
-      default: {
-        let i = r, o = t2?.childTokens && Object.hasOwn(t2.childTokens, i.type) ? t2.childTokens[i.type] : void 0;
-        o ? o.forEach((u2) => {
-          if (i[u2]) {
-            let c = i[u2].flat(1 / 0);
-            ne(s, this.walkTokensWithExtensions(c, n, t2));
-          }
-        }) : i.tokens && ne(s, this.walkTokensWithExtensions(i.tokens, n, t2));
-      }
-    }
-    return s;
-  }
-  use(...e) {
-    let n = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
-    return e.forEach((t2) => {
-      let s = { ...t2 };
-      if (s.async = this.defaults.async || s.async || false, t2.extensions && (t2.extensions.forEach((r) => {
-        if (!r.name) throw new Error("extension name required");
-        if ("renderer" in r && r.renderer) {
-          let i = r.renderer, o = n.renderers[r.name];
-          o ? n.renderers[r.name] = function(...u2) {
-            let c = i.apply(this, u2);
-            return c === false && (c = o.apply(this, u2)), c;
-          } : n.renderers[r.name] = i;
-        }
-        if ("tokenizer" in r && r.tokenizer) {
-          if (!r.level || r.level !== "block" && r.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
-          let i = n[r.level];
-          i ? i.unshift(r.tokenizer) : n[r.level] = [r.tokenizer], r.start && (r.level === "block" ? n.startBlock ? n.startBlock.push(r.start) : n.startBlock = [r.start] : r.level === "inline" && (n.startInline ? n.startInline.push(r.start) : n.startInline = [r.start]));
-        }
-        "childTokens" in r && r.childTokens && (n.childTokens[r.name] = r.childTokens);
-      }), s.extensions = n), t2.renderer) {
-        let r = this.defaults.renderer || new K(this.defaults);
-        for (let i in t2.renderer) {
-          if (!(i in r) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
-          if (gr.has(i)) continue;
-          let o = i, u2 = t2.renderer[o];
-          if (u2 === void 0) continue;
-          let c = r[o];
-          r[o] = (...l) => {
-            let h = u2.apply(r, l);
-            return h === false && (h = c.apply(r, l)), h === false ? "" : h ?? "";
-          };
-        }
-        s.renderer = r;
-      }
-      if (t2.tokenizer) {
-        let r = this.defaults.tokenizer || new w(this.defaults);
-        for (let i in t2.tokenizer) {
-          if (!(i in r) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
-          if (kr.has(i)) continue;
-          let o = i, u2 = t2.tokenizer[o];
-          if (u2 === void 0) continue;
-          let c = r[o];
-          r[o] = (...l) => {
-            let h = u2.apply(r, l);
-            return h === false && (h = c.apply(r, l)), h;
-          };
-        }
-        s.tokenizer = r;
-      }
-      if (t2.hooks) {
-        let r = this.defaults.hooks || new Z();
-        for (let i in t2.hooks) {
-          if (!(i in r) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
-          if (mr.has(i)) continue;
-          let o = i, u2 = t2.hooks[o];
-          if (u2 === void 0) continue;
-          let c = r[o];
-          if (Z.passThroughHooks.has(i)) {
-            let l = Z.passThroughHooksRespectAsync.has(i);
-            r[o] = function(h) {
-              let p = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? r;
-              if (l && p.options.async) return (async () => {
-                let d = await u2.call(p, h);
-                return c.call(p, d);
-              })();
-              let f = u2.call(p, h);
-              return c.call(p, f);
-            };
-          } else r[o] = function(...l) {
-            let h = this && typeof this == "object" && this.options ? this : r;
-            if (h.options.async) return (async () => {
-              let f = await u2.apply(h, l);
-              return f === false && (f = await c.apply(h, l)), f;
-            })();
-            let p = u2.apply(h, l);
-            return p === false && (p = c.apply(h, l)), p;
-          };
-        }
-        s.hooks = r;
-      }
-      if (t2.walkTokens) {
-        let r = this.defaults.walkTokens, i = t2.walkTokens;
-        s.walkTokens = function(o) {
-          let u2 = [];
-          return ne(u2, i.call(this, o)), r && ne(u2, r.call(this, o)), u2;
-        };
-      }
-      this.defaults = { ...this.defaults, ...s };
-    }), this;
-  }
-  setOptions(e) {
-    return this.defaults = { ...this.defaults, ...e }, this;
-  }
-  lexer(e, n) {
-    return q.lex(e, n ?? this.defaults);
-  }
-  parser(e, n) {
-    return H.parse(e, n ?? this.defaults);
-  }
-}, _e3 = new WeakMap(), _Pe_instances = new WeakSet(), t_fn = function(e) {
-  return (t2, s) => {
-    let r = { ...s }, i = { ...this.defaults, ...r }, o = __privateMethod(this, _Pe_instances, n_fn).call(this, !!i.silent, !!i.async);
-    if (this.defaults.async === true && r.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
-    if (typeof t2 > "u" || t2 === null) return o(new Error("marked(): input parameter is undefined or null"));
-    if (typeof t2 != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t2) + ", string expected"));
-    if (i.hooks && ((i.async || __privateGet(this, _e3) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z.prototype && (i.hooks = Object.assign(Object.create(Z.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
-      let c = i.hooks ? await i.hooks.preprocess(t2) : t2, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
-      i.walkTokens && await Promise.all(this.walkTokensWithExtensions(p, i.walkTokens, i.extensions));
-      let d = await (i.hooks ? await i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(p, i);
-      return i.hooks ? await i.hooks.postprocess(d) : d;
-    })().catch(o);
-    let u2 = i.hooks;
-    try {
-      u2 && (__privateWrapper(this, _e3)._++, t2 = u2.preprocess(t2));
-      let l = (i.hooks ? i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(t2, i);
-      i.hooks && (l = i.hooks.processAllTokens(l)), i.walkTokens && this.walkTokensWithExtensions(l, i.walkTokens, i.extensions);
-      let p = (i.hooks ? i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(l, i);
-      return i.hooks && (p = i.hooks.postprocess(p)), p;
-    } catch (c) {
-      return o(c);
-    } finally {
-      u2 && __privateWrapper(this, _e3)._--;
-    }
-  };
-}, n_fn = function(e, n) {
-  return (t2) => {
-    let s = t2 instanceof Error ? t2 : new Error(String(t2)), r = s.message + `
-Please report this to https://github.com/markedjs/marked.`;
-    if (e) {
-      let i = "<p>An error occurred:</p><pre>" + D(r, true) + "</pre>";
-      return n ? Promise.resolve(i) : i;
-    }
-    try {
-      s.message = r;
-    } catch {
-    }
-    if (n) return Promise.reject(s);
-    throw s;
-  };
-}, _a3);
-var ce = new Pe();
-function _(a4, e) {
-  return ce.parse(a4, e);
-}
-function xr(a4, e) {
-  return ce.parseInline(a4, e);
-}
-_.options = _.setOptions = function(a4) {
-  return ce.setOptions(a4), _.defaults = ce.defaults, Ue(_.defaults), _;
-};
-_.getDefaults = fe;
-_.defaults = j;
-function br(...a4) {
-  return ce.use(...a4), _.defaults = ce.defaults, Ue(_.defaults), _;
-}
-_.use = br;
-_.walkTokens = function(a4, e) {
-  return ce.walkTokens(a4, e);
-};
-_.parseInline = xr;
-_.Parser = H;
-_.parser = H.parse;
-_.Renderer = K;
-_.TextRenderer = Y;
-_.Lexer = q;
-_.lexer = q.lex;
-_.Tokenizer = w;
-_.Hooks = Z;
-_.parse = _;
-var cs = _.options;
-var ps = _.setOptions;
-var hs = _.walkTokens;
-var ds = _.parseInline;
-var gs = H.parse;
-var ks = q.lex;
-
-// src/inline-note.ts
-var noteTokens = (tokens) => tokens;
-var notes = new Pe({ extensions: [{
-  name: "annotation",
-  level: "inline",
-  start: (src) => src.search(/==|!?\[\[/),
-  tokenizer(src) {
-    const wiki = /^(!?)\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]/.exec(src);
-    if (wiki) {
-      const [raw, embed, href, alias] = wiki;
-      if (embed) return { type: "text", raw, text: raw };
-      return { type: "wiki", raw, href: href.trim(), text: alias || href };
-    }
-    const highlight2 = /^==(?![=\s])(.+?)(?<!\s)==(?!=)/.exec(src);
-    if (highlight2) return { type: "mark", raw: highlight2[0], tokens: this.lexer.inlineTokens(highlight2[1]) };
-  }
-}] });
-function inlineNote(el, text, openLink) {
-  if (!/[`*_~\\[]|==|https?:\/\/|www\./i.test(text)) {
-    el.textContent = text;
-    return;
-  }
-  function append(parent, tokens, inLink = false) {
-    for (const token of noteTokens(tokens)) {
-      switch (token.type) {
-        case "codespan":
-          parent.createEl("code", { text: token.text });
-          break;
-        case "strong":
-        case "em":
-        case "del":
-        case "mark":
-          append(parent.createEl(token.type), token.tokens, inLink);
-          break;
-        case "wiki":
-        case "link": {
-          const href = token.href.trim();
-          const external = token.type === "link" && /^https?:\/\//i.test(href);
-          if (inLink || !href || !external && (!openLink || /^[a-z][\w+.-]*:/i.test(href))) {
-            parent.append(token.raw);
-            break;
-          }
-          const link = parent.createEl("a");
-          if (external) {
-            link.href = href;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-          } else {
-            link.addClass("internal-link");
-            link.dataset.href = href;
-            link.href = "#";
-            link.onclick = (e) => openLink(href, e);
-          }
-          if (token.type === "wiki") link.textContent = token.text;
-          else append(link, token.tokens, true);
-          break;
-        }
-        case "escape":
-        case "text":
-          parent.append(token.text);
-          break;
-        default:
-          parent.append(token.raw);
-      }
-    }
-  }
-  try {
-    append(el, q.lexInline(text, notes.defaults));
-  } catch {
-    el.textContent = text;
-  }
-}
-
-// src/selection.ts
-var import_obsidian13 = require("obsidian");
-function button(el, text, run, cls = "") {
-  const b = el.createEl("button", { cls, text, type: "button" });
-  b.onclick = (event) => {
-    event.stopPropagation();
-    run();
-  };
-  return b;
-}
-function selectionPanel(root2, code, lines, tools, beginNote, rows) {
-  const panel = root2.createDiv({ cls: "co-selection" });
-  panel.tabIndex = -1;
-  const source = tools.entry;
-  let selection;
-  let anchor = 0;
-  let editing = false;
-  let adjustment;
-  let initialTop = 0;
-  function showPanel() {
-    const bottom = panel.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
-    if (bottom > 0) code.scrollTop += bottom + 6;
-    const top = code.getBoundingClientRect().top - panel.getBoundingClientRect().top;
-    if (top > 0) code.scrollTop -= top;
-  }
-  let prevStart = 0, prevEnd = 0;
-  const paint = (a4, b) => {
-    const start2 = Math.min(a4, b), end2 = Math.max(a4, b);
-    const update = (n, active) => {
-      const row = rows.get(n);
-      row?.classList.toggle("co-picked", active);
-      row?.querySelector(".co-preview-number")?.setAttribute("aria-pressed", String(active));
-    };
-    for (let n = prevStart; n <= prevEnd; n++) if (n < start2 || n > end2) update(n, false);
-    for (let n = start2; n <= end2; n++) if (n < prevStart || n > prevEnd) update(n, true);
-    prevStart = start2;
-    prevEnd = end2;
-  };
-  function reset() {
-    if (selection) code.scrollTop = initialTop;
-    selection = void 0;
-    adjustment = void 0;
-    editing = false;
-    panel.replaceChildren();
-    paint(0, 0);
-  }
-  function annotate() {
-    if (!selection || relation(source.ref, selection) !== "inside") return;
-    const line = selection.start;
-    reset();
-    beginNote(line);
-  }
-  function typed(kind) {
-    if (!selection || editing) return;
-    const area = relation(source.ref, selection);
-    if (area === "overlap") {
-      new import_obsidian13.Notice("请先选择归属，再选择节点类型。");
-      return;
-    }
-    const mode = area === "inside" ? "child" : "sibling";
-    if (kind === "class" && mode === "child") {
-      const parentId = parentChoices(source, tools.children, selection).id;
-      if (parentId) {
-        if (tools.apply({ mode, ref: selection, kind, parentId, title: label(selection), note: "" }, true)) reset();
-        return;
-      }
-    }
-    if (kind === "flow" && selection.start === selection.end && supportsStructure(selection.path)) {
-      const { start: start2 } = selection;
-      const flow2 = flowAt(lines, start2, selection.path);
-      if (flow2 && rows.has(flow2.end) && relation(source.ref, fileRange(source.ref, start2, flow2.end)) === area) {
-        select(start2, flow2.end);
-        startQuick(mode, kind, flow2.title, flow2.end !== start2);
-        return;
-      }
-      new import_obsidian13.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
-    }
-    startQuick(mode, kind);
-  }
-  function startQuick(mode, initial = "block", suggested = "", proposed = false) {
-    const ref = selection;
-    if (!ref) return;
-    const inside = relation(source.ref, ref) === "inside";
-    if (!inside && (mode === "child" || mode === "split")) return;
-    if (mode === "choose") {
-      if (tools.apply({ mode, ref, kind: initial, title: label(ref), note: "" }, true)) reset();
-      return;
-    }
-    const split = mode === "split";
-    if (split && ref.url === source.ref.url) {
-      new import_obsidian13.Notice("请选择原区间的一部分再拆分。");
-      return;
-    }
-    editing = true;
-    panel.replaceChildren();
-    if (split) {
-      const plan = panel.createDiv({ cls: "co-split-plan" });
-      for (const part of sections(source.ref, ref)) {
-        plan.createSpan({ text: label(part), cls: part.url === ref.url ? "co-retained" : "" });
-      }
-      plan.createSpan({ text: "选中段保留原块 ID、详情和样式。行批注和区间内子树按行归段，其他关联留在选中段。" });
-    }
-    if (mode === "expand") {
-      const next = expanded(source.ref, ref);
-      panel.createSpan({ cls: "co-expand-plan", text: "扩展「" + source.title + "」 " + label(source.ref) + " → " + label(next) });
-    }
-    const caption = split ? "拆分" : mode === "sibling" ? "同级节点" : "子节点";
-    panel.createSpan({ cls: "co-range-label", text: caption + " · " + label(ref) });
-    let parent;
-    if (mode === "child") {
-      const { matches, id } = parentChoices(source, tools.children, ref);
-      parent = panel.createEl("select", { cls: "co-quick-parent", attr: { "aria-label": "父节点" } });
-      if (!id) parent.createEl("option", { text: "多个分支重叠，请选择父节点" }).value = "";
-      for (const item of [source, ...matches]) {
-        const path = matches.find((e) => e === item)?.path || item.title;
-        parent.createEl("option", { text: path + " · " + label(item.ref) }).value = item.id;
-      }
-      parent.value = id;
-    }
-    const type = split ? void 0 : kindSelector(panel, initial, "co-quick-kind");
-    if (type && !/\.rs$/i.test(ref.path)) type.querySelector('option[value="class"]')?.remove();
-    const title = panel.createEl("input", { type: "text", cls: "co-quick-title", attr: { "aria-label": "节点标题" } });
-    title.placeholder = "标题（默认 " + label(ref) + "）";
-    const updateTitle = () => {
-      title.title = title.value;
-      title.classList.toggle("co-qualified", title.value.includes("::"));
-    };
-    title.oninput = updateTitle;
-    if (split) title.value = source.title;
-    if (type) {
-      let previous = "";
-      const suggest = () => {
-        if (title.value && title.value !== previous) return;
-        if (type.value === "macro" || type.value === "global") {
-          previous = definitionName(type.value, lines.slice(ref.start - 1, ref.end)) || "";
-          title.value = previous;
-          return;
-        }
-        if (type.value === "struct") {
-          previous = /\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start - 1])?.[1] || "";
-          title.value = previous;
-          return;
-        }
-        const name3 = (type.value === "call" || type.value === "function") && callName(lines, ref.start, ref.end, ref.path);
-        previous = name3 ? name3 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
-        title.value = previous;
-      };
-      type.onchange = () => {
-        suggest();
-        updateTitle();
-      };
-      suggest();
-    }
-    button(panel, "取首行", () => {
-      title.value = lines[ref.start - 1].trim().slice(0, 120);
-      updateTitle();
-      note2.focus({ preventScroll: true });
-    });
-    const note2 = panel.createEl("input", { type: "text", cls: "co-quick-note", attr: { "aria-label": "简注" } });
-    note2.placeholder = "简注 · Enter 保存";
-    if (split) note2.value = source.note;
-    if (adjustment) {
-      title.value = adjustment.title;
-      note2.value = adjustment.note;
-      adjustment = void 0;
-    }
-    if (proposed) button(panel, "调整选区", () => {
-      adjustment = { title: title.value, note: note2.value };
-      editing = false;
-      select(ref.start, ref.start);
-    }, "co-adjust-flow").title = "回到起始行，点击新的结束行";
-    const save = (more) => {
-      if (parent && !parent.value) {
-        new import_obsidian13.Notice("请选择父节点");
-        parent.focus();
-        return;
-      }
-      const ok = tools.apply({ mode, kind: type?.value || void 0, ref, parentId: parent?.value, title: title.value.trim() || label(ref), note: note2.value.trim() }, more);
-      if (ok) reset();
-    };
-    if (!split && mode !== "expand") button(panel, "更多", () => save(true), "co-quick-more");
-    button(panel, "取消", reset);
-    button(panel, split ? "确认拆分" : mode === "expand" ? "确认扩展并添加" : "保存", () => save(false), "co-quick-save");
-    updateTitle();
-    title.focus({ preventScroll: true });
-    title.select();
-    showPanel();
-  }
-  function group(title, cls) {
-    const toggle2 = button(panel, title + " ▾", () => {
-      const opening2 = choices.hidden;
-      for (const other of panel.querySelectorAll(".co-group-button[aria-expanded=true]")) {
-        other.setAttribute("aria-expanded", "false");
-        other.nextElementSibling.hidden = true;
-      }
-      choices.hidden = !opening2;
-      toggle2.setAttribute("aria-expanded", String(opening2));
-      showPanel();
-    }, "co-group-button " + cls);
-    toggle2.setAttribute("aria-expanded", "false");
-    const choices = panel.createDiv({ cls: "co-tool-choices", attr: { role: "group", "aria-label": title } });
-    choices.hidden = true;
-    return choices;
-  }
-  function select(a4, b, expression) {
-    if (editing) {
-      new import_obsidian13.Notice("请先保存或取消正在编辑的节点。");
-      return;
-    }
-    if (!rows.has(a4) || !rows.has(b)) return;
-    anchor = a4;
-    if (!selection) initialTop = code.scrollTop;
-    const ref = selection = fileRange(source.ref, Math.min(a4, b), Math.max(a4, b));
-    const kind = relation(source.ref, ref);
-    paint(a4, b);
-    panel.replaceChildren();
-    panel.createSpan({ cls: "co-range-label", text: label(ref) });
-    for (const existing of tools.children.filter((child) => child.ref.url === ref.url)) button(panel, "已有子节点 · " + existing.title, () => tools.locate(existing), "co-existing");
-    if (kind === "inside") {
-      if (tools.symbol || tools.access && !hasDeclaration(source)) {
-        const matches = tools.children.filter((c) => !hasDeclaration(c) && contains(c.ref, ref)).sort((a5, b2) => a5.ref.end - a5.ref.start - (b2.ref.end - b2.ref.start));
-        const target = matches[0] || source;
-        let owner;
-        if (matches.slice(1).some((e) => !contains(e.ref, target.ref) || e.ref.url === target.ref.url)) {
-          owner = panel.createEl("select", { attr: { "aria-label": "字段或符号访问归属" } });
-          owner.createEl("option", { text: "请选择访问归属" }).value = "";
-          for (const e of [...matches, source]) owner.createEl("option", { text: e.title + " · " + label(e.ref) }).value = e.id;
-        }
-        const selectedOwner = () => {
-          const entry = owner ? [...matches, source].find((e) => e.id === owner.value) : target;
-          if (!entry) new import_obsidian13.Notice("选区对应多个节点，请先选择访问归属。");
-          return entry;
-        };
-        if (tools.access && !hasDeclaration(source)) {
-          const link = button(panel, "关联字段", () => {
-            const entry = selectedOwner();
-            if (entry) tools.access(entry, { line: ref.start, text: expression || lines.slice(ref.start - 1, ref.end).join("\n") });
-          }, "co-link-field");
-          link.title = "L · " + (owner ? "选择访问归属后关联" : "记录到 " + target.title + " · L" + ref.start);
-        }
-        if (tools.symbol) {
-          const choices = group("关联符号", "co-link-symbol");
-          const name3 = symbolName(expression, lines[ref.start - 1]);
-          const link = (kind2) => {
-            const entry = selectedOwner();
-            if (entry) tools.symbol(entry, { line: ref.start, name: name3, kind: kind2 });
-          };
-          button(choices, "宏引用", () => link("宏引用"), "co-link-macro");
-          button(choices, "变量访问", () => link("变量读取"), "co-link-global");
-          choices.createSpan({ text: (owner ? "请选择归属" : target.title) + " · L" + ref.start + (name3 ? " · " + name3 : "") });
-        }
-      }
-      button(panel, "＋ 逻辑块", () => typed("block"), "co-extract").title = "B / Enter · 新建子节点";
-      button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
-      button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
-      const definitions3 = group("定义", "co-define");
-      for (const id of ["function", "class", "struct", "macro", "global"]) {
-        if (id === "class" && !/\.rs$/i.test(ref.path)) continue;
-        button(definitions3, kinds[id].label, () => typed(id), "co-" + id).dataset.color = kinds[id].color;
-      }
-    } else {
-      panel.createSpan({ cls: "co-context-hint", text: kind === "outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属" });
-    }
-    if (kind === "inside") button(panel, ref.start === ref.end ? "批注" : "首行批注", annotate, "co-annotate").title = "N · 在 L" + ref.start + " 批注";
-    const more = kind === "inside" ? group("更多", "co-selection-more") : panel;
-    button(more, "＋ 同级节点", () => startQuick("sibling"), "co-peer").title = "Shift + Enter";
-    if (kind !== "inside") button(panel, "扩展父节点并添加子节点", () => startQuick("expand"), "co-expand-child");
-    button(more, "指定父节点", () => startQuick("choose"), "co-choose-parent").title = "在当前大纲中选择，不改变原范围";
-    if (kind === "inside") {
-      const split = button(more, "拆分", () => startQuick("split"), "co-split");
-      split.disabled = ref.url === source.ref.url;
-      split.title = "S · 将原区间分成连续的同级节点";
-    }
-    button(more, "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian13.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian13.Notice("无法访问剪贴板")), "co-copy-link");
-    button(panel, "取消", reset).title = "Esc";
-    const end2 = rows.get(ref.end);
-    if (end2) {
-      const note2 = end2.nextElementSibling;
-      (note2?.classList.contains("co-line-note") ? note2 : end2).after(panel);
-    }
-    panel.focus({ preventScroll: true });
-    showPanel();
-  }
-  code.oncontextmenu = (e) => {
-    if (!selection || editing || !(e.target instanceof code.ownerDocument.defaultView.Element) || !e.target.closest(".co-picked .co-preview-text")) return;
-    const link = panel.querySelector(".co-link-field");
-    if (!link) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const menu = new import_obsidian13.Menu();
-    menu.addItem((i) => i.setTitle("关联字段…").onClick(() => link.click()));
-    const text = code.ownerDocument.getSelection()?.toString();
-    if (text) menu.addItem((i) => i.setTitle("复制选中文本").onClick(() => void navigator.clipboard.writeText(text).catch(() => new import_obsidian13.Notice("无法访问剪贴板"))));
-    menu.addItem((i) => i.setTitle("复制永久链接").onClick(() => panel.querySelector(".co-copy-link")?.click()));
-    menu.showAtMouseEvent(e);
-  };
-  panel.onkeydown = (e) => {
-    e.stopPropagation();
-    if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      const open = panel.querySelector(".co-group-button[aria-expanded=true]");
-      if (open) {
-        open.click();
-        open.focus();
-      } else reset();
-      return;
-    }
-    if (e.target instanceof code.ownerDocument.defaultView.Element && e.target.closest("button,select")) return;
-    if (!editing && e.key.toLowerCase() === "l") {
-      e.preventDefault();
-      panel.querySelector(".co-link-field")?.click();
-      return;
-    }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (editing) panel.querySelector(".co-quick-save")?.click();
-      else if (selection) {
-        const kind = relation(source.ref, selection);
-        if (e.shiftKey || kind === "outside") startQuick("sibling");
-        else if (kind === "inside") startQuick("child");
-        else new import_obsidian13.Notice("选区跨越边界，请先选择添加方式。");
-      }
-    } else if (!editing && /^[bfc]$/i.test(e.key)) {
-      e.preventDefault();
-      typed(e.key.toLowerCase() === "b" ? "block" : e.key.toLowerCase() === "f" ? "flow" : "call");
-    } else if (!editing && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      startQuick("split");
-    } else if (!editing && e.key.toLowerCase() === "n") {
-      e.preventDefault();
-      annotate();
-    }
-  };
-  return {
-    paint,
-    reset,
-    select,
-    selected: () => selection,
-    draft: () => {
-      if (adjustment) return [adjustment.title, adjustment.note].filter(Boolean).join("\n");
-      const title = panel.querySelector(".co-quick-title")?.value;
-      const note2 = panel.querySelector(".co-quick-note")?.value;
-      if (!editing || !selection || !title && !note2) return;
-      const parent = panel.querySelector(".co-quick-parent")?.selectedOptions[0]?.textContent;
-      return [panel.querySelector(".co-range-label")?.textContent, parent, title, note2].filter(Boolean).join("\n");
-    },
-    click: (n, shift) => select(selection && (shift || selection.start === selection.end) ? anchor : n, n),
-    busy: () => editing,
-    active: () => !!selection,
-    scrollTop: () => selection ? initialTop : code.scrollTop,
-    restore: () => paint(selection?.start || 0, selection?.end || 0)
-  };
-}
-function annotationColumn(row) {
-  row.addClass("co-annotated");
-  return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
-}
-function embedChildren(code, actions, tools, folded, busy, rows, render) {
-  if (!tools.children.length) return;
-  const labels = shortRustTitles(tools.children.map((entry) => ({ entry, parent: entry.ancestors.at(-1) ?? "" })));
-  const linked = new Map(tools.children.map((c) => [c.id, c]));
-  const headers = /* @__PURE__ */ new Map();
-  const starts = /* @__PURE__ */ new Set();
-  const marked = /* @__PURE__ */ new Map();
-  const closedByTree = (id) => !!tools.tree?.closed.has(id);
-  const fold = (change, expand = []) => {
-    if (busy()) {
-      new import_obsidian13.Notice("请先完成正在编辑的内容。");
-      return;
-    }
-    change();
-    refresh();
-    tools.onFold?.([...folded]);
-    if (expand.length) tools.tree?.expand(expand);
-  };
-  const toggleRange = (id) => fold(() => {
-    if (!folded.delete(id) && !closedByTree(id)) folded.add(id);
-  }, closedByTree(id) ? [id] : []);
-  const layout = button(actions, tools.inlineOnly ? "同时显示大纲" : "仅嵌入", () => {
-    if (busy()) {
-      new import_obsidian13.Notice("请先完成正在编辑的内容。");
-      return;
-    }
-    tools.toggleLayout();
-  }, "co-layout");
-  layout.hidden = !!tools.reader;
-  layout.title = "在源码中展示匹配的子节点，收起源码后恢复原大纲";
-  layout.setAttribute("aria-pressed", String(tools.inlineOnly));
-  const all = button(actions, "折叠已分析", () => {
-    const masked = tools.children.filter((c) => closedByTree(c.id)).map((c) => c.id);
-    fold(() => {
-      if (folded.size || masked.length) folded.clear();
-      else tools.children.forEach((child) => folded.add(child.id));
-    }, masked);
-  }, "co-compact");
-  function refresh(reveal = false) {
-    const isClosed = (id) => !reveal && (folded.has(id) || closedByTree(id));
-    starts.clear();
-    const covered = /* @__PURE__ */ new Set();
-    for (const child of tools.children) {
-      const closed = isClosed(child.id);
-      const toggle2 = headers.get(child.id);
-      const nested = child.ancestors.some((id) => {
-        const outer = isClosed(id) && linked.get(id);
-        return outer && outer.ref.start <= child.ref.start && outer.ref.end >= child.ref.end;
-      });
-      toggle2.parentElement.hidden = nested;
-      toggle2.parentElement.classList.toggle("co-expanded", !closed);
-      if (!nested) starts.add(child.ref.start);
-      toggle2.setAttribute("aria-expanded", String(!closed));
-      const caption = toggle2.querySelector(".co-embedded-label");
-      caption.hidden = !closed && !!child.note;
-      toggle2.setAttribute("aria-description", (closed ? "展开 " : "折叠 ") + label(child.ref) + (tree ? "，第 " + child.ancestors.length + " 层" : ""));
-      if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
-    }
-    for (const [line, row] of rows) {
-      const hide = covered.has(line) && !starts.has(line);
-      if (covered.has(line) || row.classList.contains("co-folded-code")) row.classList.toggle("co-folded-code", covered.has(line));
-      if (row.hidden !== hide) row.hidden = hide;
-    }
-    for (const note2 of code.querySelectorAll(".co-line-note")) note2.hidden = covered.has(Number(note2.dataset.line));
-    all.textContent = folded.size || tools.children.some((c) => closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
-    tree?.layout();
-  }
-  const byLength = [...tools.children].sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
-  for (const child of byLength) {
-    const { ref, style } = child;
-    for (let n = ref.start; n <= ref.end; n++) {
-      if (marked.has(n)) continue;
-      marked.set(n, style.color);
-      const gutter = rows.get(n)?.querySelector(".co-line-gutter");
-      if (!gutter) continue;
-      const mark = button(gutter, "", () => {
-        const hits = byLength.filter((e) => e.ref.start <= n && n <= e.ref.end);
-        if (hits.length === 1) return tools.locate(child);
-        code.querySelector(".co-overlap")?.remove();
-        const pick = rows.get(n).createEl("select", { cls: "co-overlap", attr: { "aria-label": "定位到重叠节点" } });
-        pick.createEl("option", { text: "选择节点" }).value = "";
-        for (const e of hits) pick.createEl("option", { text: e.path + " · " + label(e.ref) }).value = e.id;
-        pick.onchange = () => {
-          const target = hits.find((e) => e.id === pick.value);
-          pick.remove();
-          if (target) tools.locate(target);
-        };
-        pick.onblur = () => pick.remove();
-        pick.focus();
-      }, "co-track");
-      mark.dataset.color = style.color;
-      mark.dataset.owner = child.id;
-      mark.tabIndex = -1;
-      mark.setAttribute("aria-label", "定位 " + label(ref));
-      mark.ondblclick = () => tools.edit(child);
-    }
-  }
-  for (const child of tools.children) {
-    const { ref, style, note: note2 } = child;
-    const row = rows.get(ref.start);
-    const chip = annotationColumn(row).createSpan({ cls: "co-embedded" });
-    chip.dataset.color = style.color;
-    if (child.kind) chip.dataset.kind = child.kind;
-    chip.dataset.node = child.id;
-    if (style.icon !== "none") {
-      chip.addClass("co-has-icon");
-      const icon = chip.createSpan({ cls: "co-embedded-icon" });
-      if (style.icon === kindStyle(child.kind).icon) icon.classList.add("co-kind-icon");
-      else {
-        chip.addClass("co-custom-icon");
-        code.addClass("co-custom-icons");
-      }
-      (0, import_obsidian13.setIcon)(icon, style.icon);
-    }
-    const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
-    headers.set(child.id, toggle2);
-    const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
-    const caption = summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
-    const prose = child.detail && proseEditor(child.detail).prose.trim();
-    if (note2 || prose) {
-      const brief = summary.createSpan({ cls: "co-embedded-note" });
-      if (!note2) brief.addClass("co-detail-excerpt");
-      inlineNote(brief, note2 || prose.split("\n", 1)[0], render?.openLink);
-      if (brief.querySelector("a")) {
-        chip.addClass("co-linked-brief");
-        chip.append(brief);
-        toggle2.setAttribute("aria-label", label(ref) + " " + brief.textContent);
-        brief.onclick = (e) => {
-          e.stopPropagation();
-          if (!e.target.closest("a")) toggleRange(child.id);
-        };
-        brief.ondblclick = (e) => {
-          if (e.target.closest("a")) e.stopPropagation();
-        };
-      }
-    } else {
-      caption.textContent = labels.get(child) || child.title.trim() || label(ref);
-    }
-    if (note2 || caption.textContent !== label(ref)) summary.dataset.range = label(ref);
-    if (tools.status) {
-      const badge = button(chip, "", () => tools.status?.(child), "co-embedded-status");
-      badge.title = child.status ? "修改分析状态 · " + statusLabel(child.status) : "设置分析状态";
-      badge.setAttribute("aria-label", badge.title + " " + label(ref));
-      badge.ondblclick = (e) => e.stopPropagation();
-      if (child.status) styleStatus(badge, child.status);
-      else (0, import_obsidian13.setIcon)(badge, "list-checks");
-    } else if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
-    if (prose) {
-      const indicator = chip.createSpan({ cls: "co-embedded-info" });
-      (0, import_obsidian13.setIcon)(indicator, "text");
-    }
-    let follow;
-    if (child.kind === "call" && tools.follow) {
-      follow = button(chip, child.target ? "进入定义" : hasDispatch(child.detail) ? "源码关系" : "关联定义", () => tools.follow?.(child), "co-call-target");
-      follow.setAttribute("aria-description", child.target || "保留调用点，单独关联定义");
-      follow.ondblclick = (e) => e.stopPropagation();
-    }
-    const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
-    const locate = button(actions2, "", () => tools.locate(child));
-    (0, import_obsidian13.setIcon)(locate, "list-tree");
-    locate.setAttribute("aria-label", "定位子节点 " + label(ref));
-    const edit = button(actions2, "", () => tools.edit(child));
-    (0, import_obsidian13.setIcon)(edit, "pencil");
-    edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
-    chip.ondblclick = () => tools.edit(child);
-    withDefinition(child, tools, (definition2, sourcePath) => {
-      const range = label(definition2.ref);
-      const title = definition2.title.trim() === range ? "" : definition2.title.trim();
-      const site = child.title.trim();
-      const hasBrief = !!(note2 || prose);
-      const distinct = site && site !== label(ref) && site !== title;
-      chip.addClass("co-linked-call");
-      const tag2 = toggle2.createSpan({ cls: "co-call-tag", text: "调用" });
-      toggle2.insertBefore(tag2, summary);
-      if (!hasBrief && title) {
-        caption.textContent = distinct ? title : labels.get(child) || title;
-        summary.dataset.range = label(ref);
-        if (distinct) {
-          caption.addClass("co-alt-caption");
-          summary.createSpan({ cls: "co-site-title", text: site });
-        }
-      }
-      const row2 = chip.createSpan({ cls: "co-definition-row" });
-      row2.dataset.color = definition2.style.color;
-      row2.ondblclick = (event) => event.stopPropagation();
-      const info = row2.createSpan({ cls: "co-definition-info" });
-      info.createSpan({ cls: "co-definition-tag", text: "定义" });
-      if (!sameFile(ref, definition2.ref))
-        info.createSpan({ cls: "co-definition-file", text: definition2.ref.path.split("/").pop() });
-      info.createSpan({ cls: "co-definition-range", text: range });
-      const brief = definition2.note || proseEditor(definition2.detail).prose.trim().split("\n", 1)[0];
-      const body = info.createSpan({ cls: "co-definition-body" });
-      if (title && (hasBrief || distinct)) body.createSpan({ cls: "co-definition-title", text: title });
-      if (brief) {
-        const openLink = sourcePath ? noteRenderer(render?.app, sourcePath).openLink : render?.openLink;
-        inlineNote(body.createSpan({ cls: "co-embedded-note" }), brief, openLink);
-        if (body.querySelector("a")) body.addClass("co-linked-brief");
-      }
-      if (definition2.status) styleStatus(info.createSpan({ cls: "co-embedded-status" }), definition2.status);
-      if (follow) {
-        follow.setAttribute("aria-description", [title, definition2.ref.path, range].filter(Boolean).join(" · "));
-        row2.addClass("co-with-target");
-        row2.append(follow);
-      }
-    });
-  }
-  const tree = annotationTree(code, tools.children, headers);
-  refresh();
-  tools.controls?.(refresh, toggleRange, () => fold(() => folded.clear(), tools.children.filter((c) => closedByTree(c.id)).map((c) => c.id)));
-  return { refresh, tree, marked };
-}
-
-// src/preview.ts
-var obsidian = __toESM(require("obsidian"));
-function language(path) {
-  const ext = path.split(".").pop()?.toLowerCase() || "";
-  const names = { h: "c", cc: "cpp", cxx: "cpp", hpp: "cpp", rs: "rust", js: "javascript", ts: "typescript", py: "python", sh: "bash", yml: "yaml", md: "markdown" };
-  return names[ext] || ext;
-}
-function appendTokens(parent, tokens) {
-  for (const token of tokens) {
-    if (typeof token === "string") {
-      parent.append(token);
-    } else if (token && typeof token === "object") {
-      const t2 = token;
-      const span = parent.createSpan();
-      span.className = ["token", t2.type || "", ...Array.isArray(t2.alias) ? t2.alias : t2.alias ? [t2.alias] : []].join(" ");
-      appendTokens(span, Array.isArray(t2.content) ? t2.content : [t2.content]);
-    }
-  }
-}
-var drafts = /* @__PURE__ */ new WeakMap();
-function expandedPosition(position, old, next) {
-  return {
-    ...position,
-    before: Math.max(0, position.before - (old.start - next.start)),
-    after: Math.max(0, position.after - (next.end - old.end))
-  };
-}
-function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
-  const root2 = host.createDiv("co-preview");
-  let alive = true;
-  let lines = [];
-  let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
-  const suggest = () => onTitle?.(suggestTitle(lines, ref), snippet(lines, ref), lines);
-  const choose = annotations?.selectRange;
-  const ranges = annotations?.ranges;
-  const symbols = ranges?.symbol ? lineSymbols(ranges.entry, ranges.children) : void 0;
-  const accessLines = ranges ? lineAccesses(ranges.entry, ranges.children) : annotations?.fieldEntry && lineAccesses(annotations.fieldEntry, []);
-  const folded = new Set(annotations?.position?.folded?.filter((id) => ranges?.children.some((c) => c.id === id)));
-  let submitting = false;
-  const editor = annotations?.editor;
-  const draftKey = ranges?.entry.id + "@" + ref.url;
-  const submit = (fn2) => {
-    submitting = true;
-    try {
-      return fn2();
-    } finally {
-      submitting = false;
-    }
-  };
-  function showDraft() {
-    const pending2 = editor && drafts.get(editor);
-    const text = pending2?.get(draftKey);
-    if (!text) return;
-    const banner = root2.createDiv({ cls: "co-draft" });
-    banner.createSpan({ text: "上次编辑中断，请核对笔记后复制需要的内容。" });
-    const field = banner.createEl("textarea");
-    field.readOnly = true;
-    field.value = text;
-    field.setAttribute("aria-label", "未保存的草稿");
-    button5(banner, "复制草稿", () => void navigator.clipboard.writeText(text).then(() => new obsidian.Notice("已复制草稿"), () => field.select()));
-    button5(banner, "丢弃", () => {
-      pending2?.delete(draftKey);
-      banner.remove();
-    });
-  }
-  let picker;
-  let anchor = ref.start;
-  if (choose) {
-    before = 5;
-    after = 24;
-  }
-  let prism = null;
-  let revision2 = 0;
-  let contextOpen = annotations?.position?.contextOpen || false;
-  let hideAnnotations = false;
-  let showRanges = initialRanges(root2);
-  let mode = initialMode(root2);
-  let disposeHover;
-  const notes2 = new Map(annotations?.notes);
-  const linkedNotes = /* @__PURE__ */ new Map();
-  for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
-    const sources = linkedNotes.get(line) || [];
-    sources.push(child);
-    linkedNotes.set(line, sources);
-  }
-  const noteAt = (line, owner) => (owner?.lineNotes || notes2).get(line);
-  let editing = null;
-  const button5 = (parent, label2, action) => {
-    const el = createEl("button");
-    el.type = "button";
-    el.className = "co-preview-button";
-    el.textContent = label2;
-    el.addEventListener("click", (e) => {
-      e.stopPropagation();
-      action();
-    });
-    el.addEventListener("keydown", (e) => e.stopPropagation());
-    parent.appendChild(el);
-    return el;
-  };
-  function beginNote(line, owner) {
-    if (!alive || !annotations || annotations.readOnly) return;
-    if (picker?.busy()) {
-      new obsidian.Notice("请先保存或取消正在编辑的节点。");
-      return;
-    }
-    picker?.reset();
-    if (editing && editing.draft !== (noteAt(editing.line, editing.owner) || "")) {
-      new obsidian.Notice("请先保存或取消正在编辑的行批注。");
-      root2.querySelector(".co-line-input")?.focus();
-      return;
-    }
-    editing = { line, owner, draft: noteAt(line, owner) || "", confirm: false };
-    render();
-    const input = root2.querySelector(".co-line-input");
-    input?.focus({ preventScroll: true });
-    input?.select();
-    const code = root2.querySelector(".co-preview-code");
-    if (input && code) {
-      const diff = input.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
-      if (diff > 0) code.scrollTop += diff + 12;
-    }
-  }
-  function finishNote(text) {
-    if (!alive || !editing || !annotations) return;
-    const line = editing.line;
-    let saved = false;
-    const code = root2.querySelector(".co-preview-code");
-    const position = { top: code?.scrollTop || 0, left: code?.scrollLeft || 0, before, after, contextOpen, folded: [...folded] };
-    try {
-      saved = submit(() => annotations.save(line, text, position, editing?.owner));
-    } catch {
-    }
-    if (!alive) return;
-    if (!saved) {
-      if (editing) editing.error = "保存失败，请重试";
-      render();
-      return;
-    }
-    if (!editing.owner) {
-      if (text) notes2.set(line, text);
-      else notes2.delete(line);
-    }
-    editing = null;
-    render();
-  }
-  function renderNote(parent, row, line, owner) {
-    const note2 = noteAt(line, owner);
-    const active = editing?.line === line && editing.owner === owner;
-    if (!note2 && !active) return;
-    const panel = createDiv();
-    panel.className = "co-line-note";
-    panel.dataset.line = String(line);
-    panel.addEventListener("click", (e) => e.stopPropagation());
-    panel.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Escape" && !e.isComposing && editing?.line === line) {
-        e.preventDefault();
-        editing = null;
-        render();
-      }
-    });
-    const inline2 = ranges && !active;
-    if (inline2) panel.dataset.color = (owner || ranges.entry).style.color;
-    (inline2 ? annotationColumn(row) : parent).appendChild(panel);
-    panel.dataset.owner = owner?.id || ranges?.entry.id || "";
-    const count = Number(notes2.has(line)) + (linkedNotes.get(line)?.length || 0);
-    if (ranges && (count > 1 || active && owner))
-      panel.createSpan({ cls: "co-note-origin", text: active ? (owner || ranges.entry).title : label((owner || ranges.entry).ref) });
-    if (!active || !editing) {
-      const view = createEl("button");
-      view.type = "button";
-      view.className = "co-line-note-text";
-      view.textContent = note2 || "";
-      if (store.openEditor) {
-        const open = button5(panel, "", () => store.openEditor(fileRange(ref, line, line)));
-        obsidian.setIcon(open, "arrow-up-right");
-        open.title = "在编辑器中打开 L" + line;
-        open.setAttribute("aria-label", open.title);
-        open.className = "co-note-editor";
-      }
-      if (annotations?.readOnly) {
-        view.disabled = true;
-        panel.appendChild(view);
-        return;
-      }
-      if (!inline2) view.title = "编辑行批注";
-      view.setAttribute("aria-description", "编辑第 " + line + " 行批注");
-      view.addEventListener("click", () => beginNote(line, owner));
-      panel.appendChild(view);
-      return;
-    }
-    const state = editing;
-    const controls = createDiv();
-    controls.className = "co-line-controls";
-    panel.appendChild(controls);
-    const control2 = (label2, action) => {
-      const el = button5(controls, label2, action);
-      el.className = "co-line-control";
-      return el;
-    };
-    const cancel = () => {
-      editing = null;
-      render();
-    };
-    if (state.confirm) {
-      const prompt = createSpan();
-      prompt.textContent = "删除此批注？";
-      controls.appendChild(prompt);
-      control2("确认删除", () => finishNote(""));
-      control2("取消", () => {
-        state.confirm = false;
-        state.error = void 0;
-        render();
-      });
-    } else {
-      const input = createEl("input");
-      input.type = "text";
-      input.className = "co-line-input";
-      input.placeholder = "输入行批注";
-      input.setAttribute("aria-label", "第 " + line + " 行批注");
-      if (ranges && !note2) {
-        const target = controls.createEl("select", { cls: "co-note-owner", attr: { "aria-label": "批注归属" } });
-        for (const candidate of [ranges.entry, ...ranges.children]) {
-          if (candidate.ref.start > line || candidate.ref.end < line || candidate.lineNotes.has(line)) continue;
-          target.createEl("option", { text: candidate.title + " · L" + candidate.ref.start }).value = candidate.id;
-        }
-        target.value = owner?.id || ranges.entry.id;
-        target.onchange = () => {
-          state.owner = ranges.children.find((e) => e.id === target.value);
-          render();
-          root2.querySelector(".co-line-input")?.focus({ preventScroll: true });
-        };
-      }
-      input.value = state.draft.replace(/[\r\n]+/g, " ");
-      input.addEventListener("input", () => {
-        state.draft = input.value;
-      });
-      input.addEventListener("keydown", (e) => {
-        e.stopPropagation();
-        if (e.isComposing || e.key === "Process") return;
-        if (e.key === "Enter") {
-          e.preventDefault();
-          if (input.value.trim()) finishNote(input.value.trim());
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          cancel();
-        }
-      });
-      controls.appendChild(input);
-      const save = control2("保存批注", () => {
-        if (input.value.trim()) finishNote(input.value.trim());
-      });
-      save.disabled = !input.value.trim();
-      input.addEventListener("input", () => {
-        save.disabled = !input.value.trim();
-      });
-      if (note2) control2("删除", () => {
-        state.confirm = true;
-        render();
-      });
-      control2("取消", cancel);
-    }
-    if (state.error) {
-      const error = createSpan();
-      error.className = "co-line-error";
-      error.textContent = state.error;
-      panel.appendChild(error);
-    }
-  }
-  function select(start2, end2, whole = false) {
-    if (!choose) return;
-    if (editing) {
-      new obsidian.Notice("请先保存或取消行批注。");
-      return;
-    }
-    const lo = Math.min(start2, end2), hi = Math.max(start2, end2);
-    const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
-    if (!next || !choose(next, whole)) return;
-    before = Math.max(0, before + lo - ref.start);
-    after = Math.max(0, after + ref.end - hi);
-    ref = next;
-    anchor = start2;
-    suggest();
-    render();
-  }
-  function render() {
-    if (!alive) return;
-    if (picker?.busy()) {
-      new obsidian.Notice("请先保存或取消正在编辑的节点。");
-      return;
-    }
-    const previous = root2.querySelector(".co-preview-code");
-    const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
-    const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
-    disposeHover?.();
-    disposeHover = void 0;
-    root2.replaceChildren();
-    const bar = createDiv();
-    bar.className = "co-preview-toolbar";
-    root2.appendChild(bar);
-    const name3 = createEl("a");
-    name3.className = "co-file";
-    name3.href = ref.url;
-    name3.textContent = ref.path;
-    name3.title = "打开 GitHub · " + ref.repo;
-    if (ref.repo.startsWith("local:")) {
-      name3.title = "在编辑器中打开";
-      name3.onclick = (e) => {
-        e.preventDefault();
-        store.openEditor?.(ref);
-      };
-    }
-    name3.target = "_blank";
-    name3.rel = "noopener noreferrer";
-    bar.appendChild(name3);
-    const sha = createSpan();
-    sha.className = "co-sha";
-    sha.textContent = ref.sha.slice(0, 8);
-    sha.title = ref.sha;
-    bar.appendChild(sha);
-    const actions = createDiv();
-    actions.className = "co-preview-actions";
-    bar.appendChild(actions);
-    const status = createSpan();
-    status.className = "co-preview-status";
-    status.setAttribute("aria-live", "polite");
-    const iconButton2 = (icon, label2, action) => {
-      const el = button5(actions, label2, action);
-      el.className = "co-preview-icon";
-      el.textContent = "";
-      el.title = label2;
-      el.setAttribute("aria-label", label2);
-      obsidian.setIcon(el, icon);
-      return el;
-    };
-    if (ranges?.symbol && (ranges.entry.kind === "macro" || ranges.entry.kind === "global")) {
-      button5(actions, "查看引用", () => ranges.symbol(ranges.entry)).classList.add("co-symbol-references");
-    }
-    if (onEdit) iconButton2("pencil", "编辑注释", onEdit);
-    iconButton2("copy", "复制原始源码", () => {
-      const text = snippet(lines, ref).join("\n");
-      if (!navigator.clipboard) {
-        status.textContent = "无法访问剪贴板";
-        return;
-      }
-      void navigator.clipboard.writeText(text).then(() => {
-        status.textContent = "已复制";
-      }, () => {
-        status.textContent = "复制失败";
-      });
-    });
-    const more = iconButton2("ellipsis", "上下文选项", () => {
-      contextOpen = !contextOpen;
-      context.hidden = !contextOpen;
-      more.setAttribute("aria-expanded", String(contextOpen));
-    });
-    more.setAttribute("aria-expanded", String(contextOpen));
-    const context = createDiv();
-    context.className = "co-context";
-    context.hidden = !contextOpen;
-    root2.appendChild(context);
-    button5(context, "上方 +", () => {
-      before = Math.min(ref.start - 1, before + 10);
-      render();
-    }).disabled = before >= ref.start - 1;
-    button5(context, "上方 −", () => {
-      before = Math.max(0, before - 10);
-      render();
-    }).disabled = before === 0;
-    button5(context, "下方 +", () => {
-      after = Math.min(lines.length - ref.end, after + 10);
-      render();
-    }).disabled = after >= lines.length - ref.end;
-    button5(context, "下方 −", () => {
-      after = Math.max(0, after - 10);
-      render();
-    }).disabled = after === 0;
-    button5(context, "跳转行", () => {
-      root2.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
-    });
-    if (store.openEditor) button5(context, "在编辑器中打开", () => store.openEditor(ref));
-    if (choose) {
-      const picker2 = root2.createDiv({ cls: "co-picker" });
-      const range = picker2.createSpan({ cls: "co-selected-range" });
-      range.setAttribute("aria-live", "polite");
-      range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
-      picker2.createSpan({ text: "点击结束行 · 拖动行号或 Shift 扩选" });
-      if (supportsStructure(ref.path)) {
-        button5(picker2, "选择当前函数", () => {
-          const fn2 = scanSource(lines, ref.path).functionAt(ref.start);
-          if (!fn2) {
-            new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");
-            return;
-          }
-          select(fn2.start, fn2.close.line, true);
-        }).classList.add("co-select-function");
-      }
-      button5(picker2, "上方 +30", () => {
-        before += 30;
-        render();
-      }).disabled = ref.start - before <= 1;
-      button5(picker2, "下方 +30", () => {
-        after += 30;
-        render();
-      }).disabled = ref.end + after >= lines.length;
-    }
-    showDraft();
-    root2.appendChild(status);
-    const code = createDiv();
-    code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
-    root2.appendChild(code);
-    const tools = ranges && {
-      ...ranges,
-      apply: (draft, more2) => submit(() => ranges.apply(draft, more2, {
-        top: picker?.scrollTop() ?? code.scrollTop,
-        left: code.scrollLeft,
-        before,
-        after,
-        contextOpen,
-        folded: [...folded]
-      }))
-    };
-    const rows = /* @__PURE__ */ new Map();
-    if (tools && (tools.children.length || notes2.size || symbols?.size || accessLines?.size)) {
-      const modes = modeSwitch(actions, code, mode, (next) => {
-        mode = next;
-      });
-      const toggle2 = iconButton2("message-square", "隐藏注释", () => {
-        const mark = bookmark(code, "");
-        hideAnnotations = !hideAnnotations;
-        update();
-        restorePosition(code, mark);
-      });
-      toggle2.classList.add("co-toggle-annotations");
-      const update = () => {
-        modes.hidden = hideAnnotations;
-        code.classList.toggle("co-hide-annotations", hideAnnotations);
-        toggle2.title = hideAnnotations ? "显示注释" : "隐藏注释";
-        toggle2.setAttribute("aria-label", toggle2.title);
-        toggle2.setAttribute("aria-pressed", String(hideAnnotations));
-        obsidian.setIcon(toggle2, hideAnnotations ? "message-square-off" : "message-square");
-      };
-      update();
-    }
-    const visible = before || after ? /* @__PURE__ */ new Map() : rows;
-    picker = tools ? selectionPanel(root2, code, lines, tools, beginNote, visible) : void 0;
-    if (picker) {
-      const tip = createSpan();
-      tip.className = "co-pick-tip";
-      tip.textContent = "拖选行号创建节点";
-      bar.insertBefore(tip, actions);
-    }
-    const grammar = prism?.languages[language(ref.path)];
-    const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
-    let indent = Infinity;
-    const fieldLines = tools?.addField && !annotations?.readOnly && declaration(tools.entry)?.field === "" ? scanC(snippet(lines, ref)).clean : void 0;
-    const recorded = /* @__PURE__ */ new Set();
-    if (fieldLines) for (const child of tools.children) {
-      if (!declaration(child)?.field || child.ref.url === ref.url) continue;
-      for (let n = child.ref.start; n <= child.ref.end; n++) recorded.add(n);
-    }
-    for (let n = first; n <= last; n++) {
-      const line = lines[n - 1];
-      if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
-    }
-    code.style.setProperty("--co-indent", String(Number.isFinite(indent) ? indent : 0));
-    const fragments = [];
-    if (prism && grammar) {
-      try {
-        const tokenRoot = createSpan();
-        appendTokens(tokenRoot, prism.tokenize(lines.slice(first - 1, last).join("\n"), grammar));
-        let cell = createEl("code");
-        fragments.push(cell);
-        const visit = (node, classes) => {
-          if (node.nodeType === 3) {
-            (node.nodeValue || "").split("\n").forEach((part, i) => {
-              if (i) {
-                cell = createEl("code");
-                fragments.push(cell);
-              }
-              if (!part) return;
-              if (!classes.length) {
-                cell.append(part);
-                return;
-              }
-              const span = createSpan();
-              span.className = classes.join(" ");
-              span.textContent = part;
-              cell.append(span);
-            });
-          } else {
-            const cls = node.className;
-            node.childNodes.forEach((child) => visit(child, cls ? classes.concat(cls) : classes));
-          }
-        };
-        visit(tokenRoot, []);
-      } catch {
-        fragments.length = 0;
-      }
-    }
-    let drag;
-    let dragged = false;
-    if (choose || picker) {
-      const paint = (a4, b) => {
-        if (picker) {
-          picker.paint(a4, b);
-          return;
-        }
-        code.querySelectorAll(".co-preview-row").forEach((row) => {
-          const n = Number(row.dataset.line);
-          row.classList.toggle("co-preview-selected", n >= Math.min(a4, b) && n <= Math.max(a4, b));
-        });
-      };
-      code.onpointermove = (event) => {
-        if (!drag) return;
-        const row = code.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest(".co-preview-row");
-        if (row && code.contains(row) && Number(row.dataset.line) !== drag.end) {
-          drag.end = Number(row.dataset.line);
-          paint(drag.start, drag.end);
-        }
-      };
-      code.onpointercancel = () => {
-        drag = void 0;
-        if (picker) picker.restore();
-        else paint(ref.start, ref.end);
-      };
-      code.onpointerup = (event) => {
-        const span = drag;
-        drag = void 0;
-        if (!span && picker && (tools?.access || tools?.symbol) && !editing && !picker.busy()) {
-          const sel = code.ownerDocument.getSelection();
-          const node = sel?.anchorNode;
-          const cell = node?.parentElement?.closest(".co-preview-text");
-          const word = sel?.toString().trim();
-          if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && (/(?:->|\.)\s*\w/.test(word) || tools.symbol && /^[A-Za-z_]\w*$/.test(word))) {
-            const line = Number(cell.closest(".co-preview-row")?.dataset.line);
-            picker.select(line, line, word);
-          }
-        }
-        if (span && span.start !== span.end) {
-          if (picker) {
-            dragged = true;
-            picker.select(span.start, span.end);
-          } else {
-            paint(ref.start, ref.end);
-            select(span.start, span.end);
-          }
-        }
-      };
-    }
-    for (let n = first; n <= last; n++) {
-      const row = createDiv();
-      row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
-      row.dataset.line = String(n);
-      const selected = n >= ref.start && n <= ref.end;
-      if (selected) rows.set(n, row);
-      if (visible !== rows) visible.set(n, row);
-      if (annotations) {
-        const gutter = createSpan();
-        gutter.className = "co-line-gutter";
-        if (selected && !annotations.readOnly) {
-          const line = n;
-          const available = notes2.has(n) && ranges?.children.find((e) => e.ref.start <= n && n <= e.ref.end && !e.lineNotes.has(n));
-          const add2 = button5(gutter, "添加行批注", () => beginNote(line, available || void 0));
-          add2.className = "co-line-add";
-          add2.textContent = "";
-          add2.title = notes2.has(n) && !available ? "编辑行批注" : "添加行批注";
-          add2.setAttribute("aria-label", add2.title + "，第 " + n + " 行");
-          obsidian.setIcon(add2, notes2.has(n) ? "message-square" : "message-square-plus");
-        }
-        row.appendChild(gutter);
-      }
-      const number2 = createEl("a");
-      number2.className = "co-preview-number";
-      number2.textContent = String(n);
-      number2.href = ref.url.split("#")[0] + "#L" + n;
-      if (ref.repo.startsWith("local:")) number2.addEventListener("click", (e) => {
-        e.preventDefault();
-        if (!choose && !picker || e.metaKey || e.ctrlKey) store.openEditor?.(fileRange(ref, n, n));
-      });
-      number2.target = "_blank";
-      number2.rel = "noopener noreferrer";
-      if (choose || picker) {
-        const pick = (shift) => {
-          if (editing) {
-            new obsidian.Notice("请先保存或取消行批注。");
-            return;
-          }
-          if (picker) picker.click(n, shift);
-          else select(shift || ref.start === ref.end ? anchor : n, n);
-        };
-        number2.draggable = false;
-        number2.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
-        number2.setAttribute("role", "button");
-        number2.setAttribute("aria-pressed", String(!picker && selected));
-        number2.onpointerdown = (e) => {
-          dragged = false;
-          if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
-          e.preventDefault();
-          drag = { start: n, end: n };
-          number2.setPointerCapture?.(e.pointerId);
-        };
-        number2.onclick = (e) => {
-          if (picker && (e.ctrlKey || e.metaKey)) return;
-          e.preventDefault();
-          if (dragged) {
-            dragged = false;
-            return;
-          }
-          e.stopPropagation();
-          if (root2.contains(number2)) pick(e.shiftKey);
-        };
-        number2.onkeydown = (e) => {
-          if (e.key === " " || e.key === "Enter") {
-            e.preventDefault();
-            e.stopPropagation();
-            pick(e.shiftKey);
-            if (picker) return;
-            root2.querySelector('[data-line="' + n + '"] .co-preview-number')?.focus();
-          }
-        };
-      }
-      const text = fragments[n - first] || createEl("code");
-      text.className = "co-preview-text";
-      if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
-      row.appendChild(number2);
-      const memberLine = fieldLines?.[n - ref.start]?.trim();
-      const hasNote = notes2.has(n);
-      let cell;
-      if (fieldLines && selected && !editing && (hasNote || memberLine && /\w/.test(memberLine) && !/[{}]/.test(memberLine) && (!recorded.has(n) || /[,;].*\w/.test(memberLine)))) {
-        cell = row.createSpan({ cls: "co-field-source" });
-        cell.appendChild(text);
-        const add2 = button5(cell, hasNote ? "转为字段" : "＋ 字段", () => {
-          if (!alive || editing || picker?.busy()) {
-            new obsidian.Notice("请先完成当前编辑。");
-            return;
-          }
-          tools.addField(n);
-        });
-        add2.className = "co-field-add";
-        add2.classList.toggle("has-note", hasNote);
-        add2.title = hasNote ? "将第 " + n + " 行批注转为字段简注" : "将第 " + n + " 行声明记录为字段";
-        add2.setAttribute("aria-label", add2.title);
-      }
-      if (selected && (accessLines?.has(n) || symbols?.has(n))) {
-        if (!cell) {
-          cell = row.createSpan();
-          cell.appendChild(text);
-        }
-        cell.addClass("co-access-source");
-        const tags2 = cell.createSpan({ cls: "co-line-fields" });
-        for (const { entry, access: a4 } of accessLines?.get(n) ?? []) {
-          const hint = ["L" + n + " · " + a4.operation + " " + a4.qualified, a4.object && "对象 " + a4.object, a4.note, entry.title].filter(Boolean).join("\n");
-          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
-          tag2.dataset.operation = a4.operation;
-          tag2.createSpan({ text: a4.operation });
-          tag2.createSpan({ text: a4.qualified });
-          tag2.disabled = !tools?.access && !annotations?.openField;
-          tag2.onclick = (event) => {
-            event.stopPropagation();
-            if (!alive || editing || picker?.busy()) {
-              new obsidian.Notice("请先完成当前编辑。");
-              return;
-            }
-            if (annotations?.openField) return annotations.openField(a4.raw);
-            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a4.raw });
-          };
-        }
-        for (const { entry, record: record2, title } of symbols?.get(n) ?? []) {
-          const hint = "进入定义 · " + title + "\n" + record2.condition;
-          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
-          tag2.dataset.color = record2.kind.startsWith("宏") ? "pink" : "cyan";
-          tag2.createSpan({ text: record2.kind === "宏定义" ? "宏引用" : record2.kind });
-          tag2.createSpan({ text: title });
-          tag2.onclick = (event) => {
-            event.stopPropagation();
-            if (editing || picker?.busy()) {
-              new obsidian.Notice("请先完成当前编辑。");
-              return;
-            }
-            if (alive) tools?.symbol?.(entry, record2.raw);
-          };
-        }
-      } else if (!cell) row.appendChild(text);
-      code.appendChild(row);
-      if (selected && annotations) {
-        renderNote(code, row, n);
-        const sources = linkedNotes.get(n) || [];
-        for (const owner of sources) renderNote(code, row, n, owner);
-        if (editing?.line === n && editing.owner && !sources.includes(editing.owner)) renderNote(code, row, n, editing.owner);
-      }
-    }
-    let ready;
-    if (tools && picker) {
-      const active = picker;
-      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.());
-      if (embedded) rangeSwitch(actions, code, tools.children, rows, embedded.marked, showRanges, (next) => {
-        showRanges = next;
-      });
-      if (embedded || notes2.size) disposeHover = annotationHover(root2, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
-      const nav = navigation({
-        code,
-        rows,
-        actions,
-        lines,
-        ref,
-        folded,
-        refresh: embedded?.refresh,
-        selected: active.selected,
-        onJump: annotations?.onJump,
-        select: (a4, b) => {
-          if (!editing) active.select(a4, b);
-        }
-      });
-      ready = () => annotations?.ready?.(nav, code, () => ({ top: active.scrollTop(), left: code.scrollLeft, before, after, contextOpen, folded: nav.folds() }), lines);
-    }
-    const prevFirst = Number(previous?.querySelector(".co-preview-row")?.dataset.line);
-    const height = code.querySelector(".co-preview-row")?.offsetHeight || 0;
-    code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst - first) * height : 0);
-    code.scrollLeft = scrollLeft;
-    ready?.();
-  }
-  async function load() {
-    const current = ++revision2;
-    root2.replaceChildren();
-    const message2 = createDiv();
-    message2.className = "co-preview-message";
-    message2.textContent = "正在加载源码…";
-    root2.appendChild(message2);
-    try {
-      const loadPrism2 = obsidian.loadPrism;
-      const highlighting = (async () => {
-        try {
-          prism = await loadPrism2?.() || null;
-        } catch {
-          prism = null;
-        }
-        return prism;
-      })();
-      const result = await store.get(ref);
-      if (!alive || revision2 !== current) return;
-      if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
-      lines = result;
-      suggest();
-      await Promise.resolve();
-      if (!alive || revision2 !== current) return;
-      const plain3 = !prism;
-      render();
-      if (plain3 && await highlighting && alive && revision2 === current && !editing && !picker?.active() && !root2.querySelector(".co-search:not([hidden])")) render();
-    } catch (error) {
-      if (!alive || revision2 !== current) return;
-      root2.replaceChildren();
-      message2.textContent = error instanceof Error ? error.message : "源码加载失败";
-      root2.appendChild(message2);
-      button5(root2, "重试", () => {
-        void load();
-      });
-      if (store.openEditor) button5(root2, "在编辑器中打开", () => store.openEditor(ref));
-      if (ref.repo.startsWith("local:")) return;
-      const link = createEl("a");
-      link.className = "co-preview-link";
-      link.href = ref.url;
-      link.textContent = "在 GitHub 查看";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      root2.appendChild(link);
-    }
-  }
-  void load();
-  return () => {
-    if (alive && !submitting && editor && ranges) {
-      const text = editing && editing.draft && editing.draft !== noteAt(editing.line, editing.owner) ? (editing.owner || ranges.entry).title + " · L" + editing.line + "\n" + editing.draft : picker?.draft();
-      if (text) {
-        const pending2 = drafts.get(editor) || /* @__PURE__ */ new Map();
-        pending2.set(draftKey, [pending2.get(draftKey), text].filter(Boolean).join("\n\n"));
-        drafts.set(editor, pending2);
-        new obsidian.Notice("编辑中断，草稿暂留在本窗口的源码预览中。");
-      }
-    }
-    disposeHover?.();
-    alive = false;
-    revision2++;
-    root2.remove();
-  };
-}
-
-// src/compact-rows.ts
-function rowAppearance({ entry, site }) {
-  const kind = entry.kind ?? site?.kind;
-  const style = site && !entry.kind && entry.style.icon === "none" && entry.style.color === "default" ? site.style : entry.style;
-  const icon = kind === "call" && style.icon === "arrow-up-right" ? "square-function" : style.icon;
-  return { kind, color: style.color, icon };
-}
-function bodyId(site, child) {
-  if (site.target) {
-    const link = targetParts(site.target);
-    return link && !link.file ? link.id : void 0;
-  }
-  if (child?.parent !== site.id) return;
-  const body = child.entry;
-  if (!body.kind && body.ref.start === body.ref.end) return;
-  if (site.ref.repo === body.ref.repo && site.ref.sha === body.ref.sha && relation(site.ref, body.ref) === "outside")
-    return body.id;
-}
-function plain2(entry) {
-  if (!entry.kind) return false;
-  const style = kinds[entry.kind];
-  return !entry.status && !entry.detail && !entry.lineNotes.size && !entry.unknownMetadata.length && !entry.unsafeMetadata && !entry.fieldGroup && entry.style.icon === style.icon && entry.style.color === style.color;
-}
-function compactTitle(site, fn2) {
-  if (site.title === fn2.title) return fn2.title;
-  if (site.note) return;
-  const siteTitle = sameFile(site.ref, fn2.ref) ? localTitle(site) : site.title;
-  if (siteTitle === fn2.title) return fn2.title;
-  const method = /^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn2.title);
-  if (!method) return;
-  if (site.title === method[1]) return fn2.title;
-  if (siteTitle === method[1] && /^[A-Z]\w*::\w+\(\)$/.test(fn2.title)) return fn2.title;
-  const dispatch = /^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
-  if (dispatch?.[2] === fn2.title) return dispatch[1] + " → " + fn2.title;
-}
-function compactRows(scope, getIds, keep) {
-  const rows = mergeRows(scope, getIds, keep);
-  if (!rows.some((r) => r.entry.title.includes("::"))) return rows;
-  const parents = [];
-  const labels = shortRustTitles(rows.map(({ entry, depth, displayTitle }, i) => {
-    parents[depth] = i;
-    return { entry, parent: parents[depth - 1] ?? -1, displayTitle };
-  }));
-  return labels.size ? rows.map((row) => labels.has(row.entry) ? { ...row, displayTitle: labels.get(row.entry) } : row) : rows;
-}
-function mergeRows(scope, getIds, keep) {
-  if (!scope.some((r) => r.entry.kind === "block" || r.entry.kind === "call")) return scope;
-  const ids2 = getIds();
-  const children = /* @__PURE__ */ new Map();
-  const calls = /* @__PURE__ */ new Map();
-  for (let i = 1; i < scope.length; i++) {
-    const row = scope[i];
-    if (row.entry.kind === "call") {
-      const id = bodyId(row.entry, scope[i + 1]);
-      if (id) {
-        const sites = calls.get(id) ?? [];
-        sites.push(row);
-        calls.set(id, sites);
-      }
-    }
-    if (!row.parent) continue;
-    const list = children.get(row.parent) ?? [];
-    list.push(row);
-    children.set(row.parent, list);
-  }
-  const merged = /* @__PURE__ */ new Map();
-  const hidden = /* @__PURE__ */ new Set();
-  for (const row of scope) {
-    const fn2 = row.entry;
-    if (!definitionNode(fn2) || fn2.unsafeMetadata || ids2.get(fn2.id)?.length !== 1) continue;
-    const sites = row.parent ? calls.get(fn2.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent) : void 0;
-    const candidate = sites?.length === 1 ? sites[0] : void 0;
-    const displayTitle = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? compactTitle(candidate.entry, fn2) : void 0;
-    const site = displayTitle ? candidate?.entry : void 0;
-    if (!site && !fn2.kind) continue;
-    const blocks = children.get(fn2.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn2.title && contains(fn2.ref, r.entry.ref));
-    const block = blocks?.length === 1 && !blocks[0].hasChildren ? blocks[0].entry : void 0;
-    const snippet2 = block && !block.note && plain2(block) && !keep?.(block) && ids2.get(block.id)?.length === 1 ? block : void 0;
-    if (!site && !snippet2) continue;
-    if (site) hidden.add(site.id);
-    if (snippet2) hidden.add(snippet2.id);
-    const nested = site && site.id === row.parent;
-    merged.set(fn2.id, { ...row, site, snippet: snippet2, displayTitle, hidden: nested ? candidate.hidden : row.hidden });
-  }
-  if (!hidden.size) return scope;
-  const result = [];
-  const stack = [];
-  for (const row of scope) {
-    while (stack.length && stack.at(-1).depth >= row.depth) stack.pop();
-    if (hidden.has(row.entry.id)) continue;
-    const parent = stack.at(-1);
-    if (parent) parent.display.hasChildren = true;
-    const display = { ...merged.get(row.entry.id) ?? row, depth: scope[0].depth + stack.length, hasChildren: false };
-    result.push(display);
-    stack.push({ depth: row.depth, display });
-  }
-  return result;
-}
-
-// src/outline.ts
-var toggle = import_state2.StateEffect.define();
-var readingVersionChanged = import_state2.StateEffect.define();
-var revealParents = import_state2.StateEffect.define();
-var allRows = import_state2.StateEffect.define();
-var showFlow = import_state2.StateEffect.define();
-var blockAction = import_state2.StateEffect.define();
-function rowsFor(entries, folded = /* @__PURE__ */ new Set()) {
-  const rows = [];
-  const stack = [];
-  const counters = [];
-  for (const entry of entries) {
-    const prev = rows[rows.length - 1];
-    const first = !prev || entry.from > prev.entry.to + 1;
-    if (first) counters.length = stack.length = 0;
-    while (stack.length && width(stack[stack.length - 1].entry.indent) >= width(entry.indent)) stack.pop();
-    const parent = stack[stack.length - 1];
-    if (parent) parent.hasChildren = true;
-    counters.length = stack.length + 1;
-    counters[stack.length] = (counters[stack.length] || 0) + 1;
-    const row = {
-      ordinal: counters.join("."),
-      block: first ? entry.id : prev.block,
-      first,
-      entry,
-      depth: stack.length,
-      parent: parent?.entry.id,
-      hasChildren: false,
-      hidden: !!parent && (parent.hidden || folded.has(parent.entry.id))
-    };
-    rows.push(row);
-    stack.push(row);
-  }
-  return rows;
-}
-function outlineExtension(store, edit, add2, remove, annotate, app, extract, read2, definition2, rename, orders, references, status, version2, perspective, shared, access, excerpts, relations2, favorite, typeJump) {
-  const positions = /* @__PURE__ */ new WeakMap();
-  const cleanup2 = /* @__PURE__ */ new WeakMap();
-  const refreshRow = /* @__PURE__ */ new WeakMap();
-  class OutlineWidget extends import_view.WidgetType {
-    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "") {
-      super();
-      this.scope = scope;
-      this.row = row;
-      this.sourceOpen = sourceOpen;
-      this.treeClosed = treeClosed;
-      this.detailOpen = detailOpen;
-      this.markdown = markdown;
-      this.toolbarState = toolbarState;
-      this.groupTitle = groupTitle;
-      this.groupClosed = groupClosed;
-      this.anyDetail = anyDetail;
-      this.children = children;
-      this.inlineOnly = inlineOnly;
-      this.collapsed = collapsed;
-      this.numbered = numbered;
-      this.flow = flow2;
-      this.tabs = tabs;
-      this.reading = reading;
-    }
-    eq(other) {
-      return other instanceof OutlineWidget && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
-    }
-    updateDOM(dom, _view, previous) {
-      const refresh = refreshRow.get(dom);
-      if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
-      refresh(this.detailOpen, this.anyDetail, this.numbered);
-      return true;
-    }
-    sameContent(other) {
-      if (this.flow || other.flow) {
-        if (this.flow?.state !== other.flow?.state || this.row.entry !== other.row.entry) return false;
-      }
-      if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t2, i) => t2.entry !== other.tabs?.[i].entry)) return false;
-      return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.displayTitle === other.row.displayTitle && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
-        const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && sameDefinition(entry.definition, prior.definition) && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
-      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.fieldType === other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
-    }
-    toDOM(view) {
-      const { entry, depth, hasChildren, site, snippet: snippet2 } = this.row;
-      const host = createDiv();
-      host.className = "co-entry";
-      host.style.setProperty("--co-depth", String(depth));
-      host.dataset.coId = entry.id;
-      if (site) host.dataset.coSite = site.id;
-      if (snippet2) host.dataset.coSnippet = snippet2.id;
-      const body = host.createDiv({ cls: "co-body" });
-      const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
-      const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
-      const button5 = (parent, cls, text, title2, action) => {
-        const b = parent.createEl("button", { cls, text, attr: { type: "button", title: title2, "aria-label": title2 } });
-        b.addEventListener("mousedown", (e) => e.preventDefault());
-        b.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          action();
-        });
-        return b;
-      };
-      const change = (kind2) => {
-        const unfold = site && site.id === this.row.parent && this.collapsed.has(site.id) ? site.id : void 0;
-        view.dispatch({ effects: toggle.of({ kind: kind2, id: entry.id, unfold }) });
-      };
-      const navigate = (state) => {
-        const effects = [showFlow.of({ block: this.row.block, state })];
-        if (!this.row.first || this.flow) {
-          const root2 = entriesFor(view.state).find((e) => e.id === this.row.block);
-          if (root2) effects.push(import_view.EditorView.scrollIntoView(root2.from, { y: "nearest" }));
-        }
-        const focused = host.contains(host.ownerDocument.activeElement);
-        const active = host.ownerDocument.activeElement;
-        const nextFocus = active?.classList.contains("co-flow-order") ? ".co-flow-order" : active?.classList.contains("co-flow-select") ? ".co-flow-select" : ".co-flow-path button:last-child";
-        view.dispatch({ effects });
-        if (focused) {
-          const target = view.dom.querySelector('[data-co-id="' + this.row.block + '"]');
-          const button6 = target?.querySelector(nextFocus) ?? target?.querySelector(".co-tab[title='流程']");
-          button6?.focus({ preventScroll: true });
-        }
-      };
-      let detailTool, numberTool;
-      let unbindBasket;
-      if (this.row.first) {
-        const toolbar = host.createDiv({ cls: "co-toolbar" });
-        host.prepend(toolbar);
-        const heading4 = toolbar.createDiv({ cls: "co-outline-heading" });
-        const fold = button5(heading4, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
-        (0, import_obsidian14.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
-        fold.setAttribute("aria-expanded", String(!this.groupClosed));
-        const name3 = heading4.createSpan({ cls: "co-outline-title", text: this.groupTitle });
-        name3.title = this.groupTitle;
-        if (rename) {
-          const editName = () => rename(entry, view, this.groupTitle);
-          name3.ondblclick = editName;
-          (0, import_obsidian14.setIcon)(button5(heading4, "co-rename-outline", "", "重命名大纲", editName), "pencil");
-        }
-        if (this.tabs) {
-          const tabs = heading4.createDiv({ cls: "co-snapshots" });
-          for (const tab of this.tabs) {
-            const node = tab.entry;
-            const b = button5(tabs, "co-snapshot", tab.label, node.ref.sha, () => {
-              view.dispatch({ selection: { anchor: node.from }, scrollIntoView: true });
-            });
-            b.setAttribute("aria-pressed", String(node.id === entry.id));
-          }
-          if (version2) button5(tabs, "co-snapshot", "＋", "对比并迁移到新版本", () => version2(entry, view));
-        }
-        if (shared && entry.kind === "function") {
-          const aliases = bindings(entry);
-          for (const alias of aliases) {
-            const b = button5(
-              heading4,
-              "co-snapshot co-shared-tab",
-              "共享 · " + (alias.version || alias.ref.sha.slice(0, 8)),
-              "查看共享版本 " + alias.ref.sha,
-              () => shared(entry, view, alias.ref.sha)
-            );
-            b.setAttribute("aria-pressed", String(this.reading === alias.ref.sha));
-          }
-          if (this.reading && entry.ref.sha !== this.reading && !aliases.some((b) => b.ref.sha === this.reading))
-            heading4.createSpan({ cls: "co-version-fallback", text: "其他版本 · " + entry.ref.sha.slice(0, 8) });
-        }
-        if (this.groupClosed) {
-          body.remove();
-          return host;
-        }
-        const [hasSource, folded, canRestore, layout] = this.toolbarState.split(",");
-        const raw = this.markdown !== null;
-        const tool = (label2, icon2, action, cls = "") => {
-          const b = button5(toolbar, "co-tool " + cls, "", label2, action);
-          (0, import_obsidian14.setIcon)(b.createSpan(), icon2);
-          b.createSpan({ cls: "co-tool-label", text: label2 });
-          return b;
-        };
-        const select = (action) => () => view.dispatch({ effects: blockAction.of({ block: this.row.block, action }) });
-        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
-        tool("流程", "list-tree", () => navigate({ ...this.flow?.state, focus: void 0, byLine: false }), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
-        tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
-        if (excerpts) {
-          const basket = tool("摘录篮", "shopping-basket", excerpts.open, "co-basket");
-          unbindBasket = bindBasket(basket, excerpts.basket);
-          cleanup2.set(host, unbindBasket);
-        }
-        toolbar.createSpan({ cls: "co-spacer" });
-        if (!raw && !this.flow) {
-          if (layout) tool(layout === "full" ? "合并重复节点" : "显示完整大纲", "list-tree", () => change("full"), "co-icon co-layout-toggle");
-          if (orders) numberTool = tool("显示编号", "list-ordered", () => orders.toggleNumbers(view), "co-icon");
-          detailTool = tool(
-            "显示详情",
-            "message-square-text",
-            () => select(detailTool?.getAttribute("aria-pressed") === "true" ? "hideDetails" : "details")(),
-            "co-icon"
-          );
-          tool(
-            hasSource ? "收起源码" : canRestore ? "恢复源码" : "预览首项",
-            "code-xml",
-            select(hasSource ? "hideSource" : "restoreSource")
-          );
-          toolbar.createSpan({ cls: "co-separator" });
-          tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
-        }
-        tool("新建独立大纲", "list-plus", () => add2(view, entry, true, true), "co-new-outline");
-        tool("添加源码", "plus", () => add2(view, entry, true), "co-new");
-      }
-      if (this.flow) {
-        body.replaceChildren();
-        const renderer = noteRenderer(app, view);
-        const path = view.state.field(import_obsidian14.editorInfoField, false)?.file?.path;
-        const excerpt = path && excerpts ? { path, ...excerpts } : void 0;
-        const unsubscribe = renderFlow(body, this.flow, { navigate, excerpt, openEditor: store.openEditor, markdown: renderer.markdown, read: read2 ? (item) => read2(item, view) : void 0 });
-        cleanup2.set(host, () => {
-          unbindBasket?.();
-          unsubscribe?.();
-          renderer.unload();
-        });
-        return host;
-      }
-      if (this.markdown !== null) {
-        body.replaceChildren();
-        body.createEl("pre", { cls: "co-markdown", text: this.markdown });
-        return host;
-      }
-      for (let i = 0; i < Math.min(depth, 8); i++) {
-        const guide = body.createSpan({ cls: "co-guide" });
-        guide.style.setProperty("--co-i", String(i));
-        guide.setAttribute("aria-hidden", "true");
-      }
-      const showNumber = orders?.bind(view, this.row, row, left, this.numbered, void 0, !!site || !!snippet2);
-      if (hasChildren || this.treeClosed) {
-        const arrow = button5(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
-        (0, import_obsidian14.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
-        arrow.setAttribute("aria-expanded", String(!this.treeClosed));
-      } else left.createSpan({ cls: "co-dot" });
-      const decl = declaration(entry);
-      const { kind, color, icon } = rowAppearance(this.row);
-      if (decl) {
-        left.dataset.kind = decl.field ? "field" : "struct";
-        left.title = "struct " + decl.qualified;
-      } else if (kind) {
-        left.dataset.kind = kind;
-        row.dataset.kind = kind;
-        left.title = kinds[kind].label;
-      }
-      left.dataset.color = color;
-      if (icon !== "none") (0, import_obsidian14.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
-      const title = button5(left, "co-title", this.row.displayTitle ?? entry.title, "切换源码预览", () => change("source"));
-      if (decl?.field) renderFieldType(
-        left,
-        entry,
-        typeJump ? (field2) => typeJump(field2, view) : void 0,
-        void 0,
-        relations2 ? (field2) => relations2(field2, view) : void 0
-      );
-      title.setAttribute("aria-expanded", String(this.sourceOpen));
-      title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
-      if (this.row.displayTitle && this.row.displayTitle !== entry.title) title.title = entry.title + "\n" + title.title;
-      if (site && site.title !== entry.title && shortRustTitle(site)) title.title = site.title + "\n" + title.title;
-      if (entry.status) {
-        const badge = status ? button5(left, "co-analysis-status", "", "修改分析状态 · " + statusLabel(entry.status), () => status(entry, view)) : left.createSpan();
-        styleStatus(badge, entry.status);
-      }
-      const { markdown, unload } = noteRenderer(app, view);
-      const editOnDoubleClick = (el) => el.addEventListener("dblclick", (e) => {
-        if (e.target.closest("a,button,input")) return;
-        e.preventDefault();
-        e.stopPropagation();
-        edit(entry, view);
-      });
-      const note2 = row.createDiv({ cls: "co-note", attr: { tabindex: "0", title: "双击编辑注释" } });
-      if (site?.note) {
-        const callNote = note2.createDiv({ cls: "co-site-note", attr: { title: "双击编辑调用点注释" } });
-        markdown(callNote, site.note);
-        callNote.ondblclick = (e) => {
-          e.stopPropagation();
-          if (!e.target.closest("a,button,input")) edit(site, view);
-        };
-      }
-      if (entry.note) markdown(site?.note ? note2.createDiv() : note2, entry.note);
-      else if (!site?.note) {
-        row.addClass("co-row-empty-note");
-        note2.addClass("co-note-empty");
-        note2.textContent = "添加注释";
-      }
-      editOnDoubleClick(note2);
-      note2.onkeydown = (e) => {
-        if (e.target === note2 && e.key === "Enter") {
-          e.preventDefault();
-          edit(site?.note && !entry.note ? site : entry, view);
-        }
-      };
-      const actions = row.createDiv({ cls: "co-actions" });
-      const detailButton = entry.detail ? button5(actions, "co-action co-detail-toggle", "", "显示详情", () => change("detail")) : void 0;
-      if (detailButton) (0, import_obsidian14.setIcon)(detailButton, "message-square-text");
-      const extras = actions.createDiv({ cls: "co-extras" });
-      if (status && !entry.status) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
-      if (favorite) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-favorite", "", "收藏或取消收藏", () => favorite(entry, view)), "bookmark");
-      if (relations2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-relations-open", "", "源码关系", () => relations2(entry, view)), "network");
-      if (store.openEditor) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-open-editor", "", "在编辑器中打开", () => store.openEditor(editorRange(entry))), "terminal");
-      const sourceButton = button5(
-        actions,
-        "co-source-toggle",
-        "",
-        this.sourceOpen ? "收起本节点源码" : "展开本节点源码",
-        () => change("source")
-      );
-      (0, import_obsidian14.setIcon)(sourceButton, "code-xml");
-      sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
-      const link = actions.createEl("a", {
-        cls: "co-ref",
-        text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
-        attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" }
-      });
-      (0, import_obsidian14.setIcon)(link.createSpan(), "arrow-up-right");
-      if (entry.ref.repo.startsWith("local:")) {
-        link.title = "在编辑器中打开";
-        link.onclick = (e) => {
-          e.preventDefault();
-          store.openEditor?.(editorRange(entry));
-        };
-      }
-      link.addEventListener("click", (e) => e.stopPropagation());
-      const call = site ?? (entry.kind === "call" ? entry : void 0);
-      if (call && definition2) {
-        const dispatch = !call.target && relations2 && hasDispatch(call.detail);
-        const action = call.target ? "进入定义" : dispatch ? "源码关系" : "关联定义";
-        const go = button5(left, "co-call-target", "", action, () => dispatch ? relations2(call, view) : definition2(call, view, call, false));
-        (0, import_obsidian14.setIcon)(go, call.target ? "arrow-up-right" : dispatch ? "network" : "link");
-        go.title = call.target ? "进入定义 · " + call.target : dispatch ? "查看条件实现与候选" : "关联已有节点或粘贴函数定义";
-        if (call.target || dispatch) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-relink", "", "更改定义关联", () => definition2(call, view, call, true)), "link");
-      }
-      if (site) {
-        title.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
-        if (read2) button5(left, "co-site-location", label(site.ref), "查看调用点 " + label(site.ref), () => read2(site, view));
-        (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "编辑调用点", () => edit(site, view)), "pencil-line");
-      }
-      if (snippet2 && read2) (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "查看逻辑块 " + label(snippet2.ref), () => read2(snippet2, view)), "locate");
-      if (references && (!entry.kind || entry.kind === "function")) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
-      (0, import_obsidian14.setIcon)(button5(extras, "co-action", "+", "添加子节点", () => add2(view, entry)), "plus");
-      (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
-      if (access && (!decl || decl.field)) {
-        const incoming = !!decl?.field;
-        (0, import_obsidian14.setIcon)(button5(extras, "co-action co-fields", "", incoming ? "已记录访问" : "关联字段", () => access(entry, view)), incoming ? "list-tree" : "list-plus");
-      }
-      if (version2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-version", "", "对比源码版本", () => version2(entry, view)), "git-compare");
-      if (hasChildren) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-show-flow", "", "查看流程", () => navigate({ focus: entry.id })), "list-tree");
-      if (read2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
-      if (remove) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
-      let dispose;
-      if (this.sourceOpen) {
-        const saved = positions.get(view) || /* @__PURE__ */ new Map();
-        positions.set(view, saved);
-        const sections2 = sectionFolds(this.scope, entry, this.children);
-        const key3 = this.scope + "@" + entry.id + "@" + entry.ref.url;
-        const position = saved.get(key3)?.() ?? {
-          top: 0,
-          left: 0,
-          before: 0,
-          after: 0,
-          contextOpen: false,
-          folded: sections2.load()
-        };
-        const preserve = (scroll, commit, next = entry.ref) => {
-          const target = this.scope + "@" + entry.id + "@" + next.url;
-          const last = saved.get(target);
-          const position2 = expandedPosition(scroll, entry.ref, next);
-          saved.set(target, () => position2);
-          const result = commit();
-          if (!result) {
-            if (last) saved.set(target, last);
-            else saved.delete(target);
-          }
-          return result;
-        };
-        let current;
-        dispose = renderPreview(body, entry.ref, store, void 0, () => edit(entry, view), {
-          editor: view,
-          notes: entry.lineNotes,
-          position,
-          annotationRenderer: () => noteRenderer(app, view),
-          ready: (_nav, _code, read3) => {
-            current = read3;
-            saved.set(key3, read3);
-          },
-          save: (line, text, scroll, owner) => preserve(scroll, () => annotate?.(owner || entry, view, line, text) ?? false),
-          ranges: extract ? {
-            externalDefinition: externalDefinitions(app, view.state.field(import_obsidian14.editorInfoField, false)?.file?.path || ""),
-            entry,
-            children: this.children,
-            onFold: sections2.save,
-            inlineOnly: this.inlineOnly,
-            toggleLayout: () => change("inline"),
-            tree: { closed: this.collapsed, expand: (ids2) => view.dispatch({ effects: revealParents.of([entry.id, ...ids2]) }) },
-            edit: (child) => edit(child, view),
-            status: status ? (child) => status(child, view) : void 0,
-            addField: orders ? (line) => orders.addField(view, entry, line) : void 0,
-            symbol: relations2 ? (e, s) => relations2(e, view, s) : void 0,
-            access: access ? (e, selection) => access(e, view, selection) : void 0,
-            follow: definition2 ? (child) => definition2(entry, view, child, false) : void 0,
-            relink: definition2 ? (child) => definition2(entry, view, child, true) : void 0,
-            locate: (child) => {
-              view.dispatch({ effects: [
-                revealParents.of([child.id, ...this.children.find((e) => e.id === child.id)?.ancestors || [entry.id]]),
-                import_view.EditorView.scrollIntoView(child.from, { y: "center" })
-              ] });
-              view.requestMeasure({
-                read: () => view.dom.querySelector('[data-co-id="' + child.id + '"],[data-co-site="' + child.id + '"],[data-co-snippet="' + child.id + '"]'),
-                write: (target) => target?.querySelector(".co-title")?.focus({ preventScroll: true })
-              });
-            },
-            apply: (draft, more, scroll) => extract(entry, view, draft, more, (commit) => preserve(
-              scroll,
-              commit,
-              draft.mode === "expand" ? expanded(entry.ref, draft.ref) : entry.ref
-            ))
-          } : void 0
-        });
-        const stop = dispose;
-        dispose = () => {
-          if (current && saved.get(key3) === current) {
-            const pos = current();
-            saved.set(key3, () => pos);
-          }
-          stop();
-        };
-      }
-      let detail, unloadDetail;
-      const refresh = (open, any, numbered) => {
-        showNumber?.(numbered);
-        if (numberTool) {
-          const label2 = numbered ? "隐藏编号" : "显示编号";
-          numberTool.title = label2;
-          numberTool.setAttribute("aria-label", label2);
-          numberTool.setAttribute("aria-pressed", String(numbered));
-          numberTool.querySelector(".co-tool-label").textContent = label2;
-        }
-        if (detailTool) {
-          const label2 = any ? "隐藏详情" : "显示详情";
-          detailTool.title = label2;
-          detailTool.setAttribute("aria-label", label2);
-          detailTool.setAttribute("aria-pressed", String(any));
-          detailTool.querySelector(".co-tool-label").textContent = label2;
-        }
-        if (!detailButton) return;
-        detailButton.title = open ? "隐藏详情" : "显示详情";
-        detailButton.setAttribute("aria-label", detailButton.title);
-        detailButton.setAttribute("aria-expanded", String(open));
-        if (open && !detail) {
-          detail = body.createDiv({ cls: "co-detail" });
-          const renderer = noteRenderer(app, view);
-          unloadDetail = renderer.unload;
-          renderer.markdown(detail, accessDetail(entry.detail));
-          editOnDoubleClick(detail);
-        } else if (!open && detail) {
-          unloadDetail?.();
-          unloadDetail = void 0;
-          detail.remove();
-          detail = void 0;
-        }
-      };
-      refresh(this.detailOpen, this.anyDetail, this.numbered);
-      refreshRow.set(host, refresh);
-      cleanup2.set(host, () => {
-        unbindBasket?.();
-        dispose?.();
-        unloadDetail?.();
-        unload();
-      });
-      return host;
-    }
-    destroy(dom) {
-      cleanup2.get(dom)?.();
-      cleanup2.delete(dom);
-      refreshRow.delete(dom);
-    }
-    ignoreEvent() {
-      return true;
-    }
-  }
-  class CalloutOutline extends import_view.WidgetType {
-    constructor(items2) {
-      super();
-      this.items = items2;
-    }
-    eq(other) {
-      return other instanceof CalloutOutline && this.items.length === other.items.length && this.items.every((item, i) => item.eq(other.items[i]));
-    }
-    toDOM(view) {
-      const root2 = createDiv();
-      root2.className = "co-callout-outline";
-      for (const item of this.items) root2.appendChild(item.toDOM(view));
-      return root2;
-    }
-    updateDOM(root2, view, previous) {
-      if (!(previous instanceof CalloutOutline) || root2.children.length !== previous.items.length) return false;
-      const old = new Map(previous.items.map((item, i) => [item.row.entry.id, { item, dom: root2.children[i] }]));
-      let next = root2.firstElementChild;
-      for (const item of this.items) {
-        const prior = old.get(item.row.entry.id);
-        if (prior && (item.eq(prior.item) || item.updateDOM(prior.dom, view, prior.item))) {
-          old.delete(item.row.entry.id);
-          if (prior.dom !== next) root2.insertBefore(prior.dom, next);
-          next = prior.dom.nextElementSibling;
-        } else {
-          root2.insertBefore(item.toDOM(view), next);
-        }
-      }
-      for (const { item, dom } of old.values()) {
-        item.destroy(dom);
-        dom.remove();
-      }
-      return true;
-    }
-    destroy(root2) {
-      this.items.forEach((item, i) => item.destroy(root2.children[i]));
-    }
-  }
-  class FormatWarning extends import_view.WidgetType {
-    constructor(version3) {
-      super();
-      this.version = version3;
-    }
-    eq(other) {
-      return other.version === this.version;
-    }
-    toDOM() {
-      const span = createSpan();
-      span.className = "co-format-warning";
-      span.textContent = "Code Outline · " + (this.version ? "不支持格式 " + this.version : "格式标记异常") + "，插件只读";
-      return span;
-    }
-  }
-  const parsed = /* @__PURE__ */ new WeakMap();
-  function snapshot(state) {
-    let result = parsed.get(state.doc);
-    if (!result) {
-      const text = state.doc.toString();
-      const note2 = text.includes("^co-") || /code-outline/i.test(text) ? scanNote(text) : void 0;
-      result = note2 ? { entries: parseScanned(note2), markers: note2.markers } : { entries: [], markers: [] };
-      parsed.set(state.doc, result);
-    }
-    return result;
-  }
-  const entriesFor = (state) => snapshot(state).entries;
-  function decorate(state, ui) {
-    const numbered = orders?.settings(ui.scope).numbered ?? false;
-    if (!state.field(import_obsidian14.editorLivePreviewField, false)) return import_view.Decoration.none;
-    const note2 = snapshot(state);
-    const { entries, markers } = note2;
-    const ids2 = () => note2.ids ?? (note2.ids = blockIdLines(state.doc.toString()));
-    const rows = rowsFor(entries, ui.tree);
-    const ranges = [];
-    const starts = /* @__PURE__ */ new Map();
-    for (const m of markers) {
-      if (!m.supported) {
-        ranges.push(import_view.Decoration.widget({ widget: new FormatWarning(m.version), side: 1 }).range(m.headerEnd));
-      } else if (m.first !== void 0) starts.set(m.first, m);
-    }
-    const closed = (row) => row.hasChildren && ui.tree.has(row.entry.id);
-    const showSource = (row) => !ui.group.has(row.block) && !ui.flow.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
-    const collapsed = new Set(rows.filter(closed).map((r) => r.entry.id));
-    const linked = /* @__PURE__ */ new Map();
-    const embedded = /* @__PURE__ */ new Set();
-    if (extract && ui.source.size) {
-      const localDefinition = localDefinitions(rows, () => state.doc.toString());
-      rows.forEach((row, index) => {
-        const { entry } = row;
-        if (embedded.has(entry.id) || !showSource(row)) return;
-        const matches = descendants(rows, index, localDefinition);
-        linked.set(entry.id, matches);
-        if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
-      });
-    }
-    const groups = /* @__PURE__ */ new Map();
-    const mixed = new Set(rows.filter((r) => !r.first && !r.depth).map((r) => r.block));
-    for (const { entry, first, block } of rows) {
-      if (!first || entry.kind !== "function" || mixed.has(block)) continue;
-      const key3 = groupId(entry);
-      if (!key3) continue;
-      const tabs = groups.get(key3) ?? [];
-      const title = starts.get(entry.from)?.heading?.title;
-      tabs.push({ entry, label: title?.split(" · ").slice(1).join(" · ") || entry.ref.sha.slice(0, 8) });
-      groups.set(key3, tabs);
-    }
-    for (const [key3, tabs] of groups) {
-      if (tabs.length < 2 || new Set(tabs.map((t2) => t2.entry.ref.sha)).size !== tabs.length) groups.delete(key3);
-      else if (new Set(tabs.map((t2) => t2.label)).size !== tabs.length)
-        for (const tab of tabs) tab.label = tab.entry.ref.sha.slice(0, 12);
-    }
-    for (let start2 = 0; start2 < rows.length; ) {
-      const block = rows[start2].block;
-      const raw = ui.raw.has(block);
-      let detail = false, source = false, folded = false, restore = false, callout = false;
-      let end2 = start2;
-      do {
-        const row = rows[end2++];
-        const { id, detail: content2 } = row.entry;
-        detail || (detail = ui.detail.has(id));
-        source || (source = ui.source.has(id));
-        folded || (folded = closed(row));
-        restore || (restore = ui.lastSource.has(id));
-        callout || (callout = /^\s*>[ \t>]*\[!/m.test(content2));
-      } while (rows[end2]?.block === block);
-      const groupClosed = ui.group.has(block);
-      const root2 = rows[start2].entry;
-      const marker = starts.get(root2.from);
-      const selected = perspective?.() || "", prefix3 = root2.ref.repo.toLowerCase() + "@";
-      const reading = selected.startsWith(prefix3) ? selected.slice(prefix3.length) : "";
-      const key3 = groupId(root2), tabs = key3 && groups.get(key3);
-      if (tabs && tabs.some((t2) => t2.entry === root2)) {
-        const active = tabs.find((t2) => t2.entry.id === ui.versions.get(key3)) ?? tabs.find((t2) => t2.entry.ref.sha === reading) ?? tabs.find((t2) => bindings(t2.entry).some((b) => b.ref.sha === reading)) ?? tabs[0];
-        if (active.entry !== root2) {
-          ranges.push(import_view.Decoration.replace({ block: true }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
-          start2 = end2;
-          continue;
-        }
-      }
-      const title = marker?.heading?.title || root2.title;
-      const flowState = ui.flow.get(block);
-      const flow2 = flowState && !groupClosed ? { state: flowState, rows: rows.slice(start2, end2) } : void 0;
-      const scope = rows.slice(start2, end2);
-      const compact = raw || flow2 || groupClosed || numbered ? scope : compactRows(scope, ids2, (e) => ui.source.has(e.id));
-      const layout = compact === scope ? "" : ui.full.has(block) ? "full" : "compact";
-      const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry, r])) : void 0;
-      const display = (i) => projected ? projected.get(rows[i].entry) : rows[i];
-      const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout].join(",");
-      const items2 = [];
-      for (let i = start2; i < end2; i++) {
-        const row = display(i), entry = row.entry;
-        if (groupClosed || flow2) i = end2 - 1;
-        else if (!raw) while (i + 1 < end2) {
-          const next = display(i + 1);
-          if (next && !next.hidden && !embedded.has(next.entry.id)) break;
-          i++;
-        }
-        const from = row.first && marker ? marker.from : entry.from;
-        const folded2 = ui.tree.has(entry.id) || !!(row.site && row.site.id === row.parent && ui.tree.has(row.site.id));
-        const widget = new OutlineWidget(
-          ui.scope,
-          row,
-          !folded2 && showSource(row),
-          folded2,
-          ui.detail.has(entry.id),
-          raw ? state.doc.sliceString(from, entry.to) : null,
-          row.first ? toolbar : "",
-          row.first ? title : "",
-          groupClosed,
-          row.first && detail,
-          linked.get(entry.id) || [],
-          ui.inline.has(entry.id),
-          collapsed,
-          numbered,
-          flow2,
-          tabs || void 0,
-          reading
-        );
-        if (callout) items2.push(widget);
-        else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
-      }
-      if (callout) {
-        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items2) }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
-      }
-      start2 = end2;
-    }
-    return import_view.Decoration.set(ranges, true);
-  }
-  const scopeFor = (state) => noteScope(app, state.field(import_obsidian14.editorInfoField, false)?.file?.path);
-  function initial(state, scope) {
-    const ui = {
-      scope,
-      full: /* @__PURE__ */ new Set(),
-      versions: /* @__PURE__ */ new Map(),
-      flow: /* @__PURE__ */ new Map(),
-      group: /* @__PURE__ */ new Set(),
-      inline: /* @__PURE__ */ new Set(),
-      raw: /* @__PURE__ */ new Set(),
-      lastSource: /* @__PURE__ */ new Set(),
-      source: /* @__PURE__ */ new Set(),
-      tree: /* @__PURE__ */ new Set(),
-      detail: /* @__PURE__ */ new Set()
-    };
-    loadFolds(scope, entriesFor(state), ui);
-    return ui;
-  }
-  const field = import_state2.StateField.define({
-    create(state) {
-      const ui = initial(state, scopeFor(state));
-      return { ...ui, decorations: decorate(state, ui) };
-    },
-    update(value, tr2) {
-      const scope = scopeFor(tr2.state);
-      const loading = value.scope !== scope || tr2.docChanged && !tr2.startState.doc.length;
-      let changed2 = loading || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian14.editorLivePreviewField, false) !== tr2.state.field(import_obsidian14.editorLivePreviewField, false);
-      const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
-      if (focus) changed2 = true;
-      if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr2.state, scope) : { scope, full: new Set(value.full), versions: new Map(value.versions), flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
-      const activate = (id) => {
-        const rows = rowsFor(entriesFor(tr2.state));
-        const block = rows.find((r) => r.entry.id === id)?.block;
-        const root2 = rows.find((r) => r.entry.id === block)?.entry;
-        const key3 = root2 && groupId(root2);
-        if (key3 && root2) ui.versions.set(key3, root2.id);
-      };
-      if (focus) activate(focus.id);
-      if (tr2.docChanged && ui.tree.size) {
-        for (const row of rowsFor(entriesFor(tr2.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
-      }
-      for (const effect of tr2.effects) {
-        if (effect.is(readingVersionChanged)) ui.versions.clear();
-        if (effect.is(showFlow)) {
-          const { block, state } = effect.value;
-          ui.raw.delete(block);
-          ui.flow.set(block, state);
-          changed2 = true;
-        }
-        if (effect.is(revealParents)) {
-          activate(effect.value[0]);
-          for (const id2 of effect.value.slice(1)) {
-            ui.tree.delete(id2);
-            ui.inline.delete(id2);
-          }
-          const block = rowsFor(entriesFor(tr2.state)).find((r) => effect.value[0] === r.entry.id)?.block;
-          if (block) {
-            ui.group.delete(block);
-            ui.raw.delete(block);
-            ui.flow.delete(block);
-          }
-          changed2 = true;
-        }
-        if (effect.is(allRows) || effect.is(blockAction)) {
-          changed2 = true;
-          const block = effect.is(blockAction) ? effect.value.block : void 0;
-          const action = effect.is(blockAction) ? effect.value.action : effect.value;
-          const rows = rowsFor(entriesFor(tr2.state)).filter((r) => !block || r.block === block);
-          const remember = rows.some((r) => ui.source.has(r.entry.id));
-          const parents = new Map(rows.map((r) => [r.entry.id, r.parent]));
-          const restore = rows.some((r) => ui.lastSource.has(r.entry.id));
-          for (const row of rows) {
-            const id2 = row.entry.id;
-            switch (action) {
-              case "raw":
-                ui.flow.delete(row.block);
-                ui.raw.add(row.block);
-                break;
-              case "outline":
-                ui.flow.delete(row.block);
-                ui.raw.delete(row.block);
-                break;
-              case "restoreSource":
-                if (restore ? ui.lastSource.has(id2) : row.first) {
-                  ui.source.add(id2);
-                  for (let p = id2; p; p = parents.get(p)) ui.tree.delete(p);
-                }
-                break;
-              case "hideSource":
-                if (remember) {
-                  if (ui.source.has(id2)) ui.lastSource.add(id2);
-                  else ui.lastSource.delete(id2);
-                }
-                ui.source.delete(id2);
-                break;
-              case "expand":
-                ui.tree.delete(id2);
-                ui.inline.delete(id2);
-                break;
-              case "fold":
-                if (!row.depth && row.hasChildren) ui.tree.add(id2);
-                else ui.tree.delete(id2);
-                break;
-              case "details":
-                if (row.entry.detail) ui.detail.add(id2);
-                break;
-              case "hideDetails":
-                ui.detail.delete(id2);
-                break;
-            }
-          }
-        }
-        if (!effect.is(toggle)) continue;
-        const { kind, id, unfold } = effect.value;
-        if (unfold && (kind === "source" || kind === "tree")) {
-          ui.tree.delete(unfold);
-          ui.tree.delete(id);
-          if (kind === "source") ui.source.add(id);
-        } else if (kind === "source" && ui.tree.delete(id)) ui.source.add(id);
-        else if (!ui[kind].delete(id)) ui[kind].add(id);
-        changed2 = true;
-      }
-      if (!changed2) return value;
-      return { ...ui, decorations: decorate(tr2.state, ui) };
-    },
-    provide: (f) => import_view.EditorView.decorations.from(f, (value) => value.decorations)
-  });
-  const persist = import_view.EditorView.updateListener.of((update) => {
-    if (!update.transactions.some((tr2) => tr2.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
-    const ui = update.state.field(field);
-    saveFolds(ui.scope, entriesFor(update.state), ui);
-  });
-  return [field, persist, import_view.EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
-}
-
-// src/tree.ts
-function heading2(title) {
-  if (!title.trim() || /[\r\n]/.test(title)) throw Error("请输入单行大纲标题。");
-  return "## " + title.trim();
-}
-function outlineHeader(value) {
-  return FORMAT_MARKER + "\n" + heading2(value.outlineTitle?.trim() || value.title) + "\n";
-}
-function retab(text, old, next) {
-  if (old === next) return text;
-  return text.split("\n").map((line) => {
-    if (!line) return "";
-    if (!line.startsWith(old)) throw Error("缩进不一致，请先在源码模式整理这段列表。");
-    return next + line.slice(old.length);
-  }).join("\n");
-}
-var OutlineTree = class {
-  constructor(text, manual = /* @__PURE__ */ new Set()) {
-    this.text = text;
-    this.manual = manual;
-    this.nodes = [];
-    this.byId = /* @__PURE__ */ new Map();
-    this.unsafe = /* @__PURE__ */ new Set();
-    const note2 = scanNote(text);
-    this.markers = note2.markers;
-    for (const row of rowsFor(parseScanned(note2))) {
-      if (row.entry.unsafeMetadata) this.unsafe.add(row.block);
-      const parent = row.parent ? this.byId.get(row.parent) : void 0;
-      const n = { block: row.block, entry: row.entry, parent, depth: row.depth, index: this.nodes.length, end: row.entry.to, count: 0 };
-      this.nodes.push(n);
-      this.byId.set(row.entry.id, n);
-      if (parent) parent.firstChild ?? (parent.firstChild = n);
-    }
-    for (let i = this.nodes.length - 1; i >= 0; i--) {
-      const n = this.nodes[i];
-      if (n.parent) {
-        n.parent.end = Math.max(n.parent.end, n.end);
-        n.parent.count += n.count + 1;
-      }
-    }
-  }
-  blocked(pos) {
-    return blockedAt(this.markers, pos);
-  }
-  duplicates() {
-    if (this.duplicateBlocks) return this.duplicateBlocks;
-    const result = /* @__PURE__ */ new Map();
-    for (const [id, lines] of blockIdLines(this.text)) {
-      const node = this.byId.get(id);
-      if (node && lines.length > 1) {
-        const issue = "#^" + id + " · 第 " + lines.join("、") + " 行";
-        const old = result.get(node.block);
-        result.set(node.block, old ? old + "，" + issue : issue);
-      }
-    }
-    return this.duplicateBlocks = result;
-  }
-  writable(n, path = "") {
-    const duplicate = this.duplicates().get(n.block);
-    if (duplicate) throw Error("重复块 ID · " + path + duplicate + "，请先在源码模式核对。");
-    if (this.byId.get(n.entry.id) !== n || this.unsafe.has(n.block))
-      throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
-  }
-  formatReport() {
-    const roots = new Set(this.nodes.filter((n) => n.entry.id === n.block).map((n) => n.entry.from));
-    const explicit = this.markers.filter((m) => m.supported && m.first !== void 0 && roots.has(m.first)).length;
-    const total = new Set(this.nodes.map((n) => n.block)).size;
-    const lines = ["Format 1 大纲 " + total + " 个，其中未标记 " + Math.max(0, total - explicit) + " 个。"];
-    for (const m of this.markers) {
-      if (!m.supported) lines.push("第 " + m.line + " 行 · " + (m.version ? "不支持格式 " + m.version : "格式标记异常") + "，插件已禁止写入。");
-      else if (m.first === void 0 || !roots.has(m.first)) lines.push("第 " + m.line + " 行 · 格式标记后没有可识别的大纲。");
-    }
-    for (const issue of this.duplicates().values()) lines.push("重复块 ID · " + issue + "，已停止该大纲的结构化编辑。");
-    if (this.unsafe.size) lines.push(this.unsafe.size + " 个大纲存在无法安全写回的元数据。");
-    return lines.join("\n");
-  }
-  // An edit in a neighboring block must not change the text or boundaries
-  // of any protected list (including a version that uses unfamiliar syntax).
-  verifyProtected(next) {
-    const frozen = (tree) => tree.markers.filter((m) => !m.supported).map((m) => tree.text.slice(m.from, m.to));
-    const before = frozen(this), after = frozen(next);
-    for (const { entry, parent } of next.nodes) {
-      if (!hasDeclaration(entry)) continue;
-      const old = this.byId.get(entry.id);
-      if (old && old.parent?.entry.id === parent?.entry.id && old.entry.ref.url === entry.ref.url && old.parent?.entry.ref.url === parent?.entry.ref.url && this.text.slice(old.entry.from, old.entry.to) === next.text.slice(entry.from, entry.to)) continue;
-      const d = declaration(entry);
-      if (!d) throw Error("声明标记与源码范围不符，请检查 " + entry.title + " 的永久链接。");
-      if (d.field ? !parent || declaration(parent.entry)?.qualified !== d.name || !contains(parent.entry.ref, entry.ref) : !!parent && entry.kind !== "struct")
-        throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
-    }
-    if (before.length !== after.length || before.some((text, i) => text !== after[i]))
-      throw Error("操作会影响未知格式的大纲，已取消。");
-  }
-  verifyClassMembers(next, id, value) {
-    const added = /* @__PURE__ */ new Map();
-    if (!value?.classMembers?.length) return added;
-    const root2 = next.byId.get(id)?.entry;
-    if (!root2 || root2.kind !== "class" || root2.ref.url !== value.ref.url || root2.unsafeMetadata || !/\.rs$/i.test(root2.ref.path))
-      throw Error("请重新核对 Rust class 的源码范围。");
-    const check = (childId, parentId, ref) => {
-      const child = next.byId.get(childId);
-      if (this.byId.has(childId) || added.has(childId) || child?.parent?.entry.id !== parentId || child.entry.unsafeMetadata || child.entry.ref.url !== ref.url || !contains(child.parent.entry.ref, ref))
-        throw Error("成员的源码范围或归属有误，已取消拆分。");
-      added.set(childId, parentId);
-      return child.entry;
-    };
-    for (const member2 of value.classMembers) {
-      const entry = check(member2.id, id, member2.ref);
-      if (entry.kind !== member2.kind || entry.title !== member2.title || declaration(entry)?.name !== member2.declaration?.name)
-        throw Error("成员无法安全写入，请核对拆分预览。");
-      for (const field of member2.fields || []) {
-        const child = check(field.id, member2.id, field.ref);
-        if (declaration(child)?.field !== field.field || child.fieldType !== (field.fieldType || void 0))
-          throw Error("字段无法安全写入，请核对拆分预览。");
-      }
-    }
-    return added;
-  }
-  parents(exclude, block = exclude?.block) {
-    const names = [];
-    const result = [];
-    for (const n of this.nodes) {
-      if (block && block !== n.block) continue;
-      if (exclude && n.index >= exclude.index && n.index <= exclude.index + exclude.count) continue;
-      names.length = n.depth;
-      names.push(n.entry.title);
-      const { id, title, ref } = n.entry;
-      result.push({ id, title, ref, parentId: n.parent?.entry.id || "", depth: n.depth, path: names.join(" › ") });
-    }
-    return result;
-  }
-  root(n) {
-    while (n.parent) n = n.parent;
-    return n;
-  }
-  childIndent(parent) {
-    const indent = parent.entry.indent;
-    if (parent.firstChild) return parent.firstChild.entry.indent;
-    const unit = parent.parent && indent.startsWith(parent.parent.entry.indent) ? indent.slice(parent.parent.entry.indent.length) : indent.includes("	") ? "	" : "  ";
-    return indent + unit;
-  }
-  // Protect ordinary Markdown (e.g. a task list, nested fence, or continuation)
-  // that follows a node but was deliberately not included by the parser.
-  checkBoundary(n) {
-    const next = this.text.slice(n.end).match(/^\n(?:[ \t]*\n)*([ \t]*)\S/);
-    if (next && width(next[1]) > width(n.entry.indent))
-      throw Error("这个节点后有混排的缩进内容。请先在源码模式确认范围，以免误移或误删。");
-  }
-  siblings(block, parent, exclude) {
-    return this.nodes.filter((n) => n.block === block && n.parent === parent && n !== exclude);
-  }
-  comparable(parent, value) {
-    return value.kind !== "function" && sameFile(parent.entry.ref, value.ref);
-  }
-  // All positions are gaps between complete sibling subtrees. A gap after
-  // the final line is represented by end + 1, even at EOF.
-  gap(block, parent, value, exclude) {
-    const siblings = this.siblings(block, parent, exclude);
-    const choice2 = value.placement;
-    if (choice2?.at === "before" || choice2?.at === "after") {
-      const ref = siblings.find((s) => s.entry.id === choice2.ref);
-      if (!ref) throw Error("参考节点已变化，请重新选择同级节点。");
-      return choice2.at === "before" ? ref.entry.from : ref.end + 1;
-    }
-    if (!siblings.length) {
-      if (parent) return parent.entry.to + 1;
-      return exclude.entry.from;
-    }
-    if (choice2?.at === "first") return siblings[0].entry.from;
-    if (parent && this.comparable(parent, value) && (choice2?.at === "auto" || !choice2 && !this.manual.has(parent.entry.id))) {
-      const next = siblings.find((s) => this.comparable(parent, s.entry) && s.entry.ref.start > value.ref.start);
-      if (next) return next.entry.from;
-    }
-    return siblings[siblings.length - 1].end + 1;
-  }
-  checkGap(block, gap) {
-    const before = this.nodes.find((n) => n.end + 1 === gap && n.block === block);
-    if (before) this.checkBoundary(before);
-  }
-  insertAt(gap, text) {
-    if (gap > this.text.length) return { from: gap - 1, to: gap - 1, insert: "\n" + text };
-    return { from: gap, to: gap, insert: text + "\n" };
-  }
-  relocate(n, parent, gap, content2) {
-    this.checkBoundary(n);
-    if (parent) this.checkBoundary(parent);
-    this.checkGap(n.block, gap);
-    const start2 = n.entry.from, end2 = n.end;
-    const indent = parent ? this.childIndent(parent) : this.root(n).entry.indent;
-    const moved = retab(content2, n.entry.indent, indent);
-    if (gap === start2 || gap === end2 + 1) return [{ from: start2, to: end2, insert: moved }];
-    if (gap < start2) return [{ from: gap, to: end2, insert: moved + "\n" + this.text.slice(gap, start2 - 1) }];
-    if (gap > end2 + 1) return [{ from: start2, to: gap - 1, insert: this.text.slice(end2 + 1, gap - 1) + "\n" + moved }];
-    throw Error("不能把节点移入自己的子树。");
-  }
-  move(n, action) {
-    this.writable(n);
-    const siblings = this.siblings(n.block, n.parent);
-    const i = siblings.indexOf(n);
-    let parent = n.parent, position;
-    switch (action.type) {
-      case "up":
-      case "down": {
-        const ref = siblings[i + (action.type === "up" ? -1 : 1)];
-        if (!ref) return;
-        position = { at: action.type === "up" ? "before" : "after", ref: ref.entry.id };
-        break;
-      }
-      case "first":
-      case "last":
-        position = { at: action.type };
-        break;
-      case "indent":
-        if (!i) return;
-        parent = siblings[i - 1];
-        position = { at: "last" };
-        break;
-      case "outdent":
-        if (!parent) return;
-        position = { at: "after", ref: parent.entry.id };
-        parent = parent.parent;
-        break;
-      default: {
-        const target = this.byId.get(action.target || "");
-        if (!target || target.block !== n.block) throw Error("只能在同一大纲内移动节点。");
-        if (target.index >= n.index && target.index <= n.index + n.count)
-          throw Error("不能移到自身或后代节点。");
-        parent = action.type === "inside" ? target : target.parent;
-        if (!action.cross && parent !== n.parent) throw Error("跨层级拖动时请按住 Shift。");
-        position = action.type === "inside" ? { at: "last" } : { at: action.type, ref: target.entry.id };
-      }
-    }
-    const parentId = parent?.entry.id || "";
-    const gap = this.gap(n.block, parent, { ...n.entry, parentId, placement: position }, n);
-    if (parent === n.parent && (gap === n.entry.from || gap === n.end + 1)) return;
-    return { parentId, changes: this.relocate(n, parent, gap, this.text.slice(n.entry.from, n.end)) };
-  }
-  sortChildren(parent) {
-    this.writable(parent);
-    const slots = this.siblings(parent.block, parent).filter((n) => this.comparable(parent, n.entry));
-    const ordered = [...slots].sort((a4, b) => a4.entry.ref.start - b.entry.ref.start);
-    const changes = [];
-    slots.forEach((slot, i) => {
-      const src = ordered[i];
-      if (src === slot) return;
-      this.checkBoundary(slot);
-      changes.push({
-        from: slot.entry.from,
-        to: slot.end,
-        insert: retab(this.text.slice(src.entry.from, src.end), src.entry.indent, slot.entry.indent)
-      });
-    });
-    return changes;
-  }
-  removeRange(n) {
-    const last = this.nodes[n.index + n.count + 1]?.block !== n.block;
-    const marker = last && n.block === n.entry.id && this.markers.find((m) => m.supported && m.first === n.entry.from);
-    const start2 = marker ? marker.from : n.entry.from, end2 = n.end;
-    if (this.text[end2] === "\n") return { from: start2, to: end2 + 1, insert: "" };
-    return { from: Math.max(0, start2 - 1), to: end2, insert: "" };
-  }
-  target(id) {
-    if (!id) return void 0;
-    const node = this.byId.get(id);
-    if (!node) throw Error("找不到选中的父节点，请重新选择。");
-    return node;
-  }
-  renameOutline(n, title) {
-    this.writable(n);
-    if (n.block !== n.entry.id) throw Error("大纲首项已变化，请重新选择。");
-    const marker = this.markers.find((m) => m.first === n.entry.from);
-    const line = heading2(title);
-    if (marker?.heading) {
-      const { from: from2, to } = marker.heading;
-      return [{ from: from2, to, insert: line }];
-    }
-    const from = n.entry.from;
-    return [{ from, to: from, insert: (marker ? "" : FORMAT_MARKER + "\n") + line + "\n" }];
-  }
-  splitOutlineIssue(n) {
-    if (declaration(n.entry)?.field) return "字段须保留在所属结构体下，请选择整个结构体。";
-    if (n.block === n.entry.id && this.nodes[n.index + n.count + 1]?.block !== n.block)
-      return "这个节点已经是独立大纲的唯一根节点。";
-  }
-  splitOutline(id, title) {
-    const { root: root2, text, remove } = this.exportSubtree(id);
-    const issue = this.splitOutlineIssue(root2);
-    if (issue) throw Error(issue);
-    const last = this.siblings(root2.block).at(-1);
-    this.checkBoundary(last);
-    const moved = retab(text, root2.entry.indent, "");
-    const right = this.text[last.end + 1] && this.text[last.end + 1] !== "\n" ? "\n" : "";
-    const outline = FORMAT_MARKER + "\n" + heading2(title.trim() || root2.entry.title) + "\n" + moved + right;
-    if (root2.end === last.end)
-      return [{ from: root2.entry.from, to: last.end, insert: "\n" + outline }];
-    return [remove, { from: last.end, to: last.end, insert: "\n\n" + outline }];
-  }
-  add(value, id, line, anchor, separate = false) {
-    if (anchor) this.writable(anchor);
-    else if (this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
-    if (separate) {
-      const last = anchor && this.nodes.filter((n) => n.block === anchor.block).at(-1);
-      const blank2 = !last && !line.text.trim();
-      const from = last?.end ?? (blank2 ? line.from : line.to);
-      const to = last?.end ?? line.to;
-      const before = this.text.slice(0, from), after = this.text.slice(to);
-      const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-      const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
-      return [{ from, to, insert: left + outlineHeader(value) + nodeText(value, id, "") + right }];
-    }
-    const parent = this.target(value.parentId);
-    if (parent) this.writable(parent);
-    const adjacent = this.nodes.find((n) => !line.text.trim() && n.entry.to + 1 === line.from || n.entry.from === line.to + 1);
-    const context = anchor || adjacent;
-    if (parent && context && parent.block !== context.block) throw Error("请选择同一大纲内的父节点。");
-    if (parent || anchor || adjacent && value.placement) {
-      const root2 = parent || this.root(context);
-      this.writable(root2);
-      const linkedSibling = parent && anchor?.parent === parent && !this.manual.has(parent.entry.id) && !this.comparable(parent, value);
-      const gap = anchor && !value.placement && (!parent || linkedSibling) ? (linkedSibling ? anchor : root2).end + 1 : this.gap(root2.block, parent, value);
-      this.checkGap(root2.block, gap);
-      const indent = parent ? this.childIndent(parent) : root2.entry.indent;
-      return [this.insertAt(gap, nodeText(value, id, indent))];
-    }
-    const blank = !line.text.trim();
-    if (adjacent) this.writable(adjacent);
-    const prefix3 = adjacent ? "" : outlineHeader(value);
-    return [{ from: blank ? line.from : line.to, to: line.to, insert: (blank ? "" : "\n") + prefix3 + nodeText(value, id, "") }];
-  }
-  split(n, draft, allocate) {
-    this.writable(n);
-    this.checkBoundary(n);
-    const e = n.entry;
-    const parts2 = sections(e.ref, draft.ref).map((ref) => ({
-      ref,
-      id: ref.url === draft.ref.url ? e.id : allocate(),
-      children: []
-    }));
-    const selected = parts2.find((p) => p.id === e.id);
-    const parents = /* @__PURE__ */ new Map();
-    for (const part of parts2) parents.set(part.id, n.parent?.entry.id || "");
-    for (let i = n.index + 1; i <= n.index + n.count; ) {
-      const child = this.nodes[i];
-      const { ref, id, title } = child.entry;
-      const part = contains(e.ref, ref) ? parts2.find((p) => contains(p.ref, ref)) : selected;
-      if (!part) throw Error("切点穿过子节点「" + title + "」" + label(ref) + "，请调整选区。");
-      parents.set(id, part.id);
-      part.children.push(this.text.slice(child.entry.from, child.end));
-      i += child.count + 1;
-    }
-    const original = this.text.slice(e.from, e.to);
-    const texts = parts2.map((part) => {
-      const { id, ref } = part;
-      const lineNotes = new Map([...e.lineNotes].filter(([line]) => ref.start <= line && line <= ref.end));
-      const value = part === selected ? { ...e, ref, title: draft.title, note: draft.note, lineNotes, parentId: parents.get(id) } : { ref, title: label(ref), note: "", detail: "", lineNotes, parentId: parents.get(id) };
-      const header2 = part === selected ? nodeText(value, id, e.indent, original, e) : nodeText(value, id, e.indent);
-      return [header2, ...part.children].join("\n");
-    });
-    return { changes: [{ from: e.from, to: n.end, insert: texts.join("\n") }], parents };
-  }
-  edit(n, value) {
-    this.writable(n);
-    const parent = this.target(value.parentId), e = n.entry;
-    if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
-    if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
-      throw Error("不能将节点移到自身或其子节点下。");
-    const updated = nodeText(value, e.id, e.indent, this.text.slice(e.from, e.to), e, this.childIndent(n));
-    if (parent === n.parent && !value.placement) return [{ from: e.from, to: e.to, insert: updated }];
-    const gap = !parent && !value.placement ? this.root(n).end + 1 : this.gap(n.block, parent, value, n);
-    return this.relocate(n, parent, gap, updated + this.text.slice(e.to, n.end));
-  }
-  /** The transfer planner works on the exact Markdown, not serialized nodes. */
-  exportSubtree(id, path = "") {
-    const n = this.target(id);
-    if (!n) throw Error("请选择源码节点。");
-    this.writable(n, path);
-    this.checkBoundary(n);
-    if (this.text.includes("\r")) throw Error("源笔记包含 CRLF，请先转换为 LF 再转移子树。");
-    const nodes = this.nodes.slice(n.index, n.index + n.count + 1);
-    for (const child of nodes) this.writable(child);
-    return { root: n, nodes, text: this.text.slice(n.entry.from, n.end), remove: this.removeRange(n) };
-  }
-  insertSubtree(content2, indent, title, anchorId, asChild = false) {
-    if (this.text.includes("\r")) throw Error("目标笔记包含 CRLF，请先转换为 LF 再转移子树。");
-    const anchor = this.target(anchorId || "");
-    if (anchor) {
-      this.writable(anchor);
-      if (asChild) {
-        this.checkBoundary(anchor);
-        const gap2 = anchor.end + 1;
-        this.checkGap(anchor.block, gap2);
-        return { change: this.insertAt(gap2, retab(content2, indent, this.childIndent(anchor))), parentId: anchor.entry.id };
-      }
-      const root2 = this.root(anchor);
-      const sibling = this.siblings(root2.block, void 0).at(-1);
-      this.writable(sibling);
-      this.checkBoundary(sibling);
-      const gap = sibling.end + 1;
-      this.checkGap(root2.block, gap);
-      return { change: this.insertAt(gap, retab(content2, indent, root2.entry.indent)), parentId: "" };
-    }
-    const moved = retab(content2, indent, "");
-    const prefix3 = !this.text || this.text.endsWith("\n\n") ? "" : this.text.endsWith("\n") ? "\n" : "\n\n";
-    return { change: { from: this.text.length, to: this.text.length, insert: prefix3 + FORMAT_MARKER + "\n" + heading2(title) + "\n" + moved + "\n" }, parentId: "" };
-  }
-  remove(n, subtree) {
-    this.writable(n);
-    this.checkBoundary(n);
-    if (subtree || !n.firstChild) return [this.removeRange(n)];
-    const promoted = this.text.slice(n.firstChild.entry.from, n.end);
-    return [{ from: n.entry.from, to: n.end, insert: retab(promoted, n.firstChild.entry.indent, n.entry.indent) }];
-  }
-};
-
-// src/transfer.ts
-function applyText(text, changes) {
-  let cursor = 0, result = "";
-  for (const c of [...changes].sort((a4, b) => a4.from - b.from || a4.to - b.to)) {
-    if (c.from < cursor || c.to < c.from || c.to > text.length) throw Error("编辑区间重叠或越界，已取消转移。");
-    result += text.slice(cursor, c.from) + c.insert;
-    cursor = c.to;
-  }
-  return result + text.slice(cursor);
-}
-function allocateId(used) {
-  let id;
-  do {
-    const bytes = new Uint8Array(8);
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
-    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-    id = "co-" + Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
-  } while (used.has(id));
-  return id;
-}
-function closingBackticks(text, run, from = 0) {
-  for (let at2 = text.indexOf(run, from); at2 >= 0; at2 = text.indexOf(run, at2 + run.length)) if (text[at2 - 1] !== "`" && text[at2 + run.length] !== "`") return at2;
-  return -1;
-}
-function wikiLinks(text) {
-  const links = [];
-  let offset = 0, fence = "", inline2 = "", comment2 = false;
-  for (const line of text.split("\n")) {
-    const marker = /^(?:[ \t]*(?:>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+))*[ \t]*(`{3,}|~{3,})(.*)\r?$/.exec(line);
-    if (fence) {
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
-      offset += line.length + 1;
-      continue;
-    }
-    if (marker && !comment2) {
-      fence = marker[1];
-      inline2 = "";
-      offset += line.length + 1;
-      continue;
-    }
-    let i = 0;
-    if (inline2) {
-      if (!line.trim()) inline2 = "";
-      else {
-        const end2 = closingBackticks(line, inline2);
-        if (end2 < 0) {
-          offset += line.length + 1;
-          continue;
-        }
-        i = end2 + inline2.length;
-        inline2 = "";
-      }
-    }
-    while (i < line.length) {
-      if (comment2) {
-        const end2 = line.indexOf("-->", i);
-        if (end2 < 0) break;
-        comment2 = false;
-        i = end2 + 3;
-        continue;
-      }
-      if (line.startsWith("<!--", i)) {
-        comment2 = true;
-        i += 4;
-        continue;
-      }
-      if (line[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (line[i] === "`") {
-        const run = /^`+/.exec(line.slice(i))[0], end2 = closingBackticks(line, run, i + run.length);
-        if (end2 >= 0) {
-          i = end2 + run.length;
-          continue;
-        }
-        const continuation2 = text.slice(offset + line.length + 1).split(/\n[ \t]*\n/, 1)[0];
-        if (continuation2.trim() && closingBackticks(continuation2, run) >= 0) {
-          inline2 = run;
-          break;
-        }
-        i += run.length;
-        continue;
-      }
-      if (line.startsWith("[[", i)) {
-        const match = /^\[\[([^[\]|\r\n]+)(\|[^[\]\r\n]*)?\]\]/.exec(line.slice(i));
-        if (match) {
-          links.push({ from: offset + i, to: offset + i + match[0].length, link: match[1], alias: match[2] || "" });
-          i += match[0].length;
-          continue;
-        }
-      }
-      i++;
-    }
-    offset += line.length + 1;
-  }
-  return links;
-}
-function splitLink(link) {
-  const hash2 = link.indexOf("#");
-  return hash2 < 0 ? { file: link, sub: "" } : { file: link.slice(0, hash2), sub: link.slice(hash2) };
-}
-function fullLink(path, from, sub, resolve2) {
-  if (path === from && sub) return sub;
-  for (const f of [path.replace(/\.md$/i, ""), path]) {
-    if (f && !/[#|[\]\r\n]/.test(f) && resolve2(f, from) === path) return f + sub;
-  }
-  throw Error("不能创建无歧义的链接：" + path + "（来源：" + from + "）");
-}
-function linkEdit(link, value) {
-  if (value === link.link) return;
-  return { from: link.from, to: link.to, insert: "[[" + value + link.alias + "]]" };
-}
-function planTransfer(notes2, choice2, resolve2, allocate = allocateId) {
-  const { source, destination: destination2, id, mode } = choice2;
-  if (source === destination2) throw Error("请选择另一篇笔记。");
-  const srcText = notes2.get(source), destText = notes2.get(destination2);
-  if (srcText === void 0 || destText === void 0) throw Error("源或目标笔记不存在。");
-  const src = new OutlineTree(srcText), dest = new OutlineTree(destText);
-  const exported = src.exportSubtree(id, source);
-  const srcIds = blockIdLines(srcText), destIds = blockIdLines(destText), used = new Set(destIds.keys());
-  if (choice2.anchor) {
-    const rows = destIds.get(choice2.anchor);
-    if (rows && rows.length > 1) throw Error(duplicateMessage(destination2, choice2.anchor, rows));
-  }
-  const idMap = /* @__PURE__ */ new Map();
-  for (const n of exported.nodes) {
-    const old = n.entry.id;
-    if (srcIds.get(old)?.length !== 1) throw Error("源笔记存在重复块 ID · " + source + "#^" + old + " · 第 " + srcIds.get(old)?.join("、") + " 行");
-    const next = mode === "move" && !used.has(old) ? old : allocate(/* @__PURE__ */ new Set([...used, ...srcIds.keys()]));
-    if (used.has(next) || !/^co-[a-zA-Z0-9-]+$/.test(next)) throw Error("无法分配唯一块 ID。");
-    used.add(next);
-    idMap.set(old, next);
-  }
-  let references = 0;
-  const relocated = (link) => {
-    const { file: file2, sub } = splitLink(link.link), path = file2 ? resolve2(file2, source) : source;
-    const block = /^#\^(co-[a-zA-Z0-9-]+)$/.exec(sub)?.[1];
-    if (!path) {
-      if (file2 && resolve2(file2, destination2)) throw Error("未解析的链接转移后可能指向其他笔记：" + link.link);
-      return;
-    }
-    if (path === source && block && idMap.has(block)) {
-      const result2 = linkEdit(link, "#^" + idMap.get(block));
-      if (result2) references++;
-      return result2;
-    }
-    const current = file2 ? resolve2(file2, destination2) : destination2;
-    if (current === path) return;
-    const result = linkEdit(link, fullLink(path, destination2, sub, resolve2));
-    if (result) references++;
-    return result;
-  };
-  const movedEdits = wikiLinks(exported.text).map(relocated).filter((v) => !!v);
-  for (const n of exported.nodes) {
-    const old = n.entry.id, next = idMap.get(old);
-    if (next === old) continue;
-    const pos = n.entry.from - exported.root.entry.from;
-    const line = exported.text.slice(pos).split("\n", 1)[0];
-    const match = /[ \t]+\^(co-[a-zA-Z0-9-]+)[ \t]*$/.exec(line);
-    if (!match || match[1] !== old) throw Error("无法定位块 ID：" + old);
-    const from = pos + match.index + match[0].indexOf("^") + 1;
-    movedEdits.push({ from, to: from + old.length, insert: next });
-  }
-  const moved = applyText(exported.text, movedEdits);
-  const insert = dest.insertSubtree(moved, exported.root.entry.indent, exported.root.entry.title, choice2.anchor, choice2.asChild);
-  const changes = /* @__PURE__ */ new Map([[destination2, [insert.change]]]);
-  if (mode === "move") {
-    changes.set(source, [exported.remove]);
-    for (const [path, text] of notes2) {
-      for (const match of text.matchAll(/\]\([^\r\n)]*#(?:\^|%5E)(co-[a-zA-Z0-9-]+)\b/gi)) {
-        if (idMap.has(match[1])) throw Error("存在 Markdown 格式的块链接，请改用双链后再移动：" + path);
-      }
-      for (const link of wikiLinks(text)) {
-        if (path === source && link.from >= exported.remove.from && link.to <= exported.remove.to) continue;
-        const { file: file2, sub } = splitLink(link.link), block = /^#\^(co-[a-zA-Z0-9-]+)$/.exec(sub)?.[1];
-        if (!block || !idMap.has(block)) continue;
-        const target = file2 ? resolve2(file2, path) : path;
-        if (file2 && !target) throw Error("存在无法解析的同 ID 双链，请先修复引用：" + path + " · " + link.link);
-        if (target !== source) continue;
-        const change = linkEdit(link, fullLink(destination2, path, "#^" + idMap.get(block), resolve2));
-        if (change) {
-          const list = changes.get(path) || [];
-          list.push(change);
-          changes.set(path, list);
-          references++;
-        }
-      }
-    }
-  }
-  const edits = [];
-  for (const [path, delta] of changes) {
-    const before = notes2.get(path), after = applyText(before, delta);
-    if (before === after) continue;
-    const prev = path === source ? src : path === destination2 ? dest : new OutlineTree(before), next = new OutlineTree(after);
-    prev.verifyProtected(next);
-    const expected = new Map(prev.nodes.map((n) => [n.entry.id, { parent: n.parent?.entry.id || "", ref: n.entry.ref.url, status: n.entry.status, unknown: n.entry.unknownMetadata }]));
-    if (path === source && mode === "move") for (const old of idMap.keys()) expected.delete(old);
-    if (path === destination2) for (const n of exported.nodes) expected.set(idMap.get(n.entry.id), { parent: n === exported.root ? insert.parentId : idMap.get(n.parent.entry.id), ref: n.entry.ref.url, status: n.entry.status, unknown: n.entry.unknownMetadata });
-    if (expected.size !== next.nodes.length || next.nodes.some((n) => {
-      const e = expected.get(n.entry.id);
-      return !e || e.parent !== (n.parent?.entry.id || "") || e.ref !== n.entry.ref.url || e.status !== n.entry.status || JSON.stringify(e.unknown) !== JSON.stringify(n.entry.unknownMetadata);
-    })) throw Error("转移会改变无关节点或布局：" + path);
-    if (path === destination2) {
-      const counts = blockIdLines(after);
-      for (const nextId of idMap.values()) if (counts.get(nextId)?.length !== 1) throw Error("目标笔记块 ID 冲突：" + nextId);
-    }
-    edits.push({ path, before, after, changes: delta });
-  }
-  edits.sort((a4, b) => (a4.path === destination2 ? 0 : a4.path === source ? 2 : 1) - (b.path === destination2 ? 0 : b.path === source ? 2 : 1));
-  return { choice: choice2, idMap, edits, sourceGuard: { path: source, before: srcText, after: srcText, changes: [] }, nodes: exported.nodes.length, references, rootTitle: exported.root.entry.title };
-}
-function reverse(edit) {
-  return { path: edit.path, before: edit.after, after: edit.before, changes: [{ from: 0, to: edit.after.length, insert: edit.before }] };
-}
-async function recoverTransfer(applied, io) {
-  const pending2 = [...applied], restored = [];
-  const checkRestored = async () => {
-    for (const note2 of restored) if (await io.read(note2.path) !== note2.before) throw Error("恢复期间笔记又被修改：" + note2.path);
-  };
-  while (pending2.length) {
-    const original = pending2.at(-1), edit = reverse(original);
-    try {
-      await checkRestored();
-      const current = await io.read(edit.path);
-      if (current !== edit.after) {
-        if (current !== edit.before) throw Error("笔记已被修改，不能覆盖：" + edit.path);
-        await io.write(edit);
-        if (await io.read(edit.path) !== edit.after) throw Error("恢复结果无法验证：" + edit.path);
-      }
-      restored.push(original);
-      pending2.pop();
-      await checkRestored();
-    } catch (error) {
-      return { ok: false, message: String(error), pending: [...applied] };
-    }
-  }
-  return { ok: true, message: "已恢复到转移前的内容。", pending: [] };
-}
-async function executeTransfer(plan, io) {
-  const applied = [];
-  try {
-    for (const edit of plan.edits) {
-      if (edit.path === plan.choice.source) {
-        for (const done of applied) if (await io.read(done.path) !== done.after) throw Error("转移期间笔记又被修改：" + done.path);
-      }
-      if (await io.read(edit.path) !== edit.before) throw Error("笔记已变化：" + edit.path);
-      applied.push(edit);
-      await io.write(edit);
-      if (await io.read(edit.path) !== edit.after) throw Error("写入结果无法验证：" + edit.path);
-    }
-    for (const done of applied) if (await io.read(done.path) !== done.after) throw Error("转移期间笔记又被修改：" + done.path);
-    return { ok: true, message: "转移成功。", pending: plan.choice.mode === "copy" ? [...applied, plan.sourceGuard] : applied };
-  } catch (error) {
-    if (applied.length && !applied.some((edit) => edit.path === plan.choice.source)) applied.push(plan.sourceGuard);
-    const recovered = await recoverTransfer(applied, io);
-    return { ok: false, message: String(error) + (recovered.ok ? "；已回滚完成的写入。" : "；恢复未完成：" + recovered.message), pending: recovered.pending };
-  }
-}
-
-// src/relations.ts
-var relationKinds = ["条件实现", "待确认", "宏定义", "内嵌", "指针", "保护", "依赖", ...Object.keys(symbolRelations)];
-var encode2 = (ref) => encodeURIComponent(ref.url).replaceAll("-", "%2D");
-function relations(detail) {
-  const rows = [];
-  if (!detail.includes("<!-- co-relation ")) return rows;
-  const links = new Map(wikiLinks(detail).map((l) => [l.from, l.link]));
-  let offset = 0;
-  for (const [row, raw] of detail.split("\n").entries()) {
-    const start2 = offset;
-    offset += raw.length + 1;
-    const m = /^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
-    if (!m || !relationKinds.includes(m[4])) continue;
-    const link = links.get(start2 + raw.indexOf("[["));
-    if (!link) continue;
-    const evidence = m[6] ? parseRef(m[6]) : void 0;
-    if (evidence === null) continue;
-    rows.push({ row, raw, link, origin: m[1], destination: m[2], line: Number(m[3]), kind: m[4], evidence, condition: m[7] });
-  }
-  return rows;
-}
-function changed(encoded, ref) {
-  try {
-    const old = parseRef(decodeURIComponent(encoded));
-    if (old && old.repo !== ref.repo) return "仓库已改绑";
-    if (old && old.sha !== ref.sha) return "提交已变化";
-  } catch {
-    return "位置编码损坏";
-  }
-  return "文件或范围已变化";
-}
-function problem(source, r, target, catalog) {
-  const e = source.entry;
-  if (source.duplicateId) return "来源块 ID 重复";
-  if (source.shared || e.unsafeMetadata) return "来源元数据无效或非原始节点";
-  if (encode2(e.ref) !== r.origin) return "来源" + changed(r.origin, e.ref);
-  if (r.line < e.ref.start || r.line > e.ref.end) return "来源行已超出节点范围";
-  if (!target) return "目标 · " + (catalog?.missing(r.link, source.path) ?? "不存在");
-  if (target.duplicateId) return "目标块 ID 重复";
-  if (target.shared || target.entry.unsafeMetadata) return "目标元数据无效或非原始节点";
-  if (encode2(target.entry.ref) !== r.destination) return "目标" + changed(r.destination, target.entry.ref);
-  const required = symbolTarget(r.kind);
-  if (required && target.entry.kind !== required) return required === "macro" ? "宏引用需要指向宏定义" : "变量访问需要指向全局变量";
-  if (r.kind === "条件实现" && (!r.evidence || target.entry.kind !== "function" || e.kind !== "call")) return "条件实现需要调用点、函数定义和赋值依据";
-  if (r.evidence && (r.evidence.repo.toLowerCase() !== e.ref.repo.toLowerCase() || r.evidence.sha !== e.ref.sha)) return "依据须与来源同仓库同提交";
-}
-function lineSymbols(root2, children) {
-  const lines = /* @__PURE__ */ new Map();
-  for (const entry of [root2, ...children]) {
-    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
-    for (const record2 of relations(entry.detail)) {
-      if (!symbolTarget(record2.kind) && record2.kind !== "宏定义") continue;
-      if (record2.origin !== encode2(entry.ref) || record2.line < entry.ref.start || record2.line > entry.ref.end) continue;
-      const list = lines.get(record2.line) ?? [];
-      const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record2.raw)?.[1] || record2.link;
-      list.push({ entry, record: record2, title });
-      lines.set(record2.line, list);
-    }
-  }
-  return lines;
-}
-function hasDispatch(detail) {
-  return relations(detail).some((r) => r.kind === "条件实现" || r.kind === "待确认");
-}
-function relationIndex(nodes, catalog) {
-  return nodes.filter((n) => !n.shared).flatMap((source) => relations(source.entry.detail).map((record2) => {
-    const target = catalog.lookup(record2.link, source.path);
-    return { source, record: record2, target, error: problem(source, record2, target, catalog) };
-  }));
-}
-function editRelation(source, prior, next) {
-  const e = source.entry, lines = e.detail ? e.detail.split("\n") : [];
-  if (prior && lines[prior.row] !== prior.raw) throw Error("关系已变化。");
-  if (!next) {
-    if (!prior) throw Error("请选择一条关系。");
-    lines.splice(prior.row, 1);
-    return lines.join("\n");
-  }
-  const { target, link, input } = next, { kind, line, evidence } = input, condition = input.condition.trim();
-  if (!condition || /[\r\n]|<!--|\[\[/.test(condition) || targetParts(link)?.id !== target.entry.id) throw Error("请填写单行条件或说明并选择有效目标。");
-  const title = target.entry.title.replace(/[[\]|\r\n]/g, " ");
-  const row = prior?.row ?? lines.length;
-  const raw = "<!-- co-relation " + encode2(e.ref) + " " + encode2(target.entry.ref) + " --> L" + line + " " + kind + " [[" + link + "|" + title + "]]" + (evidence ? " [依据](" + evidence.url + ")" : "") + " · " + condition;
-  lines[row] = raw;
-  const result = lines.join("\n"), records = relations(result), r = records.find((x) => x.row === row);
-  if (!r || r.raw !== raw || r.link !== link) throw Error("关系格式或详情中的 Markdown 未闭合。");
-  const error = problem(source, r, target);
-  if (error) throw Error(error);
-  if (symbolTarget(kind) && records.some((x) => x.row !== row && x.kind === kind && x.line === line && x.link === link))
-    throw Error("此行已记录该符号的相同操作，请编辑已有关系。");
-  if (records.some((x) => x.row !== row && x.raw === raw)) throw Error("已有相同关系。");
-  return result;
-}
-
-// src/field-access.ts
-var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
-var key2 = (path, id) => JSON.stringify([path, id]);
-var sameRevision = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha;
-var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
-function expressions(text) {
-  const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
-  return matches.map((m) => ({ object: m[1], field: m[2] }));
-}
-function accesses(detail) {
-  if (!detail.includes("<!-- co-access ")) return [];
-  const scan = detail.replace(/^<!-- co-access [^\n]*? -->/gm, (m) => "[[co-access]]".padEnd(m.length));
-  const links = new Map(wikiLinks(scan).map((l) => [l.from, l.link]));
-  const found = [];
-  let offset = 0;
-  for (const [row, raw] of detail.split("\n").entries()) {
-    const start2 = offset;
-    offset += raw.length + 1;
-    if (links.get(start2) !== "co-access") continue;
-    const m = /^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
-    if (!m) continue;
-    const link = links.get(start2 + raw.length - m[6].length - (m[7] === void 0 ? 0 : m[7].length + 3)) || "";
-    found.push({
-      row,
-      raw,
-      origin: m[1],
-      qualified: m[2],
-      line: Number(m[3]),
-      operation: m[4],
-      object: m[5] || "",
-      link,
-      note: m[7] || ""
-    });
-  }
-  return found;
-}
-function lineAccesses(root2, children) {
-  const lines = /* @__PURE__ */ new Map();
-  const file2 = origin(root2.ref);
-  for (const entry of [root2, ...children]) {
-    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
-    for (const access of accesses(entry.detail)) {
-      if (access.origin !== file2 || access.line < entry.ref.start || access.line > entry.ref.end) continue;
-      const records = lines.get(access.line) ?? [];
-      records.push({ entry, access });
-      lines.set(access.line, records);
-    }
-  }
-  return lines;
-}
-function accessDetail(detail) {
-  if (!detail.includes("<!-- co-")) return detail;
-  const lines = detail.split("\n");
-  for (const a4 of [...accesses(detail), ...relations(detail)]) lines[a4.row] = a4.raw.slice(a4.raw.indexOf("--> ") + 4);
-  return lines.join("\n");
-}
-function proseEditor(detail) {
-  const records = [...accesses(detail), ...relations(detail)].sort((a4, b) => a4.row - b.row);
-  const rows = new Set(records.map((r) => r.row));
-  const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
-  return { prose, merge: (value) => {
-    if (value === prose) return detail;
-    const next = [...value ? [value] : [], ...records.map((r) => r.raw)].join("\n");
-    if (records.length && accesses(next).length + relations(next).length !== records.length)
-      throw Error("请检查详情中的代码围栏或注释，确保已有源码关联仍可解析。");
-    return next;
-  } };
-}
-var fieldKey = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
-function fieldChoices(nodes, source, query, resolve2, recent = []) {
-  const text = query.trim(), ref = parseRef(text);
-  const part = targetParts(text.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
-  const path = part && (part.file ? resolve2(part.file, source.path) : source.path);
-  const results = nodes.filter((n) => {
-    const d = declaration(n.entry);
-    if (n.shared || !d?.field || n.entry.unsafeMetadata || !sameRevision(n.entry.ref, source.entry.ref)) return false;
-    if (part) return n.path === path && n.entry.id === part.id;
-    if (ref) return contains(n.entry.ref, ref);
-    const haystack = ["struct", d.qualified, n.entry.fieldType, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
-    return text.toLowerCase().split(/\s+/).every((term) => haystack.includes(term));
-  });
-  const rank2 = (n) => {
-    const d = declaration(n.entry);
-    if (text === d.qualified) return 0;
-    if (text === d.field || text === d.field.split(".").at(-1)) return 1;
-    return 2;
-  };
-  const order = new Map(recent.map((key3, i) => [key3, i]));
-  const recency = (n) => order.get(fieldKey(n)) ?? recent.length;
-  return results.sort((a4, b) => rank2(a4) - rank2(b) || recency(a4) - recency(b));
-}
-function accessIndex(nodes, resolve2) {
-  const actual = nodes.filter((n) => !n.shared);
-  const targets = new Map(actual.map((n) => [key2(n.path, n.entry.id), n]));
-  const incoming = /* @__PURE__ */ new Map(), outgoing = /* @__PURE__ */ new Map();
-  const stack = [];
-  let previous;
-  for (const source of actual) {
-    const { entry: e, path } = source;
-    if (!previous || previous.path !== path || previous.entry.to + 1 < e.from) stack.length = 0;
-    while (stack.length && width(stack.at(-1).entry.indent) >= width(e.indent)) stack.pop();
-    stack.push(source);
-    previous = source;
-    for (const access of accesses(e.detail)) {
-      const part = targetParts(access.link);
-      const file2 = part && (part.file ? resolve2(part.file, path) : path);
-      const target = file2 && part ? targets.get(key2(file2, part.id)) : void 0;
-      const decl = target && declaration(target.entry);
-      const error = access.origin !== origin(e.ref) ? "来源版本或文件已变化" : access.line < e.ref.start || access.line > e.ref.end ? "访问行已超出节点范围" : !target ? "找不到目标块" : !decl?.field || decl.qualified !== access.qualified || target.entry.unsafeMetadata ? "目标字段不匹配" : !sameRevision(e.ref, target.entry.ref) ? "仓库或提交不匹配" : void 0;
-      const owner = [...stack].reverse().find((n) => n.entry.kind === "function" && contains(n.entry.ref, e.ref)) || source;
-      const row = { source, owner, access, target, error };
-      const id = key2(path, e.id);
-      if (!outgoing.has(id)) outgoing.set(id, []);
-      outgoing.get(id).push(row);
-      if (!error && target) {
-        const to = key2(target.path, target.entry.id);
-        if (!incoming.has(to)) incoming.set(to, []);
-        incoming.get(to).push(row);
-      }
-    }
-  }
-  return {
-    from: (n) => outgoing.get(key2(n.path, n.entry.id)) || [],
-    to: (n) => incoming.get(key2(n.path, n.entry.id)) || []
-  };
-}
-function editAccess(source, rows, prior, next) {
-  const e = source.entry;
-  const lines = e.detail ? e.detail.split("\n") : [];
-  if (prior && lines[prior.row] !== prior.raw) throw Error("记录已变化，请重新打开。");
-  if (!next) {
-    if (!prior) throw Error("请选择要解除的关联。");
-    lines.splice(prior.row, 1);
-    return lines.join("\n");
-  }
-  const { target, link, input } = next;
-  const d = declaration(target.entry);
-  if (!d?.field || target.entry.unsafeMetadata || target.shared || source.shared || !sameRevision(target.entry.ref, e.ref) || targetParts(link)?.id !== target.entry.id)
-    throw Error("请选择同一仓库、同一提交的字段。");
-  const { line, operation } = input, object = input.object.trim(), note2 = input.note.trim();
-  if (!Number.isSafeInteger(line) || line < e.ref.start || line > e.ref.end) throw Error("访问行超出来源范围。");
-  if (!operations.includes(operation) || /[\r\n\x60]/.test(object) || /[\r\n]|<!--\s*\/?co-/.test(note2))
-    throw Error("请检查操作、单行对象表达式及说明。");
-  const duplicate = rows.find((r) => !r.error && r.target?.path === target.path && r.target.entry.id === target.entry.id && r.access.line === line && r.access.object === object && r.access.operation === operation);
-  if (duplicate && prior && duplicate.access.row !== prior.row) throw Error("已存在相同的访问记录。");
-  if (duplicate && !prior && (!note2 || duplicate.access.note === note2)) return e.detail;
-  const raw = "<!-- co-access " + origin(e.ref) + " " + d.qualified + " --> L" + line + " " + operation + " " + (object ? "`" + object + "` " : "") + "[[" + link + "|" + d.qualified + "]]" + (note2 ? " · " + note2 : "");
-  const row = prior?.row ?? duplicate?.access.row ?? lines.length;
-  lines[row] = raw;
-  const result = lines.join("\n");
-  if (!accesses(result).some((a4) => a4.row === row && a4.raw === raw && a4.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
-  return result;
-}
-
-// src/lifecycle.ts
-var categories = ["源码推断", "实测", "待验证"];
-function pinAccess({ source, target, access: a4 }) {
-  return { source: source.entry.ref.url, line: a4.line, qualified: a4.qualified, declaration: target.entry.ref.url, operation: a4.operation, object: a4.object };
-}
-function matchLife(record2, rows) {
-  const matched = rows.filter((r) => {
-    if (r.error || !r.target || r.source.duplicateId || r.source.entry.unsafeMetadata) return false;
-    const pin3 = pinAccess(r);
-    return Object.keys(pin3).every((k) => record2[k] === pin3[k]);
-  });
-  return matched.length === 1 ? matched[0] : void 0;
-}
-function validate(rows) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const r of rows) {
-    if (!r || Object.keys(r).length !== 11 || ![r.alias, r.object, r.before, r.after, r.trigger, r.qualified].every((s) => typeof s === "string" && s.length <= 256 && !/[\r\n\0]|(?:^|\s)(?:\/|~\/|[a-z]:[\\/])/i.test(s)) || !r.alias.trim() || !r.qualified || !operations.includes(r.operation) || !categories.includes(r.category) || typeof r.source !== "string" || typeof r.declaration !== "string" || parseRef(r.source)?.url !== r.source || parseRef(r.declaration)?.url !== r.declaration || !Number.isSafeInteger(r.line) || r.line < 1)
-      throw Error("对象记录无效，请填写别名和简短的单行说明，勿写入本机路径。");
-    const key3 = JSON.stringify([r.source, r.line, r.qualified, r.declaration, r.operation, r.object]);
-    if (seen.has(key3)) throw Error("同一步的访问记录重复，请重新选择。");
-    seen.add(key3);
-  }
-}
-function encodeLife(records) {
-  validate(records);
-  return records.map((r) => "<!-- co-life v=1 " + encodeURIComponent(JSON.stringify(r)).replaceAll("-", "%2D") + " -->").join("\n");
-}
-function readLife(text) {
-  const lines = text.split("\n"), records = [];
-  let count = 0, error = "";
-  while (/^<!-- co-life\b/.test(lines[count] ?? "")) {
-    const m = /^<!-- co-life v=1 (\S+) -->$/.exec(lines[count++]);
-    try {
-      if (!m) throw Error();
-      const json = decodeURIComponent(m[1]);
-      if (encodeURIComponent(json).replaceAll("-", "%2D") !== m[1]) throw Error();
-      records.push(JSON.parse(json));
-    } catch {
-      error = "对象标记损坏或版本未知，仅可读取。";
-    }
-  }
-  try {
-    validate(records);
-  } catch {
-    error = "对象记录重复或损坏，仅可读取。";
-  }
-  return { raw: lines.slice(0, count).join("\n"), records: error ? [] : records, markdown: lines.slice(count).join("\n"), error };
-}
-function lifeProblem(record2, node, rows) {
-  if (node.entry.ref.url !== record2.source) {
-    return node.entry.ref.sha !== parseRef(record2.source)?.sha ? "来源提交已变化" : "来源位置已改绑";
-  }
-  if (matchLife(record2, rows)) return "";
-  const matches = rows.filter((row) => matchLife(record2, [row]));
-  if (matches.length > 1) return "访问匹配不唯一";
-  const related = rows.filter((r) => r.access.line === record2.line && r.access.qualified === record2.qualified);
-  if (related.length === 1 && related[0].error) return related[0].error;
-  return rows.length ? "访问或声明证据已变化" : "访问记录不存在";
-}
-
-// src/reference-format.ts
-var inline = "<!-- co-ref inline v=1 -->";
-var start = "<!-- co-ref card v=1 -->";
-var flow = "<!-- co-ref flow v=1 -->";
-var end = "<!-- /co-ref -->";
-function referenceLink(node, target) {
-  const native = blockLink(node.path, node.entry);
-  return target ? "[[" + target + native.slice(native.indexOf("|")) : native;
-}
-function cardText(node, target) {
-  return referenceLink(node, target) + inline;
-}
-function flowText(steps2) {
-  if (!steps2.length) throw Error("请先选择摘录节点。");
-  return [flow, ...steps2.map(({ node, depth, target }) => "  ".repeat(depth) + "- " + referenceLink(node, target)), end].join("\n");
-}
-function flowContextChange(text, block, index, value, records) {
-  const link = index === null ? void 0 : block.links[index];
-  if (block.kind !== "flow" || index !== null && !link) throw Error("无法定位流程步骤。");
-  const owner = link ?? block;
-  const from = link?.to ?? block.from + flow.length, to = owner.context?.to ?? from;
-  const eol = text.startsWith("\r\n", from) ? "\r\n" : "\n";
-  const indent = "  ".repeat((link?.depth ?? 0) + 1);
-  const markdown = value.trim() ? value.replace(/\r\n?/g, "\n") : "";
-  const life = link?.context?.life;
-  if (life?.error) throw Error(life.error);
-  const raw = records ? encodeLife(records) : life?.raw ?? "";
-  const combined = [raw, markdown].filter(Boolean).join("\n");
-  const insert = combined ? combined.split("\n").map((line, i) => eol + (!link && !i ? "- " : indent) + ">" + (line ? " " + line : "")).join("") : "";
-  const next = text.slice(0, from) + insert + text.slice(to);
-  const parsed = parseReferences(next).find((r) => r.from === block.from && r.kind === "flow");
-  const saved = index === null ? parsed?.context : parsed?.links[index]?.context;
-  if (!parsed || (saved?.life?.raw ?? "") !== raw || parsed.to !== block.to + insert.length - (to - from) || (saved?.markdown ?? "") !== markdown || parsed.links.length !== block.links.length || parsed.links.some((l, i) => l.link !== block.links[i].link))
-    throw Error("注解影响了流程结构，请检查代码围栏或 HTML 注释是否闭合。");
-  return { from, to, insert };
-}
-function parseReferences(text) {
-  if (!text.includes(start) && !text.includes(flow) && !text.includes(inline)) return [];
-  const skip = literalLines(text.replace(/\r\n/g, "\n"));
-  const probe = text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm, (s) => "[[x]]".padEnd(s.length));
-  const visible = new Map(wikiLinks(probe).map((l) => [l.from, l]));
-  const result = [];
-  let offset = 0, nested = 0, open;
-  for (const [i, raw] of text.split("\n").entries()) {
-    const from = offset, line = raw.replace(/\r$/, "");
-    offset += raw.length + 1;
-    if (skip.has(i)) {
-      open = void 0;
-      continue;
-    }
-    if (visible.has(from) && /^<!-- co-ref\b.* -->$/.test(line)) {
-      open = !nested && (line === start || line === flow) ? { kind: line === start ? "card" : "flow", from, to: 0, lineStart: i, lineEnd: 0, links: [] } : void 0;
-      nested++;
-    } else if (line === end && visible.has(from)) {
-      if (nested) nested--;
-      if (open && open.links.length && (open.kind === "flow" || open.links.length === 1)) result.push({ ...open, lineEnd: i, to: from + line.length });
-      open = void 0;
-    } else if (open) {
-      if (open.kind === "flow") {
-        const step = open.links.at(-1), owner = step ?? open;
-        const prefix4 = (!step && !owner.context ? "- " : "  ".repeat((step?.depth ?? 0) + 1)) + ">";
-        if (line === prefix4 || line.startsWith(prefix4 + " ")) {
-          const prior = owner.context ? owner.context.markdown + "\n" : "";
-          owner.context = { markdown: prior + line.slice(prefix4.length + 1), to: from + line.length };
-          continue;
-        }
-      }
-      const prefix3 = open.kind === "flow" ? /^(?: {2})*- /.exec(line)?.[0] : "";
-      if (prefix3 === void 0) {
-        open = void 0;
-        continue;
-      }
-      const depth = prefix3 ? prefix3.length / 2 - 1 : 0;
-      if (depth > (open.links.at(-1)?.depth ?? -1) + 1) {
-        open = void 0;
-        continue;
-      }
-      const link = visible.get(from + prefix3.length);
-      if (!link || link.to !== from + line.length || !targetParts(link.link)) open = void 0;
-      else open.links.push({ ...link, depth });
-    } else if (!nested && line.includes(inline)) {
-      for (const match of line.matchAll(/\[\[/g)) {
-        const at2 = from + match.index, link = visible.get(at2);
-        if (!link || text[at2 - 1] === "!" || !targetParts(link.link) || !text.startsWith(inline, link.to)) continue;
-        result.push({ kind: "inline", from: at2, to: link.to + inline.length, lineStart: i, lineEnd: i, links: [{ ...link, depth: 0 }] });
-      }
-    }
-  }
-  for (const block of result) for (const { context } of block.links) {
-    if (!context?.markdown.startsWith("<!-- co-life")) continue;
-    const life = readLife(context.markdown);
-    if (life.raw) {
-      context.life = life;
-      context.markdown = life.markdown;
-    }
-  }
-  return result;
-}
-
-// src/reference-boundary.ts
-function inProse(text, pos) {
-  const tree = new OutlineTree(text);
-  return !tree.blocked(pos) && !literalLines(text).has(text.slice(0, pos).split("\n").length - 1) && !tree.nodes.some(({ entry: e }) => e.from <= pos && pos <= e.to) && !parseReferences(text).some((r) => r.kind === "inline" ? r.from < pos && pos < r.to : r.from <= pos && pos <= r.to);
-}
-function verifyOutlines(text, next, from, before = new OutlineTree(text)) {
-  const after = new OutlineTree(next);
-  before.verifyProtected(after);
-  const shifted = (pos) => pos === void 0 || pos < from ? pos : pos + next.length - text.length;
-  if (before.markers.length !== after.markers.length || before.markers.some((m, i) => {
-    const nextMarker = after.markers[i];
-    return shifted(m.from) !== nextMarker.from || shifted(m.heading?.from) !== nextMarker.heading?.from || shifted(m.first) !== nextMarker.first;
-  })) throw Error("此处会影响大纲标题或格式标记，请换一个正文位置。");
-  if (before.nodes.length !== after.nodes.length || before.nodes.some(({ entry: e, parent }, i) => {
-    const n = after.nodes[i];
-    return parent?.entry.id !== n.parent?.entry.id || text.slice(e.from, e.to) !== next.slice(n.entry.from, n.entry.to);
-  })) throw Error("此处会影响大纲，请换一个正文位置。");
-}
-function verifyLinkInsert(text, pos, insert) {
-  if (!inProse(text, pos)) throw Error("请在大纲外的普通正文中插入。");
-  const next = text.slice(0, pos) + insert + text.slice(pos);
-  verifyOutlines(text, next, pos);
-  return next;
-}
-
-// src/archive-service.ts
-var import_obsidian19 = require("obsidian");
-var import_commands = require("@codemirror/commands");
-
-// src/definition-picker.ts
-var import_obsidian16 = require("obsidian");
+// src/rust-class.ts
+var import_state = require("@codemirror/state");
 
 // node_modules/@lezer/common/dist/index.js
 var DefaultBufferLength = 1024;
 var nextPropID = 0;
-var Range2 = class {
+var Range = class {
   constructor(from, to) {
     this.from = from;
     this.to = to;
@@ -10715,7 +3964,7 @@ var Parser = class {
   startParse(input, fragments, ranges) {
     if (typeof input == "string")
       input = new StringInput(input);
-    ranges = !ranges ? [new Range2(0, input.length)] : ranges.length ? ranges.map((r) => new Range2(r.from, r.to)) : [new Range2(0, 0)];
+    ranges = !ranges ? [new Range(0, input.length)] : ranges.length ? ranges.map((r) => new Range(r.from, r.to)) : [new Range(0, 0)];
     return this.createParse(input, fragments || [], ranges);
   }
   /**
@@ -12728,7 +5977,7 @@ var literal = t();
 var string = t(literal);
 var number = t(literal);
 var content = t();
-var heading3 = t(content);
+var heading2 = t(content);
 var keyword = t();
 var operator = t();
 var punctuation = t();
@@ -12966,31 +6215,31 @@ var tags = {
   /**
   [Content](#highlight.tags.content) that represents a heading.
   */
-  heading: heading3,
+  heading: heading2,
   /**
   A level 1 [heading](#highlight.tags.heading).
   */
-  heading1: t(heading3),
+  heading1: t(heading2),
   /**
   A level 2 [heading](#highlight.tags.heading).
   */
-  heading2: t(heading3),
+  heading2: t(heading2),
   /**
   A level 3 [heading](#highlight.tags.heading).
   */
-  heading3: t(heading3),
+  heading3: t(heading2),
   /**
   A level 4 [heading](#highlight.tags.heading).
   */
-  heading4: t(heading3),
+  heading4: t(heading2),
   /**
   A level 5 [heading](#highlight.tags.heading).
   */
-  heading5: t(heading3),
+  heading5: t(heading2),
   /**
   A level 6 [heading](#highlight.tags.heading).
   */
-  heading6: t(heading3),
+  heading6: t(heading2),
   /**
   A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
   */
@@ -13146,7 +6395,7 @@ var RawString = 4;
 var Float = 5;
 var andand = 301;
 var _b = 98;
-var _e4 = 101;
+var _e = 101;
 var _f = 102;
 var _r = 114;
 var _E = 69;
@@ -13184,7 +6433,7 @@ var literalTokens = new ExternalTokenizer((input, stack) => {
         return;
       }
     }
-    if (input.next == _e4 || input.next == _E) {
+    if (input.next == _e || input.next == _E) {
       isFloat = true;
       input.advance();
       if (input.next == Plus || input.next == Minus) input.advance();
@@ -13307,6 +6556,7001 @@ var parser = LRParser.deserialize({
   specialized: [{ term: 311, get: (value) => spec_identifier[value] || -1 }],
   tokenPrec: 18860
 });
+
+// src/rust-class.ts
+function* items(list) {
+  for (let node = list.firstChild; node; node = node.nextSibling) {
+    const item = node.name === "AttributeItem" ? node.lastChild : node;
+    if (item) yield item;
+  }
+}
+function rustClasses(lines, selection, aliasesIn) {
+  if (!/\.rs$/i.test(selection.path) || selection.end > lines.length) return [];
+  const source = import_state.Text.of(lines), text = lines.join("\n");
+  const start2 = source.line(selection.start).from, end2 = source.line(selection.end).to;
+  const line = (offset) => source.lineAt(offset).number;
+  const range = (n) => fileRange(selection, line(n.from), line(n.to - 1));
+  const raw = (n) => n ? text.slice(n.from, n.to) : "";
+  const path = (n) => {
+    if (n?.name === "GenericType") return path(n.firstChild);
+    return n?.name === "TypeIdentifier" || n?.name === "ScopedTypeIdentifier" ? raw(n).replace(/\s/g, "") : "";
+  };
+  const groups = /* @__PURE__ */ new Map();
+  const aliases = /* @__PURE__ */ new Map();
+  function visit(list, scope) {
+    for (const item of items(list)) {
+      if (item.from >= end2) break;
+      if (item.to <= start2) continue;
+      const body = item.getChild("DeclarationList");
+      if (item.name === "ModItem" && body) {
+        visit(body, scope + raw(item.getChild("BoundIdentifier")) + "::");
+        continue;
+      }
+      if (aliasesIn && item.name === "TypeItem" && item.getChild(";")) {
+        const name4 = raw(item.getChild("TypeIdentifier"));
+        aliases.set(scope + name4, { kind: "block", title: "type " + name4, ref: range(item) });
+      }
+      if (!["StructItem", "EnumItem", "ImplItem", "TraitItem"].includes(item.name)) continue;
+      const ref = range(item);
+      if (!contains(selection, ref)) continue;
+      let invalid = false;
+      item.cursor().iterate((n) => {
+        if (n.type.isError) invalid = true;
+      });
+      if (invalid) continue;
+      const impl = item.name === "ImplItem", trait = item.name === "TraitItem";
+      const separator = item.getChild("for");
+      const types = Array.from(items(item)).filter((n) => path(n));
+      const name3 = impl ? path(types.at(-1)) : raw(item.getChild("TypeIdentifier"));
+      if (!name3 || impl && (!body || types.length !== (separator ? 2 : 1))) continue;
+      const key3 = scope + (trait ? "trait " : "") + name3;
+      const group = groups.get(key3) ?? { name: key3, ref, members: [] };
+      group.ref = expanded(group.ref, ref);
+      groups.set(key3, group);
+      const members2 = group.members;
+      if (item.name === "StructItem") {
+        const identifier = name3.replace(/^r#/, "");
+        const declaration2 = /^[A-Za-z_]\w*$/.test(identifier) ? { name: identifier, root: ref, ref } : void 0;
+        const fields = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (const field of item.getChild("FieldDeclarationList")?.getChildren("FieldDeclaration") || []) {
+          const id = field.getChild("FieldIdentifier");
+          const fieldName = raw(id).replace(/^r#/, "");
+          if (!id || !declaration2 || !/^\w+$/.test(fieldName) || seen.has(fieldName)) continue;
+          const fieldType = text.slice(id.to, field.to).replace(/^\s*:\s*/, "").replace(/\s+/g, " ").replace(/< | >/g, (s) => s.trim());
+          fields.push({ field: fieldName, fieldType, note: "", ref: range(field) });
+          seen.add(fieldName);
+        }
+        members2.push({ kind: "struct", title: "struct " + name3, ref, declaration: declaration2, fields });
+      } else if (item.name === "EnumItem") {
+        members2.push({ kind: "block", title: "enum " + name3, ref });
+        for (const variant of item.getChild("EnumVariantList")?.getChildren("EnumVariant") || []) {
+          members2.push({ kind: "block", title: name3 + "::" + raw(variant.getChild("Identifier")), ref: range(variant) });
+        }
+      } else if (body) {
+        const owner = separator ? "<" + name3 + " as " + path(types[0]) + ">" : name3;
+        for (const member2 of items(body)) {
+          const fn2 = member2.name === "FunctionItem", constant = member2.name === "ConstItem";
+          if (!fn2 && !constant && !["TypeItem", "AssociatedType"].includes(member2.name)) continue;
+          const id = member2.getChild(fn2 || constant ? "BoundIdentifier" : "TypeIdentifier");
+          if (!id) continue;
+          const kind = fn2 && member2.getChild("Block") ? "function" : constant ? "global" : "block";
+          members2.push({ kind, title: owner + "::" + raw(id) + (fn2 ? "()" : ""), ref: range(member2) });
+        }
+      }
+    }
+  }
+  visit(parser.parse(text).topNode, "");
+  if (aliasesIn && aliases.size) for (const group of groups.values()) {
+    const scope = group.name.slice(0, group.name.lastIndexOf(":") + 1);
+    const within = expanded(aliasesIn, group.ref);
+    const used = /* @__PURE__ */ new Set();
+    for (const m of group.members) for (const f of m.fields || []) {
+      const name3 = /^([A-Za-z_]\w*)\b/.exec(f.fieldType)?.[1];
+      const alias = name3 && aliases.get(scope + name3);
+      if (alias && contains(within, alias.ref)) used.add(alias);
+    }
+    group.members.push(...used);
+  }
+  return [...groups.values()].filter((group) => group.members.length);
+}
+
+// src/class-conversion.ts
+function canConvertClass(entry) {
+  return /\.rs$/i.test(entry.ref.path) && declaration(entry)?.field === "";
+}
+function prepareClass(tree, id, lines) {
+  const { root: root2, nodes } = tree.exportSubtree(id);
+  const entry = root2.entry, d = declaration(entry);
+  if (!d || !canConvertClass(entry)) throw Error("请选择 Rust 数据结构。");
+  if (root2.parent?.entry.kind === "class") throw Error("该数据结构已经属于 Rust class。");
+  if (entry.ref.end > lines.length) throw Error("声明范围超出文件，请先修正行号。");
+  const groups = rustClasses(lines, fileRange(entry.ref, 1, lines.length), entry.ref);
+  const matches = groups.flatMap((group2) => group2.members.filter((m) => m.declaration?.name === d.name && m.ref.start <= entry.ref.end && entry.ref.start <= m.ref.end).map((struct2) => ({ group: group2, struct: struct2 })));
+  if (matches.length !== 1) throw Error("原范围内未找到唯一的 struct " + d.name + "，请核对结构名和行号。");
+  const { group, struct } = matches[0];
+  const direct = nodes.filter((n) => n.parent === root2);
+  const fields = direct.filter((n) => declaration(n.entry)?.field);
+  const missingFields = (struct.fields || []).filter((f) => !fields.some((n) => {
+    const old = n.entry;
+    return declaration(old)?.field === f.field || old.ref.url === f.ref.url && struct.fields?.filter((other) => other.ref.url === f.ref.url).length === 1;
+  }));
+  const moved = /* @__PURE__ */ new Set(), missing2 = [];
+  const existing = /* @__PURE__ */ new Map();
+  for (const node of nodes.slice(1)) {
+    const e = node.entry;
+    if (declaration(e) || e.kind === "call") continue;
+    const list = existing.get(e.ref.url) ?? [];
+    list.push(node);
+    existing.set(e.ref.url, list);
+  }
+  for (const member2 of group.members) {
+    if (member2.kind === "struct") continue;
+    const matches2 = (existing.get(member2.ref.url) || []).filter(({ entry: e }) => e.kind === member2.kind || !e.kind || e.kind === "block");
+    if (!matches2.length) {
+      missing2.push(member2);
+      continue;
+    }
+    for (const n of matches2) if (n.parent === root2) moved.add(n.entry.id);
+  }
+  const methods = direct.filter((n) => moved.has(n.entry.id));
+  const used = new Set(blockIdLines(tree.text).keys());
+  const fresh = () => {
+    const next = allocateId(used);
+    used.add(next);
+    return next;
+  };
+  const classId = fresh(), parentId = root2.parent?.entry.id || "";
+  const indent = entry.indent;
+  const nested = root2.firstChild?.entry.indent ?? indent + (indent.includes("	") ? "	" : "  ");
+  const ref = expanded(entry.ref, group.ref);
+  const draft = { ref, kind: "class", title: group.name, note: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId };
+  const build = (correct, complete) => {
+    const target = correct ? struct.ref : entry.ref;
+    const newFields = complete ? missingFields.map((field) => ({ ...field, id: fresh() })) : [];
+    const changes = tree.edit(root2, {
+      ...entry,
+      kind: "struct",
+      ref: target,
+      parentId,
+      fields: newFields,
+      declaration: { name: d.name, ref: target, root: target }
+    });
+    const revised = new OutlineTree(applyText(tree.text, changes));
+    const original = revised.byId.get(id);
+    const parents = /* @__PURE__ */ new Map([[id, classId]]);
+    for (const f of newFields) parents.set(f.id, id);
+    const structure = [revised.text.slice(original.entry.from, original.entry.to)];
+    const fieldSlots = [], fieldRows = [];
+    let cursor = original.entry.to;
+    const children = [];
+    for (const node of revised.nodes.slice(original.index + 1, original.index + original.count + 1)) {
+      if (node.parent !== original) continue;
+      if (revised.text.slice(cursor, node.entry.from) !== "\n") throw Error("请先整理数据结构中的混排内容。");
+      cursor = node.end;
+      const raw = revised.text.slice(node.entry.from, node.end);
+      if (moved.has(node.entry.id)) {
+        parents.set(node.entry.id, classId);
+        children.push({ start: node.entry.ref.start, text: retab(raw, node.entry.indent, nested) });
+      } else {
+        if (declaration(node.entry)?.field) {
+          fieldSlots.push(structure.length);
+          fieldRows.push({ start: node.entry.ref.start, text: raw });
+        }
+        structure.push(raw);
+      }
+    }
+    if (newFields.length) {
+      fieldRows.sort((a4, b) => a4.start - b.start);
+      fieldSlots.forEach((slot, i) => structure[slot] = fieldRows[i].text);
+    }
+    if (complete) for (const member2 of missing2) {
+      const child = fresh();
+      parents.set(child, classId);
+      children.push({ start: member2.ref.start, text: nodeText({ kind: member2.kind, title: member2.title, ref: member2.ref, parentId: classId, note: "", detail: "", lineNotes: /* @__PURE__ */ new Map() }, child, nested) });
+    }
+    children.sort((a4, b) => a4.start - b.start);
+    const insert = [nodeText(draft, classId, indent), retab(structure.join("\n"), indent, nested), ...children.map((c) => c.text)].join("\n");
+    const change = { from: entry.from, to: root2.end, insert };
+    const next = new OutlineTree(applyText(tree.text, [change]));
+    tree.verifyProtected(next);
+    const added = 1 + newFields.length + (complete ? missing2.length : 0);
+    if (next.nodes.length !== tree.nodes.length + added || next.byId.get(classId)?.entry.kind !== "class" || next.byId.get(id)?.entry.ref.url !== target.url || [...parents].some(([child, parent]) => next.byId.get(child)?.parent?.entry.id !== parent || next.byId.get(child)?.entry.unsafeMetadata))
+      throw Error("转换会影响节点归属，请检查大纲缩进和声明范围。");
+    return { change, parents, classId, parentId };
+  };
+  return { name: group.name, struct, ref, methods: methods.map((n) => n.entry), missing: missing2, missingFields, build };
+}
+
+// src/order.ts
+var orderChanged = import_state2.StateEffect.define();
+var OrderControls = class {
+  constructor(app, run) {
+    this.app = app;
+    this.run = run;
+    this.cache = /* @__PURE__ */ new Map();
+  }
+  addField(view, entry, line) {
+    this.run(view, entry, { type: "field", line });
+  }
+  scope(view) {
+    return noteScope(this.app, view.state.field(import_obsidian8.editorInfoField, false)?.file?.path);
+  }
+  settings(scope) {
+    let prefs = this.cache.get(scope);
+    if (!prefs) {
+      prefs = { numbered: false, manual: /* @__PURE__ */ new Set() };
+      if (scope) try {
+        const raw = JSON.parse(readState(window.localStorage, "order:" + scope) || "{}");
+        prefs.numbered = raw.numbered === true;
+        if (Array.isArray(raw.manual)) {
+          for (const id of raw.manual)
+            if (typeof id === "string") prefs.manual.add(id);
+        }
+      } catch {
+      }
+      this.cache.set(scope, prefs);
+    }
+    return prefs;
+  }
+  save(view) {
+    const scope = this.scope(view), prefs = this.settings(scope);
+    if (scope) try {
+      writeState(window.localStorage, "order:" + scope, JSON.stringify({ numbered: prefs.numbered, manual: [...prefs.manual] }));
+    } catch {
+    }
+  }
+  manual(view, id, enabled = true) {
+    if (!id) return;
+    const prefs = this.settings(this.scope(view));
+    if (enabled) prefs.manual.add(id);
+    else prefs.manual.delete(id);
+    this.save(view);
+  }
+  toggleNumbers(view) {
+    const prefs = this.settings(this.scope(view));
+    prefs.numbered = !prefs.numbered;
+    this.save(view);
+    view.dispatch({ effects: orderChanged.of(null) });
+  }
+  clear() {
+    if (this.drag?.target) delete this.drag.target.dataset.coDrop;
+    this.drag = void 0;
+  }
+  bind(view, row, line, slot, numbered, root2, projected = false) {
+    const { entry, ordinal } = row;
+    const fixed = projected || entry.id === root2;
+    const handle = slot.createEl("button", { type: "button", cls: "co-grip" });
+    handle.dataset.orderId = entry.id;
+    handle.title = projected ? "节点操作" : fixed ? "子节点排序" : "拖动排序 · Shift 跨层级 · 右键更多操作";
+    handle.setAttribute("aria-label", (projected ? "节点操作 " : "调整顺序 ") + entry.title);
+    (0, import_obsidian8.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
+    let number2;
+    const showNumber = (on2) => {
+      if (!on2) {
+        number2?.remove();
+        number2 = void 0;
+        return;
+      }
+      if (number2) return;
+      number2 = slot.createSpan({ cls: "co-ordinal", text: ordinal.split(".").at(-1) });
+      handle.after(number2);
+      number2.title = ordinal;
+      number2.setAttribute("aria-label", "编号 " + ordinal);
+    };
+    showNumber(numbered);
+    const run = (request) => this.run(view, entry, request, root2);
+    const menu = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const popup = new import_obsidian8.Menu();
+      const item = (label2, action) => popup.addItem((i) => i.setTitle(label2).onClick(action));
+      if (!fixed) {
+        for (const [type, label2] of [
+          ["up", "上移"],
+          ["down", "下移"],
+          ["first", "移到最前"],
+          ["last", "移到最后"],
+          ["chooseBefore", "移到指定节点之前…"],
+          ["chooseAfter", "移到指定节点之后…"],
+          ["edit", "修改父节点…"]
+        ])
+          item(label2, () => run({ type }));
+        popup.addSeparator();
+      }
+      item("复制…", () => {
+        const copy = new import_obsidian8.Menu();
+        copy.addItem((i) => i.setTitle("普通双链").onClick(() => run({ type: "copyLink" })));
+        copy.addItem((i) => i.setTitle("可展开卡片").onClick(() => run({ type: "copyCard" })));
+        copy.showAtMouseEvent(event);
+      });
+      item("只分享此节点", () => run({ type: "share" }));
+      item("分享子树", () => run({ type: "shareTree" }));
+      item("谁引用了它", () => run({ type: "incoming" }));
+      const decl = declaration(entry);
+      if (!decl || decl.field) item(decl ? "已记录访问" : "关联字段", () => run({ type: "access" }));
+      if (entry.kind === "function" && !row.parent) item("管理函数版本组…", () => run({ type: "group" }));
+      if (entry.kind === "call") {
+        item("进入或关联定义", () => run({ type: "associate" }));
+        item("标为待分析", () => run({ type: "later" }));
+      }
+      for (const [line2, note2] of entry.lineNotes)
+        item((declaration(entry)?.field === "" ? "提升行批注为字段" : "提升行批注为节点") + " · L" + line2 + " " + note2.slice(0, 20), () => run({ type: "promote", line: line2 }));
+      popup.addSeparator();
+      if (!projected && canConvertClass(entry)) item("转换为 Rust class…", () => run({ type: "convertClass" }));
+      if (!projected && !decl?.field) item("拆分为独立大纲…", () => run({ type: "splitOutline" }));
+      item("复制 / 移动子树到其他笔记…", () => run({ type: "transfer" }));
+      if (projected) {
+        popup.showAtMouseEvent(event);
+        return;
+      }
+      if (row.hasChildren) item("按源码行号整理子节点", () => run({ type: "sort" }));
+      const manual = this.settings(this.scope(view)).manual.has(entry.id);
+      item(manual ? "新子节点改为按源码行号插入" : "新子节点改为手动排序", () => {
+        this.manual(view, entry.id, !manual);
+        new import_obsidian8.Notice(manual ? "新子节点将按源码行号插入。" : "新子节点将追加到末尾。");
+      });
+      popup.showAtMouseEvent(event);
+    };
+    handle.onclick = menu;
+    line.addEventListener("contextmenu", (event) => {
+      if (!event.target.closest("a,input,textarea,select,.co-reader-detail,.co-note,.co-reader-note")) menu(event);
+    });
+    if (projected) return showNumber;
+    if (!fixed) {
+      handle.draggable = true;
+      handle.ondragstart = (e) => {
+        if (!e.dataTransfer) return;
+        e.stopPropagation();
+        this.clear();
+        this.drag = { view, root: root2, row, doc: view.state.doc };
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("application/x-code-outline-node", entry.id);
+      };
+      handle.ondragend = () => this.clear();
+      line.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.ctrlKey || e.metaKey || !e.target.matches(".co-grip,.co-title,.co-reader-name")) return;
+        if (e.key === "Escape" && e.target === handle) {
+          e.preventDefault();
+          e.stopPropagation();
+          line.querySelector(".co-title,.co-reader-name")?.focus();
+          return;
+        }
+        let type;
+        if (e.altKey && e.key === "ArrowUp") type = e.shiftKey ? "first" : "up";
+        if (e.altKey && e.key === "ArrowDown") type = e.shiftKey ? "last" : "down";
+        if (e.key === "Tab" && !e.altKey && e.target === handle) type = e.shiftKey ? "outdent" : "indent";
+        if (!type) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (type === "outdent" && root2 && row.parent === root2) return;
+        run({ type });
+      });
+    }
+    const drop = (e) => {
+      const d = this.drag;
+      if (!d || d.view !== view || d.root !== root2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (d.target) delete d.target.dataset.coDrop;
+      const rect = line.getBoundingClientRect();
+      const y = (e.clientY - rect.top) / Math.max(1, rect.height);
+      const type = e.shiftKey && y >= 0.25 && y <= 0.75 ? "inside" : y < 0.5 ? "before" : "after";
+      const allowed = d.doc === view.state.doc && d.row.block === row.block && d.row.entry.id !== entry.id && !row.ordinal.startsWith(d.row.ordinal + ".") && (!fixed || type === "inside") && (e.shiftKey || d.row.parent === row.parent);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = allowed ? "move" : "none";
+      if (e.type === "drop") {
+        this.clear();
+        if (allowed) this.run(view, d.row.entry, { type, target: entry.id, cross: e.shiftKey }, root2);
+      } else if (allowed) {
+        line.dataset.coDrop = type;
+        d.target = line;
+      }
+    };
+    line.ondragover = drop;
+    line.ondrop = drop;
+    line.ondragleave = (e) => {
+      if (!(e.relatedTarget instanceof line.ownerDocument.defaultView.Node) || !line.contains(e.relatedTarget)) delete line.dataset.coDrop;
+    };
+    return showNumber;
+  }
+};
+
+// src/folds.ts
+var flags = ["group", "tree", "source", "detail", "lastSource", "inline"];
+function read(key3, entries) {
+  try {
+    const saved = JSON.parse(readState(window.localStorage, key3) || "[]");
+    if (!Array.isArray(saved)) return [];
+    const urls = new Map(entries.map((e) => [e.id, e.ref.url]));
+    return saved.filter((row) => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string" && urls.get(row[0]) === row[1] && row.every((value) => typeof value === "string"));
+  } catch {
+    return [];
+  }
+}
+function write(key3, rows) {
+  try {
+    writeState(window.localStorage, key3, JSON.stringify(rows));
+  } catch {
+  }
+}
+function loadFolds(scope, entries, ui) {
+  if (!scope || !entries.length) return;
+  for (const [id, , ...prefs] of read("outline:" + scope, entries)) {
+    for (const flag of flags) if (prefs.includes(flag)) ui[flag].add(id);
+  }
+}
+function saveFolds(scope, entries, ui) {
+  if (!scope) return;
+  const rows = [];
+  for (const { id, ref } of entries) {
+    const prefs = flags.filter((flag) => ui[flag].has(id));
+    if (prefs.length) rows.push([id, ref.url, ...prefs]);
+  }
+  write("outline:" + scope, rows);
+}
+function sectionFolds(scope, parent, children) {
+  const key3 = "sections:" + JSON.stringify([scope, parent.id, parent.ref.url]);
+  return {
+    load: () => scope && children.length ? read(key3, children).map(([id]) => id) : [],
+    save: (ids2) => {
+      if (!scope) return;
+      const folded = new Set(ids2);
+      write(key3, children.filter((e) => folded.has(e.id)).map((e) => [e.id, e.ref.url]));
+    }
+  };
+}
+
+// src/outline.ts
+var import_state3 = require("@codemirror/state");
+var import_view = require("@codemirror/view");
+
+// src/flow.ts
+var import_obsidian10 = require("obsidian");
+
+// src/excerpt-basket.ts
+var import_obsidian9 = require("obsidian");
+
+// src/excerpt.ts
+var pin = ({ path, entry: e }) => ({
+  path,
+  id: e.id,
+  url: e.ref.url,
+  kind: e.kind,
+  target: e.target,
+  qualified: declaration(e)?.qualified
+});
+var choice = (node, via) => ({
+  node: pin(node),
+  via: via && { call: pin(via.call), definition: pin(via.definition) },
+  lastTitle: node.entry.title
+});
+var key = (p) => p.path + "#^" + p.id;
+var choiceKey = ({ node, via }) => JSON.stringify([key(node), via && key(via.call)]);
+function verify(p, current) {
+  if (key(current) !== key(p) || current.url !== p.url) throw Error("节点已更换源码");
+  if (current.kind !== p.kind || current.target !== p.target) throw Error("节点类型或调用关系已变化");
+  if (current.qualified !== p.qualified) throw Error("字段或结构体已变化");
+}
+function resolve(catalog, p) {
+  const node = catalog.locate(p.path, p.id);
+  verify(p, pin(node));
+  return node;
+}
+function verifyArrival(catalog, node, via) {
+  const call = resolve(catalog, via.call), definition2 = resolve(catalog, via.definition);
+  if (catalog.definition(call) !== definition2 || node !== definition2 && !catalog.ancestors(node).includes(definition2)) throw Error("调用关系已变化");
+}
+var uncertain = "按本文顺序 · 当前无可验证的调用关系";
+function relation2(catalog, previous, node, index) {
+  if (!node) return "引用失效";
+  if (!index) return "本段入口";
+  if (!previous) return "关联待确认";
+  if (!sameRevision(previous.entry.ref, node.entry.ref)) return "跨版本 · 按本文顺序";
+  const target = catalog.definition(previous);
+  const ancestors = catalog.ancestors(node);
+  if (target) {
+    const line = "L" + previous.entry.ref.start;
+    if (target === node) return "调用 · " + line;
+    if (catalog.owner(node) === target) return "进入 " + target.entry.title + " · " + line + " · 已省略中间节点";
+  }
+  const distance = ancestors.indexOf(previous);
+  if (distance >= 0) return distance === 0 ? "包含" : "包含 · 已省略中间层级";
+  if (previous.entry.kind === "call") return uncertain;
+  if (previous !== node && ancestors[0] && ancestors[0] === catalog.ancestors(previous)[0]) {
+    return previous.entry.kind === "flow" && node.entry.kind === "flow" ? "同级控制流 · 按本文顺序" : "同级 · 按本文顺序";
+  }
+  return uncertain;
+}
+function stepContext(catalog, node) {
+  const owner = catalog.owner(node);
+  const parts2 = owner ? [owner.entry.title] : [];
+  if (node.entry.kind === "call") {
+    const target = catalog.definition(node);
+    parts2.push("L" + node.entry.ref.start);
+    parts2.push(target ? "已关联 " + target.entry.title + (sameRevision(node.entry.ref, target.entry.ref) ? "" : "（跨版本）") : node.entry.target ? "调用目标失效" : node.entry.implementations ? "条件实现 · " + node.entry.implementations : "未关联定义");
+  }
+  return parts2.join(" · ");
+}
+var Excerpt = class {
+  constructor(nodes = []) {
+    this.positions = /* @__PURE__ */ new Map();
+    this.counts = /* @__PURE__ */ new Map();
+    this.revision = 0;
+    this.items = nodes.map((n) => choice(n));
+    this.reindex();
+  }
+  reindex() {
+    this.positions.clear();
+    this.counts.clear();
+    this.items.forEach((item, i) => {
+      this.positions.set(choiceKey(item), i);
+      const id = key(item.node);
+      this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
+    });
+  }
+  changed() {
+    this.reindex();
+    this.revision++;
+  }
+  get size() {
+    return this.items.length;
+  }
+  status(node, via) {
+    const next = choice(node, via);
+    const count = this.counts.get(key(next.node)) ?? 0;
+    const i = this.positions.get(choiceKey(next));
+    if (i === void 0) return { checked: false, count, stale: false };
+    const old = this.items[i];
+    try {
+      verify(old.node, next.node);
+      if (old.via && next.via) {
+        verify(old.via.call, next.via.call);
+        verify(old.via.definition, next.via.definition);
+      }
+      return { checked: true, count, stale: false };
+    } catch {
+      return { checked: false, count, stale: true, item: old };
+    }
+  }
+  toggle(node, via) {
+    const item = choice(node, via), i = this.positions.get(choiceKey(item));
+    if (i === void 0) this.items.push(item);
+    else if (this.status(node, via).stale) return false;
+    else this.items.splice(i, 1);
+    this.changed();
+    return true;
+  }
+  move(i, by) {
+    if (i < 0 || i >= this.size || i + by < 0 || i + by >= this.size) return;
+    const [item] = this.items.splice(i, 1);
+    this.items.splice(i + by, 0, item);
+    this.changed();
+  }
+  remove(i) {
+    if (this.items[i]) {
+      this.items.splice(i, 1);
+      this.changed();
+    }
+  }
+  clear() {
+    this.items = [];
+    this.changed();
+  }
+  replacement(i, node, catalog) {
+    const current = catalog.current(node);
+    verify(pin(node), pin(current));
+    const next = choice(current), old = this.items[i];
+    if (old.via) {
+      try {
+        verifyArrival(catalog, current, old.via);
+        next.via = old.via;
+      } catch {
+      }
+    }
+    const conflict2 = this.positions.get(choiceKey(next));
+    if (conflict2 !== void 0 && conflict2 !== i) throw Error("已选为第 " + (conflict2 + 1) + " 步，请选择其他节点。");
+    return next;
+  }
+  replace(i, next) {
+    this.items[i] = next;
+    this.changed();
+  }
+  review(catalog) {
+    const stack = [];
+    let previous;
+    return this.items.map((item, i) => {
+      let node;
+      try {
+        node = resolve(catalog, item.node);
+        if (item.via) verifyArrival(catalog, node, item.via);
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        stack.length = 0;
+        previous = void 0;
+        return { item, node: void 0, depth: 0, error, label: error, context: "" };
+      }
+      const chain = catalog.ancestors(node);
+      while (stack.length && (!chain.includes(stack.at(-1)) || !sameRevision(stack.at(-1).entry.ref, node.entry.ref))) stack.pop();
+      const depth = stack.length;
+      const label2 = relation2(catalog, previous, node, i);
+      previous = node;
+      stack.push(node);
+      return { item, node, depth, error: "", label: label2, context: stepContext(catalog, node) };
+    });
+  }
+};
+
+// src/excerpt-basket.ts
+function validPin(p) {
+  return p && typeof p.path === "string" && !!p.path && typeof p.id === "string" && /^co-[a-zA-Z0-9-]+$/.test(p.id) && typeof p.url === "string" && parseRef(p.url)?.url === p.url && (p.kind === void 0 || typeof p.kind === "string" && Object.hasOwn(kinds, p.kind)) && (p.target === void 0 || typeof p.target === "string" && !!targetParts(p.target)) && (p.qualified === void 0 || typeof p.qualified === "string");
+}
+function validChoice(value) {
+  const item = value;
+  return item && validPin(item.node) && (item.lastTitle === void 0 || typeof item.lastTitle === "string") && (item.via === void 0 || item.via && validPin(item.via.call) && validPin(item.via.definition));
+}
+function parseDraft(raw) {
+  try {
+    const data = JSON.parse(raw);
+    if (data.version === 1 && Array.isArray(data.items) && data.items.every(validChoice)) return data.items;
+  } catch {
+  }
+}
+var ExcerptBasket = class extends Excerpt {
+  constructor(app, storage = () => window.localStorage) {
+    super();
+    this.storage = storage;
+    this.listeners = /* @__PURE__ */ new Set();
+    this.unread = false;
+    this.locked = false;
+    this.warning = "";
+    this.key = "excerpt-basket:" + noteScope(app, "basket");
+    let raw;
+    try {
+      const store = storage();
+      if (!store) throw Error();
+      raw = readState(store, this.key);
+    } catch {
+      this.unread = true;
+      this.warning = "未能读取本机草稿，本次选择暂未保存，重启可能丢失。";
+      return;
+    }
+    if (raw == null) return;
+    this.loadDraft(parseDraft(raw));
+  }
+  loadDraft(items2) {
+    this.unread = false;
+    this.conflict = void 0;
+    if (items2) {
+      this.items = items2;
+      this.reindex();
+      this.warning = "";
+    } else {
+      this.locked = true;
+      this.warning = "摘录草稿损坏或版本不支持，已保留原数据。重置后可重新选择。";
+    }
+  }
+  subscribe(update) {
+    this.listeners.add(update);
+    update();
+    return () => {
+      this.listeners.delete(update);
+    };
+  }
+  notify() {
+    for (const update of this.listeners) update();
+  }
+  // After a failed read, a working setItem alone is not enough to save safely.
+  // A confirmation applies only to the exact draft shown to the user.
+  canWrite(store, decision) {
+    if (!this.unread) return true;
+    const raw = readState(store, this.key);
+    if (decision && this.conflict?.raw !== raw) {
+      this.conflict = void 0;
+      this.warning = "本机草稿已变化，本次修改未保存，请重试保存后再核对。";
+      return false;
+    }
+    if (raw == null) return true;
+    const items2 = parseDraft(raw);
+    if (!this.revision || decision === "restore") {
+      this.loadDraft(items2);
+      this.revision++;
+      return false;
+    }
+    if (items2?.length === 0 || decision === "overwrite") return true;
+    this.conflict = { raw, items: items2 };
+    const warning = (items2 ? "本机已有 " + items2.length + " 步草稿。" : "本机草稿损坏或版本不支持。") + "已保留原数据，本次修改未保存，重启可能丢失。";
+    if (this.warning !== warning) new import_obsidian9.Notice(warning);
+    this.warning = warning;
+    return false;
+  }
+  save(decision) {
+    if (this.locked) return;
+    try {
+      const store = this.storage();
+      if (!store) throw Error();
+      if (this.canWrite(store, decision)) {
+        writeState(store, this.key, JSON.stringify({ version: 1, items: this.items }));
+        this.unread = false;
+        this.conflict = void 0;
+        this.warning = "";
+      }
+    } catch {
+      this.conflict = void 0;
+      const warning = this.size || !this.revision ? "摘录未保存到本机，重启可能丢失。" : "清空未保存，重启可能恢复旧草稿。";
+      if (this.warning !== warning) new import_obsidian9.Notice(warning);
+      this.warning = warning;
+    }
+    this.notify();
+  }
+  changed() {
+    super.changed();
+    this.save();
+  }
+  clear() {
+    this.locked = false;
+    super.clear();
+  }
+  toggle(node, via) {
+    return !this.locked && super.toggle(node, via);
+  }
+  dispose() {
+    this.listeners.clear();
+  }
+};
+function bindBasket(button5, basket) {
+  const badge = button5.createSpan({ cls: "co-basket-count", attr: { "aria-live": "polite" } });
+  return basket.subscribe(() => {
+    badge.textContent = String(basket.size);
+    button5.title = "打开摘录篮 · " + basket.size + " 步" + (basket.warning ? " · " + basket.warning : "");
+    button5.setAttribute("aria-label", button5.title);
+  });
+}
+function basketCheck(parent, { basket, open }, node, via) {
+  const box = parent.createEl("input", { type: "checkbox", cls: "co-excerpt-check" });
+  const update = () => {
+    const { checked, count, stale } = basket.status(node, via);
+    box.checked = checked;
+    parent.closest(".co-flow-step")?.classList.toggle("co-in-basket", checked);
+    box.indeterminate = stale;
+    const others = count - Number(checked);
+    box.title = "摘录 " + node.entry.title + " · L" + node.entry.ref.start + (stale ? " · 来源已变化，打开摘录篮核对" : others ? " · 其他入口已选 " + others + " 次" : "");
+    box.setAttribute("aria-label", box.title);
+  };
+  box.onchange = () => {
+    if (!basket.toggle(node, via)) {
+      update();
+      open(basket.status(node, via).item);
+    }
+  };
+  update();
+  return update;
+}
+
+// src/flow.ts
+function level({ rows, state }) {
+  const index = /* @__PURE__ */ new Map();
+  const children = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    index.set(row.entry.id, row);
+    const parent = row.parent ?? "";
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(row.entry);
+  }
+  let focus = state.focus ?? "";
+  if (state.focus === void 0 || !children.has(focus)) {
+    focus = "";
+    while (true) {
+      const list = children.get(focus);
+      if (list.length !== 1 || !children.has(list[0].id)) break;
+      focus = list[0].id;
+    }
+  }
+  const path = [];
+  for (let id = focus; id; id = index.get(id).parent ?? "") path.push(index.get(id).entry);
+  const steps2 = children.get(focus);
+  const sortable = steps2.length > 1 && steps2.every((e) => sameFile(e.ref, steps2[0].ref));
+  if (sortable && state.byLine) steps2.sort((a4, b) => a4.ref.start - b.ref.start);
+  return { path: path.reverse(), steps: steps2, children, sortable };
+}
+function renderFlow(body, view, actions) {
+  const { path, steps: steps2, children, sortable } = level(view);
+  const focus = path.at(-1);
+  const go = (id) => actions.navigate({ ...view.state, focus: id });
+  const control2 = (parent, cls, text, title, run) => {
+    const button5 = parent.createEl("button", { cls, text, attr: { type: "button", title, "aria-label": title } });
+    button5.onmousedown = (e) => e.preventDefault();
+    button5.onclick = (e) => {
+      e.stopPropagation();
+      run();
+    };
+    return button5;
+  };
+  const code = (parent, entry) => {
+    const cls = "co-flow-code";
+    const read2 = actions.read;
+    return read2 ? control2(parent, cls, entry.title, "进入函数阅读 · " + entry.title, () => read2(entry)) : parent.createSpan({ cls, text: entry.title });
+  };
+  const frame = body.createDiv({ cls: "co-flow-view" });
+  const head = frame.createDiv({ cls: "co-flow-head" });
+  const selecting = view.state.selecting && actions.excerpt;
+  const checks = [];
+  const checkbox = (parent, entry) => {
+    if (selecting) checks.push(basketCheck(parent, selecting, { path: selecting.path, entry }));
+  };
+  const trail = head.createEl("nav", { cls: "co-flow-path", attr: { "aria-label": "流程路径" } });
+  const crumb = (id, text, title) => {
+    const back = control2(trail, "co-flow-crumb", text, "返回 " + title, () => go(id));
+    back.dataset.crumb = id;
+    (0, import_obsidian10.setIcon)(trail.createSpan({ attr: { "aria-hidden": "true" } }), "chevron-right");
+  };
+  if (focus && (selecting || children.get("").length > 1)) crumb("", "顶层", "顶层");
+  for (const [i, e] of path.slice(0, -1).entries()) {
+    const text = e.kind === "call" && e.title === path[i + 1].title ? "调用 " + label(e.ref) : e.title;
+    crumb(e.id, text, e.title + " · " + label(e.ref));
+  }
+  if (focus && selecting) checkbox(trail, focus);
+  if (focus) code(trail, focus).setAttribute("aria-current", "location");
+  else trail.createSpan({ text: "顶层" });
+  const meta2 = head.createDiv({ cls: "co-flow-meta" });
+  meta2.createSpan({ text: steps2.length + " 项" });
+  const byLine = sortable && !!view.state.byLine;
+  if (sortable) {
+    const order = control2(
+      meta2,
+      "co-flow-order",
+      byLine ? "源码行号" : "笔记顺序",
+      byLine ? "恢复笔记顺序" : "临时按源码行号排列",
+      () => actions.navigate({ ...view.state, focus: focus?.id ?? "", byLine: !byLine })
+    );
+    (0, import_obsidian10.setIcon)(order.createSpan(), "arrow-up-down");
+  } else meta2.createSpan({ text: "笔记顺序" });
+  if (actions.excerpt) {
+    const toggle2 = control2(
+      meta2,
+      "co-flow-select",
+      selecting ? "收起选择" : "选择步骤",
+      selecting ? "收起并保留选择" : "将节点加入摘录篮",
+      () => actions.navigate({ ...view.state, selecting: !selecting })
+    );
+    toggle2.setAttribute("aria-pressed", String(!!selecting));
+  }
+  if (focus?.note) actions.markdown(head.createDiv({ cls: "co-flow-intro" }), focus.note);
+  const list = frame.createEl("ol", { cls: "co-flow-list", attr: { "aria-label": "本层节点" } });
+  for (const [i, entry] of steps2.entries()) {
+    const row = list.createEl("li", { cls: "co-flow-step" });
+    row.dataset.step = entry.id;
+    const number2 = row.createSpan({ cls: "co-flow-number", text: selecting ? "" : String(i + 1) });
+    if (selecting) {
+      number2.addClass("co-selecting");
+      checkbox(number2, entry);
+    } else number2.setAttribute("aria-hidden", "true");
+    if (entry.kind) {
+      row.dataset.kind = entry.kind;
+      number2.title = kinds[entry.kind].label;
+    }
+    const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
+    if (entry.kind && entry.kind !== "block") {
+      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "call" ? "调用" : entry.kind === "function" ? "定义" : kinds[entry.kind].label });
+    }
+    if (entry.note) actions.markdown(main.createDiv({ cls: "co-flow-summary" }), entry.note);
+    code(entry.note ? row : main, entry);
+    const count = children.get(entry.id)?.length;
+    if (count) {
+      const next = control2(row, "co-flow-next", count + " 项", "查看子流程 · " + entry.title, () => go(entry.id));
+      (0, import_obsidian10.setIcon)(next.createSpan(), "chevron-right");
+    }
+    const ref = row.createEl("a", { cls: "co-flow-ref", text: label(entry.ref), attr: {
+      href: entry.ref.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      title: entry.ref.path + " · 在 GitHub 打开"
+    } });
+    if (entry.ref.repo.startsWith("local:")) {
+      ref.title = "在编辑器中打开";
+      ref.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        actions.openEditor?.(editorRange(entry));
+      };
+    } else ref.onclick = (e) => e.stopPropagation();
+  }
+  if (selecting) return selecting.basket.subscribe(() => checks.forEach((update) => update()));
+}
+
+// src/outline.ts
+var import_obsidian14 = require("obsidian");
+
+// src/annotation-window.ts
+var import_obsidian11 = require("obsidian");
+var ANNOTATION_VIEW = "code-outline-annotation";
+var opening = /* @__PURE__ */ new WeakMap();
+function annotationContent(panel, entry, render, line) {
+  const section = (cls, text) => {
+    const part = panel.createDiv({ cls });
+    if (render) render.markdown(part, text);
+    else part.textContent = text;
+  };
+  if (entry.note) section("co-annotation-brief", entry.note);
+  if (entry.detail) section("co-annotation-detail", accessDetail(entry.detail));
+  if (entry.lineNotes.size) {
+    const list = panel.createDiv({ cls: "co-annotation-lines" });
+    for (const [n, note2] of [...entry.lineNotes].sort(([a4], [b]) => a4 - b)) {
+      const row = list.createDiv();
+      if (n === line) row.classList.add("is-current");
+      row.createSpan({ text: "L" + n });
+      row.createSpan({ text: note2 });
+    }
+  }
+  if (entry.target) return panel.createDiv({ cls: "co-annotation-link", text: "关联定义 · " + entry.target });
+  if (!entry.note && !entry.detail && !entry.lineNotes.size && !entry.target)
+    panel.createDiv({ cls: "co-annotation-link", text: entry.ref.path + " · " + entry.ref.sha.slice(0, 8) });
+}
+function annotationButton(host, app, path, entry, line, close) {
+  const title = "在独立窗口打开注释";
+  const button5 = host.createEl("button", { type: "button", cls: "co-annotation-popout", attr: { title, "aria-label": title + " · " + entry.title } });
+  (0, import_obsidian11.setIcon)(button5, "external-link");
+  button5.onclick = async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (button5.disabled) return;
+    button5.disabled = true;
+    let leaf;
+    try {
+      leaf = app.workspace.openPopoutLeaf({ size: { width: 840, height: 760 } });
+      opening.set(leaf, entry);
+      await leaf.setViewState({ type: ANNOTATION_VIEW, active: true, state: { path, id: entry.id, line } });
+      close?.();
+    } catch (error) {
+      leaf?.detach();
+      new import_obsidian11.Notice("无法打开注释窗口：" + String(error));
+    } finally {
+      if (leaf) opening.delete(leaf);
+      button5.disabled = false;
+    }
+  };
+  return button5;
+}
+function annotationView(leaf) {
+  return new class extends import_obsidian11.ItemView {
+    constructor() {
+      super(...arguments);
+      this.caption = "注释";
+    }
+    getViewType() {
+      return ANNOTATION_VIEW;
+    }
+    getDisplayText() {
+      return this.caption;
+    }
+    getIcon() {
+      return "message-square-text";
+    }
+    getState() {
+      return this.location ? { ...this.location } : {};
+    }
+    async setState({ path, id, line }) {
+      this.release?.();
+      this.release = void 0;
+      this.caption = "注释";
+      this.contentEl.empty();
+      const location3 = this.location = { path, id, line };
+      let entry = opening.get(leaf);
+      if (!entry) {
+        const file2 = path && this.app.vault.getFileByPath(path);
+        if (file2) {
+          const text = await this.app.vault.cachedRead(file2).catch(() => "");
+          if (this.location !== location3) return;
+          const matches = parseEntries(text).filter((e) => e.id === id);
+          if (matches.length === 1) entry = matches[0];
+        }
+      }
+      if (!entry) {
+        this.contentEl.createDiv({ text: "无法定位原注释，请从阅读器重新打开。" });
+        return;
+      }
+      this.caption = entry.title + " · 注释";
+      const panel = this.contentEl.createDiv({ cls: "co-annotation-window" });
+      panel.createEl("h2", { text: entry.title });
+      const info = panel.createDiv({ cls: "co-annotation-origin" });
+      info.createSpan({ text: entry.ref.path + " · " + label(entry.ref) });
+      if (entry.status) styleStatus(info.createSpan(), entry.status);
+      const render = noteRenderer(this.app, path);
+      this.release = render.unload;
+      annotationContent(panel, entry, render, line);
+    }
+    async onClose() {
+      this.location = void 0;
+      this.release?.();
+    }
+  }(leaf);
+}
+
+// src/annotation-display.ts
+function initialMode(host) {
+  try {
+    return readState(host.ownerDocument.defaultView?.localStorage, "annotation-mode") === "simple" ? "simple" : "detailed";
+  } catch {
+    return "detailed";
+  }
+}
+function modeSwitch(actions, code, mode, onChange) {
+  const group = actions.createDiv({ cls: "co-annotation-mode", attr: { role: "group", "aria-label": "注释显示模式" } });
+  const buttons = /* @__PURE__ */ new Map();
+  const update = (value) => {
+    code.dataset.annotationMode = value;
+    buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(k === value)));
+  };
+  for (const [id, text] of [["simple", "简洁"], ["detailed", "详细"]]) {
+    const b = group.createEl("button", { type: "button", text });
+    buttons.set(id, b);
+    b.onclick = (event) => {
+      event.stopPropagation();
+      if (code.dataset.annotationMode === id) return;
+      const mark = bookmark(code, "");
+      update(id);
+      onChange(id);
+      restorePosition(code, mark);
+      try {
+        writeState(code.ownerDocument.defaultView?.localStorage, "annotation-mode", id);
+      } catch {
+      }
+    };
+  }
+  update(mode);
+  return group;
+}
+function initialRanges(host) {
+  try {
+    return readState(host.ownerDocument.defaultView?.localStorage, "show-ranges") === "true";
+  } catch {
+    return false;
+  }
+}
+function drawBrackets(children, rows) {
+  const ends = [0, 0, 0];
+  const lastLines = new Set(children.map((child) => child.ref.end));
+  const ordered = [...children].sort((a4, b) => a4.ref.start - b.ref.start || b.ref.end - a4.ref.end);
+  for (const { ref, style } of ordered) {
+    if (lastLines.has(ref.start - 1)) rows.get(ref.start)?.classList.add("co-range-boundary");
+    const lane = ends.findIndex((end2) => end2 < ref.start);
+    if (lane < 0) continue;
+    ends[lane] = ref.end;
+    for (let n = ref.start; n <= ref.end; n++) {
+      const number2 = rows.get(n)?.querySelector(".co-preview-number");
+      if (!number2) continue;
+      const rail = number2.createSpan({ cls: "co-range-bracket", attr: { "aria-hidden": "true" } });
+      rail.dataset.color = style.color;
+      rail.style.setProperty("--co-lane", String(lane));
+      if (n === ref.start) rail.addClass("co-range-start");
+      if (n === ref.end) rail.addClass("co-range-end");
+    }
+  }
+}
+function rangeSwitch(actions, code, children, rows, marked, enabled, onChange) {
+  const button5 = actions.createEl("button", { type: "button", cls: "co-toggle-ranges", text: "代码范围" });
+  button5.title = "常显所有节点的代码范围";
+  let drawn = false;
+  const update = () => {
+    button5.setAttribute("aria-pressed", String(enabled));
+    code.classList.toggle("co-show-ranges", enabled);
+    if (!enabled && !drawn) return;
+    if (!drawn) {
+      drawBrackets(children, rows);
+      drawn = true;
+    }
+    for (const [line, color] of marked) {
+      const row = rows.get(line);
+      if (!row) continue;
+      if (enabled) row.dataset.color = color;
+      else delete row.dataset.color;
+    }
+  };
+  button5.onclick = (event) => {
+    event.stopPropagation();
+    const mark = bookmark(code, "");
+    enabled = !enabled;
+    update();
+    onChange(enabled);
+    restorePosition(code, mark);
+    try {
+      writeState(code.ownerDocument.defaultView?.localStorage, "show-ranges", String(enabled));
+    } catch {
+    }
+  };
+  update();
+}
+function annotationHover(root2, code, tools, rows, tree, renderer) {
+  const doc = root2.ownerDocument;
+  const entries = new Map(tools.children.map((e) => [e.id, e]));
+  const trigger = (node) => {
+    const el = node;
+    if (!el?.closest || el.closest(".co-embedded-actions,button.co-embedded-status,.co-call-target,.co-embedded-note a")) return null;
+    return el.closest(".co-embedded,.co-line-note-text,.co-track");
+  };
+  let card, anchor;
+  let timer;
+  let release, observer;
+  const highlighted = [];
+  const previewFold = (target, entry) => {
+    const toggle2 = target.querySelector(".co-embedded-title");
+    if (!toggle2) return;
+    const { start: start2, end: end2 } = entry.ref;
+    const expanded2 = toggle2.getAttribute("aria-expanded") === "true";
+    const last = expanded2 ? end2 : start2;
+    for (let n = start2; n <= last; n++) {
+      const row = rows.get(n);
+      if (!row || row.hidden) continue;
+      highlighted.push({ row, color: row.dataset.color });
+      row.dataset.color = entry.style.color;
+      row.classList.add("co-fold-preview");
+    }
+    highlighted[0]?.row.classList.add("co-fold-start");
+    highlighted[highlighted.length - 1]?.row.classList.add("co-fold-end");
+    target.classList.add("co-fold-anchor");
+    tree?.highlight(entry.id);
+    return expanded2 ? "点击折叠" : "点击展开";
+  };
+  const close = () => {
+    window.clearTimeout(timer);
+    for (const { row, color } of highlighted) {
+      row.classList.remove("co-fold-preview", "co-fold-start", "co-fold-end");
+      if (color === void 0) delete row.dataset.color;
+      else row.dataset.color = color;
+    }
+    highlighted.length = 0;
+    anchor?.classList.remove("co-fold-anchor");
+    tree?.highlight();
+    observer?.disconnect();
+    observer = void 0;
+    release?.();
+    release = void 0;
+    card?.remove();
+    card = void 0;
+    anchor = void 0;
+    doc.removeEventListener("keydown", escape, true);
+  };
+  function escape(e) {
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  }
+  const leave = () => {
+    if (!card) return close();
+    window.clearTimeout(timer);
+    timer = window.setTimeout(close, 180);
+  };
+  const show = (target, entry, action) => {
+    if (!target.isConnected || target.closest("[hidden]")) return close();
+    const panel = card = root2.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
+    panel.dataset.color = entry.style.color;
+    const render = renderer?.();
+    release = render?.unload;
+    const line = Number(target.closest("[data-line]")?.dataset.line) || void 0;
+    const linked = entries.get(entry.id);
+    const section = (item, content2, current) => {
+      const part = panel.createDiv({ cls: "co-annotation-section" });
+      part.dataset.color = item.style.color;
+      const meta2 = part.createDiv({ cls: "co-annotation-meta" });
+      meta2.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
+      meta2.createSpan({ text: label(item.ref) });
+      if (item === entry && action) meta2.createSpan({ text: action });
+      if (item.status) styleStatus(meta2.createSpan(), item.status);
+      if (item === entry && tree && linked) {
+        meta2.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
+        if (linked.ancestors.length > 1) part.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
+      }
+      if (item !== entry && linked && tools.follow) {
+        const isCurrent = item.id === tools.entry.id && content2?.sourcePath === render?.sourcePath;
+        const actionButton = (text, run) => {
+          const button5 = meta2.createEl("button", { type: "button", cls: "co-annotation-action", text });
+          const activate = (event) => {
+            event.stopPropagation();
+            if (card !== panel) return;
+            close();
+            run(linked);
+          };
+          button5.onclick = activate;
+          return activate;
+        };
+        const follow = actionButton(isCurrent ? "定位当前定义" : "进入定义", tools.follow);
+        if (isCurrent && tools.relink) actionButton("更改定义关联", tools.relink);
+        part.addClass("co-annotation-definition");
+        part.onclick = (event) => {
+          const el = event.target;
+          if (el.closest("button,a") || event.defaultPrevented) return;
+          if (el !== part && !el.closest(".co-annotation-meta,.co-annotation-name,.co-annotation-path,.co-annotation-link")) return;
+          const selection = doc.getSelection();
+          if (selection && !selection.isCollapsed && part.contains(selection.anchorNode)) return;
+          follow(event);
+        };
+      }
+      if (content2?.app) {
+        const open = annotationButton(meta2, content2.app, content2.sourcePath, item, current, () => {
+          if (card === panel) close();
+        });
+        open.createSpan({ text: "独立窗口" });
+      }
+      if ((item !== entry || item.target || shortRustTitle(item)) && item.title.trim() && item.title !== label(item.ref))
+        part.createDiv({ cls: "co-annotation-name", text: item.title });
+      if (!sameFile(item.ref, entry.ref) && (item.note || item.detail || item.lineNotes.size))
+        part.createDiv({ cls: "co-annotation-path", text: item.ref.path });
+      return annotationContent(part, item, content2, current);
+    };
+    const link = section(entry, render, line);
+    if (linked) withDefinition(linked, tools, (definition2, sourcePath) => {
+      if (card !== panel) return;
+      link?.remove();
+      const content2 = sourcePath ? noteRenderer(render?.app, sourcePath) : render;
+      if (content2 !== render) release = () => {
+        render?.unload();
+        content2?.unload();
+      };
+      section(definition2, content2);
+    });
+    panel.onmouseenter = () => window.clearTimeout(timer);
+    panel.onmouseleave = leave;
+    panel.addEventListener("focusin", () => window.clearTimeout(timer));
+    panel.addEventListener("focusout", leave);
+    panel.tabIndex = 0;
+    let topLayer = false;
+    if (typeof panel.showPopover === "function") {
+      panel.setAttribute("popover", "manual");
+      try {
+        panel.showPopover();
+        topLayer = true;
+      } catch {
+        panel.removeAttribute("popover");
+      }
+    }
+    const position = () => {
+      if (!panel.isConnected) return;
+      const rect = target.getBoundingClientRect();
+      const box = root2.getBoundingClientRect();
+      const left = topLayer ? 0 : box.left, top = topLayer ? 0 : box.top;
+      const width2 = topLayer ? doc.documentElement.clientWidth : box.width;
+      const height = topLayer ? doc.documentElement.clientHeight : box.height;
+      const below = height - rect.bottom + top, above = rect.top - top;
+      const down = below >= Math.min(340, panel.scrollHeight + 12) || below >= above;
+      panel.style.maxHeight = Math.max(72, Math.min(410, (down ? below : above) - 14)) + "px";
+      panel.style.left = Math.max(6, Math.min(rect.left - left, width2 - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(4, down ? rect.bottom - top + 5 : rect.top - top - panel.offsetHeight - 5) + "px";
+    };
+    position();
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(position);
+      observer.observe(panel);
+    }
+  };
+  const enter = (event) => {
+    const target = trigger(event.target);
+    if (!target) return;
+    if (anchor === target) {
+      if (card) window.clearTimeout(timer);
+      if (card || event.type !== "focusin") return;
+    }
+    close();
+    const owner = target.closest(".co-embedded,.co-line-note,.co-track");
+    const id = owner?.dataset.node || owner?.dataset.owner || "";
+    const entry = id === tools.entry.id ? tools.entry : entries.get(id);
+    if (!entry) return;
+    anchor = target;
+    const action = previewFold(target, entry);
+    doc.addEventListener("keydown", escape, true);
+    if (event.type === "focusin") show(target, entry, action);
+    else timer = window.setTimeout(() => show(target, entry, action), 240);
+  };
+  const exit = (event) => {
+    const target = trigger(event.target);
+    const next = event.relatedTarget;
+    if (target && target !== trigger(next)) leave();
+  };
+  code.addEventListener("mouseover", enter);
+  code.addEventListener("mouseout", exit);
+  code.addEventListener("focusin", enter);
+  code.addEventListener("focusout", exit);
+  code.addEventListener("scroll", close);
+  root2.addEventListener("click", closeOnAction, true);
+  function closeOnAction(e) {
+    if (!card?.contains(e.target)) close();
+  }
+  return () => {
+    close();
+    tree?.dispose();
+    root2.removeEventListener("click", closeOnAction, true);
+    code.removeEventListener("mouseover", enter);
+    code.removeEventListener("mouseout", exit);
+    code.removeEventListener("focusin", enter);
+    code.removeEventListener("focusout", exit);
+    code.removeEventListener("scroll", close);
+  };
+}
+
+// src/navigation.ts
+var import_obsidian12 = require("obsidian");
+function navigation({ rows, ref, lines, code, actions, folded, refresh, select, selected, onJump }) {
+  const doc = code.ownerDocument;
+  let focus = ref.start, hits = [], current = -1, revealed = false;
+  let syntax;
+  const scan = () => syntax ?? (syntax = scanSource(lines, ref.path));
+  const isC = supportsStructure(ref.path);
+  const tools = createDiv();
+  tools.className = "co-search";
+  tools.hidden = true;
+  code.before(tools);
+  const icon = (parent, name3, title, act) => {
+    const button5 = parent.createEl("button", { type: "button", cls: "co-preview-icon", attr: { title, "aria-label": title } });
+    (0, import_obsidian12.setIcon)(button5, name3);
+    button5.onclick = act;
+    return button5;
+  };
+  const input = tools.createEl("input", { type: "search", cls: "co-find", attr: { placeholder: "查找或 :行号", "aria-label": "函数内搜索" } });
+  const count = tools.createSpan({ cls: "co-hit-count", attr: { "aria-live": "polite" } });
+  const clear = () => {
+    for (const mark of code.querySelectorAll("mark.co-match")) {
+      const host = mark.parentNode;
+      mark.replaceWith(doc.createTextNode(mark.textContent || ""));
+      host?.normalize();
+    }
+    for (const r of code.querySelectorAll(".co-current,.co-target")) r.classList.remove("co-current", "co-target");
+  };
+  function paint(found) {
+    clear();
+    const grouped = /* @__PURE__ */ new Map();
+    found.forEach((hit, i) => {
+      const list = grouped.get(hit.line) || [];
+      list.push({ hit, i });
+      grouped.set(hit.line, list);
+    });
+    for (const [line, group] of grouped) {
+      const cell = rows.get(line)?.querySelector(".co-preview-text");
+      if (!cell) continue;
+      const walker = doc.createTreeWalker(cell, 4);
+      const texts = [];
+      while (walker.nextNode()) texts.push(walker.currentNode);
+      let offset = 0;
+      for (const node of texts) {
+        const text = node.data;
+        const fragment = createFragment();
+        let last = 0;
+        for (const { hit, i } of group) {
+          const a4 = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
+          if (b <= a4) continue;
+          fragment.append(text.slice(last, a4));
+          const mark = createEl("mark");
+          mark.className = "co-match";
+          mark.dataset.match = String(i);
+          mark.textContent = text.slice(a4, b);
+          fragment.append(mark);
+          last = b;
+        }
+        if (last) {
+          fragment.append(text.slice(last));
+          node.replaceWith(fragment);
+        }
+        offset += text.length;
+      }
+    }
+  }
+  function restore() {
+    if (revealed) {
+      revealed = false;
+      refresh?.();
+    }
+  }
+  function highlight2(line, end2) {
+    code.querySelectorAll(".co-target").forEach((el) => el.classList.remove("co-target"));
+    for (let n = line; n <= Math.min(end2, ref.end); n++) rows.get(n)?.classList.add("co-target");
+  }
+  function jump(line, end2 = line, record2 = true) {
+    const row = rows.get(line);
+    if (!row) {
+      new import_obsidian12.Notice("行号超出当前函数范围");
+      return;
+    }
+    if (record2) onJump?.(line);
+    focus = line;
+    if (row.hidden || row.classList.contains("co-folded-code")) {
+      revealed = true;
+      refresh?.(true);
+    }
+    highlight2(line, end2);
+    code.scrollTop += row.getBoundingClientRect().top - code.getBoundingClientRect().top - code.clientHeight / 3;
+  }
+  function close() {
+    searched = false;
+    restore();
+    clear();
+    tools.hidden = true;
+    hits = [];
+    current = -1;
+    input.value = "";
+    count.textContent = "";
+  }
+  function move(step, record2 = true) {
+    if (!hits.length) return;
+    current = (current + step + hits.length) % hits.length;
+    jump(hits[current].line, void 0, record2);
+    code.querySelectorAll(".co-current").forEach((el) => el.classList.remove("co-current"));
+    code.querySelectorAll('[data-match="' + current + '"]').forEach((el) => el.classList.add("co-current"));
+    const mark = code.querySelector(".co-current");
+    if (mark) {
+      const box = mark.getBoundingClientRect(), viewport = code.getBoundingClientRect();
+      if (box.left < viewport.left + 90 || box.right > viewport.right) code.scrollLeft += box.left - viewport.left - 100;
+    }
+    count.textContent = current + 1 + " / " + hits.length;
+  }
+  let searched = false;
+  function find(word = false, at2) {
+    hits = [];
+    current = -1;
+    const query = input.value;
+    const line = /^:(\d+)$/.exec(query);
+    if (line) {
+      if (rows.has(+line[1])) hits.push({ line: +line[1], col: 0, size: 0 });
+    } else if (query) {
+      for (const n of rows.keys()) {
+        const text = word && isC ? scan().clean[n - 1] : lines[n - 1];
+        for (let col = text.indexOf(query); col !== -1; col = text.indexOf(query, col + query.length)) {
+          if (word && (/\w/.test(text[col - 1] || "") || /\w/.test(text[col + query.length] || ""))) continue;
+          hits.push({ line: n, col, size: query.length });
+        }
+      }
+    }
+    restore();
+    paint(hits);
+    count.textContent = query ? "0 / " + hits.length : "";
+    if (hits.length) {
+      if (at2) current = hits.findIndex((h) => h.line === at2.line && h.col === at2.col) - 1;
+      move(1, !searched);
+      searched = true;
+    }
+  }
+  const open = () => {
+    tools.hidden = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  };
+  icon(actions, "search", "函数内搜索", () => tools.hidden ? open() : close());
+  const prev = icon(tools, "chevron-up", "上一个", () => move(-1));
+  icon(tools, "chevron-down", "下一个", () => move(1));
+  icon(tools, "x", "关闭搜索", close);
+  tools.insertBefore(count, prev);
+  input.oninput = () => find();
+  tools.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+    if (e.key === "Enter" && e.target === input) {
+      e.preventDefault();
+      move(e.shiftKey ? -1 : 1);
+    }
+  };
+  code.tabIndex = 0;
+  code.onkeydown = (e) => {
+    if (e.target !== code) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    }
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    }
+  };
+  function point(e) {
+    const cell = e.target.closest(".co-preview-text");
+    if (!cell) return;
+    const line = Number(cell.closest(".co-preview-row")?.dataset.line);
+    if (!rows.has(line)) return;
+    const caret = doc.caretPositionFromPoint?.(e.clientX, e.clientY);
+    const prefix3 = doc.createRange();
+    prefix3.selectNodeContents(cell);
+    if (caret && cell.contains(caret.offsetNode)) prefix3.setEnd(caret.offsetNode, caret.offset);
+    else prefix3.collapse(true);
+    return { line, col: prefix3.toString().length };
+  }
+  code.onclick = (e) => {
+    const at2 = point(e);
+    if (!at2) return;
+    focus = at2.line;
+    if (!isC) return;
+    const pair2 = scan().pairAt(focus, at2.col) || scan().pairAt(focus, at2.col - 1);
+    if (pair2) {
+      close();
+      paint([pair2.open, pair2.close].map((p) => ({ line: p.line, col: p.column, size: 1 })));
+      count.textContent = "L" + pair2.open.line + " ↔ L" + pair2.close.line;
+      tools.hidden = false;
+    }
+  };
+  code.ondblclick = (e) => {
+    const at2 = point(e);
+    if (!at2) return;
+    const word = Array.from(lines[at2.line - 1].matchAll(/[A-Za-z_]\w*/g)).find((m) => m.index <= at2.col && m.index + m[0].length >= at2.col);
+    if (!word) return;
+    input.value = word[0];
+    tools.hidden = false;
+    find(true, { line: at2.line, col: word.index, size: word[0].length });
+  };
+  if (isC) icon(actions, "braces", "选择代码块，再点扩大", () => {
+    const range = selected(), first = range?.start ?? focus, last = range?.end ?? focus;
+    const block = scan().blockAt(first, last, !!range);
+    if (!block || block.start < ref.start || block.close.line > ref.end) {
+      new import_obsidian12.Notice("没有可确认的更大代码块，请手动选行。");
+      return;
+    }
+    select(block.start, block.close.line);
+  });
+  function restoreFocus(line) {
+    const row = rows.get(line);
+    if (!row || line === focus) return;
+    focus = line;
+    if (!row.classList.contains("co-target")) highlight2(line, line);
+  }
+  return { jump, highlight: highlight2, line: () => focus, restoreFocus, restore: close, folds: () => [...folded] };
+}
+
+// src/annotation-tree.ts
+var maxLevels = 4;
+function annotationTree(code, children, headers) {
+  const levels = children.reduce((max, e) => Math.max(max, Math.min(e.ancestors.length, maxLevels)), 1);
+  if (levels === 1) return;
+  code.classList.add("co-branching");
+  code.style.setProperty("--co-levels", String(levels));
+  const entries = new Map(children.map((e) => [e.id, e]));
+  const chips = /* @__PURE__ */ new Map();
+  const direct = /* @__PURE__ */ new Map();
+  const links = [];
+  for (const entry of children) {
+    const chip = headers.get(entry.id).parentElement;
+    const depth = entry.ancestors.length;
+    chips.set(entry.id, chip);
+    chip.dataset.depth = String(depth);
+    const rail = chip.createSpan({ cls: "co-branch", attr: { "aria-hidden": "true" } });
+    rail.style.setProperty("--co-level", String(Math.min(maxLevels, depth)));
+    const parentId = entry.ancestors[depth - 1];
+    const parent = headers.get(parentId)?.parentElement;
+    if (!parent) continue;
+    const siblings = direct.get(parentId) || [];
+    siblings.push(chip);
+    direct.set(parentId, siblings);
+    const line = rail.createSpan({ cls: "co-branch-link" });
+    line.dataset.parent = parentId;
+    if (depth > maxLevels) line.classList.add("co-branch-deep");
+    links.push({ parent, child: chip, line });
+  }
+  function layout() {
+    if (code.classList.contains("co-hide-annotations")) return;
+    const centers = /* @__PURE__ */ new Map();
+    for (const chip of chips.values()) {
+      if (chip.hidden) continue;
+      const rect = chip.getBoundingClientRect();
+      centers.set(chip, rect.top + rect.height / 2);
+    }
+    for (const { parent, child, line } of links) {
+      const from = centers.get(parent), to = centers.get(child);
+      line.hidden = from === void 0 || to === void 0;
+      if (from === void 0 || to === void 0) continue;
+      line.classList.toggle("co-branch-reverse", from > to);
+      line.style.height = Math.abs(to - from) + "px";
+    }
+  }
+  const Observer = code.ownerDocument.defaultView?.ResizeObserver;
+  const observer = Observer && new Observer(layout);
+  if (observer) {
+    observer.observe(code);
+    for (const chip of chips.values()) observer.observe(chip);
+    for (const el of code.querySelectorAll(".co-annotations,.co-selection,.co-line-note")) observer.observe(el);
+  }
+  const marked = [];
+  function highlight2(id) {
+    for (const chip of marked) chip.classList.remove("co-branch-ancestor", "co-branch-child");
+    marked.length = 0;
+    const entry = id && entries.get(id);
+    if (!entry) return;
+    for (const ancestor of entry.ancestors) {
+      const chip = chips.get(ancestor);
+      if (chip) {
+        chip.classList.add("co-branch-ancestor");
+        marked.push(chip);
+      }
+    }
+    for (const chip of direct.get(entry.id) || []) {
+      chip.classList.add("co-branch-child");
+      marked.push(chip);
+    }
+  }
+  return { layout, highlight: highlight2, dispose: () => observer?.disconnect() };
+}
+
+// node_modules/marked/lib/marked.esm.js
+function fe() {
+  return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
+}
+var j = fe();
+function Ue(a4) {
+  j = a4;
+}
+var ge = { exec: () => null };
+function le(a4) {
+  let e = [];
+  return (n) => {
+    let t2 = Math.max(0, Math.min(3, n - 1)), s = e[t2];
+    return s || (s = a4(t2), e[t2] = s), s;
+  };
+}
+var Ot = /(^|[^\[])\^/g;
+function g(a4, e = "") {
+  let n = typeof a4 == "string" ? a4 : a4.source, t2 = { replace: (s, r) => {
+    let i = typeof r == "string" ? r : r.source;
+    return i = i.replace(Ot, "$1"), n = n.replace(s, i), t2;
+  }, getRegex: () => new RegExp(n, e) };
+  return t2;
+}
+var Ke = ((a4 = "") => {
+  try {
+    return !!new RegExp("(?<=1)(?<!1)" + a4);
+  } catch {
+    return false;
+  }
+})();
+var Tt = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
+var wt = g(/^ *([^\n ].*)\n {0,3}(delimiter)/).replace("delimiter", Tt).getRegex();
+var Qe = /\[[\t\fxX\p{Z}]\]/u;
+var Pt = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: g(/^marker[ \t]+\S/, "u").replace("marker", Qe).getRegex(), listReplaceTask: g(/^marker[ \t]+/, "u").replace("marker", Qe).getRegex(), listTaskCheckbox: Qe, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: g(/^header(?:\n|$)/).replace("header", wt).getRegex(), tableDelimiter: /[:|]/, tableDelimiterRow: g(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace("delimiter", Tt).getRegex(), tableContent: /[^ \t\r\n]/, tableRowBlankLine: /\n[ \t]*$/, tableAlignChars: /^\||\|[ \t]*$/g, tableAlignRight: /^[ \t]*-+:[ \t]*$/, tableAlignCenter: /^[ \t]*:-+:[ \t]*$/, tableAlignLeft: /^[ \t]*:-+[ \t]*$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: Ot, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a4) => new RegExp(`^( {0,3}${a4})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: le((a4) => new RegExp(`^ {0,${a4}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#`)), htmlBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:</?(?:${Ve})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
+var on = /^(?:[ \t]*(?:\n|$))+/;
+var an = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
+var ln = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
+var Le = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
+var un = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
+var ue = / {0,3}#{1,6}(?:[ \t\n]|$)/;
+var yt = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
+var Ve = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+var Je = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", Ve).getRegex();
+var St = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+var Re = (a4, e, n = Pt.listInterruptsParagraph) => g(a4).replace("listInterrupt", n).replace(/bull/g, yt).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, e).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/html/g, Je).getRegex();
+var xt = Re(St, ue);
+var cn = /^(?:bull |blockCode)/;
+var pn = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
+var hn = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+var O = { ...Pt, lheadingStartBlocker: Re(cn, ue), lheadingLineInterrupt: Re(pn, ue), lheadingContInterrupt: Re(hn, ue) };
+var Ct = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+var dn = /^[^\n]+/;
+var Ye = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+var fn = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", Ye).replace("title", /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/).getRegex();
+var gn = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, yt).getRegex();
+var et = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
+var kn = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", et).replace("tag", Ve).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
+var Ee = (a4, e = ue, n = false) => g(Ct).replace("hr", Le).replace("heading", e).replace("|lheading", "").replace(n ? "table" : "|table", n ? O.tableHeader : "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a4).replace("html", Je).getRegex();
+var It = Ee(O.listInterruptsParagraph);
+var _t = Ee(O.listInterruptsParagraph, ue, true);
+function Lt(a4) {
+  return a4 === _t ? It : a4;
+}
+var tt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
+var mn = Ee(tt);
+var bt = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
+var Et = (a4) => g(/^(first)(?:next)*/).replace("first", g(bt).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(bt).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a4).getRegex();
+var xn = Et(mn);
+var nt = { blockquote: xn, code: an, def: fn, fences: ln, heading: un, hr: Le, html: kn, lheading: xt, lheadingAfterDef: g(xt).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: gn, newline: on, paragraph: It, table: ge, text: dn };
+var bn = g(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/).replace("header", wt).replace("hr", Le).replace("heading", ue).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", tt).replace("html", Je).getRegex();
+var Rn = { ...nt, table: bn, paragraph: _t };
+var At = / {0,3}#{1,6}(?:\s|$)/;
+var On = Re(St, At, /bull /);
+var Tn = { ...nt, blockquote: Et(Ee(tt, At)), html: g(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", et).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: ge, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: g(Ct).replace("hr", Le).replace("heading", ` *#{1,6} *[^
+]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("lheading", On).getRegex() };
+var wn = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
+var Pn = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
+var $t = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+var yn = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
+var V = /[\p{P}\p{S}]/u;
+var ke = /[\s\p{P}\p{S}]/u;
+var me = /[^\s\p{P}\p{S}]/u;
+var Sn = g(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, ke).getRegex();
+var Cn = /[\p{Pi}\p{Ps}"']/u;
+var zt = /(?!~)[\p{P}\p{S}]/u;
+var In = /(?!~)[\s\p{P}\p{S}]/u;
+var _n = /(?:[^\s\p{P}\p{S}]|~)/u;
+var Ln = g(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", Ke ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex();
+var Mt = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
+var En = g(Mt, "u").replace(/punct/g, V).getRegex();
+var An = g(Mt, "u").replace(/punct/g, zt).getRegex();
+var $n = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/;
+var zn = g($n, "u").replace(/openQuote/g, Cn).replace(/punct/g, V).getRegex();
+var Bt = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)";
+var Mn = g(Bt, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Bn = g(Bt, "gu").replace(/\(\?=\[\\s\]\|\$\)/g, "(?=~*(?:[\\s]|$))").replace(/\(\?=punctSpace\|\$\)/g, "(?=~*(?:punctSpace|$))").replace(/\(\?=notPunctSpace\)/g, `(?=~*${me.source})`).replace(/\(\?=punct\)/g, "(?=~*punct)").replace(/notPunctSpace/g, _n).replace(/punctSpace/g, In).replace(/punct/g, zt).getRegex();
+var Dn = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)";
+var qn = g(Dn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Hn = g("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var jn = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)";
+var Fn = g(jn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Nn = g(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, V).getRegex();
+var vn = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)";
+var Zn = g(vn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Gn = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
+var Wn = g(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, V).getRegex();
+var Un = g(/^<(scheme:[^ \x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
+var Qn = g(et).replace("(?:-->|$)", "-->").getRegex();
+var Kn = g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", Qn).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
+var Dt = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+var _e2 = g(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", Dt).getRegex();
+var Ae = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+var Xn = g(/\((?:char)*\)/).replace("char", Ae).getRegex();
+var Vn = g(/\((?:char|p1)*\)/).replace("char", Ae).replace("p1", Xn).getRegex();
+var Jn = g(/\((?:char|p2)*\)/).replace("char", Ae).replace("p2", Vn).getRegex();
+var Yn = g(/(?!<)(?:char|p3)+/).replace("char", Ae).replace("p3", Jn).getRegex();
+var er = g(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", _e2).replace("href", g(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", Yn).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/).getRegex();
+var tr = g(/^!?\[(label)\]\[(ref)\]/).replace("label", _e2).replace("ref", Ye).getRegex();
+var nr = g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ye).getRegex();
+var Rt = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
+var rr = g(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", Dt).getRegex();
+var sr = g("reflink|nolink(?!\\()", "g").replace("reflink", g(/^!?\[(label)\]\[(ref)\]/).replace("label", rr).replace("ref", Rt).getRegex()).replace("nolink", g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Rt).getRegex()).getRegex();
+var rt = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+var qt = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+var Ht = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", qt).getRegex();
+var ir = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, Ht).getRegex();
+var st = { anyPunctuation: Gn, anyPunctuationOutsideCode: Wn, autolink: Un, blockSkip: Ln, br: $t, code: Pn, del: ge, delLDelim: ge, delRDelim: ge, emStrongLDelim: En, emStrongRDelimAst: Mn, emStrongRDelimUnd: Hn, escape: wn, link: er, nolink: nr, punctuation: Sn, reflink: tr, reflinkSearch: sr, tag: Kn, text: yn, url: ge };
+var or = { ...st, emStrongLDelim: zn, emStrongRDelimAst: qn, emStrongRDelimUnd: Fn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", _e2).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", _e2).getRegex() };
+function jt(a4) {
+  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a4 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a4 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a4 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", Ke ? "(?<![a-zA-Z])" : "").replace("protocol", rt).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", Ke ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
+}
+function Ft(a4) {
+  return g(a4).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
+}
+var Oe = { ...st, emStrongRDelimAst: Bn, emStrongLDelim: An, delLDelim: Nn, delRDelim: Zn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", ir).replace("protocol", rt).replace("email", g(Ht).replace("@", "(@)").getRegex()).getRegex(), del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: jt(true) };
+var Nt = { ...Oe, br: g($t).replace("{2,}", "*").getRegex(), text: Ft(Oe.text) };
+var Xe = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", qt).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", rt).getRegex(), text: jt(false) };
+var ar = { ...Xe, text: Ft(Xe.text) };
+function vt(a4) {
+  if (a4.url === Oe.url) {
+    if (a4.text === Oe.text) return Xe;
+    if (a4.text === Nt.text) return ar;
+  }
+}
+var Te = { normal: nt, gfm: Rn, pedantic: Tn };
+var J = { normal: st, gfm: Oe, breaks: Nt, pedantic: or };
+var lr = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+var Zt = (a4) => lr[a4];
+function D(a4, e) {
+  if (e) {
+    if (O.escapeTest.test(a4)) return a4.replace(O.escapeReplace, Zt);
+  } else if (O.escapeTestNoEncode.test(a4)) return a4.replace(O.escapeReplaceNoEncode, Zt);
+  return a4;
+}
+function Wt(a4) {
+  return O.numericCharacterReference.test(a4) ? a4.replace(O.numericCharacterReferenceOrAmpersand, (e, n, t2) => {
+    if (n === void 0 && t2 === void 0) return "&amp;";
+    let s = n === void 0 ? Number.parseInt(t2, 16) : Number.parseInt(n, 10);
+    return s === 0 || s > 1114111 || s >= 55296 && s <= 57343 ? "�" : s === 38 ? "&amp;" : String.fromCodePoint(s);
+  }) : a4;
+}
+function it(a4) {
+  try {
+    a4 = encodeURI(a4).replace(O.percentDecode, "%");
+  } catch {
+    return null;
+  }
+  return a4;
+}
+function $e(a4, e) {
+  let t2 = a4.replace(O.findPipe, (s, r, i) => {
+    let o = r;
+    for (; i[o - 1] === "\\"; ) o--;
+    return (r - o) % 2 ? "|" : " |";
+  }).split(O.splitPipe);
+  if (O.tableContent.test(t2[0]) || t2.shift(), t2.length > 0 && !O.tableContent.test(t2[t2.length - 1]) && t2.pop(), e) for (t2.length > e && (t2.length = e); t2.length < e; ) t2.push("");
+  for (let s = 0; s < t2.length; s++) {
+    let r = t2[s], i = r.search(O.tableContent);
+    if (i === -1) {
+      t2[s] = "";
+      continue;
+    }
+    let o = r.length;
+    for (; !O.tableContent.test(r[o - 1]); ) o--;
+    t2[s] = r.slice(i, o).replace(O.slashPipe, "|");
+  }
+  return t2;
+}
+function Q(a4, e) {
+  let n = a4.length;
+  for (; n > 0 && a4[n - 1] === e; ) n--;
+  return a4.slice(0, n);
+}
+function ze(a4) {
+  let e = a4.length;
+  for (; e > 0; ) {
+    let n = a4.charCodeAt(e - 1);
+    if (n !== 32 && n !== 9 && n !== 10) break;
+    e--;
+  }
+  return a4.slice(0, e);
+}
+function ot(a4) {
+  let e = a4.split(`
+`), n = e.length - 1;
+  for (; n >= 0 && O.blankLine.test(e[n]); ) n--;
+  return e.length - n <= 2 ? a4 : e.slice(0, n + 1).join(`
+`);
+}
+function xe(a4, e = false) {
+  let n = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal, t2 = a4.trim().replace(n, " ").toLowerCase();
+  return t2.includes("ı") ? t2.split("ı").map((s) => s.toUpperCase().toLowerCase()).join("ı") : t2.toUpperCase().toLowerCase();
+}
+function at(a4, e) {
+  if (a4.indexOf(e[0]) === -1 && a4.indexOf(e[1]) === -1) return -1;
+  let n = 0;
+  for (let t2 = 0; t2 < a4.length; t2++) if (a4[t2] === "\\") t2++;
+  else if (a4[t2] === e[0]) n++;
+  else if (a4[t2] === e[1] && (n--, n < 0)) return t2;
+  return n > 0 ? -2 : -1;
+}
+var ur = `?!.,:*_'"~`;
+function cr(a4) {
+  return a4 >= 48 && a4 <= 57 || a4 >= 65 && a4 <= 90 || a4 >= 97 && a4 <= 122;
+}
+function Ut(a4) {
+  let e = a4.length, n;
+  for (; e > 0; ) {
+    let t2 = a4[e - 1];
+    if (t2 === ")") {
+      if (n === void 0) {
+        n = 0;
+        for (let s = 0; s < e; s++) a4[s] === "(" ? n-- : a4[s] === ")" && n++;
+      }
+      if (n <= 0) break;
+      n--, e--;
+    } else if (t2 === ";") {
+      let s = e - 2;
+      for (; s >= 0 && cr(a4.charCodeAt(s)); ) s--;
+      e = s >= 0 && s < e - 2 && a4[s] === "&" ? s : e - 1;
+    } else if (ur.includes(t2)) e--;
+    else break;
+  }
+  return e;
+}
+var te = /* @__PURE__ */ new WeakMap();
+function lt(a4) {
+  let e = { "*": -1, _: -1 }, n = -1, t2 = a4.length;
+  for (let s = 0; s < t2; s++) {
+    let r = a4[s];
+    if (r !== "*" && r !== "_" && r !== "~") continue;
+    let i = s === 0 ? `
+` : a4[s - 1], o = s + 1;
+    for (; o < t2 && a4[o] === r; ) o++;
+    i !== " " && i !== "	" && i !== `
+` && i !== "\r" && i !== "\f" && (r === "~" ? n = s : e[r] = s), s = o - 1;
+  }
+  return { maskedSrc: a4, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: n };
+}
+function Gt(a4) {
+  let e = { "*": [], _: [] }, n = { "*": [], _: [] }, t2 = a4.length;
+  for (let r = 0; r < t2; r++) {
+    let i = a4[r];
+    if (i !== "*" && i !== "_") continue;
+    let o = r === 0 ? `
+` : a4[r - 1], u2 = r + 1;
+    for (; u2 < t2 && a4[u2] === i; ) u2++;
+    o !== " " && o !== "	" && o !== `
+` && o !== "\r" && o !== "\f" && (e[i].push(r), n[i].push(u2 - r)), r = u2 - 1;
+  }
+  let s = { "*": [], _: [] };
+  for (let r of ["*", "_"]) {
+    let i = n[r], o = new Array(i.length), u2 = 0;
+    for (let c = i.length - 1; c >= 0; c--) u2 += i[c], o[c] = u2;
+    s[r] = o;
+  }
+  return { closerRunStarts: e, closerCharSuffix: s };
+}
+function Qt(a4, e, n) {
+  let t2 = e === void 0 ? {} : lt(e);
+  n && (t2.tag = n);
+  let s = te.get(a4);
+  s ? s.push(t2) : te.set(a4, [t2]);
+}
+function Kt(a4) {
+  let e = te.get(a4);
+  e && (e.pop(), e.length === 0 && te.delete(a4));
+}
+function Me(a4, e, n) {
+  let t2 = te.get(a4)?.at(-1);
+  return t2?.maskedSrc === e ? t2.lastPossibleEmStrongCloserIndex[n] : lt(e).lastPossibleEmStrongCloserIndex[n];
+}
+function Xt(a4, e, n, t2) {
+  let s = te.get(a4)?.at(-1), r;
+  s && s.maskedSrc === e ? (s.closerRunIndex || (s.closerRunIndex = Gt(e)), r = s.closerRunIndex) : r = Gt(e);
+  let i = r.closerRunStarts[n], o = 0, u2 = i.length;
+  for (; o < u2; ) {
+    let c = o + u2 >>> 1;
+    i[c] < t2 ? o = c + 1 : u2 = c;
+  }
+  return o < i.length ? r.closerCharSuffix[n][o] : 0;
+}
+function Be(a4, e) {
+  let n = te.get(a4)?.at(-1);
+  return n?.maskedSrc === e ? n.lastPossibleDelCloserIndex : lt(e).lastPossibleDelCloserIndex;
+}
+function ut(a4, e) {
+  let n = te.get(a4)?.at(-1)?.tag;
+  return n && n.currentSrc === e ? n : void 0;
+}
+function we(a4, e) {
+  let n = a4.lastGt ?? (a4.lastGt = a4.src.lastIndexOf(">"));
+  if (n <= e) return false;
+  let t2 = a4.src, s = t2.charCodeAt(e + 1);
+  return s === 63 ? (a4.lastPiEnd ?? (a4.lastPiEnd = t2.lastIndexOf("?>"))) >= e + 2 : s === 33 ? t2.charCodeAt(e + 2) === 45 && t2.charCodeAt(e + 3) === 45 ? (a4.lastCommentEnd ?? (a4.lastCommentEnd = t2.lastIndexOf("-->"))) >= e + 2 : t2.startsWith("<![CDATA[", e) ? (a4.lastCdataEnd ?? (a4.lastCdataEnd = t2.lastIndexOf("]]>"))) >= e + 9 : n >= e + 3 : true;
+}
+function De(a4, e = 0) {
+  let n = e, t2 = "";
+  for (let s of a4) if (s === "	") {
+    let r = 4 - n % 4;
+    t2 += " ".repeat(r), n += r;
+  } else t2 += s, n++;
+  return t2;
+}
+function ct(a4, e, n) {
+  let t2 = n.blockquoteFenceClose.exec(a4)?.[1];
+  return t2 && t2[0] === e[0] && t2.length >= e.length;
+}
+function Vt(a4, e) {
+  let n = 0, t2 = 0;
+  for (; a4[t2] === " " || a4[t2] === "	"; ) {
+    let s = a4[t2] === "	" ? 4 - n % 4 : 1;
+    if (n + s > e) return n < e ? " ".repeat(n + s - e) + a4.slice(t2 + 1) : a4.slice(t2);
+    n += s, t2++;
+  }
+  return a4.slice(t2);
+}
+function Jt(a4) {
+  let e = "", n = 0;
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    let s = a4[t2], r = "", i = 0, o = 0, u2 = 0, c = 0, l = 0;
+    for (; l < s.length && u2 < c + 4; l++) if (s[l] === " " || s[l] === "	") u2 += s[l] === " " ? 1 : 4 - u2 % 4;
+    else if (s[l] === ">" && (!e || i < n)) r += " ".repeat(u2 - r.length) + ">", u2++, i++, o = l + 1, c = u2 + +(s[o] === " " || s[o] === "	");
+    else break;
+    i !== n && (e = "");
+    let h = i ? r + " ".repeat(u2 - r.length) + s.slice(l) : s, p = h.slice(c);
+    if (e) {
+      if (!ct(p, e, O)) {
+        s[o] === "	" && r.length % 4 !== 3 && (r += " ".repeat(4 - r.length % 4), o++), a4[t2] = r + s.slice(o);
+        continue;
+      }
+      e = "";
+    } else {
+      if (O.blockquoteListItemStart.test(p)) break;
+      e = O.blockquoteFenceOpen.exec(p)?.[1] ?? "", n = i;
+    }
+    a4[t2] = h;
+  }
+}
+var Ne = J.normal.tag;
+var ht = J.normal.autolink;
+function pr(a4, e) {
+  let n = "";
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    if (a4[t2] === "`") {
+      let s = e.inline.code.exec(a4.slice(t2));
+      if (s) {
+        n += s[0], t2 += s[0].length - 1;
+        continue;
+      }
+    }
+    if (a4[t2] === "\\" && (a4[t2 + 1] === "[" || a4[t2 + 1] === "]")) {
+      n += a4[t2 + 1], t2++;
+      continue;
+    }
+    n += a4[t2];
+  }
+  return n;
+}
+function Yt(a4, e, n, t2, s) {
+  let r = e.href, i = e.title || null, o = pr(a4[1], s), u2 = a4[0].charAt(0) === "!", c = t2.state.inLink, l = t2.state.linkEmitted, h = t2.state.inRawBlock;
+  t2.state.inLink = true, t2.state.linkEmitted = false;
+  let p = t2.inlineTokens(a4[1]), f = t2.state.linkEmitted;
+  if (t2.state.linkEmitted = l, t2.state.inLink = c, !u2) {
+    if (f) {
+      t2.state.inRawBlock = h;
+      return;
+    }
+    t2.state.linkEmitted = true;
+  }
+  return { type: u2 ? "image" : "link", raw: n, href: r, title: i, text: o, tokens: p };
+}
+function hr(a4, e, n, t2) {
+  let s = n.other.indentCodeCompensation.exec(a4);
+  if (s === null) return e;
+  let r = s[1].length;
+  return e.split(`
+`).map((i) => {
+    let o = n.other.beginningSpace.exec(i);
+    if (o === null) return i;
+    let [u2] = o, c = u2.indexOf("	");
+    if (c !== -1 && c < r) {
+      if (t2) return " ".repeat(4 - r) + i.slice(c + 1);
+      if (a4[r] === "~") return i;
+    }
+    return i.slice(Math.min(u2.length, r));
+  }).join(`
+`);
+}
+function qe(a4, e, n) {
+  return a4.includes("	") ? a4.replace(n.leadingSpaceTab, (t2) => De(t2, e)) : a4;
+}
+function He(a4) {
+  let e = a4.indexOf(`
+`);
+  return e < 0 ? a4 : a4.slice(0, e);
+}
+function en(a4, e, n) {
+  let t2 = e.listTextInterrupt.exec(a4);
+  return !t2 || n && t2[0] === "|";
+}
+function tn(a4, e, { other: n }) {
+  if (a4 === "?") return a4;
+  if (a4) return ct(e, a4, n) ? "" : a4;
+  let t2 = 0;
+  for (; t2 < 3 && e[t2] === " "; ) t2++;
+  return e[t2] === "<" || e[t2] === ">" || n.blockquoteListItemStart.test(e) ? "?" : e[t2] !== "`" && e[t2] !== "~" ? "" : n.blockquoteFenceOpen.exec(e)?.[1] ?? "";
+}
+function dr(a4, e, n, t2, s) {
+  let r = n.split(`
+`), i = 0, o = 0;
+  for (let u2 of a4) {
+    if (!e.startsWith(u2.raw, i)) return;
+    let c = o, l = u2.raw.split(`
+`);
+    if (i += u2.raw.length, o += l.length - 1, u2.type !== "code" || u2.codeBlockStyle === "indented") continue;
+    let h = l.at(-1) ? l : l.slice(0, -1), p = s.blockquoteFenceOpen.exec(h[0])?.[1], f = s.blockquoteFenceClose.exec(h.at(-1))?.[1];
+    if (!p) continue;
+    let d = s.indentCodeCompensation.exec(u2.raw)?.[1].length ?? 0, P = r.slice(c + 1, c + h.length - (f?.[0] === p[0] && f.length >= p.length ? 1 : 0));
+    if (!P.some((L2) => L2.includes("	"))) continue;
+    let x = P.map((L2) => Vt(L2, t2 + d)).join(`
+`);
+    u2.text = !x || x.endsWith(`
+`) ? x + `
+` : x;
+  }
+}
+function nn(a4, e, n) {
+  let t2 = a4, s;
+  for (; !e.test(t2) && (s = n.other.nestedBlockMarker.exec(t2)); ) t2 = t2.slice(s[0].length);
+  return t2;
+}
+function rn(a4, e, n, t2, s) {
+  if (!e.includes("<")) return false;
+  let r = t2.inline.tag === Ne, i = t2.inline.autolink === ht, o = r || i ? ut(s, a4) ?? { src: a4, currentSrc: a4 } : void 0, u2 = o ? o.src.length - a4.length : 0, c = o ? o.lastGt ?? (o.lastGt = o.src.lastIndexOf(">")) : 0;
+  if (r && i && c <= u2 + n) return false;
+  for (let l = 0; l < e.length; l++) {
+    if (e[l] === "\\") {
+      l++;
+      continue;
+    }
+    if (e[l] === "`") {
+      let d = t2.inline.code.exec(e.slice(l));
+      if (d) {
+        l += d[0].length - 1;
+        continue;
+      }
+    }
+    if (e[l] !== "<") continue;
+    let h = u2 + n + l;
+    if (r && i && c <= h) return false;
+    let p = a4.slice(n + l), f = (!r || we(o, h) ? t2.inline.tag.exec(p) : null) || (!i || c > h ? t2.inline.autolink.exec(p) : null);
+    if (f) {
+      if (f[0].length > e.length - l) return true;
+      l += f[0].length - 1;
+    }
+  }
+  return false;
+}
+function pt(a4) {
+  if (!a4) return false;
+  let e = a4.length - 1;
+  for (; e >= 0 && a4[e].type === "space"; ) {
+    if (a4[e].raw.includes(`
+`)) return false;
+    e--;
+  }
+  let n = a4[e];
+  return !n || n.raw.endsWith(`
+`) ? false : n.type === "paragraph" || n.type === "text" || n.type === "def" ? true : n.type === "list" ? pt(n.items.at(-1)?.tokens) : n.type === "blockquote" ? pt(n.tokens) : false;
+}
+function je(a4, e) {
+  return e?.lineColumn?.(a4.length - a4.indexOf(`
+`) - 1) === -1;
+}
+function Fe(a4, e) {
+  if (!a4 || !e.other.tableDelimiter.test(a4[2])) return;
+  let n = $e(a4[1]), t2 = $e(a4[2]);
+  if (n.length === t2.length) return [n, t2];
+}
+var fr = /* @__PURE__ */ new Set(["code", "heading", "hr", "html", "table"]);
+var w = class a {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "rules");
+    __publicField(this, "lexer");
+    this.options = e || j;
+  }
+  space(e) {
+    let n = this.rules.block.newline.exec(e);
+    if (n && n[0].length > 0) return { type: "space", raw: n[0] };
+  }
+  code(e) {
+    let n = this.lexer?.state.lastToken?.type;
+    if (!this.options.pedantic && (n === "def" || this.options.gfm && (n === "paragraph" || n === "text"))) return;
+    let t2 = this.rules.block.code.exec(e);
+    if (t2) {
+      let s = this.options.pedantic ? t2[0] : ot(t2[0]), r = s.replace(this.rules.other.codeRemoveIndent, "");
+      return { type: "code", raw: s, codeBlockStyle: "indented", text: r };
+    }
+  }
+  fences(e) {
+    let n = this.rules.block.fences.exec(e);
+    if (n) {
+      let t2 = n[0], s = hr(t2, n[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      n[3] !== void 0 && (s === "" || s.endsWith(`
+`)) && (s += `
+`);
+      let r = n[2];
+      if (r) {
+        let i = 0, o = r.length;
+        for (; i < o && (r[i] === " " || r[i] === "	"); ) i++;
+        for (; o > i && (r[o - 1] === " " || r[o - 1] === "	"); ) o--;
+        r = r.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
+      }
+      return { type: "code", raw: t2, lang: r, text: s };
+    }
+  }
+  heading(e) {
+    let n = this.rules.block.heading.exec(e);
+    if (n) {
+      let t2 = n[2].trim();
+      if (this.rules.other.endingHash.test(t2)) {
+        let s = Q(t2, "#");
+        (this.options.pedantic || !s || this.rules.other.endingSpaceTabChar.test(s)) && (t2 = s.trim());
+      }
+      return { type: "heading", raw: Q(n[0], `
+`), depth: n[1].length, text: t2, tokens: this.lexer.inline(t2) };
+    }
+  }
+  hr(e) {
+    let n = this.rules.block.hr.exec(e);
+    if (n) return { type: "hr", raw: Q(n[0], `
+`) };
+  }
+  blockquote(e) {
+    let n = this.rules.block.blockquote.exec(e);
+    if (n) {
+      let t2 = Q(n[0], `
+`).split(`
+`), s = t2.length, r = [], i = [], { pedantic: o, gfm: u2 } = this.options, c = u2 && !o, { state: l } = this.lexer, { other: h } = this.rules, { top: p, lineColumn: f, inBlockquote: d, lastToken: P } = l, x = n[0].includes("	"), L2 = f && x ? /* @__PURE__ */ new Map() : void 0, $ = 0, k = 0, E = 0, m, z2 = "";
+      l.inBlockquote = true, l.lineColumn = L2 && ((b) => L2.get($ - 1 - b) ?? 0);
+      try {
+        for (; k < s; ) {
+          let b = m ? s : k;
+          for (; b < s && !h.blockquoteStart.test(t2[b]) && !(b > k && c && h.tableDelimiterRow.test(t2[b])); ) b++;
+          for (; b < s && h.blockquoteStart.test(t2[b]); ) b++;
+          let R2 = t2.slice(k, b);
+          x && !m && p && !d && Jt(R2);
+          let S = E;
+          for (let I = 0; I < R2.length; I++) {
+            let y = R2[I];
+            if (y[0] === ">" || h.blockquoteStart.test(y)) {
+              let T = y.indexOf(">") + 1;
+              y = y.slice(T);
+              let F = y[0] === " " || y[0] === "	";
+              if (x) {
+                let A2 = (f?.(e.length - S) ?? 0) + T;
+                y[0] === "	" && m?.type !== "blockquote" && (y = qe(y, A2, h)), L2?.set($, A2 + Number(F));
+              }
+              F && (y = y.slice(1));
+            } else !m && I && h.listSetextUnderline.test(y) ? y = "    " + y.trimStart() : m?.type === "list" && c && h.tableDelimiterRow.test(y) && (y = y.trimStart());
+            S += t2[k + I].length + 1, $ += y.length + 1, R2[I] = y;
+          }
+          let M = R2.join(`
+`);
+          if (m) {
+            let I = m.raw + z2, y = I + `
+` + M;
+            l.lastToken = i.at(-1), l.top = p;
+            let T = this[m.type](y);
+            i.push(T);
+            let F = T.raw.slice(I.length).split(`
+`).length - 1;
+            if (m.type === "blockquote") {
+              y.slice(T.raw.length) === `
+` && (F = R2.length);
+              let A2 = r.pop();
+              r.push(A2.slice(0, Math.max(0, A2.length - z2.length - m.text.length)) + T.text);
+            }
+            for (let A2 = 0; A2 < F; A2++) {
+              let pe = t2[k++];
+              E += pe.length + 1, m.type === "list" && r.push(h.blockquoteStart.test(pe) ? R2[A2] : pe);
+            }
+            if (m = void 0, k === s || !h.blockquoteStart.test(t2[k])) break;
+            continue;
+          }
+          if (k = b, E = S, r.push(M), l.top = true, l.lastToken = P, this.lexer.blockTokens(M, i, true), b === s) break;
+          let C = i.length - 1;
+          if (z2 = "", !o) for (; i[C]?.type === "space"; ) z2 = i[C--].raw + z2;
+          let G = i[C]?.type;
+          if (fr.has(G) || G === "list" && !o && !pt(i[C].items.at(-1)?.tokens)) break;
+          (G === "blockquote" || G === "list") && (m = i[C], i.length = C);
+        }
+      } finally {
+        l.lineColumn = f, l.top = p, l.inBlockquote = d, l.lastToken = P;
+      }
+      return { type: "blockquote", raw: e.slice(0, E - 1), tokens: i, text: r.join(`
+`) };
+    }
+  }
+  list(e) {
+    let { block: n, other: t2 } = this.rules, s = n.list.exec(e);
+    if (s) {
+      let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u2 } = this.options, c = u2 && !o;
+      if (!o && r.lastToken?.type === "text" && !t2.listInterruptsParagraph.test(e)) return;
+      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t2.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L2 = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
+      for (; e && (s = d.exec(e)) && !n.hr.test(e); ) {
+        let b = "", R2, S = P?.(e.length) ?? 0, M = e;
+        e = e.slice(s[0].length);
+        let C = He(s[2]), G = s[1].length, I = o ? De(C, G) : qe(C, S + G, t2), y = t2.blankLine.test(I), T = y ? He(e) : "", F = y ? 1 : I.search(t2.nonSpaceChar);
+        F > 4 && (F = 1);
+        let A2 = o ? 2 : G + F;
+        if (o ? b = I.replace(t2.leadingSpaceTab, "") : y || (I = I.slice(F), b = I), y && t2.blankLine.test(T)) do
+          e = e.slice(T.length + 1), T = He(e);
+        while (e && t2.blankLine.test(T));
+        else if (e) {
+          let he = t2.nextBulletRegex(A2), de = t2.hrRegex(A2), gt = t2.fencesBeginRegex(A2), kt = (o ? t2.pedanticHeadingBeginRegex : t2.headingBeginRegex)(A2), mt = t2.htmlBeginRegex(A2), sn = t2.blockquoteBeginRegex(A2), re = false, B = o ? -2 : -1, be = 0, ye = 0, Se = "";
+          for (; e; ) {
+            let ve = He(e);
+            if (T = o ? ve.replace(t2.listReplaceNesting, "  ") : ve, he.test(T) || sn.test(T) || gt.test(T) || kt.test(T) || mt.test(T) || de.test(T)) break;
+            let se = o ? T : qe(T, 0, t2);
+            if (se.search(t2.nonSpaceChar) >= A2 || t2.blankLine.test(T)) b += `
+` + se.slice(A2), re = false;
+            else {
+              if (y) break;
+              let ee = c && t2.tableDelimiterRow.test(T);
+              if (!o && !re) {
+                let N = false, W = "";
+                for (let v of b.slice(ye).split(`
+`)) {
+                  if (Se = tn(Se, v, this.rules), B === -2) continue;
+                  let oe = v.search(t2.nonSpaceChar);
+                  if (ye += v.length + 1, W && (oe < 0 || oe >= B)) {
+                    W = tn(W, v.slice(B), this.rules);
+                    continue;
+                  }
+                  if (W = "", ee && oe < 0 && B > 0 && !be) {
+                    N = true;
+                    continue;
+                  }
+                  if (N && oe >= B + 4) continue;
+                  if (N = false, B >= 0 && oe >= 0) {
+                    let U2 = v.slice(oe);
+                    if (oe >= B + 4 || en(U2, t2, ee) || ee && t2.blockquoteListItemStart.test(U2) && !t2.listInterruptsParagraph.test(U2)) continue;
+                  }
+                  B = -1;
+                  let X = ee ? De(v, S + A2) : v, ae = X.includes("	") ? X : nn(X, de, this.rules), Ce = ae.search(t2.nonSpaceChar);
+                  if (Ce < 0) continue;
+                  let Ie = ae.slice(Ce);
+                  if (Ce < 4 && en(Ie, t2, ee)) {
+                    B = X.length - Ie.length;
+                    let U2 = X.indexOf(">");
+                    ee && U2 >= 0 && U2 < B && (B = U2), be = ae === X ? B + 4 : 0;
+                  } else if (ee && ae !== X && !t2.blockquoteStart.test(X)) {
+                    if (Ie[0] === "<") {
+                      let U2 = ae + b.slice(ye - 1);
+                      n.html.exec(U2)?.[0] === U2 && (W = "?");
+                    } else W = t2.blockquoteFenceOpen.exec(ae)?.[1] ?? "";
+                    B = X.length - ae.length, be = 0, N = true;
+                  } else Ce < 4 && "`~<".includes(Ie[0]) && (B = -2);
+                }
+                if (W || Se && Se !== "?") break;
+                N && (B = -1);
+              }
+              let ie = I;
+              if (!o && !b.includes(`
+`) && !I.includes("	") && (ie = nn(I, de, this.rules), t2.blankLine.test(ie))) break;
+              let Ze = !re && ie.replace(t2.tabCharGlobal, "    ").search(t2.nonSpaceChar) >= 4;
+              if (!re) {
+                if (Ze && B < 0 || gt.test(ie) || kt.test(ie) || mt.test(ie) || de.test(ie)) break;
+                if (!o) {
+                  let N = I.replace(t2.nestedContainerMarkers, "");
+                  if (n.fences.test(N) || n.heading.test(N) || n.hr.test(N)) break;
+                }
+              }
+              let Ge = !o && t2.listSetextUnderline.test(T) && (Ze || re || !T.includes("	") && n.lheading.test(`${I}
+${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
+              ee && ((R2 ?? (R2 = /* @__PURE__ */ new Set())).add(b.length + 1), Ge = T.trimStart());
+              let We = !o && !re && se.startsWith("    ") ? n.list.exec(I) : null;
+              if (We?.[2]) {
+                let N = We[1].length, W = qe(We[2], N, t2), v = W.search(t2.nonSpaceChar);
+                v > 0 && v <= 4 && !t2.nestedBlockMarker.test(W.slice(v)) && se.search(t2.nonSpaceChar) >= N + v && t2.listInterruptsParagraph.test(se.slice(N + v)) && (Ge = `    ${se}`);
+              }
+              b += `
+` + Ge, ye = b.length + 1, re = true;
+            }
+            y = t2.blankLine.test(T), e = e.slice(ve.length + 1), I = se.slice(A2);
+          }
+        }
+        let pe = M.slice(0, M.length - e.length);
+        if (f.loose || (f.loose = $, $ = t2.doubleBlankLine.test(pe)), R2 || c && b.includes("	") && b.split(`
+`).some((he) => t2.tableDelimiterRow.test(he.trimStart().replace(t2.nestedContainerMarkers, "")))) {
+          let he = f.items.length;
+          L2[he] = (de) => R2?.has(f.items[he].text.length - de) ? -1 : S + A2;
+        }
+        f.items.push({ type: "list_item", raw: pe, task: !!u2 && t2.listIsTask.test(b), loose: false, text: b, tokens: [] }), k && E.push(A2);
+      }
+      let m = f.items.at(-1);
+      if (m) m.raw = ze(m.raw), m.text = ze(m.text);
+      else return;
+      f.raw = ze(l.slice(0, l.length - e.length));
+      let z2 = [];
+      for (let b = 0; b < f.items.length; b++) {
+        let R2 = f.items[b];
+        r.top = false, z2.push(i.length), r.lineColumn = L2[b];
+        try {
+          R2.tokens = this.lexer.blockTokens(R2.text, []);
+        } finally {
+          r.lineColumn = P, r.top = x;
+        }
+        if (k && R2.raw.includes("	") && R2.tokens.some((S) => S.type === "code") && dr(R2.tokens, R2.text, R2.raw, E[b], t2), !f.loose) {
+          for (let S of R2.tokens) if (S.type === "space" && t2.anyLine.test(S.raw)) {
+            f.loose = true;
+            break;
+          }
+        }
+      }
+      for (let b = 0; b < f.items.length; b++) {
+        let R2 = f.items[b], S = R2.tokens[0];
+        if (R2.task && (S?.type === "text" || S?.type === "paragraph")) {
+          R2.text = R2.text.replace(t2.listReplaceTask, ""), S.raw = S.raw.replace(t2.listReplaceTask, ""), S.text = S.text.replace(t2.listReplaceTask, "");
+          for (let C = z2[b]; C < i.length; C++) if (i[C].tokens === S.tokens) {
+            i[C].src = i[C].src.replace(t2.listReplaceTask, "");
+            break;
+          }
+          let M = t2.listTaskCheckbox.exec(R2.raw);
+          if (M) {
+            let C = { type: "checkbox", raw: M[0] + " ", checked: M[0][1] === "x" || M[0][1] === "X" };
+            R2.checked = C.checked, f.loose ? S.tokens ? (S.raw = C.raw + S.raw, S.text = C.raw + S.text, S.tokens.unshift(C)) : R2.tokens.unshift({ type: "paragraph", raw: C.raw, text: C.raw, tokens: [C] }) : R2.tokens.unshift(C);
+          }
+        } else R2.task && (R2.task = false);
+        if (f.loose) {
+          R2.loose = true;
+          for (let M of R2.tokens) M.type === "text" && (M.type = "paragraph");
+        }
+      }
+      return f;
+    }
+  }
+  html(e) {
+    let n = this.rules.block.html.exec(e);
+    if (n) {
+      let t2 = this.lexer.state.lastToken?.type;
+      if (!this.options.pedantic && (t2 === "paragraph" || t2 === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
+      let s = ot(n[0]);
+      return { type: "html", block: true, raw: s, pre: n[1] === "pre" || n[1] === "script" || n[1] === "style", text: s };
+    }
+  }
+  def(e) {
+    let n = this.rules.block.def.exec(e);
+    if (n) {
+      if (!this.rules.other.startAngleBracket.test(n[2]) && at(n[2], "()") !== -1) return;
+      let t2 = xe(n[1], this.options.pedantic), s = n[2] ? n[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", r = n[3] ? n[3].substring(1, n[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : n[3];
+      return { type: "def", tag: t2, raw: Q(n[0], `
+`), href: s, title: r };
+    }
+  }
+  table(e) {
+    let { block: n, other: t2 } = this.rules, s;
+    if (this.options.gfm && !this.options.pedantic) {
+      let h = e.includes(`
+`) && t2.tableHeader.exec(e);
+      if (!h) return;
+      if (s = Fe(h, this.rules), !s || je(e, this.lexer?.state)) {
+        this.lexer && (this.lexer.state.rejectedTable = h[0]);
+        return;
+      }
+    }
+    let r = n.table.exec(e);
+    if (!r || (s ?? (s = Fe(r, this.rules)), !s)) return;
+    let [i, o] = s, u2 = r[3] && t2.tableContent.test(r[3]) ? r[3].replace(t2.tableRowBlankLine, "").split(`
+`) : [], c = o.map((h) => t2.tableAlignRight.test(h) ? "right" : t2.tableAlignCenter.test(h) ? "center" : t2.tableAlignLeft.test(h) ? "left" : null), l = (h, p) => h.map((f, d) => ({ text: f, tokens: this.lexer.inline(f), header: p, align: c[d] }));
+    return { type: "table", raw: Q(r[0], `
+`), header: l(i, true), align: c, rows: u2.map((h) => l($e(h, i.length), false)) };
+  }
+  lheading(e) {
+    let { block: n, other: t2 } = this.rules, r = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? n.lheadingAfterDef : n.lheading).exec(e);
+    if (r) {
+      if (this.options.gfm && !this.options.pedantic && t2.tableDelimiter.test(r[1])) for (let o = 0, u2; (u2 = r[1].indexOf(`
+`, o)) >= 0; o = u2 + 1) {
+        let c = t2.tableHeader.exec(r[1].slice(o));
+        if (c && !je(e.slice(o), this.lexer?.state)) {
+          if (Fe(c, this.rules)) {
+            this.lexer && (this.lexer.state.lheadingTableStop = e.length - o);
+            return;
+          }
+          break;
+        }
+      }
+      let i = r[1].trim();
+      return !this.options.pedantic && i.includes(`
+`) && (i = i.replace(t2.setextContinuationIndent, `
+`)), { type: "heading", raw: Q(r[0], `
+`), depth: r[2].charAt(0) === "=" ? 1 : 2, text: i, tokens: this.lexer.inline(i) };
+    }
+  }
+  paragraph(e) {
+    let { block: n, other: t2 } = this.rules, s = this.lexer.state.rejectedTable, i = (s && e.startsWith(s) ? Lt(n.paragraph) : n.paragraph).exec(e);
+    if (i) {
+      let o = i[1].endsWith(`
+`) ? i[1].slice(0, -1) : i[1], u2 = o.indexOf(`
+`) === -1 && o.charCodeAt(0) > 32 ? o : o.replace(t2.leadingSpaceTabGlobal, "");
+      return { type: "paragraph", raw: i[0], text: u2, tokens: this.lexer.inline(u2) };
+    }
+  }
+  text(e) {
+    let { block: n, other: t2 } = this.rules, s = n.text.exec(e);
+    if (s) {
+      let r = this.lexer?.state, i = this.options.gfm && !this.options.pedantic, o = t2.textIndentedContinuation.exec(e.slice(s[0].length))?.[0] ?? "", u2 = s[0] + o;
+      if (o && i) {
+        let l = u2.lastIndexOf(`
+`), h = e.slice(l + 1);
+        Fe(t2.tableHeader.exec(h), this.rules) && !je(h, r) && (u2 = u2.slice(0, l));
+      }
+      let c = u2;
+      return i && (o || je(e, r) || r?.inBlockquote && r.lastToken?.type === "text") ? c = u2.replace(t2.leadingSpaceTabGlobal, "") : o && (c = s[0] + o.replace(t2.codeRemoveIndent, "")), { type: "text", raw: u2, text: c, tokens: this.lexer.inline(c) };
+    }
+  }
+  escape(e) {
+    if (e.charCodeAt(0) !== 92) return;
+    let n = this.rules.inline.escape.exec(e);
+    if (n) return { type: "escape", raw: n[0], text: n[1] };
+  }
+  tag(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    if (this.rules.inline.tag === Ne) {
+      let t2 = ut(this, e);
+      if (t2 && !we(t2, t2.src.length - e.length)) return;
+    }
+    let n = this.rules.inline.tag.exec(e);
+    if (n) return !this.lexer.state.inLink && this.rules.other.startATag.test(n[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(n[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(n[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(n[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: n[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: n[0] };
+  }
+  link(e) {
+    if (this.lexer.state.linkParenPossible === false) return;
+    let n = e.charCodeAt(0);
+    if (n !== 91 && n !== 33) return;
+    let t2 = this.rules.inline.link.exec(e);
+    if (t2) {
+      let s = t2[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && rn(e, t2[1], s, this.rules, this)) return;
+      let r = t2[2].trim();
+      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(r)) {
+        if (!this.rules.other.endAngleBracket.test(r)) return;
+        let c = Q(r.slice(0, -1), "\\");
+        if ((r.length - c.length) % 2 === 0) return;
+      } else {
+        let c = at(t2[2], "()");
+        if (c === -2) return;
+        if (c > -1) {
+          let h = (t2[0].charAt(0) === "!" ? 5 : 4) + t2[1].length + c;
+          t2[2] = t2[2].substring(0, c), t2[0] = t2[0].substring(0, h).trim(), t2[3] = "";
+        }
+      }
+      let i = Q(t2[0].slice(0, -1), "\\");
+      if ((t2[0].length - i.length) % 2 === 0) return;
+      let o = t2[2], u2 = "";
+      if (this.options.pedantic) {
+        let c = this.rules.other.pedanticHrefTitle.exec(o);
+        c && (o = c[1], u2 = c[3]);
+      } else u2 = t2[3] ? t2[3].slice(1, -1) : "";
+      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(r) ? o = o.slice(1) : o = o.slice(1, -1)), Yt(t2, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: u2 && u2.replace(this.rules.inline.anyPunctuation, "$1") }, t2[0], this.lexer, this.rules);
+    }
+  }
+  reflink(e, n) {
+    let t2 = e.charCodeAt(0);
+    if (t2 !== 91 && t2 !== 33) return;
+    let s;
+    if ((s = this.rules.inline.reflink.exec(e)) || (s = this.rules.inline.nolink.exec(e))) {
+      let r = s[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && rn(e, s[1], r, this.rules, this)) return;
+      let i = n[xe(s[2] || s[1], this.options.pedantic)];
+      if (!i) {
+        let o = s[0].charAt(0);
+        return { type: "text", raw: o, text: o };
+      }
+      return Yt(s, i, s[0], this.lexer, this.rules);
+    }
+  }
+  emStrong(e, n, t2 = "") {
+    let s = e[0];
+    if (s !== "*" && s !== "_") return;
+    let r = n.length - e.length, i = Me(this, n, s);
+    if (i <= r) return;
+    let o = this.rules.inline.emStrongLDelim.exec(e);
+    if (!o || !o[1] && !o[2] && !o[3] && !o[4]) return;
+    let u2 = t2 === s, c = r;
+    for (; !this.options.pedantic && c > 0 && n[c - 1] === s; ) c--;
+    let l = [...n.slice(Math.max(0, c - 2), c)].at(-1) ?? "", h = l === "*" || l === "_" || this.rules.inline.punctuation.test(l);
+    c < r && (t2 = l);
+    let p = c < r ? h : t2 === "*" || t2 === "_" || this.rules.inline.punctuation.test(t2);
+    if (o[4] && this.rules.other.unicodeAlphaNumeric.test(t2)) return;
+    let f = o[1] || o[3] || "";
+    if (!f || !t2 || p) {
+      let d = [...o[0]].length - 1, P, x, L2 = d, $ = 0, k = 0, E = 0, m = 0, z2 = s === "*" ? "_" : "*", b = r - c + d, R2 = !this.options.pedantic && !!l.trim() && (!!f || s === "*" && !h), S = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, M = r + d;
+      if (i < M) return;
+      n = n.slice(-1 * e.length + d);
+      let C = i - M;
+      for (S.lastIndex = 0; (o = S.exec(n)) !== null && !(o.index > C); ) {
+        if (P = o[1] || o[2] || o[3] || o[4] || o[5] || o[6], !P) continue;
+        x = [...P].length;
+        let G = x > L2 - d, I = x <= k && !!((E + x) % 3 || !(E % 3 || x % 3));
+        if (I) {
+          for (; m < o.index && n[m] !== z2; ) m++;
+          I = m >= o.index;
+        }
+        if (o[3] || o[4]) {
+          L2 += x;
+          continue;
+        } else if ((o[5] || o[6] || R2 && G) && b % 3 && !((b + x) % 3)) {
+          if (u2 && (o[5] || o[6])) break;
+          I ? ($ -= x, k -= x) : ($ += x, !this.options.pedantic && (o[5] || o[6]) && (k += x, E = x));
+          continue;
+        }
+        if (I && L2 <= x) {
+          if (x !== k || S.lastIndex > C) break;
+          k = 0, $ -= x, C = n.indexOf(s, S.lastIndex);
+          continue;
+        }
+        if (L2 -= x, G && (k = 0), L2 > 0) continue;
+        x = Math.min(x, x + L2 + $);
+        let y = [...o[0]][0].length, T = e.slice(0, d + o.index + y + x);
+        if (Math.min(d, x) % 2) {
+          let A2 = T.slice(1, -1);
+          return { type: "em", raw: T, text: A2, tokens: this.lexer.inlineTokens(A2) };
+        }
+        let F = T.slice(2, -2);
+        return { type: "strong", raw: T, text: F, tokens: this.lexer.inlineTokens(F) };
+      }
+    }
+  }
+  codespan(e) {
+    if (e.charCodeAt(0) !== 96) return;
+    let n = this.rules.inline.code.exec(e);
+    if (n) {
+      let t2 = n[2].replace(this.rules.other.newLineCharGlobal, " "), s = this.rules.other.nonSpaceChar.test(t2), r = this.rules.other.startingSpaceChar.test(t2) && this.rules.other.endingSpaceChar.test(t2);
+      return s && r && (t2 = t2.substring(1, t2.length - 1)), { type: "codespan", raw: n[0], text: t2 };
+    }
+  }
+  br(e) {
+    let n = e.charCodeAt(0);
+    if (n !== 32 && n !== 92 && n !== 10) return;
+    let t2 = this.rules.inline.br.exec(e);
+    if (t2) return { type: "br", raw: t2[0] };
+  }
+  del(e, n, t2 = "") {
+    if (e.charCodeAt(0) !== 126) return;
+    let s = n.length - e.length, r = Be(this, n);
+    if (r <= s) return;
+    let i = this.rules.inline.delLDelim.exec(e);
+    if (!i) return;
+    if (!(i[1] || "") || !t2 || t2 === "*" || t2 === "_" || s > 0 && n[s - 1] === "_" || this.rules.inline.punctuation.test(t2)) {
+      let u2 = [...i[0]].length - 1, c, l, h = u2, p = this.rules.inline.delRDelim, f = s + u2;
+      if (r < f) return;
+      n = n.slice(-1 * e.length + u2);
+      let d = r - f;
+      for (p.lastIndex = 0; (i = p.exec(n)) !== null && !(i.index > d); ) {
+        if (c = i[1] || i[2] || i[3] || i[4] || i[5] || i[6], !c || (l = [...c].length, l !== u2)) continue;
+        if (i[3] || i[4]) {
+          h += l;
+          continue;
+        }
+        if (h -= l, h > 0) continue;
+        l = Math.min(l, l + h);
+        let P = [...i[0]][0].length, x = e.slice(0, u2 + i.index + P + l), L2 = x.slice(u2, -u2);
+        return { type: "del", raw: x, text: L2, tokens: this.lexer.inlineTokens(L2) };
+      }
+    }
+  }
+  autolink(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    let n = this.rules.inline.autolink.exec(e);
+    if (n) {
+      let t2, s;
+      return n[2] === "@" ? (t2 = n[1], s = "mailto:" + t2) : (t2 = n[1], s = t2), { type: "link", raw: n[0], text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
+    }
+  }
+  url(e) {
+    let n;
+    if (n = this.rules.inline.url.exec(e)) {
+      let t2, s;
+      return n[2] === "@" ? (t2 = n[0], s = "mailto:" + t2) : (t2 = n[0].slice(0, Ut(n[0])), n[1] === "www." ? s = "http://" + t2 : s = t2), { type: "link", raw: t2, text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
+    }
+  }
+  inlineText(e) {
+    return dt(e, this.rules.inline.text, this.lexer.state.inRawBlock);
+  }
+};
+function dt(a4, e, n) {
+  let t2 = e.exec(a4);
+  if (t2) return { type: "text", raw: t2[0], text: n ? t2[0] : Wt(t2[0]), escaped: n };
+}
+var _e3, _t2, _n2, _a_instances, r_fn, o_fn, l_fn, i_fn, a_fn, u_fn, c_fn, s_fn, _a;
+var q = (_a = class {
+  constructor(e) {
+    __privateAdd(this, _a_instances);
+    __publicField(this, "tokens");
+    __publicField(this, "options");
+    __publicField(this, "state");
+    __publicField(this, "inlineQueue");
+    __publicField(this, "tokenizer");
+    __privateAdd(this, _e3);
+    __privateAdd(this, _t2);
+    __privateAdd(this, _n2, false);
+    this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e || j, this.options.tokenizer = this.options.tokenizer || new w(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
+    let n = { other: O, block: Te.normal, inline: J.normal };
+    this.options.pedantic ? (n.block = Te.pedantic, n.inline = J.pedantic) : this.options.gfm && (n.block = Te.gfm, this.options.breaks ? n.inline = J.breaks : n.inline = J.gfm), this.tokenizer.rules = n;
+  }
+  static get rules() {
+    return { block: Te, inline: J };
+  }
+  static lex(e, n) {
+    return new _a(n).lex(e);
+  }
+  static lexInline(e, n) {
+    let t2 = new _a(n);
+    return e.includes("\r") && (e = e.replace(O.carriageReturn, `
+`)), t2.inlineTokens(e);
+  }
+  lex(e) {
+    e = e.replace(O.carriageReturn, `
+`), this.blockTokens(e, this.tokens);
+    for (let n = 0; n < this.inlineQueue.length; n++) {
+      let t2 = this.inlineQueue[n];
+      this.state.inRawBlock = false, this.inlineTokens(t2.src, t2.tokens);
+    }
+    return this.inlineQueue = [], this.tokens;
+  }
+  blockTokens(e, n = [], t2 = false) {
+    this.tokenizer.lexer = this;
+    let s = this.state.lastToken;
+    this.options.pedantic && (e = e.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
+    let r = false, i = 0, o = 1 / 0, u2, c = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === w.prototype.paragraph;
+    for (; e; ) {
+      if (e.length < o) o = e.length;
+      else {
+        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+      this.state.lastToken = n.at(-1);
+      let l;
+      if (this.options.extensions?.block?.some((p) => (l = p.call({ lexer: this }, e, n)) ? (e = e.substring(l.raw.length), n.push(l), r = false, true) : false)) continue;
+      if (l = this.tokenizer.space(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        l.raw.length === 1 && p !== void 0 ? (p.raw += l.raw, p === __privateGet(this, _t2) && __privateSet(this, _n2, l.raw === `
+`)) : (n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.code(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
+`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.fences(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.heading(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.hr(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.blockquote(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.list(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.html(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.def(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.raw, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
+`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (this.tokens.links[l.tag] || (this.tokens.links[l.tag] = { href: l.href, title: l.title }), n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.table(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (r && e.length < i && (r = false, i = 0), !r) {
+        if (l = this.tokenizer.lheading(e)) {
+          e = e.substring(l.raw.length), n.push(l), i = 0;
+          continue;
+        }
+        this.state.lheadingTableStop ? (i = this.state.lheadingTableStop, this.state.lheadingTableStop = void 0) : i = 0;
+      }
+      let h = e;
+      if (this.options.extensions?.startBlock) {
+        let p = 1 / 0, f = e.slice(1), d;
+        this.options.extensions.startBlock.forEach((P) => {
+          d = P.call({ lexer: this }, f), typeof d == "number" && d >= 0 && (p = Math.min(p, d));
+        }), p < 1 / 0 && p >= 0 && (h = e.substring(0, p + 1));
+      }
+      if (this.state.top && (l = this.tokenizer.paragraph(h))) {
+        let p = n.at(-1);
+        (t2 || p === u2 && c) && p?.type === "paragraph" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, u2 = p) : (n.push(l), u2 = l), t2 = h.length !== e.length, e = e.substring(l.raw.length), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.text(e)) {
+        e = e.substring(l.raw.length), e.indexOf(`
+`, 1) !== -1 && (__privateGet(this, _e3) ?? __privateSet(this, _e3, !this.options.pedantic && this.tokenizer.lheading === w.prototype.lheading && this.tokenizer.space === w.prototype.space && this.tokenizer.code === w.prototype.code && this.tokenizer.hr === w.prototype.hr && this.tokenizer.list === w.prototype.list && this.tokenizer.html === w.prototype.html && this.tokenizer.def === w.prototype.def && this.tokenizer.table === w.prototype.table && this.tokenizer.text === w.prototype.text), __privateGet(this, _e3) && (r ? O.lheadingLineInterrupt.test(l.raw) && (r = false) : !O.lheadingStartBlocker.test(l.raw) && !O.lheadingLineInterrupt.test(l.raw) && (r = true)));
+        let p = n.at(-1);
+        p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text) : n.push(l);
+        continue;
+      }
+      if (e) {
+        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+    }
+    return this.state.top = true, this.state.rejectedTable = void 0, this.state.lastToken = s, n;
+  }
+  inline(e, n = []) {
+    return this.inlineQueue.push({ src: e, tokens: n }), n;
+  }
+  inlineTokens(e, n = []) {
+    this.tokenizer.lexer = this;
+    let t2 = this.state.linkParenPossible;
+    this.state.linkParenPossible = e.includes(")");
+    try {
+      return __privateMethod(this, _a_instances, l_fn).call(this, e, n);
+    } finally {
+      this.state.linkParenPossible = t2;
+    }
+  }
+}, _e3 = new WeakMap(), _t2 = new WeakMap(), _n2 = new WeakMap(), _a_instances = new WeakSet(), r_fn = function(e, n) {
+  let t2 = e === __privateGet(this, _t2) ? __privateGet(this, _n2) : e.raw.endsWith(`
+`);
+  e.raw += (t2 ? "" : `
+`) + n, __privateSet(this, _t2, e), __privateSet(this, _n2, n.length > 0 ? n.endsWith(`
+`) : true);
+}, o_fn = function(e) {
+  if (!e.includes("[")) return false;
+  let n = this.tokenizer.rules.inline.link;
+  for (let t2 of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (n.test(t2[0]) && e.charAt(t2.index - 1) !== "!") return true;
+  for (let t2 of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+    let s = t2[0], r = s.lastIndexOf("[");
+    if (!(s.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, xe(s.slice(r + 1, -1), this.options.pedantic))) && !(r > 1 && __privateMethod(this, _a_instances, o_fn).call(this, s.slice(1, r - 1)))) return true;
+  }
+  return false;
+}, l_fn = function(e, n) {
+  let t2 = e.includes("*") || e.includes("_") || e.includes("~"), s = e.indexOf("<"), r = s !== -1 && e.indexOf("<", s + 1) !== -1 ? { src: e, currentSrc: e } : void 0, i = this.tokenizer.emStrong === w.prototype.emStrong && this.tokenizer.del === w.prototype.del, o = t2 || this.options.hooks?.emStrongMask || !i ? __privateMethod(this, _a_instances, c_fn).call(this, e, r) : e;
+  if (!t2 && !r) return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, false);
+  let u2 = t2 && i && !this.options.extensions?.inline?.length && this.tokenizer.escape === w.prototype.escape && this.tokenizer.tag === w.prototype.tag && this.tokenizer.link === w.prototype.link && this.tokenizer.reflink === w.prototype.reflink && this.tokenizer.codespan === w.prototype.codespan && this.tokenizer.br === w.prototype.br && this.tokenizer.autolink === w.prototype.autolink && this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText, c = this.tokenizer;
+  Qt(c, t2 ? o : void 0, r);
+  try {
+    return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, u2, r);
+  } finally {
+    Kt(c);
+  }
+}, i_fn = function(e, n) {
+  let t2 = e.at(-1);
+  t2?.type === "text" && !!t2.escaped === this.state.inRawBlock ? (t2.raw += n, t2.text += n) : e.push({ type: "text", raw: n, text: n, escaped: this.state.inRawBlock });
+}, a_fn = function(e, n, t2, s, r) {
+  let i = this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText && vt(this.tokenizer.rules.inline), o = e.length, u2 = i && e.includes("@") ? e.matchAll(i.bare) : void 0, c = u2?.next().value, l = false, h = "", p = 1 / 0, f = -1;
+  for (; e; ) {
+    if (r && (r.currentSrc = e), e.length < p) p = e.length;
+    else {
+      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+    l || (h = ""), l = false;
+    let d;
+    if (this.options.extensions?.inline?.some((k) => (d = k.call({ lexer: this }, e, t2)) ? (e = e.substring(d.raw.length), t2.push(d), true) : false)) continue;
+    if (d = this.tokenizer.escape(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.tag(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.link(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.reflink(e, this.tokens.links)) {
+      e = e.substring(d.raw.length);
+      let k = t2.at(-1);
+      d.type === "text" && k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
+      continue;
+    }
+    let P = s ? e[0] : "";
+    if (P === "*" || P === "_") {
+      let k = n.length - e.length;
+      if (Me(this.tokenizer, n, P) <= k) {
+        let m = 1;
+        for (; m < e.length && e.charCodeAt(m) === P.charCodeAt(0); ) m++;
+        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        continue;
+      } else if (k >= f) {
+        let m = false;
+        if (P === "_" && u2 && !this.state.inLink) {
+          for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
+          m = !!c && c.index + c[1].length <= k;
+        }
+        if (!m) {
+          let z2 = 1;
+          for (; z2 < e.length && e.charCodeAt(z2) === P.charCodeAt(0); ) z2++;
+          if (f = k + z2, z2 > 2) {
+            let b = Xt(this.tokenizer, n, P, k + z2), R2 = z2 - b;
+            if (R2 > 0) {
+              __privateMethod(this, _a_instances, i_fn).call(this, t2, e.slice(0, R2)), e = e.slice(R2), P !== "_" && (h = P), l = true;
+              continue;
+            }
+          }
+        }
+      }
+    } else if (P === "~") {
+      let k = n.length - e.length;
+      if (Be(this.tokenizer, n) <= k) {
+        let m = 1;
+        for (; m < e.length && e.charCodeAt(m) === 126; ) m++;
+        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        continue;
+      }
+    }
+    if (d = this.tokenizer.emStrong(e, n, h)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.codespan(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.br(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.del(e, n, h)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.autolink(e)) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    let x = 1 / 0, L2 = 1 / 0;
+    if (u2 && !this.state.inLink) {
+      let k = o - e.length;
+      for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
+      c && (x = c.index + c[1].length - k, L2 = c.index + c[0].length - k);
+    }
+    if (!this.state.inLink && (!i || x <= 0 || i.urlStart.test(e)) && (d = this.tokenizer.url(e))) {
+      e = e.substring(d.raw.length), t2.push(d);
+      continue;
+    }
+    let $ = e;
+    if (this.options.extensions?.startInline) {
+      let k = 1 / 0, E = e.slice(1), m;
+      this.options.extensions.startInline.forEach((z2) => {
+        m = z2.call({ lexer: this }, E), typeof m == "number" && m >= 0 && (k = Math.min(k, m));
+      }), k < 1 / 0 && k >= 0 && ($ = e.substring(0, k + 1));
+    }
+    if (x > 0 && L2 < $.length && ($ = $.slice(0, x)), d = i ? dt($, i.text, this.state.inRawBlock) : this.tokenizer.inlineText($), d) {
+      if (e = e.substring(d.raw.length), d.raw.slice(-1) !== "_") {
+        let E = d.raw, m = E.charCodeAt(E.length - 1);
+        h = m >= 56320 && m <= 57343 && E.length >= 2 && E.charCodeAt(E.length - 2) >= 55296 && E.charCodeAt(E.length - 2) <= 56319 ? E.slice(-2) : E.slice(-1);
+      }
+      l = true;
+      let k = t2.at(-1);
+      k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
+      continue;
+    }
+    if (e) {
+      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+  }
+  return t2;
+}, u_fn = function(e, n, t2) {
+  let { blockSkip: s, tag: r, autolink: i } = this.tokenizer.rules.inline, o = r === Ne, u2 = i === ht, c = t2 && e !== n, l = "", h = 0, p;
+  for (s.lastIndex = 0; p = s.exec(e); ) {
+    let f = p.index + (p[2] ? p[2].length : 0), d = p.index + p[0].length;
+    if (e.charAt(f) === "<") {
+      let P = !o || !t2 || we(t2, f), x = !u2 || !t2 || p[0] !== "<" || c && (t2.lastGt ?? (t2.lastGt = n.lastIndexOf(">"))) > f;
+      if (!P && !x) {
+        s.lastIndex = f + 1;
+        continue;
+      }
+      let L2 = n.slice(f), $ = P && r.exec(L2) || x && i.exec(L2);
+      if (!$) {
+        s.lastIndex = f + 1;
+        continue;
+      }
+      d = f + $[0].length, s.lastIndex = d;
+    }
+    l += e.slice(h, f) + "[" + "a".repeat(d - f - 2) + "]", h = d;
+  }
+  return l + e.slice(h);
+}, c_fn = function(e, n) {
+  let t2 = e;
+  if (this.tokens.links && e.includes("[")) {
+    let s = this.tokenizer.rules.inline.reflinkSearch, r = (i) => {
+      let o = i.lastIndexOf("[");
+      if (!Object.hasOwn(this.tokens.links, xe(i.slice(o + 1, -1), this.options.pedantic))) return i;
+      if (o > 1 && i.charAt(0) !== "!") {
+        let u2 = i.slice(1, o - 1);
+        if (__privateMethod(this, _a_instances, o_fn).call(this, u2)) return "[" + u2.replace(s, r) + "][" + "a".repeat(i.length - o - 2) + "]";
+      }
+      return "[" + "a".repeat(i.length - 2) + "]";
+    };
+    t2 = t2.replace(s, r);
+  }
+  return t2 = t2.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (s, r, i) => i ? "+".repeat(s.length) : r ? r + s.slice(r.length, -r.length).replaceAll("`", "+") + r : s), t2 = __privateMethod(this, _a_instances, u_fn).call(this, t2, e, n), t2 = this.options.hooks?.emStrongMask?.call({ lexer: this }, t2) ?? t2, t2;
+}, s_fn = function(e) {
+  let n = "Infinite loop on byte: " + e;
+  if (this.options.silent) console.error(n);
+  else throw new Error(n);
+}, _a);
+function ft(a4, e = false) {
+  let n;
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    let s = a4[t2], r = s;
+    if (s.type === "codespan" || s.type === "escape" || e && s.type === "text") {
+      let i = D(s.text, true);
+      i !== s.text && (r = { ...s, text: i });
+    } else if (s.type === "link" && s.autolink) {
+      let i = D(s.text, true), o = s.tokens, u2 = o && (o.length === 1 && o[0].type === "text" && o[0].text === s.text ? i !== s.text ? [{ ...o[0], text: i }] : o : ft(o, true));
+      (i !== s.text || u2 !== o) && (r = u2 !== o ? { ...s, text: i, tokens: u2 } : { ...s, text: i });
+    } else if ("tokens" in s && s.tokens) {
+      let i = ft(s.tokens, e);
+      i !== s.tokens && (r = { ...s, tokens: i });
+    }
+    r !== s ? (n || (n = a4.slice(0, t2)), n.push(r)) : n && n.push(s);
+  }
+  return n || a4;
+}
+var K = class {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "parser");
+    this.options = e || j;
+  }
+  space(e) {
+    return "";
+  }
+  code({ text: e, lang: n, escaped: t2 }) {
+    let s = (n || "").trim().match(O.notSpaceStart)?.[0], r = e ? e.replace(O.endingNewline, "") + `
+` : "";
+    return s ? '<pre><code class="language-' + D(s) + '">' + (t2 ? r : D(r, true)) + `</code></pre>
+` : "<pre><code>" + (t2 ? r : D(r, true)) + `</code></pre>
+`;
+  }
+  blockquote({ tokens: e }) {
+    return `<blockquote>
+${this.parser.parse(e)}</blockquote>
+`;
+  }
+  html({ text: e }) {
+    return e;
+  }
+  def(e) {
+    return "";
+  }
+  heading({ tokens: e, depth: n }) {
+    return `<h${n}>${this.parser.parseInline(e)}</h${n}>
+`;
+  }
+  hr(e) {
+    return `<hr>
+`;
+  }
+  list(e) {
+    let n = e.ordered, t2 = e.start, s = "";
+    for (let o = 0; o < e.items.length; o++) {
+      let u2 = e.items[o];
+      s += this.listitem(u2);
+    }
+    let r = n ? "ol" : "ul", i = n && t2 !== 1 ? ' start="' + t2 + '"' : "";
+    return "<" + r + i + `>
+` + s + "</" + r + `>
+`;
+  }
+  listitem(e) {
+    return `<li>${this.parser.parse(e.tokens)}</li>
+`;
+  }
+  checkbox({ checked: e }) {
+    return "<input " + (e ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
+  }
+  paragraph({ tokens: e }) {
+    return `<p>${this.parser.parseInline(e)}</p>
+`;
+  }
+  table(e) {
+    let n = "", t2 = "";
+    for (let r = 0; r < e.header.length; r++) t2 += this.tablecell(e.header[r]);
+    n += this.tablerow({ text: t2 });
+    let s = "";
+    for (let r = 0; r < e.rows.length; r++) {
+      let i = e.rows[r];
+      t2 = "";
+      for (let o = 0; o < i.length; o++) t2 += this.tablecell(i[o]);
+      s += this.tablerow({ text: t2 });
+    }
+    return s && (s = `<tbody>${s}</tbody>`), `<table>
+<thead>
+` + n + `</thead>
+` + s + `</table>
+`;
+  }
+  tablerow({ text: e }) {
+    return `<tr>
+${e}</tr>
+`;
+  }
+  tablecell(e) {
+    let n = this.parser.parseInline(e.tokens), t2 = e.header ? "th" : "td";
+    return (e.align ? `<${t2} align="${e.align}">` : `<${t2}>`) + n + `</${t2}>
+`;
+  }
+  strong({ tokens: e }) {
+    return `<strong>${this.parser.parseInline(e)}</strong>`;
+  }
+  em({ tokens: e }) {
+    return `<em>${this.parser.parseInline(e)}</em>`;
+  }
+  codespan({ text: e }) {
+    return `<code>${D(e, true)}</code>`;
+  }
+  br(e) {
+    return "<br>";
+  }
+  del({ tokens: e }) {
+    return `<del>${this.parser.parseInline(e)}</del>`;
+  }
+  link({ href: e, title: n, text: t2, tokens: s, autolink: r }) {
+    let i = r ? D(t2, true) : this.parser.parseInline(s), o = it(e);
+    if (o === null) return i;
+    e = D(o, r);
+    let u2 = '<a href="' + e + '"';
+    return n && (u2 += ' title="' + D(n) + '"'), u2 += ">" + i + "</a>", u2;
+  }
+  image({ href: e, title: n, text: t2, tokens: s }) {
+    s && (t2 = this.parser.parseInline(ft(s), this.parser.textRenderer));
+    let r = it(e);
+    if (r === null) return D(t2);
+    e = r;
+    let i = `<img src="${D(e)}" alt="${D(t2)}"`;
+    return n && (i += ` title="${D(n)}"`), i += ">", i;
+  }
+  text(e) {
+    return "tokens" in e && e.tokens ? this.parser.parseInline(e.tokens) : "escaped" in e && e.escaped ? e.text : D(e.text);
+  }
+};
+var Y = class {
+  constructor() {
+    __publicField(this, "parser");
+  }
+  strong({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  em({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  codespan({ text: e }) {
+    return e;
+  }
+  del({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  html({ text: e }) {
+    return e;
+  }
+  text({ text: e }) {
+    return e;
+  }
+  link({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  image({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  br() {
+    return `
+`;
+  }
+  checkbox({ raw: e }) {
+    return e;
+  }
+};
+var H = class a2 {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "renderer");
+    __publicField(this, "textRenderer");
+    this.options = e || j, this.options.renderer = this.options.renderer || new K(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new Y(), this.textRenderer.parser = this;
+  }
+  static parse(e, n) {
+    return new a2(n).parse(e);
+  }
+  static parseInline(e, n) {
+    return new a2(n).parseInline(e);
+  }
+  parse(e) {
+    this.renderer.parser = this;
+    let n = "";
+    for (let t2 = 0; t2 < e.length; t2++) {
+      let s = e[t2], r = this.options.extensions?.renderers;
+      if (r && Object.hasOwn(r, s.type) && r[s.type]) {
+        let o = s, u2 = r[o.type].call({ parser: this }, o);
+        if (u2 !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
+          n += u2 === false ? "" : u2 ?? "";
+          continue;
+        }
+      }
+      let i = s;
+      switch (i.type) {
+        case "space": {
+          n += this.renderer.space(i);
+          break;
+        }
+        case "hr": {
+          n += this.renderer.hr(i);
+          break;
+        }
+        case "heading": {
+          n += this.renderer.heading(i);
+          break;
+        }
+        case "code": {
+          n += this.renderer.code(i);
+          break;
+        }
+        case "table": {
+          n += this.renderer.table(i);
+          break;
+        }
+        case "blockquote": {
+          n += this.renderer.blockquote(i);
+          break;
+        }
+        case "list": {
+          n += this.renderer.list(i);
+          break;
+        }
+        case "checkbox": {
+          n += this.renderer.checkbox(i);
+          break;
+        }
+        case "html": {
+          n += this.renderer.html(i);
+          break;
+        }
+        case "def": {
+          n += this.renderer.def(i);
+          break;
+        }
+        case "paragraph": {
+          n += this.renderer.paragraph(i);
+          break;
+        }
+        case "text": {
+          n += this.renderer.text(i);
+          break;
+        }
+        default: {
+          let o = 'Token with "' + i.type + '" type was not found.';
+          if (this.options.silent) return console.error(o), "";
+          throw new Error(o);
+        }
+      }
+    }
+    return n;
+  }
+  parseInline(e, n = this.renderer) {
+    n.parser = this;
+    let t2 = "";
+    for (let s = 0; s < e.length; s++) {
+      let r = e[s], i = this.options.extensions?.renderers;
+      if (i && Object.hasOwn(i, r.type) && i[r.type]) {
+        let u2 = i[r.type].call({ parser: this }, r);
+        if (u2 !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(r.type)) {
+          t2 += u2 === false ? "" : u2 ?? "";
+          continue;
+        }
+      }
+      let o = r;
+      switch (o.type) {
+        case "escape": {
+          t2 += n.text(o);
+          break;
+        }
+        case "html": {
+          t2 += n.html(o);
+          break;
+        }
+        case "link": {
+          t2 += n.link(o);
+          break;
+        }
+        case "image": {
+          t2 += n.image(o);
+          break;
+        }
+        case "checkbox": {
+          t2 += n.checkbox(o);
+          break;
+        }
+        case "strong": {
+          t2 += n.strong(o);
+          break;
+        }
+        case "em": {
+          t2 += n.em(o);
+          break;
+        }
+        case "codespan": {
+          t2 += n.codespan(o);
+          break;
+        }
+        case "br": {
+          t2 += n.br(o);
+          break;
+        }
+        case "del": {
+          t2 += n.del(o);
+          break;
+        }
+        case "text": {
+          t2 += n.text(o);
+          break;
+        }
+        default: {
+          let u2 = 'Token with "' + o.type + '" type was not found.';
+          if (this.options.silent) return console.error(u2), "";
+          throw new Error(u2);
+        }
+      }
+    }
+    return t2;
+  }
+};
+var _a2;
+var Z = (_a2 = class {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "block");
+    this.options = e || j;
+  }
+  preprocess(e) {
+    return e;
+  }
+  postprocess(e) {
+    return e;
+  }
+  processAllTokens(e) {
+    return e;
+  }
+  emStrongMask(e) {
+    return e;
+  }
+  provideLexer(e = this.block) {
+    return e ? q.lex : q.lexInline;
+  }
+  provideParser(e = this.block) {
+    return e ? H.parse : H.parseInline;
+  }
+}, __publicField(_a2, "passThroughHooks", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"])), __publicField(_a2, "passThroughHooksRespectAsync", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"])), _a2);
+var gr = /* @__PURE__ */ new Set(["options", "parser"]);
+var kr = /* @__PURE__ */ new Set(["options", "rules", "lexer"]);
+var mr = /* @__PURE__ */ new Set(["options", "block"]);
+function ne(a4, e) {
+  if (Array.isArray(e)) for (let n = 0; n < e.length; n++) a4.push(e[n]);
+  else a4.push(e);
+}
+var _e4, _Pe_instances, t_fn, n_fn, _a3;
+var Pe = (_a3 = class {
+  constructor(...e) {
+    __privateAdd(this, _Pe_instances);
+    __privateAdd(this, _e4, 0);
+    __publicField(this, "defaults", fe());
+    __publicField(this, "options", this.setOptions);
+    __publicField(this, "parse", __privateMethod(this, _Pe_instances, t_fn).call(this, true));
+    __publicField(this, "parseInline", __privateMethod(this, _Pe_instances, t_fn).call(this, false));
+    __publicField(this, "Parser", H);
+    __publicField(this, "Renderer", K);
+    __publicField(this, "TextRenderer", Y);
+    __publicField(this, "Lexer", q);
+    __publicField(this, "Tokenizer", w);
+    __publicField(this, "Hooks", Z);
+    this.use(...e);
+  }
+  walkTokens(e, n) {
+    return this.walkTokensWithExtensions(e, n, this.defaults.extensions);
+  }
+  walkTokensWithExtensions(e, n, t2) {
+    let s = [];
+    for (let r of e) switch (ne(s, n.call(this, r)), r.type) {
+      case "table": {
+        let i = r;
+        for (let o of i.header) ne(s, this.walkTokensWithExtensions(o.tokens, n, t2));
+        for (let o of i.rows) for (let u2 of o) ne(s, this.walkTokensWithExtensions(u2.tokens, n, t2));
+        break;
+      }
+      case "list": {
+        let i = r;
+        ne(s, this.walkTokensWithExtensions(i.items, n, t2));
+        break;
+      }
+      default: {
+        let i = r, o = t2?.childTokens && Object.hasOwn(t2.childTokens, i.type) ? t2.childTokens[i.type] : void 0;
+        o ? o.forEach((u2) => {
+          if (i[u2]) {
+            let c = i[u2].flat(1 / 0);
+            ne(s, this.walkTokensWithExtensions(c, n, t2));
+          }
+        }) : i.tokens && ne(s, this.walkTokensWithExtensions(i.tokens, n, t2));
+      }
+    }
+    return s;
+  }
+  use(...e) {
+    let n = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
+    return e.forEach((t2) => {
+      let s = { ...t2 };
+      if (s.async = this.defaults.async || s.async || false, t2.extensions && (t2.extensions.forEach((r) => {
+        if (!r.name) throw new Error("extension name required");
+        if ("renderer" in r && r.renderer) {
+          let i = r.renderer, o = n.renderers[r.name];
+          o ? n.renderers[r.name] = function(...u2) {
+            let c = i.apply(this, u2);
+            return c === false && (c = o.apply(this, u2)), c;
+          } : n.renderers[r.name] = i;
+        }
+        if ("tokenizer" in r && r.tokenizer) {
+          if (!r.level || r.level !== "block" && r.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
+          let i = n[r.level];
+          i ? i.unshift(r.tokenizer) : n[r.level] = [r.tokenizer], r.start && (r.level === "block" ? n.startBlock ? n.startBlock.push(r.start) : n.startBlock = [r.start] : r.level === "inline" && (n.startInline ? n.startInline.push(r.start) : n.startInline = [r.start]));
+        }
+        "childTokens" in r && r.childTokens && (n.childTokens[r.name] = r.childTokens);
+      }), s.extensions = n), t2.renderer) {
+        let r = this.defaults.renderer || new K(this.defaults);
+        for (let i in t2.renderer) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
+          if (gr.has(i)) continue;
+          let o = i, u2 = t2.renderer[o];
+          if (u2 === void 0) continue;
+          let c = r[o];
+          r[o] = (...l) => {
+            let h = u2.apply(r, l);
+            return h === false && (h = c.apply(r, l)), h === false ? "" : h ?? "";
+          };
+        }
+        s.renderer = r;
+      }
+      if (t2.tokenizer) {
+        let r = this.defaults.tokenizer || new w(this.defaults);
+        for (let i in t2.tokenizer) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
+          if (kr.has(i)) continue;
+          let o = i, u2 = t2.tokenizer[o];
+          if (u2 === void 0) continue;
+          let c = r[o];
+          r[o] = (...l) => {
+            let h = u2.apply(r, l);
+            return h === false && (h = c.apply(r, l)), h;
+          };
+        }
+        s.tokenizer = r;
+      }
+      if (t2.hooks) {
+        let r = this.defaults.hooks || new Z();
+        for (let i in t2.hooks) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
+          if (mr.has(i)) continue;
+          let o = i, u2 = t2.hooks[o];
+          if (u2 === void 0) continue;
+          let c = r[o];
+          if (Z.passThroughHooks.has(i)) {
+            let l = Z.passThroughHooksRespectAsync.has(i);
+            r[o] = function(h) {
+              let p = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? r;
+              if (l && p.options.async) return (async () => {
+                let d = await u2.call(p, h);
+                return c.call(p, d);
+              })();
+              let f = u2.call(p, h);
+              return c.call(p, f);
+            };
+          } else r[o] = function(...l) {
+            let h = this && typeof this == "object" && this.options ? this : r;
+            if (h.options.async) return (async () => {
+              let f = await u2.apply(h, l);
+              return f === false && (f = await c.apply(h, l)), f;
+            })();
+            let p = u2.apply(h, l);
+            return p === false && (p = c.apply(h, l)), p;
+          };
+        }
+        s.hooks = r;
+      }
+      if (t2.walkTokens) {
+        let r = this.defaults.walkTokens, i = t2.walkTokens;
+        s.walkTokens = function(o) {
+          let u2 = [];
+          return ne(u2, i.call(this, o)), r && ne(u2, r.call(this, o)), u2;
+        };
+      }
+      this.defaults = { ...this.defaults, ...s };
+    }), this;
+  }
+  setOptions(e) {
+    return this.defaults = { ...this.defaults, ...e }, this;
+  }
+  lexer(e, n) {
+    return q.lex(e, n ?? this.defaults);
+  }
+  parser(e, n) {
+    return H.parse(e, n ?? this.defaults);
+  }
+}, _e4 = new WeakMap(), _Pe_instances = new WeakSet(), t_fn = function(e) {
+  return (t2, s) => {
+    let r = { ...s }, i = { ...this.defaults, ...r }, o = __privateMethod(this, _Pe_instances, n_fn).call(this, !!i.silent, !!i.async);
+    if (this.defaults.async === true && r.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
+    if (typeof t2 > "u" || t2 === null) return o(new Error("marked(): input parameter is undefined or null"));
+    if (typeof t2 != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t2) + ", string expected"));
+    if (i.hooks && ((i.async || __privateGet(this, _e4) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z.prototype && (i.hooks = Object.assign(Object.create(Z.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
+      let c = i.hooks ? await i.hooks.preprocess(t2) : t2, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
+      i.walkTokens && await Promise.all(this.walkTokensWithExtensions(p, i.walkTokens, i.extensions));
+      let d = await (i.hooks ? await i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(p, i);
+      return i.hooks ? await i.hooks.postprocess(d) : d;
+    })().catch(o);
+    let u2 = i.hooks;
+    try {
+      u2 && (__privateWrapper(this, _e4)._++, t2 = u2.preprocess(t2));
+      let l = (i.hooks ? i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(t2, i);
+      i.hooks && (l = i.hooks.processAllTokens(l)), i.walkTokens && this.walkTokensWithExtensions(l, i.walkTokens, i.extensions);
+      let p = (i.hooks ? i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(l, i);
+      return i.hooks && (p = i.hooks.postprocess(p)), p;
+    } catch (c) {
+      return o(c);
+    } finally {
+      u2 && __privateWrapper(this, _e4)._--;
+    }
+  };
+}, n_fn = function(e, n) {
+  return (t2) => {
+    let s = t2 instanceof Error ? t2 : new Error(String(t2)), r = s.message + `
+Please report this to https://github.com/markedjs/marked.`;
+    if (e) {
+      let i = "<p>An error occurred:</p><pre>" + D(r, true) + "</pre>";
+      return n ? Promise.resolve(i) : i;
+    }
+    try {
+      s.message = r;
+    } catch {
+    }
+    if (n) return Promise.reject(s);
+    throw s;
+  };
+}, _a3);
+var ce = new Pe();
+function _(a4, e) {
+  return ce.parse(a4, e);
+}
+function xr(a4, e) {
+  return ce.parseInline(a4, e);
+}
+_.options = _.setOptions = function(a4) {
+  return ce.setOptions(a4), _.defaults = ce.defaults, Ue(_.defaults), _;
+};
+_.getDefaults = fe;
+_.defaults = j;
+function br(...a4) {
+  return ce.use(...a4), _.defaults = ce.defaults, Ue(_.defaults), _;
+}
+_.use = br;
+_.walkTokens = function(a4, e) {
+  return ce.walkTokens(a4, e);
+};
+_.parseInline = xr;
+_.Parser = H;
+_.parser = H.parse;
+_.Renderer = K;
+_.TextRenderer = Y;
+_.Lexer = q;
+_.lexer = q.lex;
+_.Tokenizer = w;
+_.Hooks = Z;
+_.parse = _;
+var cs = _.options;
+var ps = _.setOptions;
+var hs = _.walkTokens;
+var ds = _.parseInline;
+var gs = H.parse;
+var ks = q.lex;
+
+// src/inline-note.ts
+var noteTokens = (tokens) => tokens;
+var notes = new Pe({ extensions: [{
+  name: "annotation",
+  level: "inline",
+  start: (src) => src.search(/==|!?\[\[/),
+  tokenizer(src) {
+    const wiki = /^(!?)\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]/.exec(src);
+    if (wiki) {
+      const [raw, embed, href, alias] = wiki;
+      if (embed) return { type: "text", raw, text: raw };
+      return { type: "wiki", raw, href: href.trim(), text: alias || href };
+    }
+    const highlight2 = /^==(?![=\s])(.+?)(?<!\s)==(?!=)/.exec(src);
+    if (highlight2) return { type: "mark", raw: highlight2[0], tokens: this.lexer.inlineTokens(highlight2[1]) };
+  }
+}] });
+function inlineNote(el, text, openLink) {
+  if (!/[`*_~\\[]|==|https?:\/\/|www\./i.test(text)) {
+    el.textContent = text;
+    return;
+  }
+  function append(parent, tokens, inLink = false) {
+    for (const token of noteTokens(tokens)) {
+      switch (token.type) {
+        case "codespan":
+          parent.createEl("code", { text: token.text });
+          break;
+        case "strong":
+        case "em":
+        case "del":
+        case "mark":
+          append(parent.createEl(token.type), token.tokens, inLink);
+          break;
+        case "wiki":
+        case "link": {
+          const href = token.href.trim();
+          const external = token.type === "link" && /^https?:\/\//i.test(href);
+          if (inLink || !href || !external && (!openLink || /^[a-z][\w+.-]*:/i.test(href))) {
+            parent.append(token.raw);
+            break;
+          }
+          const link = parent.createEl("a");
+          if (external) {
+            link.href = href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+          } else {
+            link.addClass("internal-link");
+            link.dataset.href = href;
+            link.href = "#";
+            link.onclick = (e) => openLink(href, e);
+          }
+          if (token.type === "wiki") link.textContent = token.text;
+          else append(link, token.tokens, true);
+          break;
+        }
+        case "escape":
+        case "text":
+          parent.append(token.text);
+          break;
+        default:
+          parent.append(token.raw);
+      }
+    }
+  }
+  try {
+    append(el, q.lexInline(text, notes.defaults));
+  } catch {
+    el.textContent = text;
+  }
+}
+
+// src/selection.ts
+var import_obsidian13 = require("obsidian");
+function button(el, text, run, cls = "") {
+  const b = el.createEl("button", { cls, text, type: "button" });
+  b.onclick = (event) => {
+    event.stopPropagation();
+    run();
+  };
+  return b;
+}
+function selectionPanel(root2, code, lines, tools, beginNote, rows) {
+  const panel = root2.createDiv({ cls: "co-selection" });
+  panel.tabIndex = -1;
+  const source = tools.entry;
+  let selection;
+  let anchor = 0;
+  let editing = false;
+  let adjustment;
+  let initialTop = 0;
+  function showPanel() {
+    const bottom = panel.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
+    if (bottom > 0) code.scrollTop += bottom + 6;
+    const top = code.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    if (top > 0) code.scrollTop -= top;
+  }
+  let prevStart = 0, prevEnd = 0;
+  const paint = (a4, b) => {
+    const start2 = Math.min(a4, b), end2 = Math.max(a4, b);
+    const update = (n, active) => {
+      const row = rows.get(n);
+      row?.classList.toggle("co-picked", active);
+      row?.querySelector(".co-preview-number")?.setAttribute("aria-pressed", String(active));
+    };
+    for (let n = prevStart; n <= prevEnd; n++) if (n < start2 || n > end2) update(n, false);
+    for (let n = start2; n <= end2; n++) if (n < prevStart || n > prevEnd) update(n, true);
+    prevStart = start2;
+    prevEnd = end2;
+  };
+  function reset() {
+    if (selection) code.scrollTop = initialTop;
+    selection = void 0;
+    adjustment = void 0;
+    editing = false;
+    panel.replaceChildren();
+    paint(0, 0);
+  }
+  function annotate() {
+    if (!selection || relation(source.ref, selection) !== "inside") return;
+    const line = selection.start;
+    reset();
+    beginNote(line);
+  }
+  function typed(kind) {
+    if (!selection || editing) return;
+    const area = relation(source.ref, selection);
+    if (area === "overlap") {
+      new import_obsidian13.Notice("请先选择归属，再选择节点类型。");
+      return;
+    }
+    const mode = area === "inside" ? "child" : "sibling";
+    if (kind === "class" && mode === "child") {
+      const parentId = parentChoices(source, tools.children, selection).id;
+      if (parentId) {
+        if (tools.apply({ mode, ref: selection, kind, parentId, title: label(selection), note: "" }, true)) reset();
+        return;
+      }
+    }
+    if (kind === "flow" && selection.start === selection.end && supportsStructure(selection.path)) {
+      const { start: start2 } = selection;
+      const flow2 = flowAt(lines, start2, selection.path);
+      if (flow2 && rows.has(flow2.end) && relation(source.ref, fileRange(source.ref, start2, flow2.end)) === area) {
+        select(start2, flow2.end);
+        startQuick(mode, kind, flow2.title, flow2.end !== start2);
+        return;
+      }
+      new import_obsidian13.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
+    }
+    startQuick(mode, kind);
+  }
+  function startQuick(mode, initial = "block", suggested = "", proposed = false) {
+    const ref = selection;
+    if (!ref) return;
+    const inside = relation(source.ref, ref) === "inside";
+    if (!inside && (mode === "child" || mode === "split")) return;
+    if (mode === "choose") {
+      if (tools.apply({ mode, ref, kind: initial, title: label(ref), note: "" }, true)) reset();
+      return;
+    }
+    const split = mode === "split";
+    if (split && ref.url === source.ref.url) {
+      new import_obsidian13.Notice("请选择原区间的一部分再拆分。");
+      return;
+    }
+    editing = true;
+    panel.replaceChildren();
+    if (split) {
+      const plan = panel.createDiv({ cls: "co-split-plan" });
+      for (const part of sections(source.ref, ref)) {
+        plan.createSpan({ text: label(part), cls: part.url === ref.url ? "co-retained" : "" });
+      }
+      plan.createSpan({ text: "选中段保留原块 ID、详情和样式。行批注和区间内子树按行归段，其他关联留在选中段。" });
+    }
+    if (mode === "expand") {
+      const next = expanded(source.ref, ref);
+      panel.createSpan({ cls: "co-expand-plan", text: "扩展「" + source.title + "」 " + label(source.ref) + " → " + label(next) });
+    }
+    const caption = split ? "拆分" : mode === "sibling" ? "同级节点" : "子节点";
+    panel.createSpan({ cls: "co-range-label", text: caption + " · " + label(ref) });
+    let parent;
+    if (mode === "child") {
+      const { matches, id } = parentChoices(source, tools.children, ref);
+      parent = panel.createEl("select", { cls: "co-quick-parent", attr: { "aria-label": "父节点" } });
+      if (!id) parent.createEl("option", { text: "多个分支重叠，请选择父节点" }).value = "";
+      for (const item of [source, ...matches]) {
+        const path = matches.find((e) => e === item)?.path || item.title;
+        parent.createEl("option", { text: path + " · " + label(item.ref) }).value = item.id;
+      }
+      parent.value = id;
+    }
+    const type = split ? void 0 : kindSelector(panel, initial, "co-quick-kind");
+    if (type && !/\.rs$/i.test(ref.path)) type.querySelector('option[value="class"]')?.remove();
+    const title = panel.createEl("input", { type: "text", cls: "co-quick-title", attr: { "aria-label": "节点标题" } });
+    title.placeholder = "标题（默认 " + label(ref) + "）";
+    const updateTitle = () => {
+      title.title = title.value;
+      title.classList.toggle("co-qualified", title.value.includes("::"));
+    };
+    title.oninput = updateTitle;
+    if (split) title.value = source.title;
+    if (type) {
+      let previous = "";
+      const suggest = () => {
+        if (title.value && title.value !== previous) return;
+        if (type.value === "macro" || type.value === "global") {
+          previous = definitionName(type.value, lines.slice(ref.start - 1, ref.end)) || "";
+          title.value = previous;
+          return;
+        }
+        if (type.value === "struct") {
+          previous = /\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start - 1])?.[1] || "";
+          title.value = previous;
+          return;
+        }
+        const name3 = (type.value === "call" || type.value === "function") && callName(lines, ref.start, ref.end, ref.path);
+        previous = name3 ? name3 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
+        title.value = previous;
+      };
+      type.onchange = () => {
+        suggest();
+        updateTitle();
+      };
+      suggest();
+    }
+    button(panel, "取首行", () => {
+      title.value = lines[ref.start - 1].trim().slice(0, 120);
+      updateTitle();
+      note2.focus({ preventScroll: true });
+    });
+    const note2 = panel.createEl("input", { type: "text", cls: "co-quick-note", attr: { "aria-label": "简注" } });
+    note2.placeholder = "简注 · Enter 保存";
+    if (split) note2.value = source.note;
+    if (adjustment) {
+      title.value = adjustment.title;
+      note2.value = adjustment.note;
+      adjustment = void 0;
+    }
+    if (proposed) button(panel, "调整选区", () => {
+      adjustment = { title: title.value, note: note2.value };
+      editing = false;
+      select(ref.start, ref.start);
+    }, "co-adjust-flow").title = "回到起始行，点击新的结束行";
+    const save = (more) => {
+      if (parent && !parent.value) {
+        new import_obsidian13.Notice("请选择父节点");
+        parent.focus();
+        return;
+      }
+      const ok = tools.apply({ mode, kind: type?.value || void 0, ref, parentId: parent?.value, title: title.value.trim() || label(ref), note: note2.value.trim() }, more);
+      if (ok) reset();
+    };
+    if (!split && mode !== "expand") button(panel, "更多", () => save(true), "co-quick-more");
+    button(panel, "取消", reset);
+    button(panel, split ? "确认拆分" : mode === "expand" ? "确认扩展并添加" : "保存", () => save(false), "co-quick-save");
+    updateTitle();
+    title.focus({ preventScroll: true });
+    title.select();
+    showPanel();
+  }
+  function group(title, cls) {
+    const toggle2 = button(panel, title + " ▾", () => {
+      const opening2 = choices.hidden;
+      for (const other of panel.querySelectorAll(".co-group-button[aria-expanded=true]")) {
+        other.setAttribute("aria-expanded", "false");
+        other.nextElementSibling.hidden = true;
+      }
+      choices.hidden = !opening2;
+      toggle2.setAttribute("aria-expanded", String(opening2));
+      showPanel();
+    }, "co-group-button " + cls);
+    toggle2.setAttribute("aria-expanded", "false");
+    const choices = panel.createDiv({ cls: "co-tool-choices", attr: { role: "group", "aria-label": title } });
+    choices.hidden = true;
+    return choices;
+  }
+  function select(a4, b, expression) {
+    if (editing) {
+      new import_obsidian13.Notice("请先保存或取消正在编辑的节点。");
+      return;
+    }
+    if (!rows.has(a4) || !rows.has(b)) return;
+    anchor = a4;
+    if (!selection) initialTop = code.scrollTop;
+    const ref = selection = fileRange(source.ref, Math.min(a4, b), Math.max(a4, b));
+    const kind = relation(source.ref, ref);
+    paint(a4, b);
+    panel.replaceChildren();
+    panel.createSpan({ cls: "co-range-label", text: label(ref) });
+    for (const existing of tools.children.filter((child) => child.ref.url === ref.url)) button(panel, "已有子节点 · " + existing.title, () => tools.locate(existing), "co-existing");
+    if (kind === "inside") {
+      if (tools.symbol || tools.access && !hasDeclaration(source)) {
+        const matches = tools.children.filter((c) => !hasDeclaration(c) && contains(c.ref, ref)).sort((a5, b2) => a5.ref.end - a5.ref.start - (b2.ref.end - b2.ref.start));
+        const target = matches[0] || source;
+        let owner;
+        if (matches.slice(1).some((e) => !contains(e.ref, target.ref) || e.ref.url === target.ref.url)) {
+          owner = panel.createEl("select", { attr: { "aria-label": "字段或符号访问归属" } });
+          owner.createEl("option", { text: "请选择访问归属" }).value = "";
+          for (const e of [...matches, source]) owner.createEl("option", { text: e.title + " · " + label(e.ref) }).value = e.id;
+        }
+        const selectedOwner = () => {
+          const entry = owner ? [...matches, source].find((e) => e.id === owner.value) : target;
+          if (!entry) new import_obsidian13.Notice("选区对应多个节点，请先选择访问归属。");
+          return entry;
+        };
+        if (tools.access && !hasDeclaration(source)) {
+          const link = button(panel, "关联字段", () => {
+            const entry = selectedOwner();
+            if (entry) tools.access(entry, { line: ref.start, text: expression || lines.slice(ref.start - 1, ref.end).join("\n") });
+          }, "co-link-field");
+          link.title = "L · " + (owner ? "选择访问归属后关联" : "记录到 " + target.title + " · L" + ref.start);
+        }
+        if (tools.symbol) {
+          const choices = group("关联符号", "co-link-symbol");
+          const name3 = symbolName(expression, lines[ref.start - 1]);
+          const link = (kind2) => {
+            const entry = selectedOwner();
+            if (entry) tools.symbol(entry, { line: ref.start, name: name3, kind: kind2 });
+          };
+          button(choices, "宏引用", () => link("宏引用"), "co-link-macro");
+          button(choices, "变量访问", () => link("变量读取"), "co-link-global");
+          choices.createSpan({ text: (owner ? "请选择归属" : target.title) + " · L" + ref.start + (name3 ? " · " + name3 : "") });
+        }
+      }
+      button(panel, "＋ 逻辑块", () => typed("block"), "co-extract").title = "B / Enter · 新建子节点";
+      button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
+      button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
+      const definitions3 = group("定义", "co-define");
+      for (const id of ["function", "class", "struct", "macro", "global"]) {
+        if (id === "class" && !/\.rs$/i.test(ref.path)) continue;
+        button(definitions3, kinds[id].label, () => typed(id), "co-" + id).dataset.color = kinds[id].color;
+      }
+    } else {
+      panel.createSpan({ cls: "co-context-hint", text: kind === "outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属" });
+    }
+    if (kind === "inside") button(panel, ref.start === ref.end ? "批注" : "首行批注", annotate, "co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    const more = kind === "inside" ? group("更多", "co-selection-more") : panel;
+    button(more, "＋ 同级节点", () => startQuick("sibling"), "co-peer").title = "Shift + Enter";
+    if (kind !== "inside") button(panel, "扩展父节点并添加子节点", () => startQuick("expand"), "co-expand-child");
+    button(more, "指定父节点", () => startQuick("choose"), "co-choose-parent").title = "在当前大纲中选择，不改变原范围";
+    if (kind === "inside") {
+      const split = button(more, "拆分", () => startQuick("split"), "co-split");
+      split.disabled = ref.url === source.ref.url;
+      split.title = "S · 将原区间分成连续的同级节点";
+    }
+    button(more, "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian13.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian13.Notice("无法访问剪贴板")), "co-copy-link");
+    button(panel, "取消", reset).title = "Esc";
+    const end2 = rows.get(ref.end);
+    if (end2) {
+      const note2 = end2.nextElementSibling;
+      (note2?.classList.contains("co-line-note") ? note2 : end2).after(panel);
+    }
+    panel.focus({ preventScroll: true });
+    showPanel();
+  }
+  code.oncontextmenu = (e) => {
+    if (!selection || editing || !(e.target instanceof code.ownerDocument.defaultView.Element) || !e.target.closest(".co-picked .co-preview-text")) return;
+    const link = panel.querySelector(".co-link-field");
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const menu = new import_obsidian13.Menu();
+    menu.addItem((i) => i.setTitle("关联字段…").onClick(() => link.click()));
+    const text = code.ownerDocument.getSelection()?.toString();
+    if (text) menu.addItem((i) => i.setTitle("复制选中文本").onClick(() => void navigator.clipboard.writeText(text).catch(() => new import_obsidian13.Notice("无法访问剪贴板"))));
+    menu.addItem((i) => i.setTitle("复制永久链接").onClick(() => panel.querySelector(".co-copy-link")?.click()));
+    menu.showAtMouseEvent(e);
+  };
+  panel.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      const open = panel.querySelector(".co-group-button[aria-expanded=true]");
+      if (open) {
+        open.click();
+        open.focus();
+      } else reset();
+      return;
+    }
+    if (e.target instanceof code.ownerDocument.defaultView.Element && e.target.closest("button,select")) return;
+    if (!editing && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      panel.querySelector(".co-link-field")?.click();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (editing) panel.querySelector(".co-quick-save")?.click();
+      else if (selection) {
+        const kind = relation(source.ref, selection);
+        if (e.shiftKey || kind === "outside") startQuick("sibling");
+        else if (kind === "inside") startQuick("child");
+        else new import_obsidian13.Notice("选区跨越边界，请先选择添加方式。");
+      }
+    } else if (!editing && /^[bfc]$/i.test(e.key)) {
+      e.preventDefault();
+      typed(e.key.toLowerCase() === "b" ? "block" : e.key.toLowerCase() === "f" ? "flow" : "call");
+    } else if (!editing && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      startQuick("split");
+    } else if (!editing && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      annotate();
+    }
+  };
+  return {
+    paint,
+    reset,
+    select,
+    selected: () => selection,
+    draft: () => {
+      if (adjustment) return [adjustment.title, adjustment.note].filter(Boolean).join("\n");
+      const title = panel.querySelector(".co-quick-title")?.value;
+      const note2 = panel.querySelector(".co-quick-note")?.value;
+      if (!editing || !selection || !title && !note2) return;
+      const parent = panel.querySelector(".co-quick-parent")?.selectedOptions[0]?.textContent;
+      return [panel.querySelector(".co-range-label")?.textContent, parent, title, note2].filter(Boolean).join("\n");
+    },
+    click: (n, shift) => select(selection && (shift || selection.start === selection.end) ? anchor : n, n),
+    busy: () => editing,
+    active: () => !!selection,
+    scrollTop: () => selection ? initialTop : code.scrollTop,
+    restore: () => paint(selection?.start || 0, selection?.end || 0)
+  };
+}
+function annotationColumn(row) {
+  row.addClass("co-annotated");
+  return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
+}
+function embedChildren(code, actions, tools, folded, busy, rows, render) {
+  if (!tools.children.length) return;
+  const labels = shortRustTitles(tools.children.map((entry) => ({ entry, parent: entry.ancestors.at(-1) ?? "" })));
+  const linked = new Map(tools.children.map((c) => [c.id, c]));
+  const headers = /* @__PURE__ */ new Map();
+  const starts = /* @__PURE__ */ new Set();
+  const marked = /* @__PURE__ */ new Map();
+  const closedByTree = (id) => !!tools.tree?.closed.has(id);
+  const fold = (change, expand = []) => {
+    if (busy()) {
+      new import_obsidian13.Notice("请先完成正在编辑的内容。");
+      return;
+    }
+    change();
+    refresh();
+    tools.onFold?.([...folded]);
+    if (expand.length) tools.tree?.expand(expand);
+  };
+  const toggleRange = (id) => fold(() => {
+    if (!folded.delete(id) && !closedByTree(id)) folded.add(id);
+  }, closedByTree(id) ? [id] : []);
+  const layout = button(actions, tools.inlineOnly ? "同时显示大纲" : "仅嵌入", () => {
+    if (busy()) {
+      new import_obsidian13.Notice("请先完成正在编辑的内容。");
+      return;
+    }
+    tools.toggleLayout();
+  }, "co-layout");
+  layout.hidden = !!tools.reader;
+  layout.title = "在源码中展示匹配的子节点，收起源码后恢复原大纲";
+  layout.setAttribute("aria-pressed", String(tools.inlineOnly));
+  const all = button(actions, "折叠已分析", () => {
+    const masked = tools.children.filter((c) => closedByTree(c.id)).map((c) => c.id);
+    fold(() => {
+      if (folded.size || masked.length) folded.clear();
+      else tools.children.forEach((child) => folded.add(child.id));
+    }, masked);
+  }, "co-compact");
+  function refresh(reveal = false) {
+    const isClosed = (id) => !reveal && (folded.has(id) || closedByTree(id));
+    starts.clear();
+    const covered = /* @__PURE__ */ new Set();
+    for (const child of tools.children) {
+      const closed = isClosed(child.id);
+      const toggle2 = headers.get(child.id);
+      const nested = child.ancestors.some((id) => {
+        const outer = isClosed(id) && linked.get(id);
+        return outer && outer.ref.start <= child.ref.start && outer.ref.end >= child.ref.end;
+      });
+      toggle2.parentElement.hidden = nested;
+      toggle2.parentElement.classList.toggle("co-expanded", !closed);
+      if (!nested) starts.add(child.ref.start);
+      toggle2.setAttribute("aria-expanded", String(!closed));
+      const caption = toggle2.querySelector(".co-embedded-label");
+      caption.hidden = !closed && !!child.note;
+      toggle2.setAttribute("aria-description", (closed ? "展开 " : "折叠 ") + label(child.ref) + (tree ? "，第 " + child.ancestors.length + " 层" : ""));
+      if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
+    }
+    for (const [line, row] of rows) {
+      const hide = covered.has(line) && !starts.has(line);
+      if (covered.has(line) || row.classList.contains("co-folded-code")) row.classList.toggle("co-folded-code", covered.has(line));
+      if (row.hidden !== hide) row.hidden = hide;
+    }
+    for (const note2 of code.querySelectorAll(".co-line-note")) note2.hidden = covered.has(Number(note2.dataset.line));
+    all.textContent = folded.size || tools.children.some((c) => closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
+    tree?.layout();
+  }
+  const byLength = [...tools.children].sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
+  for (const child of byLength) {
+    const { ref, style } = child;
+    for (let n = ref.start; n <= ref.end; n++) {
+      if (marked.has(n)) continue;
+      marked.set(n, style.color);
+      const gutter = rows.get(n)?.querySelector(".co-line-gutter");
+      if (!gutter) continue;
+      const mark = button(gutter, "", () => {
+        const hits = byLength.filter((e) => e.ref.start <= n && n <= e.ref.end);
+        if (hits.length === 1) return tools.locate(child);
+        code.querySelector(".co-overlap")?.remove();
+        const pick = rows.get(n).createEl("select", { cls: "co-overlap", attr: { "aria-label": "定位到重叠节点" } });
+        pick.createEl("option", { text: "选择节点" }).value = "";
+        for (const e of hits) pick.createEl("option", { text: e.path + " · " + label(e.ref) }).value = e.id;
+        pick.onchange = () => {
+          const target = hits.find((e) => e.id === pick.value);
+          pick.remove();
+          if (target) tools.locate(target);
+        };
+        pick.onblur = () => pick.remove();
+        pick.focus();
+      }, "co-track");
+      mark.dataset.color = style.color;
+      mark.dataset.owner = child.id;
+      mark.tabIndex = -1;
+      mark.setAttribute("aria-label", "定位 " + label(ref));
+      mark.ondblclick = () => tools.edit(child);
+    }
+  }
+  for (const child of tools.children) {
+    const { ref, style, note: note2 } = child;
+    const row = rows.get(ref.start);
+    const chip = annotationColumn(row).createSpan({ cls: "co-embedded" });
+    chip.dataset.color = style.color;
+    if (child.kind) chip.dataset.kind = child.kind;
+    chip.dataset.node = child.id;
+    if (style.icon !== "none") {
+      chip.addClass("co-has-icon");
+      const icon = chip.createSpan({ cls: "co-embedded-icon" });
+      if (style.icon === kindStyle(child.kind).icon) icon.classList.add("co-kind-icon");
+      else {
+        chip.addClass("co-custom-icon");
+        code.addClass("co-custom-icons");
+      }
+      (0, import_obsidian13.setIcon)(icon, style.icon);
+    }
+    const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
+    headers.set(child.id, toggle2);
+    const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
+    const caption = summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
+    const prose = child.detail && proseEditor(child.detail).prose.trim();
+    if (note2 || prose) {
+      const brief = summary.createSpan({ cls: "co-embedded-note" });
+      if (!note2) brief.addClass("co-detail-excerpt");
+      inlineNote(brief, note2 || prose.split("\n", 1)[0], render?.openLink);
+      if (brief.querySelector("a")) {
+        chip.addClass("co-linked-brief");
+        chip.append(brief);
+        toggle2.setAttribute("aria-label", label(ref) + " " + brief.textContent);
+        brief.onclick = (e) => {
+          e.stopPropagation();
+          if (!e.target.closest("a")) toggleRange(child.id);
+        };
+        brief.ondblclick = (e) => {
+          if (e.target.closest("a")) e.stopPropagation();
+        };
+      }
+    } else {
+      caption.textContent = labels.get(child) || child.title.trim() || label(ref);
+    }
+    if (note2 || caption.textContent !== label(ref)) summary.dataset.range = label(ref);
+    if (tools.status) {
+      const badge = button(chip, "", () => tools.status?.(child), "co-embedded-status");
+      badge.title = child.status ? "修改分析状态 · " + statusLabel(child.status) : "设置分析状态";
+      badge.setAttribute("aria-label", badge.title + " " + label(ref));
+      badge.ondblclick = (e) => e.stopPropagation();
+      if (child.status) styleStatus(badge, child.status);
+      else (0, import_obsidian13.setIcon)(badge, "list-checks");
+    } else if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
+    if (prose) {
+      const indicator = chip.createSpan({ cls: "co-embedded-info" });
+      (0, import_obsidian13.setIcon)(indicator, "text");
+    }
+    let follow;
+    if (child.kind === "call" && tools.follow) {
+      follow = button(chip, child.target ? "进入定义" : hasDispatch(child.detail) ? "源码关系" : "关联定义", () => tools.follow?.(child), "co-call-target");
+      follow.setAttribute("aria-description", child.target || "保留调用点，单独关联定义");
+      follow.ondblclick = (e) => e.stopPropagation();
+    }
+    const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
+    const locate = button(actions2, "", () => tools.locate(child));
+    (0, import_obsidian13.setIcon)(locate, "list-tree");
+    locate.setAttribute("aria-label", "定位子节点 " + label(ref));
+    const edit = button(actions2, "", () => tools.edit(child));
+    (0, import_obsidian13.setIcon)(edit, "pencil");
+    edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
+    chip.ondblclick = () => tools.edit(child);
+    withDefinition(child, tools, (definition2, sourcePath) => {
+      const range = label(definition2.ref);
+      const title = definition2.title.trim() === range ? "" : definition2.title.trim();
+      const site = child.title.trim();
+      const hasBrief = !!(note2 || prose);
+      const distinct = site && site !== label(ref) && site !== title;
+      chip.addClass("co-linked-call");
+      const tag2 = toggle2.createSpan({ cls: "co-call-tag", text: "调用" });
+      toggle2.insertBefore(tag2, summary);
+      if (!hasBrief && title) {
+        caption.textContent = distinct ? title : labels.get(child) || title;
+        summary.dataset.range = label(ref);
+        if (distinct) {
+          caption.addClass("co-alt-caption");
+          summary.createSpan({ cls: "co-site-title", text: site });
+        }
+      }
+      const row2 = chip.createSpan({ cls: "co-definition-row" });
+      row2.dataset.color = definition2.style.color;
+      row2.ondblclick = (event) => event.stopPropagation();
+      const info = row2.createSpan({ cls: "co-definition-info" });
+      info.createSpan({ cls: "co-definition-tag", text: "定义" });
+      if (!sameFile(ref, definition2.ref))
+        info.createSpan({ cls: "co-definition-file", text: definition2.ref.path.split("/").pop() });
+      info.createSpan({ cls: "co-definition-range", text: range });
+      const brief = definition2.note || proseEditor(definition2.detail).prose.trim().split("\n", 1)[0];
+      const body = info.createSpan({ cls: "co-definition-body" });
+      if (title && (hasBrief || distinct)) body.createSpan({ cls: "co-definition-title", text: title });
+      if (brief) {
+        const openLink = sourcePath ? noteRenderer(render?.app, sourcePath).openLink : render?.openLink;
+        inlineNote(body.createSpan({ cls: "co-embedded-note" }), brief, openLink);
+        if (body.querySelector("a")) body.addClass("co-linked-brief");
+      }
+      if (definition2.status) styleStatus(info.createSpan({ cls: "co-embedded-status" }), definition2.status);
+      if (follow) {
+        follow.setAttribute("aria-description", [title, definition2.ref.path, range].filter(Boolean).join(" · "));
+        row2.addClass("co-with-target");
+        row2.append(follow);
+      }
+    });
+  }
+  const tree = annotationTree(code, tools.children, headers);
+  refresh();
+  tools.controls?.(refresh, toggleRange, () => fold(() => folded.clear(), tools.children.filter((c) => closedByTree(c.id)).map((c) => c.id)));
+  return { refresh, tree, marked };
+}
+
+// src/preview.ts
+var obsidian = __toESM(require("obsidian"));
+function language(path) {
+  const ext = path.split(".").pop()?.toLowerCase() || "";
+  const names = { h: "c", cc: "cpp", cxx: "cpp", hpp: "cpp", rs: "rust", js: "javascript", ts: "typescript", py: "python", sh: "bash", yml: "yaml", md: "markdown" };
+  return names[ext] || ext;
+}
+function appendTokens(parent, tokens) {
+  for (const token of tokens) {
+    if (typeof token === "string") {
+      parent.append(token);
+    } else if (token && typeof token === "object") {
+      const t2 = token;
+      const span = parent.createSpan();
+      span.className = ["token", t2.type || "", ...Array.isArray(t2.alias) ? t2.alias : t2.alias ? [t2.alias] : []].join(" ");
+      appendTokens(span, Array.isArray(t2.content) ? t2.content : [t2.content]);
+    }
+  }
+}
+var drafts = /* @__PURE__ */ new WeakMap();
+function expandedPosition(position, old, next) {
+  return {
+    ...position,
+    before: Math.max(0, position.before - (old.start - next.start)),
+    after: Math.max(0, position.after - (next.end - old.end))
+  };
+}
+function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
+  const root2 = host.createDiv("co-preview");
+  let alive = true;
+  let lines = [];
+  let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
+  const suggest = () => onTitle?.(suggestTitle(lines, ref), snippet(lines, ref), lines);
+  const choose = annotations?.selectRange;
+  const ranges = annotations?.ranges;
+  const symbols = ranges?.symbol ? lineSymbols(ranges.entry, ranges.children) : void 0;
+  const accessLines = ranges ? lineAccesses(ranges.entry, ranges.children) : annotations?.fieldEntry && lineAccesses(annotations.fieldEntry, []);
+  const folded = new Set(annotations?.position?.folded?.filter((id) => ranges?.children.some((c) => c.id === id)));
+  let submitting = false;
+  const editor = annotations?.editor;
+  const draftKey = ranges?.entry.id + "@" + ref.url;
+  const submit = (fn2) => {
+    submitting = true;
+    try {
+      return fn2();
+    } finally {
+      submitting = false;
+    }
+  };
+  function showDraft() {
+    const pending2 = editor && drafts.get(editor);
+    const text = pending2?.get(draftKey);
+    if (!text) return;
+    const banner = root2.createDiv({ cls: "co-draft" });
+    banner.createSpan({ text: "上次编辑中断，请核对笔记后复制需要的内容。" });
+    const field = banner.createEl("textarea");
+    field.readOnly = true;
+    field.value = text;
+    field.setAttribute("aria-label", "未保存的草稿");
+    button5(banner, "复制草稿", () => void navigator.clipboard.writeText(text).then(() => new obsidian.Notice("已复制草稿"), () => field.select()));
+    button5(banner, "丢弃", () => {
+      pending2?.delete(draftKey);
+      banner.remove();
+    });
+  }
+  let picker;
+  let anchor = ref.start;
+  if (choose) {
+    before = 5;
+    after = 24;
+  }
+  let prism = null;
+  let revision2 = 0;
+  let contextOpen = annotations?.position?.contextOpen || false;
+  let hideAnnotations = false;
+  let showRanges = initialRanges(root2);
+  let mode = initialMode(root2);
+  let disposeHover;
+  const notes2 = new Map(annotations?.notes);
+  const linkedNotes = /* @__PURE__ */ new Map();
+  for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
+    const sources = linkedNotes.get(line) || [];
+    sources.push(child);
+    linkedNotes.set(line, sources);
+  }
+  const noteAt = (line, owner) => (owner?.lineNotes || notes2).get(line);
+  let editing = null;
+  const button5 = (parent, label2, action) => {
+    const el = createEl("button");
+    el.type = "button";
+    el.className = "co-preview-button";
+    el.textContent = label2;
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      action();
+    });
+    el.addEventListener("keydown", (e) => e.stopPropagation());
+    parent.appendChild(el);
+    return el;
+  };
+  function beginNote(line, owner) {
+    if (!alive || !annotations || annotations.readOnly) return;
+    if (picker?.busy()) {
+      new obsidian.Notice("请先保存或取消正在编辑的节点。");
+      return;
+    }
+    picker?.reset();
+    if (editing && editing.draft !== (noteAt(editing.line, editing.owner) || "")) {
+      new obsidian.Notice("请先保存或取消正在编辑的行批注。");
+      root2.querySelector(".co-line-input")?.focus();
+      return;
+    }
+    editing = { line, owner, draft: noteAt(line, owner) || "", confirm: false };
+    render();
+    const input = root2.querySelector(".co-line-input");
+    input?.focus({ preventScroll: true });
+    input?.select();
+    const code = root2.querySelector(".co-preview-code");
+    if (input && code) {
+      const diff = input.getBoundingClientRect().bottom - code.getBoundingClientRect().bottom;
+      if (diff > 0) code.scrollTop += diff + 12;
+    }
+  }
+  function finishNote(text) {
+    if (!alive || !editing || !annotations) return;
+    const line = editing.line;
+    let saved = false;
+    const code = root2.querySelector(".co-preview-code");
+    const position = { top: code?.scrollTop || 0, left: code?.scrollLeft || 0, before, after, contextOpen, folded: [...folded] };
+    try {
+      saved = submit(() => annotations.save(line, text, position, editing?.owner));
+    } catch {
+    }
+    if (!alive) return;
+    if (!saved) {
+      if (editing) editing.error = "保存失败，请重试";
+      render();
+      return;
+    }
+    if (!editing.owner) {
+      if (text) notes2.set(line, text);
+      else notes2.delete(line);
+    }
+    editing = null;
+    render();
+  }
+  function renderNote(parent, row, line, owner) {
+    const note2 = noteAt(line, owner);
+    const active = editing?.line === line && editing.owner === owner;
+    if (!note2 && !active) return;
+    const panel = createDiv();
+    panel.className = "co-line-note";
+    panel.dataset.line = String(line);
+    panel.addEventListener("click", (e) => e.stopPropagation());
+    panel.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.isComposing && editing?.line === line) {
+        e.preventDefault();
+        editing = null;
+        render();
+      }
+    });
+    const inline2 = ranges && !active;
+    if (inline2) panel.dataset.color = (owner || ranges.entry).style.color;
+    (inline2 ? annotationColumn(row) : parent).appendChild(panel);
+    panel.dataset.owner = owner?.id || ranges?.entry.id || "";
+    const count = Number(notes2.has(line)) + (linkedNotes.get(line)?.length || 0);
+    if (ranges && (count > 1 || active && owner))
+      panel.createSpan({ cls: "co-note-origin", text: active ? (owner || ranges.entry).title : label((owner || ranges.entry).ref) });
+    if (!active || !editing) {
+      const view = createEl("button");
+      view.type = "button";
+      view.className = "co-line-note-text";
+      view.textContent = note2 || "";
+      if (store.openEditor) {
+        const open = button5(panel, "", () => store.openEditor(fileRange(ref, line, line)));
+        obsidian.setIcon(open, "arrow-up-right");
+        open.title = "在编辑器中打开 L" + line;
+        open.setAttribute("aria-label", open.title);
+        open.className = "co-note-editor";
+      }
+      if (annotations?.readOnly) {
+        view.disabled = true;
+        panel.appendChild(view);
+        return;
+      }
+      if (!inline2) view.title = "编辑行批注";
+      view.setAttribute("aria-description", "编辑第 " + line + " 行批注");
+      view.addEventListener("click", () => beginNote(line, owner));
+      panel.appendChild(view);
+      return;
+    }
+    const state = editing;
+    const controls = createDiv();
+    controls.className = "co-line-controls";
+    panel.appendChild(controls);
+    const control2 = (label2, action) => {
+      const el = button5(controls, label2, action);
+      el.className = "co-line-control";
+      return el;
+    };
+    const cancel = () => {
+      editing = null;
+      render();
+    };
+    if (state.confirm) {
+      const prompt = createSpan();
+      prompt.textContent = "删除此批注？";
+      controls.appendChild(prompt);
+      control2("确认删除", () => finishNote(""));
+      control2("取消", () => {
+        state.confirm = false;
+        state.error = void 0;
+        render();
+      });
+    } else {
+      const input = createEl("input");
+      input.type = "text";
+      input.className = "co-line-input";
+      input.placeholder = "输入行批注";
+      input.setAttribute("aria-label", "第 " + line + " 行批注");
+      if (ranges && !note2) {
+        const target = controls.createEl("select", { cls: "co-note-owner", attr: { "aria-label": "批注归属" } });
+        for (const candidate of [ranges.entry, ...ranges.children]) {
+          if (candidate.ref.start > line || candidate.ref.end < line || candidate.lineNotes.has(line)) continue;
+          target.createEl("option", { text: candidate.title + " · L" + candidate.ref.start }).value = candidate.id;
+        }
+        target.value = owner?.id || ranges.entry.id;
+        target.onchange = () => {
+          state.owner = ranges.children.find((e) => e.id === target.value);
+          render();
+          root2.querySelector(".co-line-input")?.focus({ preventScroll: true });
+        };
+      }
+      input.value = state.draft.replace(/[\r\n]+/g, " ");
+      input.addEventListener("input", () => {
+        state.draft = input.value;
+      });
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.isComposing || e.key === "Process") return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (input.value.trim()) finishNote(input.value.trim());
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancel();
+        }
+      });
+      controls.appendChild(input);
+      const save = control2("保存批注", () => {
+        if (input.value.trim()) finishNote(input.value.trim());
+      });
+      save.disabled = !input.value.trim();
+      input.addEventListener("input", () => {
+        save.disabled = !input.value.trim();
+      });
+      if (note2) control2("删除", () => {
+        state.confirm = true;
+        render();
+      });
+      control2("取消", cancel);
+    }
+    if (state.error) {
+      const error = createSpan();
+      error.className = "co-line-error";
+      error.textContent = state.error;
+      panel.appendChild(error);
+    }
+  }
+  function select(start2, end2, whole = false) {
+    if (!choose) return;
+    if (editing) {
+      new obsidian.Notice("请先保存或取消行批注。");
+      return;
+    }
+    const lo = Math.min(start2, end2), hi = Math.max(start2, end2);
+    const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
+    if (!next || !choose(next, whole)) return;
+    before = Math.max(0, before + lo - ref.start);
+    after = Math.max(0, after + ref.end - hi);
+    ref = next;
+    anchor = start2;
+    suggest();
+    render();
+  }
+  function render() {
+    if (!alive) return;
+    if (picker?.busy()) {
+      new obsidian.Notice("请先保存或取消正在编辑的节点。");
+      return;
+    }
+    const previous = root2.querySelector(".co-preview-code");
+    const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
+    const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
+    disposeHover?.();
+    disposeHover = void 0;
+    root2.replaceChildren();
+    const bar = createDiv();
+    bar.className = "co-preview-toolbar";
+    root2.appendChild(bar);
+    const name3 = createEl("a");
+    name3.className = "co-file";
+    name3.href = ref.url;
+    name3.textContent = ref.path;
+    name3.title = "打开 GitHub · " + ref.repo;
+    if (ref.repo.startsWith("local:")) {
+      name3.title = "在编辑器中打开";
+      name3.onclick = (e) => {
+        e.preventDefault();
+        store.openEditor?.(ref);
+      };
+    }
+    name3.target = "_blank";
+    name3.rel = "noopener noreferrer";
+    bar.appendChild(name3);
+    const sha = createSpan();
+    sha.className = "co-sha";
+    sha.textContent = ref.sha.slice(0, 8);
+    sha.title = ref.sha;
+    bar.appendChild(sha);
+    const actions = createDiv();
+    actions.className = "co-preview-actions";
+    bar.appendChild(actions);
+    const status = createSpan();
+    status.className = "co-preview-status";
+    status.setAttribute("aria-live", "polite");
+    const iconButton2 = (icon, label2, action) => {
+      const el = button5(actions, label2, action);
+      el.className = "co-preview-icon";
+      el.textContent = "";
+      el.title = label2;
+      el.setAttribute("aria-label", label2);
+      obsidian.setIcon(el, icon);
+      return el;
+    };
+    if (ranges?.symbol && (ranges.entry.kind === "macro" || ranges.entry.kind === "global")) {
+      button5(actions, "查看引用", () => ranges.symbol(ranges.entry)).classList.add("co-symbol-references");
+    }
+    if (onEdit) iconButton2("pencil", "编辑注释", onEdit);
+    iconButton2("copy", "复制原始源码", () => {
+      const text = snippet(lines, ref).join("\n");
+      if (!navigator.clipboard) {
+        status.textContent = "无法访问剪贴板";
+        return;
+      }
+      void navigator.clipboard.writeText(text).then(() => {
+        status.textContent = "已复制";
+      }, () => {
+        status.textContent = "复制失败";
+      });
+    });
+    const more = iconButton2("ellipsis", "上下文选项", () => {
+      contextOpen = !contextOpen;
+      context.hidden = !contextOpen;
+      more.setAttribute("aria-expanded", String(contextOpen));
+    });
+    more.setAttribute("aria-expanded", String(contextOpen));
+    const context = createDiv();
+    context.className = "co-context";
+    context.hidden = !contextOpen;
+    root2.appendChild(context);
+    button5(context, "上方 +", () => {
+      before = Math.min(ref.start - 1, before + 10);
+      render();
+    }).disabled = before >= ref.start - 1;
+    button5(context, "上方 −", () => {
+      before = Math.max(0, before - 10);
+      render();
+    }).disabled = before === 0;
+    button5(context, "下方 +", () => {
+      after = Math.min(lines.length - ref.end, after + 10);
+      render();
+    }).disabled = after >= lines.length - ref.end;
+    button5(context, "下方 −", () => {
+      after = Math.max(0, after - 10);
+      render();
+    }).disabled = after === 0;
+    button5(context, "跳转行", () => {
+      root2.querySelector(".co-preview-selected")?.scrollIntoView({ block: "nearest" });
+    });
+    if (store.openEditor) button5(context, "在编辑器中打开", () => store.openEditor(ref));
+    if (choose) {
+      const picker2 = root2.createDiv({ cls: "co-picker" });
+      const range = picker2.createSpan({ cls: "co-selected-range" });
+      range.setAttribute("aria-live", "polite");
+      range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
+      picker2.createSpan({ text: "点击结束行 · 拖动行号或 Shift 扩选" });
+      if (supportsStructure(ref.path)) {
+        button5(picker2, "选择当前函数", () => {
+          const fn2 = scanSource(lines, ref.path).functionAt(ref.start);
+          if (!fn2) {
+            new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");
+            return;
+          }
+          select(fn2.start, fn2.close.line, true);
+        }).classList.add("co-select-function");
+      }
+      button5(picker2, "上方 +30", () => {
+        before += 30;
+        render();
+      }).disabled = ref.start - before <= 1;
+      button5(picker2, "下方 +30", () => {
+        after += 30;
+        render();
+      }).disabled = ref.end + after >= lines.length;
+    }
+    showDraft();
+    root2.appendChild(status);
+    const code = createDiv();
+    code.className = "co-preview-code language-" + language(ref.path).replace(/[^a-z0-9-]/g, "");
+    root2.appendChild(code);
+    const tools = ranges && {
+      ...ranges,
+      apply: (draft, more2) => submit(() => ranges.apply(draft, more2, {
+        top: picker?.scrollTop() ?? code.scrollTop,
+        left: code.scrollLeft,
+        before,
+        after,
+        contextOpen,
+        folded: [...folded]
+      }))
+    };
+    const rows = /* @__PURE__ */ new Map();
+    if (tools && (tools.children.length || notes2.size || symbols?.size || accessLines?.size)) {
+      const modes = modeSwitch(actions, code, mode, (next) => {
+        mode = next;
+      });
+      const toggle2 = iconButton2("message-square", "隐藏注释", () => {
+        const mark = bookmark(code, "");
+        hideAnnotations = !hideAnnotations;
+        update();
+        restorePosition(code, mark);
+      });
+      toggle2.classList.add("co-toggle-annotations");
+      const update = () => {
+        modes.hidden = hideAnnotations;
+        code.classList.toggle("co-hide-annotations", hideAnnotations);
+        toggle2.title = hideAnnotations ? "显示注释" : "隐藏注释";
+        toggle2.setAttribute("aria-label", toggle2.title);
+        toggle2.setAttribute("aria-pressed", String(hideAnnotations));
+        obsidian.setIcon(toggle2, hideAnnotations ? "message-square-off" : "message-square");
+      };
+      update();
+    }
+    const visible = before || after ? /* @__PURE__ */ new Map() : rows;
+    picker = tools ? selectionPanel(root2, code, lines, tools, beginNote, visible) : void 0;
+    if (picker) {
+      const tip = createSpan();
+      tip.className = "co-pick-tip";
+      tip.textContent = "拖选行号创建节点";
+      bar.insertBefore(tip, actions);
+    }
+    const grammar = prism?.languages[language(ref.path)];
+    const first = Math.max(1, ref.start - before), last = Math.min(lines.length, ref.end + after);
+    let indent = Infinity;
+    const fieldLines = tools?.addField && !annotations?.readOnly && declaration(tools.entry)?.field === "" ? scanC(snippet(lines, ref)).clean : void 0;
+    const recorded = /* @__PURE__ */ new Set();
+    if (fieldLines) for (const child of tools.children) {
+      if (!declaration(child)?.field || child.ref.url === ref.url) continue;
+      for (let n = child.ref.start; n <= child.ref.end; n++) recorded.add(n);
+    }
+    for (let n = first; n <= last; n++) {
+      const line = lines[n - 1];
+      if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
+    }
+    code.style.setProperty("--co-indent", String(Number.isFinite(indent) ? indent : 0));
+    const fragments = [];
+    if (prism && grammar) {
+      try {
+        const tokenRoot = createSpan();
+        appendTokens(tokenRoot, prism.tokenize(lines.slice(first - 1, last).join("\n"), grammar));
+        let cell = createEl("code");
+        fragments.push(cell);
+        const visit = (node, classes) => {
+          if (node.nodeType === 3) {
+            (node.nodeValue || "").split("\n").forEach((part, i) => {
+              if (i) {
+                cell = createEl("code");
+                fragments.push(cell);
+              }
+              if (!part) return;
+              if (!classes.length) {
+                cell.append(part);
+                return;
+              }
+              const span = createSpan();
+              span.className = classes.join(" ");
+              span.textContent = part;
+              cell.append(span);
+            });
+          } else {
+            const cls = node.className;
+            node.childNodes.forEach((child) => visit(child, cls ? classes.concat(cls) : classes));
+          }
+        };
+        visit(tokenRoot, []);
+      } catch {
+        fragments.length = 0;
+      }
+    }
+    let drag;
+    let dragged = false;
+    if (choose || picker) {
+      const paint = (a4, b) => {
+        if (picker) {
+          picker.paint(a4, b);
+          return;
+        }
+        code.querySelectorAll(".co-preview-row").forEach((row) => {
+          const n = Number(row.dataset.line);
+          row.classList.toggle("co-preview-selected", n >= Math.min(a4, b) && n <= Math.max(a4, b));
+        });
+      };
+      code.onpointermove = (event) => {
+        if (!drag) return;
+        const row = code.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest(".co-preview-row");
+        if (row && code.contains(row) && Number(row.dataset.line) !== drag.end) {
+          drag.end = Number(row.dataset.line);
+          paint(drag.start, drag.end);
+        }
+      };
+      code.onpointercancel = () => {
+        drag = void 0;
+        if (picker) picker.restore();
+        else paint(ref.start, ref.end);
+      };
+      code.onpointerup = (event) => {
+        const span = drag;
+        drag = void 0;
+        if (!span && picker && (tools?.access || tools?.symbol) && !editing && !picker.busy()) {
+          const sel = code.ownerDocument.getSelection();
+          const node = sel?.anchorNode;
+          const cell = node?.parentElement?.closest(".co-preview-text");
+          const word = sel?.toString().trim();
+          if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && (/(?:->|\.)\s*\w/.test(word) || tools.symbol && /^[A-Za-z_]\w*$/.test(word))) {
+            const line = Number(cell.closest(".co-preview-row")?.dataset.line);
+            picker.select(line, line, word);
+          }
+        }
+        if (span && span.start !== span.end) {
+          if (picker) {
+            dragged = true;
+            picker.select(span.start, span.end);
+          } else {
+            paint(ref.start, ref.end);
+            select(span.start, span.end);
+          }
+        }
+      };
+    }
+    for (let n = first; n <= last; n++) {
+      const row = createDiv();
+      row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
+      row.dataset.line = String(n);
+      const selected = n >= ref.start && n <= ref.end;
+      if (selected) rows.set(n, row);
+      if (visible !== rows) visible.set(n, row);
+      if (annotations) {
+        const gutter = createSpan();
+        gutter.className = "co-line-gutter";
+        if (selected && !annotations.readOnly) {
+          const line = n;
+          const available = notes2.has(n) && ranges?.children.find((e) => e.ref.start <= n && n <= e.ref.end && !e.lineNotes.has(n));
+          const add2 = button5(gutter, "添加行批注", () => beginNote(line, available || void 0));
+          add2.className = "co-line-add";
+          add2.textContent = "";
+          add2.title = notes2.has(n) && !available ? "编辑行批注" : "添加行批注";
+          add2.setAttribute("aria-label", add2.title + "，第 " + n + " 行");
+          obsidian.setIcon(add2, notes2.has(n) ? "message-square" : "message-square-plus");
+        }
+        row.appendChild(gutter);
+      }
+      const number2 = createEl("a");
+      number2.className = "co-preview-number";
+      number2.textContent = String(n);
+      number2.href = ref.url.split("#")[0] + "#L" + n;
+      if (ref.repo.startsWith("local:")) number2.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (!choose && !picker || e.metaKey || e.ctrlKey) store.openEditor?.(fileRange(ref, n, n));
+      });
+      number2.target = "_blank";
+      number2.rel = "noopener noreferrer";
+      if (choose || picker) {
+        const pick = (shift) => {
+          if (editing) {
+            new obsidian.Notice("请先保存或取消行批注。");
+            return;
+          }
+          if (picker) picker.click(n, shift);
+          else select(shift || ref.start === ref.end ? anchor : n, n);
+        };
+        number2.draggable = false;
+        number2.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
+        number2.setAttribute("role", "button");
+        number2.setAttribute("aria-pressed", String(!picker && selected));
+        number2.onpointerdown = (e) => {
+          dragged = false;
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
+          e.preventDefault();
+          drag = { start: n, end: n };
+          number2.setPointerCapture?.(e.pointerId);
+        };
+        number2.onclick = (e) => {
+          if (picker && (e.ctrlKey || e.metaKey)) return;
+          e.preventDefault();
+          if (dragged) {
+            dragged = false;
+            return;
+          }
+          e.stopPropagation();
+          if (root2.contains(number2)) pick(e.shiftKey);
+        };
+        number2.onkeydown = (e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            pick(e.shiftKey);
+            if (picker) return;
+            root2.querySelector('[data-line="' + n + '"] .co-preview-number')?.focus();
+          }
+        };
+      }
+      const text = fragments[n - first] || createEl("code");
+      text.className = "co-preview-text";
+      if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
+      row.appendChild(number2);
+      const memberLine = fieldLines?.[n - ref.start]?.trim();
+      const hasNote = notes2.has(n);
+      let cell;
+      if (fieldLines && selected && !editing && (hasNote || memberLine && /\w/.test(memberLine) && !/[{}]/.test(memberLine) && (!recorded.has(n) || /[,;].*\w/.test(memberLine)))) {
+        cell = row.createSpan({ cls: "co-field-source" });
+        cell.appendChild(text);
+        const add2 = button5(cell, hasNote ? "转为字段" : "＋ 字段", () => {
+          if (!alive || editing || picker?.busy()) {
+            new obsidian.Notice("请先完成当前编辑。");
+            return;
+          }
+          tools.addField(n);
+        });
+        add2.className = "co-field-add";
+        add2.classList.toggle("has-note", hasNote);
+        add2.title = hasNote ? "将第 " + n + " 行批注转为字段简注" : "将第 " + n + " 行声明记录为字段";
+        add2.setAttribute("aria-label", add2.title);
+      }
+      if (selected && (accessLines?.has(n) || symbols?.has(n))) {
+        if (!cell) {
+          cell = row.createSpan();
+          cell.appendChild(text);
+        }
+        cell.addClass("co-access-source");
+        const tags2 = cell.createSpan({ cls: "co-line-fields" });
+        for (const { entry, access: a4 } of accessLines?.get(n) ?? []) {
+          const hint = ["L" + n + " · " + a4.operation + " " + a4.qualified, a4.object && "对象 " + a4.object, a4.note, entry.title].filter(Boolean).join("\n");
+          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
+          tag2.dataset.operation = a4.operation;
+          tag2.createSpan({ text: a4.operation });
+          tag2.createSpan({ text: a4.qualified });
+          tag2.disabled = !tools?.access && !annotations?.openField;
+          tag2.onclick = (event) => {
+            event.stopPropagation();
+            if (!alive || editing || picker?.busy()) {
+              new obsidian.Notice("请先完成当前编辑。");
+              return;
+            }
+            if (annotations?.openField) return annotations.openField(a4.raw);
+            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a4.raw });
+          };
+        }
+        for (const { entry, record: record2, title } of symbols?.get(n) ?? []) {
+          const hint = "进入定义 · " + title + "\n" + record2.condition;
+          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
+          tag2.dataset.color = record2.kind.startsWith("宏") ? "pink" : "cyan";
+          tag2.createSpan({ text: record2.kind === "宏定义" ? "宏引用" : record2.kind });
+          tag2.createSpan({ text: title });
+          tag2.onclick = (event) => {
+            event.stopPropagation();
+            if (editing || picker?.busy()) {
+              new obsidian.Notice("请先完成当前编辑。");
+              return;
+            }
+            if (alive) tools?.symbol?.(entry, record2.raw);
+          };
+        }
+      } else if (!cell) row.appendChild(text);
+      code.appendChild(row);
+      if (selected && annotations) {
+        renderNote(code, row, n);
+        const sources = linkedNotes.get(n) || [];
+        for (const owner of sources) renderNote(code, row, n, owner);
+        if (editing?.line === n && editing.owner && !sources.includes(editing.owner)) renderNote(code, row, n, editing.owner);
+      }
+    }
+    let ready;
+    if (tools && picker) {
+      const active = picker;
+      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.());
+      if (embedded) rangeSwitch(actions, code, tools.children, rows, embedded.marked, showRanges, (next) => {
+        showRanges = next;
+      });
+      if (embedded || notes2.size) disposeHover = annotationHover(root2, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
+      const nav = navigation({
+        code,
+        rows,
+        actions,
+        lines,
+        ref,
+        folded,
+        refresh: embedded?.refresh,
+        selected: active.selected,
+        onJump: annotations?.onJump,
+        select: (a4, b) => {
+          if (!editing) active.select(a4, b);
+        }
+      });
+      ready = () => annotations?.ready?.(nav, code, () => ({ top: active.scrollTop(), left: code.scrollLeft, before, after, contextOpen, folded: nav.folds() }), lines);
+    }
+    const prevFirst = Number(previous?.querySelector(".co-preview-row")?.dataset.line);
+    const height = code.querySelector(".co-preview-row")?.offsetHeight || 0;
+    code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst - first) * height : 0);
+    code.scrollLeft = scrollLeft;
+    ready?.();
+  }
+  async function load() {
+    const current = ++revision2;
+    root2.replaceChildren();
+    const message2 = createDiv();
+    message2.className = "co-preview-message";
+    message2.textContent = "正在加载源码…";
+    root2.appendChild(message2);
+    try {
+      const loadPrism2 = obsidian.loadPrism;
+      const highlighting = (async () => {
+        try {
+          prism = await loadPrism2?.() || null;
+        } catch {
+          prism = null;
+        }
+        return prism;
+      })();
+      const result = await store.get(ref);
+      if (!alive || revision2 !== current) return;
+      if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
+      lines = result;
+      suggest();
+      await Promise.resolve();
+      if (!alive || revision2 !== current) return;
+      const plain3 = !prism;
+      render();
+      if (plain3 && await highlighting && alive && revision2 === current && !editing && !picker?.active() && !root2.querySelector(".co-search:not([hidden])")) render();
+    } catch (error) {
+      if (!alive || revision2 !== current) return;
+      root2.replaceChildren();
+      message2.textContent = error instanceof Error ? error.message : "源码加载失败";
+      root2.appendChild(message2);
+      button5(root2, "重试", () => {
+        void load();
+      });
+      if (store.openEditor) button5(root2, "在编辑器中打开", () => store.openEditor(ref));
+      if (ref.repo.startsWith("local:")) return;
+      const link = createEl("a");
+      link.className = "co-preview-link";
+      link.href = ref.url;
+      link.textContent = "在 GitHub 查看";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      root2.appendChild(link);
+    }
+  }
+  void load();
+  return () => {
+    if (alive && !submitting && editor && ranges) {
+      const text = editing && editing.draft && editing.draft !== noteAt(editing.line, editing.owner) ? (editing.owner || ranges.entry).title + " · L" + editing.line + "\n" + editing.draft : picker?.draft();
+      if (text) {
+        const pending2 = drafts.get(editor) || /* @__PURE__ */ new Map();
+        pending2.set(draftKey, [pending2.get(draftKey), text].filter(Boolean).join("\n\n"));
+        drafts.set(editor, pending2);
+        new obsidian.Notice("编辑中断，草稿暂留在本窗口的源码预览中。");
+      }
+    }
+    disposeHover?.();
+    alive = false;
+    revision2++;
+    root2.remove();
+  };
+}
+
+// src/compact-rows.ts
+function rowAppearance({ entry, site }) {
+  const kind = entry.kind ?? site?.kind;
+  const style = site && !entry.kind && entry.style.icon === "none" && entry.style.color === "default" ? site.style : entry.style;
+  const icon = kind === "call" && style.icon === "arrow-up-right" ? "square-function" : style.icon;
+  return { kind, color: style.color, icon };
+}
+function bodyId(site, child) {
+  if (site.target) {
+    const link = targetParts(site.target);
+    return link && !link.file ? link.id : void 0;
+  }
+  if (child?.parent !== site.id) return;
+  const body = child.entry;
+  if (!body.kind && body.ref.start === body.ref.end) return;
+  if (site.ref.repo === body.ref.repo && site.ref.sha === body.ref.sha && relation(site.ref, body.ref) === "outside")
+    return body.id;
+}
+function plain2(entry) {
+  if (!entry.kind) return false;
+  const style = kinds[entry.kind];
+  return !entry.status && !entry.detail && !entry.lineNotes.size && !entry.unknownMetadata.length && !entry.unsafeMetadata && !entry.fieldGroup && entry.style.icon === style.icon && entry.style.color === style.color;
+}
+function compactTitle(site, fn2) {
+  if (site.title === fn2.title) return fn2.title;
+  if (site.note) return;
+  const siteTitle = sameFile(site.ref, fn2.ref) ? localTitle(site) : site.title;
+  if (siteTitle === fn2.title) return fn2.title;
+  const method = /^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn2.title);
+  if (!method) return;
+  if (site.title === method[1]) return fn2.title;
+  if (siteTitle === method[1] && /^[A-Z]\w*::\w+\(\)$/.test(fn2.title)) return fn2.title;
+  const dispatch = /^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
+  if (dispatch?.[2] === fn2.title) return dispatch[1] + " → " + fn2.title;
+}
+function compactRows(scope, getIds, keep) {
+  const rows = mergeRows(scope, getIds, keep);
+  if (!rows.some((r) => r.entry.title.includes("::"))) return rows;
+  const parents = [];
+  const labels = shortRustTitles(rows.map(({ entry, depth, displayTitle }, i) => {
+    parents[depth] = i;
+    return { entry, parent: parents[depth - 1] ?? -1, displayTitle };
+  }));
+  return labels.size ? rows.map((row) => labels.has(row.entry) ? { ...row, displayTitle: labels.get(row.entry) } : row) : rows;
+}
+function mergeRows(scope, getIds, keep) {
+  if (!scope.some((r) => r.entry.kind === "block" || r.entry.kind === "call")) return scope;
+  const ids2 = getIds();
+  const children = /* @__PURE__ */ new Map();
+  const calls = /* @__PURE__ */ new Map();
+  for (let i = 1; i < scope.length; i++) {
+    const row = scope[i];
+    if (row.entry.kind === "call") {
+      const id = bodyId(row.entry, scope[i + 1]);
+      if (id) {
+        const sites = calls.get(id) ?? [];
+        sites.push(row);
+        calls.set(id, sites);
+      }
+    }
+    if (!row.parent) continue;
+    const list = children.get(row.parent) ?? [];
+    list.push(row);
+    children.set(row.parent, list);
+  }
+  const merged = /* @__PURE__ */ new Map();
+  const hidden = /* @__PURE__ */ new Set();
+  for (const row of scope) {
+    const fn2 = row.entry;
+    if (!definitionNode(fn2) || fn2.unsafeMetadata || ids2.get(fn2.id)?.length !== 1) continue;
+    const sites = row.parent ? calls.get(fn2.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent) : void 0;
+    const candidate = sites?.length === 1 ? sites[0] : void 0;
+    const displayTitle = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? compactTitle(candidate.entry, fn2) : void 0;
+    const site = displayTitle ? candidate?.entry : void 0;
+    if (!site && !fn2.kind) continue;
+    const blocks = children.get(fn2.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn2.title && contains(fn2.ref, r.entry.ref));
+    const block = blocks?.length === 1 && !blocks[0].hasChildren ? blocks[0].entry : void 0;
+    const snippet2 = block && !block.note && plain2(block) && !keep?.(block) && ids2.get(block.id)?.length === 1 ? block : void 0;
+    if (!site && !snippet2) continue;
+    if (site) hidden.add(site.id);
+    if (snippet2) hidden.add(snippet2.id);
+    const nested = site && site.id === row.parent;
+    merged.set(fn2.id, { ...row, site, snippet: snippet2, displayTitle, hidden: nested ? candidate.hidden : row.hidden });
+  }
+  if (!hidden.size) return scope;
+  const result = [];
+  const stack = [];
+  for (const row of scope) {
+    while (stack.length && stack.at(-1).depth >= row.depth) stack.pop();
+    if (hidden.has(row.entry.id)) continue;
+    const parent = stack.at(-1);
+    if (parent) parent.display.hasChildren = true;
+    const display = { ...merged.get(row.entry.id) ?? row, depth: scope[0].depth + stack.length, hasChildren: false };
+    result.push(display);
+    stack.push({ depth: row.depth, display });
+  }
+  return result;
+}
+
+// src/outline.ts
+var toggle = import_state3.StateEffect.define();
+var readingVersionChanged = import_state3.StateEffect.define();
+var revealParents = import_state3.StateEffect.define();
+var allRows = import_state3.StateEffect.define();
+var showFlow = import_state3.StateEffect.define();
+var blockAction = import_state3.StateEffect.define();
+function rowsFor(entries, folded = /* @__PURE__ */ new Set()) {
+  const rows = [];
+  const stack = [];
+  const counters = [];
+  for (const entry of entries) {
+    const prev = rows[rows.length - 1];
+    const first = !prev || entry.from > prev.entry.to + 1;
+    if (first) counters.length = stack.length = 0;
+    while (stack.length && width(stack[stack.length - 1].entry.indent) >= width(entry.indent)) stack.pop();
+    const parent = stack[stack.length - 1];
+    if (parent) parent.hasChildren = true;
+    counters.length = stack.length + 1;
+    counters[stack.length] = (counters[stack.length] || 0) + 1;
+    const row = {
+      ordinal: counters.join("."),
+      block: first ? entry.id : prev.block,
+      first,
+      entry,
+      depth: stack.length,
+      parent: parent?.entry.id,
+      hasChildren: false,
+      hidden: !!parent && (parent.hidden || folded.has(parent.entry.id))
+    };
+    rows.push(row);
+    stack.push(row);
+  }
+  return rows;
+}
+function outlineExtension(store, edit, add2, remove, annotate, app, extract, read2, definition2, rename, orders, references, status, version2, perspective, shared, access, excerpts, relations2, favorite, typeJump) {
+  const positions = /* @__PURE__ */ new WeakMap();
+  const cleanup2 = /* @__PURE__ */ new WeakMap();
+  const refreshRow = /* @__PURE__ */ new WeakMap();
+  class OutlineWidget extends import_view.WidgetType {
+    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "") {
+      super();
+      this.scope = scope;
+      this.row = row;
+      this.sourceOpen = sourceOpen;
+      this.treeClosed = treeClosed;
+      this.detailOpen = detailOpen;
+      this.markdown = markdown;
+      this.toolbarState = toolbarState;
+      this.groupTitle = groupTitle;
+      this.groupClosed = groupClosed;
+      this.anyDetail = anyDetail;
+      this.children = children;
+      this.inlineOnly = inlineOnly;
+      this.collapsed = collapsed;
+      this.numbered = numbered;
+      this.flow = flow2;
+      this.tabs = tabs;
+      this.reading = reading;
+    }
+    eq(other) {
+      return other instanceof OutlineWidget && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
+    }
+    updateDOM(dom, _view, previous) {
+      const refresh = refreshRow.get(dom);
+      if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
+      refresh(this.detailOpen, this.anyDetail, this.numbered);
+      return true;
+    }
+    sameContent(other) {
+      if (this.flow || other.flow) {
+        if (this.flow?.state !== other.flow?.state || this.row.entry !== other.row.entry) return false;
+      }
+      if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t2, i) => t2.entry !== other.tabs?.[i].entry)) return false;
+      return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.displayTitle === other.row.displayTitle && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
+        const prior = other.children[i];
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && sameDefinition(entry.definition, prior.definition) && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+      }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.fieldType === other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
+    }
+    toDOM(view) {
+      const { entry, depth, hasChildren, site, snippet: snippet2 } = this.row;
+      const host = createDiv();
+      host.className = "co-entry";
+      host.style.setProperty("--co-depth", String(depth));
+      host.dataset.coId = entry.id;
+      if (site) host.dataset.coSite = site.id;
+      if (snippet2) host.dataset.coSnippet = snippet2.id;
+      const body = host.createDiv({ cls: "co-body" });
+      const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
+      const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
+      const button5 = (parent, cls, text, title2, action) => {
+        const b = parent.createEl("button", { cls, text, attr: { type: "button", title: title2, "aria-label": title2 } });
+        b.addEventListener("mousedown", (e) => e.preventDefault());
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          action();
+        });
+        return b;
+      };
+      const change = (kind2) => {
+        const unfold = site && site.id === this.row.parent && this.collapsed.has(site.id) ? site.id : void 0;
+        view.dispatch({ effects: toggle.of({ kind: kind2, id: entry.id, unfold }) });
+      };
+      const navigate = (state) => {
+        const effects = [showFlow.of({ block: this.row.block, state })];
+        if (!this.row.first || this.flow) {
+          const root2 = entriesFor(view.state).find((e) => e.id === this.row.block);
+          if (root2) effects.push(import_view.EditorView.scrollIntoView(root2.from, { y: "nearest" }));
+        }
+        const focused = host.contains(host.ownerDocument.activeElement);
+        const active = host.ownerDocument.activeElement;
+        const nextFocus = active?.classList.contains("co-flow-order") ? ".co-flow-order" : active?.classList.contains("co-flow-select") ? ".co-flow-select" : ".co-flow-path button:last-child";
+        view.dispatch({ effects });
+        if (focused) {
+          const target = view.dom.querySelector('[data-co-id="' + this.row.block + '"]');
+          const button6 = target?.querySelector(nextFocus) ?? target?.querySelector(".co-tab[title='流程']");
+          button6?.focus({ preventScroll: true });
+        }
+      };
+      let detailTool, numberTool;
+      let unbindBasket;
+      if (this.row.first) {
+        const toolbar = host.createDiv({ cls: "co-toolbar" });
+        host.prepend(toolbar);
+        const heading4 = toolbar.createDiv({ cls: "co-outline-heading" });
+        const fold = button5(heading4, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
+        (0, import_obsidian14.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
+        fold.setAttribute("aria-expanded", String(!this.groupClosed));
+        const name3 = heading4.createSpan({ cls: "co-outline-title", text: this.groupTitle });
+        name3.title = this.groupTitle;
+        if (rename) {
+          const editName = () => rename(entry, view, this.groupTitle);
+          name3.ondblclick = editName;
+          (0, import_obsidian14.setIcon)(button5(heading4, "co-rename-outline", "", "重命名大纲", editName), "pencil");
+        }
+        if (this.tabs) {
+          const tabs = heading4.createDiv({ cls: "co-snapshots" });
+          for (const tab of this.tabs) {
+            const node = tab.entry;
+            const b = button5(tabs, "co-snapshot", tab.label, node.ref.sha, () => {
+              view.dispatch({ selection: { anchor: node.from }, scrollIntoView: true });
+            });
+            b.setAttribute("aria-pressed", String(node.id === entry.id));
+          }
+          if (version2) button5(tabs, "co-snapshot", "＋", "对比并迁移到新版本", () => version2(entry, view));
+        }
+        if (shared && entry.kind === "function") {
+          const aliases = bindings(entry);
+          for (const alias of aliases) {
+            const b = button5(
+              heading4,
+              "co-snapshot co-shared-tab",
+              "共享 · " + (alias.version || alias.ref.sha.slice(0, 8)),
+              "查看共享版本 " + alias.ref.sha,
+              () => shared(entry, view, alias.ref.sha)
+            );
+            b.setAttribute("aria-pressed", String(this.reading === alias.ref.sha));
+          }
+          if (this.reading && entry.ref.sha !== this.reading && !aliases.some((b) => b.ref.sha === this.reading))
+            heading4.createSpan({ cls: "co-version-fallback", text: "其他版本 · " + entry.ref.sha.slice(0, 8) });
+        }
+        if (this.groupClosed) {
+          body.remove();
+          return host;
+        }
+        const [hasSource, folded, canRestore, layout] = this.toolbarState.split(",");
+        const raw = this.markdown !== null;
+        const tool = (label2, icon2, action, cls = "") => {
+          const b = button5(toolbar, "co-tool " + cls, "", label2, action);
+          (0, import_obsidian14.setIcon)(b.createSpan(), icon2);
+          b.createSpan({ cls: "co-tool-label", text: label2 });
+          return b;
+        };
+        const select = (action) => () => view.dispatch({ effects: blockAction.of({ block: this.row.block, action }) });
+        tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
+        tool("流程", "list-tree", () => navigate({ ...this.flow?.state, focus: void 0, byLine: false }), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
+        tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
+        if (excerpts) {
+          const basket = tool("摘录篮", "shopping-basket", excerpts.open, "co-basket");
+          unbindBasket = bindBasket(basket, excerpts.basket);
+          cleanup2.set(host, unbindBasket);
+        }
+        toolbar.createSpan({ cls: "co-spacer" });
+        if (!raw && !this.flow) {
+          if (layout) tool(layout === "full" ? "合并重复节点" : "显示完整大纲", "list-tree", () => change("full"), "co-icon co-layout-toggle");
+          if (orders) numberTool = tool("显示编号", "list-ordered", () => orders.toggleNumbers(view), "co-icon");
+          detailTool = tool(
+            "显示详情",
+            "message-square-text",
+            () => select(detailTool?.getAttribute("aria-pressed") === "true" ? "hideDetails" : "details")(),
+            "co-icon"
+          );
+          tool(
+            hasSource ? "收起源码" : canRestore ? "恢复源码" : "预览首项",
+            "code-xml",
+            select(hasSource ? "hideSource" : "restoreSource")
+          );
+          toolbar.createSpan({ cls: "co-separator" });
+          tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
+        }
+        tool("新建独立大纲", "list-plus", () => add2(view, entry, true, true), "co-new-outline");
+        tool("添加源码", "plus", () => add2(view, entry, true), "co-new");
+      }
+      if (this.flow) {
+        body.replaceChildren();
+        const renderer = noteRenderer(app, view);
+        const path = view.state.field(import_obsidian14.editorInfoField, false)?.file?.path;
+        const excerpt = path && excerpts ? { path, ...excerpts } : void 0;
+        const unsubscribe = renderFlow(body, this.flow, { navigate, excerpt, openEditor: store.openEditor, markdown: renderer.markdown, read: read2 ? (item) => read2(item, view) : void 0 });
+        cleanup2.set(host, () => {
+          unbindBasket?.();
+          unsubscribe?.();
+          renderer.unload();
+        });
+        return host;
+      }
+      if (this.markdown !== null) {
+        body.replaceChildren();
+        body.createEl("pre", { cls: "co-markdown", text: this.markdown });
+        return host;
+      }
+      for (let i = 0; i < Math.min(depth, 8); i++) {
+        const guide = body.createSpan({ cls: "co-guide" });
+        guide.style.setProperty("--co-i", String(i));
+        guide.setAttribute("aria-hidden", "true");
+      }
+      const showNumber = orders?.bind(view, this.row, row, left, this.numbered, void 0, !!site || !!snippet2);
+      if (hasChildren || this.treeClosed) {
+        const arrow = button5(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
+        (0, import_obsidian14.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
+        arrow.setAttribute("aria-expanded", String(!this.treeClosed));
+      } else left.createSpan({ cls: "co-dot" });
+      const decl = declaration(entry);
+      const { kind, color, icon } = rowAppearance(this.row);
+      if (decl) {
+        left.dataset.kind = decl.field ? "field" : "struct";
+        left.title = "struct " + decl.qualified;
+      } else if (kind) {
+        left.dataset.kind = kind;
+        row.dataset.kind = kind;
+        left.title = kinds[kind].label;
+      }
+      left.dataset.color = color;
+      if (icon !== "none") (0, import_obsidian14.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
+      const title = button5(left, "co-title", this.row.displayTitle ?? entry.title, "切换源码预览", () => change("source"));
+      if (decl?.field) renderFieldType(
+        left,
+        entry,
+        typeJump ? (field2) => typeJump(field2, view) : void 0,
+        void 0,
+        relations2 ? (field2) => relations2(field2, view) : void 0
+      );
+      title.setAttribute("aria-expanded", String(this.sourceOpen));
+      title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
+      if (this.row.displayTitle && this.row.displayTitle !== entry.title) title.title = entry.title + "\n" + title.title;
+      if (site && site.title !== entry.title && shortRustTitle(site)) title.title = site.title + "\n" + title.title;
+      if (entry.status) {
+        const badge = status ? button5(left, "co-analysis-status", "", "修改分析状态 · " + statusLabel(entry.status), () => status(entry, view)) : left.createSpan();
+        styleStatus(badge, entry.status);
+      }
+      const { markdown, unload } = noteRenderer(app, view);
+      const editOnDoubleClick = (el) => el.addEventListener("dblclick", (e) => {
+        if (e.target.closest("a,button,input")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        edit(entry, view);
+      });
+      const note2 = row.createDiv({ cls: "co-note", attr: { tabindex: "0", title: "双击编辑注释" } });
+      if (site?.note) {
+        const callNote = note2.createDiv({ cls: "co-site-note", attr: { title: "双击编辑调用点注释" } });
+        markdown(callNote, site.note);
+        callNote.ondblclick = (e) => {
+          e.stopPropagation();
+          if (!e.target.closest("a,button,input")) edit(site, view);
+        };
+      }
+      if (entry.note) markdown(site?.note ? note2.createDiv() : note2, entry.note);
+      else if (!site?.note) {
+        row.addClass("co-row-empty-note");
+        note2.addClass("co-note-empty");
+        note2.textContent = "添加注释";
+      }
+      editOnDoubleClick(note2);
+      note2.onkeydown = (e) => {
+        if (e.target === note2 && e.key === "Enter") {
+          e.preventDefault();
+          edit(site?.note && !entry.note ? site : entry, view);
+        }
+      };
+      const actions = row.createDiv({ cls: "co-actions" });
+      const detailButton = entry.detail ? button5(actions, "co-action co-detail-toggle", "", "显示详情", () => change("detail")) : void 0;
+      if (detailButton) (0, import_obsidian14.setIcon)(detailButton, "message-square-text");
+      const extras = actions.createDiv({ cls: "co-extras" });
+      if (status && !entry.status) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
+      if (favorite) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-favorite", "", "收藏或取消收藏", () => favorite(entry, view)), "bookmark");
+      if (relations2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-relations-open", "", "源码关系", () => relations2(entry, view)), "network");
+      if (store.openEditor) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-open-editor", "", "在编辑器中打开", () => store.openEditor(editorRange(entry))), "terminal");
+      const sourceButton = button5(
+        actions,
+        "co-source-toggle",
+        "",
+        this.sourceOpen ? "收起本节点源码" : "展开本节点源码",
+        () => change("source")
+      );
+      (0, import_obsidian14.setIcon)(sourceButton, "code-xml");
+      sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
+      const link = actions.createEl("a", {
+        cls: "co-ref",
+        text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
+        attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" }
+      });
+      (0, import_obsidian14.setIcon)(link.createSpan(), "arrow-up-right");
+      if (entry.ref.repo.startsWith("local:")) {
+        link.title = "在编辑器中打开";
+        link.onclick = (e) => {
+          e.preventDefault();
+          store.openEditor?.(editorRange(entry));
+        };
+      }
+      link.addEventListener("click", (e) => e.stopPropagation());
+      const call = site ?? (entry.kind === "call" ? entry : void 0);
+      if (call && definition2) {
+        const dispatch = !call.target && relations2 && hasDispatch(call.detail);
+        const action = call.target ? "进入定义" : dispatch ? "源码关系" : "关联定义";
+        const go = button5(left, "co-call-target", "", action, () => dispatch ? relations2(call, view) : definition2(call, view, call, false));
+        (0, import_obsidian14.setIcon)(go, call.target ? "arrow-up-right" : dispatch ? "network" : "link");
+        go.title = call.target ? "进入定义 · " + call.target : dispatch ? "查看条件实现与候选" : "关联已有节点或粘贴函数定义";
+        if (call.target || dispatch) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-relink", "", "更改定义关联", () => definition2(call, view, call, true)), "link");
+      }
+      if (site) {
+        title.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
+        if (read2) button5(left, "co-site-location", label(site.ref), "查看调用点 " + label(site.ref), () => read2(site, view));
+        (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "编辑调用点", () => edit(site, view)), "pencil-line");
+      }
+      if (snippet2 && read2) (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "查看逻辑块 " + label(snippet2.ref), () => read2(snippet2, view)), "locate");
+      if (references && (!entry.kind || entry.kind === "function")) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
+      (0, import_obsidian14.setIcon)(button5(extras, "co-action", "+", "添加子节点", () => add2(view, entry)), "plus");
+      (0, import_obsidian14.setIcon)(button5(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if (access && (!decl || decl.field)) {
+        const incoming = !!decl?.field;
+        (0, import_obsidian14.setIcon)(button5(extras, "co-action co-fields", "", incoming ? "已记录访问" : "关联字段", () => access(entry, view)), incoming ? "list-tree" : "list-plus");
+      }
+      if (version2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-version", "", "对比源码版本", () => version2(entry, view)), "git-compare");
+      if (hasChildren) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-show-flow", "", "查看流程", () => navigate({ focus: entry.id })), "list-tree");
+      if (read2) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
+      if (remove) (0, import_obsidian14.setIcon)(button5(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
+      let dispose;
+      if (this.sourceOpen) {
+        const saved = positions.get(view) || /* @__PURE__ */ new Map();
+        positions.set(view, saved);
+        const sections2 = sectionFolds(this.scope, entry, this.children);
+        const key3 = this.scope + "@" + entry.id + "@" + entry.ref.url;
+        const position = saved.get(key3)?.() ?? {
+          top: 0,
+          left: 0,
+          before: 0,
+          after: 0,
+          contextOpen: false,
+          folded: sections2.load()
+        };
+        const preserve = (scroll, commit, next = entry.ref) => {
+          const target = this.scope + "@" + entry.id + "@" + next.url;
+          const last = saved.get(target);
+          const position2 = expandedPosition(scroll, entry.ref, next);
+          saved.set(target, () => position2);
+          const result = commit();
+          if (!result) {
+            if (last) saved.set(target, last);
+            else saved.delete(target);
+          }
+          return result;
+        };
+        let current;
+        dispose = renderPreview(body, entry.ref, store, void 0, () => edit(entry, view), {
+          editor: view,
+          notes: entry.lineNotes,
+          position,
+          annotationRenderer: () => noteRenderer(app, view),
+          ready: (_nav, _code, read3) => {
+            current = read3;
+            saved.set(key3, read3);
+          },
+          save: (line, text, scroll, owner) => preserve(scroll, () => annotate?.(owner || entry, view, line, text) ?? false),
+          ranges: extract ? {
+            externalDefinition: externalDefinitions(app, view.state.field(import_obsidian14.editorInfoField, false)?.file?.path || ""),
+            entry,
+            children: this.children,
+            onFold: sections2.save,
+            inlineOnly: this.inlineOnly,
+            toggleLayout: () => change("inline"),
+            tree: { closed: this.collapsed, expand: (ids2) => view.dispatch({ effects: revealParents.of([entry.id, ...ids2]) }) },
+            edit: (child) => edit(child, view),
+            status: status ? (child) => status(child, view) : void 0,
+            addField: orders ? (line) => orders.addField(view, entry, line) : void 0,
+            symbol: relations2 ? (e, s) => relations2(e, view, s) : void 0,
+            access: access ? (e, selection) => access(e, view, selection) : void 0,
+            follow: definition2 ? (child) => definition2(entry, view, child, false) : void 0,
+            relink: definition2 ? (child) => definition2(entry, view, child, true) : void 0,
+            locate: (child) => {
+              view.dispatch({ effects: [
+                revealParents.of([child.id, ...this.children.find((e) => e.id === child.id)?.ancestors || [entry.id]]),
+                import_view.EditorView.scrollIntoView(child.from, { y: "center" })
+              ] });
+              view.requestMeasure({
+                read: () => view.dom.querySelector('[data-co-id="' + child.id + '"],[data-co-site="' + child.id + '"],[data-co-snippet="' + child.id + '"]'),
+                write: (target) => target?.querySelector(".co-title")?.focus({ preventScroll: true })
+              });
+            },
+            apply: (draft, more, scroll) => extract(entry, view, draft, more, (commit) => preserve(
+              scroll,
+              commit,
+              draft.mode === "expand" ? expanded(entry.ref, draft.ref) : entry.ref
+            ))
+          } : void 0
+        });
+        const stop = dispose;
+        dispose = () => {
+          if (current && saved.get(key3) === current) {
+            const pos = current();
+            saved.set(key3, () => pos);
+          }
+          stop();
+        };
+      }
+      let detail, unloadDetail;
+      const refresh = (open, any, numbered) => {
+        showNumber?.(numbered);
+        if (numberTool) {
+          const label2 = numbered ? "隐藏编号" : "显示编号";
+          numberTool.title = label2;
+          numberTool.setAttribute("aria-label", label2);
+          numberTool.setAttribute("aria-pressed", String(numbered));
+          numberTool.querySelector(".co-tool-label").textContent = label2;
+        }
+        if (detailTool) {
+          const label2 = any ? "隐藏详情" : "显示详情";
+          detailTool.title = label2;
+          detailTool.setAttribute("aria-label", label2);
+          detailTool.setAttribute("aria-pressed", String(any));
+          detailTool.querySelector(".co-tool-label").textContent = label2;
+        }
+        if (!detailButton) return;
+        detailButton.title = open ? "隐藏详情" : "显示详情";
+        detailButton.setAttribute("aria-label", detailButton.title);
+        detailButton.setAttribute("aria-expanded", String(open));
+        if (open && !detail) {
+          detail = body.createDiv({ cls: "co-detail" });
+          const renderer = noteRenderer(app, view);
+          unloadDetail = renderer.unload;
+          renderer.markdown(detail, accessDetail(entry.detail));
+          editOnDoubleClick(detail);
+        } else if (!open && detail) {
+          unloadDetail?.();
+          unloadDetail = void 0;
+          detail.remove();
+          detail = void 0;
+        }
+      };
+      refresh(this.detailOpen, this.anyDetail, this.numbered);
+      refreshRow.set(host, refresh);
+      cleanup2.set(host, () => {
+        unbindBasket?.();
+        dispose?.();
+        unloadDetail?.();
+        unload();
+      });
+      return host;
+    }
+    destroy(dom) {
+      cleanup2.get(dom)?.();
+      cleanup2.delete(dom);
+      refreshRow.delete(dom);
+    }
+    ignoreEvent() {
+      return true;
+    }
+  }
+  class CalloutOutline extends import_view.WidgetType {
+    constructor(items2) {
+      super();
+      this.items = items2;
+    }
+    eq(other) {
+      return other instanceof CalloutOutline && this.items.length === other.items.length && this.items.every((item, i) => item.eq(other.items[i]));
+    }
+    toDOM(view) {
+      const root2 = createDiv();
+      root2.className = "co-callout-outline";
+      for (const item of this.items) root2.appendChild(item.toDOM(view));
+      return root2;
+    }
+    updateDOM(root2, view, previous) {
+      if (!(previous instanceof CalloutOutline) || root2.children.length !== previous.items.length) return false;
+      const old = new Map(previous.items.map((item, i) => [item.row.entry.id, { item, dom: root2.children[i] }]));
+      let next = root2.firstElementChild;
+      for (const item of this.items) {
+        const prior = old.get(item.row.entry.id);
+        if (prior && (item.eq(prior.item) || item.updateDOM(prior.dom, view, prior.item))) {
+          old.delete(item.row.entry.id);
+          if (prior.dom !== next) root2.insertBefore(prior.dom, next);
+          next = prior.dom.nextElementSibling;
+        } else {
+          root2.insertBefore(item.toDOM(view), next);
+        }
+      }
+      for (const { item, dom } of old.values()) {
+        item.destroy(dom);
+        dom.remove();
+      }
+      return true;
+    }
+    destroy(root2) {
+      this.items.forEach((item, i) => item.destroy(root2.children[i]));
+    }
+  }
+  class FormatWarning extends import_view.WidgetType {
+    constructor(version3) {
+      super();
+      this.version = version3;
+    }
+    eq(other) {
+      return other.version === this.version;
+    }
+    toDOM() {
+      const span = createSpan();
+      span.className = "co-format-warning";
+      span.textContent = "Code Outline · " + (this.version ? "不支持格式 " + this.version : "格式标记异常") + "，插件只读";
+      return span;
+    }
+  }
+  const parsed = /* @__PURE__ */ new WeakMap();
+  function snapshot(state) {
+    let result = parsed.get(state.doc);
+    if (!result) {
+      const text = state.doc.toString();
+      const note2 = text.includes("^co-") || /code-outline/i.test(text) ? scanNote(text) : void 0;
+      result = note2 ? { entries: parseScanned(note2), markers: note2.markers } : { entries: [], markers: [] };
+      parsed.set(state.doc, result);
+    }
+    return result;
+  }
+  const entriesFor = (state) => snapshot(state).entries;
+  function decorate(state, ui) {
+    const numbered = orders?.settings(ui.scope).numbered ?? false;
+    if (!state.field(import_obsidian14.editorLivePreviewField, false)) return import_view.Decoration.none;
+    const note2 = snapshot(state);
+    const { entries, markers } = note2;
+    const ids2 = () => note2.ids ?? (note2.ids = blockIdLines(state.doc.toString()));
+    const rows = rowsFor(entries, ui.tree);
+    const ranges = [];
+    const starts = /* @__PURE__ */ new Map();
+    for (const m of markers) {
+      if (!m.supported) {
+        ranges.push(import_view.Decoration.widget({ widget: new FormatWarning(m.version), side: 1 }).range(m.headerEnd));
+      } else if (m.first !== void 0) starts.set(m.first, m);
+    }
+    const closed = (row) => row.hasChildren && ui.tree.has(row.entry.id);
+    const showSource = (row) => !ui.group.has(row.block) && !ui.flow.has(row.block) && !row.hidden && !closed(row) && ui.source.has(row.entry.id);
+    const collapsed = new Set(rows.filter(closed).map((r) => r.entry.id));
+    const linked = /* @__PURE__ */ new Map();
+    const embedded = /* @__PURE__ */ new Set();
+    if (extract && ui.source.size) {
+      const localDefinition = localDefinitions(rows, () => state.doc.toString());
+      rows.forEach((row, index) => {
+        const { entry } = row;
+        if (embedded.has(entry.id) || !showSource(row)) return;
+        const matches = descendants(rows, index, localDefinition);
+        linked.set(entry.id, matches);
+        if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
+      });
+    }
+    const groups = /* @__PURE__ */ new Map();
+    const mixed = new Set(rows.filter((r) => !r.first && !r.depth).map((r) => r.block));
+    for (const { entry, first, block } of rows) {
+      if (!first || entry.kind !== "function" || mixed.has(block)) continue;
+      const key3 = groupId(entry);
+      if (!key3) continue;
+      const tabs = groups.get(key3) ?? [];
+      const title = starts.get(entry.from)?.heading?.title;
+      tabs.push({ entry, label: title?.split(" · ").slice(1).join(" · ") || entry.ref.sha.slice(0, 8) });
+      groups.set(key3, tabs);
+    }
+    for (const [key3, tabs] of groups) {
+      if (tabs.length < 2 || new Set(tabs.map((t2) => t2.entry.ref.sha)).size !== tabs.length) groups.delete(key3);
+      else if (new Set(tabs.map((t2) => t2.label)).size !== tabs.length)
+        for (const tab of tabs) tab.label = tab.entry.ref.sha.slice(0, 12);
+    }
+    for (let start2 = 0; start2 < rows.length; ) {
+      const block = rows[start2].block;
+      const raw = ui.raw.has(block);
+      let detail = false, source = false, folded = false, restore = false, callout = false;
+      let end2 = start2;
+      do {
+        const row = rows[end2++];
+        const { id, detail: content2 } = row.entry;
+        detail || (detail = ui.detail.has(id));
+        source || (source = ui.source.has(id));
+        folded || (folded = closed(row));
+        restore || (restore = ui.lastSource.has(id));
+        callout || (callout = /^\s*>[ \t>]*\[!/m.test(content2));
+      } while (rows[end2]?.block === block);
+      const groupClosed = ui.group.has(block);
+      const root2 = rows[start2].entry;
+      const marker = starts.get(root2.from);
+      const selected = perspective?.() || "", prefix3 = root2.ref.repo.toLowerCase() + "@";
+      const reading = selected.startsWith(prefix3) ? selected.slice(prefix3.length) : "";
+      const key3 = groupId(root2), tabs = key3 && groups.get(key3);
+      if (tabs && tabs.some((t2) => t2.entry === root2)) {
+        const active = tabs.find((t2) => t2.entry.id === ui.versions.get(key3)) ?? tabs.find((t2) => t2.entry.ref.sha === reading) ?? tabs.find((t2) => bindings(t2.entry).some((b) => b.ref.sha === reading)) ?? tabs[0];
+        if (active.entry !== root2) {
+          ranges.push(import_view.Decoration.replace({ block: true }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
+          start2 = end2;
+          continue;
+        }
+      }
+      const title = marker?.heading?.title || root2.title;
+      const flowState = ui.flow.get(block);
+      const flow2 = flowState && !groupClosed ? { state: flowState, rows: rows.slice(start2, end2) } : void 0;
+      const scope = rows.slice(start2, end2);
+      const compact = raw || flow2 || groupClosed || numbered ? scope : compactRows(scope, ids2, (e) => ui.source.has(e.id));
+      const layout = compact === scope ? "" : ui.full.has(block) ? "full" : "compact";
+      const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry, r])) : void 0;
+      const display = (i) => projected ? projected.get(rows[i].entry) : rows[i];
+      const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout].join(",");
+      const items2 = [];
+      for (let i = start2; i < end2; i++) {
+        const row = display(i), entry = row.entry;
+        if (groupClosed || flow2) i = end2 - 1;
+        else if (!raw) while (i + 1 < end2) {
+          const next = display(i + 1);
+          if (next && !next.hidden && !embedded.has(next.entry.id)) break;
+          i++;
+        }
+        const from = row.first && marker ? marker.from : entry.from;
+        const folded2 = ui.tree.has(entry.id) || !!(row.site && row.site.id === row.parent && ui.tree.has(row.site.id));
+        const widget = new OutlineWidget(
+          ui.scope,
+          row,
+          !folded2 && showSource(row),
+          folded2,
+          ui.detail.has(entry.id),
+          raw ? state.doc.sliceString(from, entry.to) : null,
+          row.first ? toolbar : "",
+          row.first ? title : "",
+          groupClosed,
+          row.first && detail,
+          linked.get(entry.id) || [],
+          ui.inline.has(entry.id),
+          collapsed,
+          numbered,
+          flow2,
+          tabs || void 0,
+          reading
+        );
+        if (callout) items2.push(widget);
+        else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
+      }
+      if (callout) {
+        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items2) }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
+      }
+      start2 = end2;
+    }
+    return import_view.Decoration.set(ranges, true);
+  }
+  const scopeFor = (state) => noteScope(app, state.field(import_obsidian14.editorInfoField, false)?.file?.path);
+  function initial(state, scope) {
+    const ui = {
+      scope,
+      full: /* @__PURE__ */ new Set(),
+      versions: /* @__PURE__ */ new Map(),
+      flow: /* @__PURE__ */ new Map(),
+      group: /* @__PURE__ */ new Set(),
+      inline: /* @__PURE__ */ new Set(),
+      raw: /* @__PURE__ */ new Set(),
+      lastSource: /* @__PURE__ */ new Set(),
+      source: /* @__PURE__ */ new Set(),
+      tree: /* @__PURE__ */ new Set(),
+      detail: /* @__PURE__ */ new Set()
+    };
+    loadFolds(scope, entriesFor(state), ui);
+    return ui;
+  }
+  const field = import_state3.StateField.define({
+    create(state) {
+      const ui = initial(state, scopeFor(state));
+      return { ...ui, decorations: decorate(state, ui) };
+    },
+    update(value, tr2) {
+      const scope = scopeFor(tr2.state);
+      const loading = value.scope !== scope || tr2.docChanged && !tr2.startState.doc.length;
+      let changed2 = loading || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian14.editorLivePreviewField, false) !== tr2.state.field(import_obsidian14.editorLivePreviewField, false);
+      const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
+      if (focus) changed2 = true;
+      if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      const ui = loading ? initial(tr2.state, scope) : { scope, full: new Set(value.full), versions: new Map(value.versions), flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const activate = (id) => {
+        const rows = rowsFor(entriesFor(tr2.state));
+        const block = rows.find((r) => r.entry.id === id)?.block;
+        const root2 = rows.find((r) => r.entry.id === block)?.entry;
+        const key3 = root2 && groupId(root2);
+        if (key3 && root2) ui.versions.set(key3, root2.id);
+      };
+      if (focus) activate(focus.id);
+      if (tr2.docChanged && ui.tree.size) {
+        for (const row of rowsFor(entriesFor(tr2.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
+      }
+      for (const effect of tr2.effects) {
+        if (effect.is(readingVersionChanged)) ui.versions.clear();
+        if (effect.is(showFlow)) {
+          const { block, state } = effect.value;
+          ui.raw.delete(block);
+          ui.flow.set(block, state);
+          changed2 = true;
+        }
+        if (effect.is(revealParents)) {
+          activate(effect.value[0]);
+          for (const id2 of effect.value.slice(1)) {
+            ui.tree.delete(id2);
+            ui.inline.delete(id2);
+          }
+          const block = rowsFor(entriesFor(tr2.state)).find((r) => effect.value[0] === r.entry.id)?.block;
+          if (block) {
+            ui.group.delete(block);
+            ui.raw.delete(block);
+            ui.flow.delete(block);
+          }
+          changed2 = true;
+        }
+        if (effect.is(allRows) || effect.is(blockAction)) {
+          changed2 = true;
+          const block = effect.is(blockAction) ? effect.value.block : void 0;
+          const action = effect.is(blockAction) ? effect.value.action : effect.value;
+          const rows = rowsFor(entriesFor(tr2.state)).filter((r) => !block || r.block === block);
+          const remember = rows.some((r) => ui.source.has(r.entry.id));
+          const parents = new Map(rows.map((r) => [r.entry.id, r.parent]));
+          const restore = rows.some((r) => ui.lastSource.has(r.entry.id));
+          for (const row of rows) {
+            const id2 = row.entry.id;
+            switch (action) {
+              case "raw":
+                ui.flow.delete(row.block);
+                ui.raw.add(row.block);
+                break;
+              case "outline":
+                ui.flow.delete(row.block);
+                ui.raw.delete(row.block);
+                break;
+              case "restoreSource":
+                if (restore ? ui.lastSource.has(id2) : row.first) {
+                  ui.source.add(id2);
+                  for (let p = id2; p; p = parents.get(p)) ui.tree.delete(p);
+                }
+                break;
+              case "hideSource":
+                if (remember) {
+                  if (ui.source.has(id2)) ui.lastSource.add(id2);
+                  else ui.lastSource.delete(id2);
+                }
+                ui.source.delete(id2);
+                break;
+              case "expand":
+                ui.tree.delete(id2);
+                ui.inline.delete(id2);
+                break;
+              case "fold":
+                if (!row.depth && row.hasChildren) ui.tree.add(id2);
+                else ui.tree.delete(id2);
+                break;
+              case "details":
+                if (row.entry.detail) ui.detail.add(id2);
+                break;
+              case "hideDetails":
+                ui.detail.delete(id2);
+                break;
+            }
+          }
+        }
+        if (!effect.is(toggle)) continue;
+        const { kind, id, unfold } = effect.value;
+        if (unfold && (kind === "source" || kind === "tree")) {
+          ui.tree.delete(unfold);
+          ui.tree.delete(id);
+          if (kind === "source") ui.source.add(id);
+        } else if (kind === "source" && ui.tree.delete(id)) ui.source.add(id);
+        else if (!ui[kind].delete(id)) ui[kind].add(id);
+        changed2 = true;
+      }
+      if (!changed2) return value;
+      return { ...ui, decorations: decorate(tr2.state, ui) };
+    },
+    provide: (f) => import_view.EditorView.decorations.from(f, (value) => value.decorations)
+  });
+  const persist = import_view.EditorView.updateListener.of((update) => {
+    if (!update.transactions.some((tr2) => tr2.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
+    const ui = update.state.field(field);
+    saveFolds(ui.scope, entriesFor(update.state), ui);
+  });
+  return [field, persist, import_view.EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
+}
+
+// src/tree.ts
+function heading3(title) {
+  if (!title.trim() || /[\r\n]/.test(title)) throw Error("请输入单行大纲标题。");
+  return "## " + title.trim();
+}
+function outlineHeader(value) {
+  return FORMAT_MARKER + "\n" + heading3(value.outlineTitle?.trim() || value.title) + "\n";
+}
+function retab(text, old, next) {
+  if (old === next) return text;
+  return text.split("\n").map((line) => {
+    if (!line) return "";
+    if (!line.startsWith(old)) throw Error("缩进不一致，请先在源码模式整理这段列表。");
+    return next + line.slice(old.length);
+  }).join("\n");
+}
+var OutlineTree = class {
+  constructor(text, manual = /* @__PURE__ */ new Set()) {
+    this.text = text;
+    this.manual = manual;
+    this.nodes = [];
+    this.byId = /* @__PURE__ */ new Map();
+    this.unsafe = /* @__PURE__ */ new Set();
+    const note2 = scanNote(text);
+    this.markers = note2.markers;
+    for (const row of rowsFor(parseScanned(note2))) {
+      if (row.entry.unsafeMetadata) this.unsafe.add(row.block);
+      const parent = row.parent ? this.byId.get(row.parent) : void 0;
+      const n = { block: row.block, entry: row.entry, parent, depth: row.depth, index: this.nodes.length, end: row.entry.to, count: 0 };
+      this.nodes.push(n);
+      this.byId.set(row.entry.id, n);
+      if (parent) parent.firstChild ?? (parent.firstChild = n);
+    }
+    for (let i = this.nodes.length - 1; i >= 0; i--) {
+      const n = this.nodes[i];
+      if (n.parent) {
+        n.parent.end = Math.max(n.parent.end, n.end);
+        n.parent.count += n.count + 1;
+      }
+    }
+  }
+  blocked(pos) {
+    return blockedAt(this.markers, pos);
+  }
+  duplicates() {
+    if (this.duplicateBlocks) return this.duplicateBlocks;
+    const result = /* @__PURE__ */ new Map();
+    for (const [id, lines] of blockIdLines(this.text)) {
+      const node = this.byId.get(id);
+      if (node && lines.length > 1) {
+        const issue = "#^" + id + " · 第 " + lines.join("、") + " 行";
+        const old = result.get(node.block);
+        result.set(node.block, old ? old + "，" + issue : issue);
+      }
+    }
+    return this.duplicateBlocks = result;
+  }
+  writable(n, path = "") {
+    const duplicate = this.duplicates().get(n.block);
+    if (duplicate) throw Error("重复块 ID · " + path + duplicate + "，请先在源码模式核对。");
+    if (this.byId.get(n.entry.id) !== n || this.unsafe.has(n.block))
+      throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  }
+  formatReport() {
+    const roots = new Set(this.nodes.filter((n) => n.entry.id === n.block).map((n) => n.entry.from));
+    const explicit = this.markers.filter((m) => m.supported && m.first !== void 0 && roots.has(m.first)).length;
+    const total = new Set(this.nodes.map((n) => n.block)).size;
+    const lines = ["Format 1 大纲 " + total + " 个，其中未标记 " + Math.max(0, total - explicit) + " 个。"];
+    for (const m of this.markers) {
+      if (!m.supported) lines.push("第 " + m.line + " 行 · " + (m.version ? "不支持格式 " + m.version : "格式标记异常") + "，插件已禁止写入。");
+      else if (m.first === void 0 || !roots.has(m.first)) lines.push("第 " + m.line + " 行 · 格式标记后没有可识别的大纲。");
+    }
+    for (const issue of this.duplicates().values()) lines.push("重复块 ID · " + issue + "，已停止该大纲的结构化编辑。");
+    if (this.unsafe.size) lines.push(this.unsafe.size + " 个大纲存在无法安全写回的元数据。");
+    return lines.join("\n");
+  }
+  // An edit in a neighboring block must not change the text or boundaries
+  // of any protected list (including a version that uses unfamiliar syntax).
+  verifyProtected(next) {
+    const frozen = (tree) => tree.markers.filter((m) => !m.supported).map((m) => tree.text.slice(m.from, m.to));
+    const before = frozen(this), after = frozen(next);
+    for (const { entry, parent } of next.nodes) {
+      if (!hasDeclaration(entry)) continue;
+      const old = this.byId.get(entry.id);
+      if (old && old.parent?.entry.id === parent?.entry.id && old.entry.ref.url === entry.ref.url && old.parent?.entry.ref.url === parent?.entry.ref.url && this.text.slice(old.entry.from, old.entry.to) === next.text.slice(entry.from, entry.to)) continue;
+      const d = declaration(entry);
+      if (!d) throw Error("声明标记与源码范围不符，请检查 " + entry.title + " 的永久链接。");
+      if (d.field ? !parent || declaration(parent.entry)?.qualified !== d.name || !contains(parent.entry.ref, entry.ref) : !!parent && entry.kind !== "struct")
+        throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+    }
+    if (before.length !== after.length || before.some((text, i) => text !== after[i]))
+      throw Error("操作会影响未知格式的大纲，已取消。");
+  }
+  verifyClassMembers(next, id, value) {
+    const added = /* @__PURE__ */ new Map();
+    if (!value?.classMembers?.length) return added;
+    const root2 = next.byId.get(id)?.entry;
+    if (!root2 || root2.kind !== "class" || root2.ref.url !== value.ref.url || root2.unsafeMetadata || !/\.rs$/i.test(root2.ref.path))
+      throw Error("请重新核对 Rust class 的源码范围。");
+    const check = (childId, parentId, ref) => {
+      const child = next.byId.get(childId);
+      if (this.byId.has(childId) || added.has(childId) || child?.parent?.entry.id !== parentId || child.entry.unsafeMetadata || child.entry.ref.url !== ref.url || !contains(child.parent.entry.ref, ref))
+        throw Error("成员的源码范围或归属有误，已取消拆分。");
+      added.set(childId, parentId);
+      return child.entry;
+    };
+    for (const member2 of value.classMembers) {
+      const entry = check(member2.id, id, member2.ref);
+      if (entry.kind !== member2.kind || entry.title !== member2.title || declaration(entry)?.name !== member2.declaration?.name)
+        throw Error("成员无法安全写入，请核对拆分预览。");
+      for (const field of member2.fields || []) {
+        const child = check(field.id, member2.id, field.ref);
+        if (declaration(child)?.field !== field.field || child.fieldType !== (field.fieldType || void 0))
+          throw Error("字段无法安全写入，请核对拆分预览。");
+      }
+    }
+    return added;
+  }
+  parents(exclude, block = exclude?.block) {
+    const names = [];
+    const result = [];
+    for (const n of this.nodes) {
+      if (block && block !== n.block) continue;
+      if (exclude && n.index >= exclude.index && n.index <= exclude.index + exclude.count) continue;
+      names.length = n.depth;
+      names.push(n.entry.title);
+      const { id, title, ref } = n.entry;
+      result.push({ id, title, ref, parentId: n.parent?.entry.id || "", depth: n.depth, path: names.join(" › ") });
+    }
+    return result;
+  }
+  root(n) {
+    while (n.parent) n = n.parent;
+    return n;
+  }
+  childIndent(parent) {
+    const indent = parent.entry.indent;
+    if (parent.firstChild) return parent.firstChild.entry.indent;
+    const unit = parent.parent && indent.startsWith(parent.parent.entry.indent) ? indent.slice(parent.parent.entry.indent.length) : indent.includes("	") ? "	" : "  ";
+    return indent + unit;
+  }
+  // Protect ordinary Markdown (e.g. a task list, nested fence, or continuation)
+  // that follows a node but was deliberately not included by the parser.
+  checkBoundary(n) {
+    const next = this.text.slice(n.end).match(/^\n(?:[ \t]*\n)*([ \t]*)\S/);
+    if (next && width(next[1]) > width(n.entry.indent))
+      throw Error("这个节点后有混排的缩进内容。请先在源码模式确认范围，以免误移或误删。");
+  }
+  siblings(block, parent, exclude) {
+    return this.nodes.filter((n) => n.block === block && n.parent === parent && n !== exclude);
+  }
+  comparable(parent, value) {
+    return value.kind !== "function" && sameFile(parent.entry.ref, value.ref);
+  }
+  // All positions are gaps between complete sibling subtrees. A gap after
+  // the final line is represented by end + 1, even at EOF.
+  gap(block, parent, value, exclude) {
+    const siblings = this.siblings(block, parent, exclude);
+    const choice2 = value.placement;
+    if (choice2?.at === "before" || choice2?.at === "after") {
+      const ref = siblings.find((s) => s.entry.id === choice2.ref);
+      if (!ref) throw Error("参考节点已变化，请重新选择同级节点。");
+      return choice2.at === "before" ? ref.entry.from : ref.end + 1;
+    }
+    if (!siblings.length) {
+      if (parent) return parent.entry.to + 1;
+      return exclude.entry.from;
+    }
+    if (choice2?.at === "first") return siblings[0].entry.from;
+    if (parent && this.comparable(parent, value) && (choice2?.at === "auto" || !choice2 && !this.manual.has(parent.entry.id))) {
+      const next = siblings.find((s) => this.comparable(parent, s.entry) && s.entry.ref.start > value.ref.start);
+      if (next) return next.entry.from;
+    }
+    return siblings[siblings.length - 1].end + 1;
+  }
+  checkGap(block, gap) {
+    const before = this.nodes.find((n) => n.end + 1 === gap && n.block === block);
+    if (before) this.checkBoundary(before);
+  }
+  insertAt(gap, text) {
+    if (gap > this.text.length) return { from: gap - 1, to: gap - 1, insert: "\n" + text };
+    return { from: gap, to: gap, insert: text + "\n" };
+  }
+  relocate(n, parent, gap, content2) {
+    this.checkBoundary(n);
+    if (parent) this.checkBoundary(parent);
+    this.checkGap(n.block, gap);
+    const start2 = n.entry.from, end2 = n.end;
+    const indent = parent ? this.childIndent(parent) : this.root(n).entry.indent;
+    const moved = retab(content2, n.entry.indent, indent);
+    if (gap === start2 || gap === end2 + 1) return [{ from: start2, to: end2, insert: moved }];
+    if (gap < start2) return [{ from: gap, to: end2, insert: moved + "\n" + this.text.slice(gap, start2 - 1) }];
+    if (gap > end2 + 1) return [{ from: start2, to: gap - 1, insert: this.text.slice(end2 + 1, gap - 1) + "\n" + moved }];
+    throw Error("不能把节点移入自己的子树。");
+  }
+  move(n, action) {
+    this.writable(n);
+    const siblings = this.siblings(n.block, n.parent);
+    const i = siblings.indexOf(n);
+    let parent = n.parent, position;
+    switch (action.type) {
+      case "up":
+      case "down": {
+        const ref = siblings[i + (action.type === "up" ? -1 : 1)];
+        if (!ref) return;
+        position = { at: action.type === "up" ? "before" : "after", ref: ref.entry.id };
+        break;
+      }
+      case "first":
+      case "last":
+        position = { at: action.type };
+        break;
+      case "indent":
+        if (!i) return;
+        parent = siblings[i - 1];
+        position = { at: "last" };
+        break;
+      case "outdent":
+        if (!parent) return;
+        position = { at: "after", ref: parent.entry.id };
+        parent = parent.parent;
+        break;
+      default: {
+        const target = this.byId.get(action.target || "");
+        if (!target || target.block !== n.block) throw Error("只能在同一大纲内移动节点。");
+        if (target.index >= n.index && target.index <= n.index + n.count)
+          throw Error("不能移到自身或后代节点。");
+        parent = action.type === "inside" ? target : target.parent;
+        if (!action.cross && parent !== n.parent) throw Error("跨层级拖动时请按住 Shift。");
+        position = action.type === "inside" ? { at: "last" } : { at: action.type, ref: target.entry.id };
+      }
+    }
+    const parentId = parent?.entry.id || "";
+    const gap = this.gap(n.block, parent, { ...n.entry, parentId, placement: position }, n);
+    if (parent === n.parent && (gap === n.entry.from || gap === n.end + 1)) return;
+    return { parentId, changes: this.relocate(n, parent, gap, this.text.slice(n.entry.from, n.end)) };
+  }
+  sortChildren(parent) {
+    this.writable(parent);
+    const slots = this.siblings(parent.block, parent).filter((n) => this.comparable(parent, n.entry));
+    const ordered = [...slots].sort((a4, b) => a4.entry.ref.start - b.entry.ref.start);
+    const changes = [];
+    slots.forEach((slot, i) => {
+      const src = ordered[i];
+      if (src === slot) return;
+      this.checkBoundary(slot);
+      changes.push({
+        from: slot.entry.from,
+        to: slot.end,
+        insert: retab(this.text.slice(src.entry.from, src.end), src.entry.indent, slot.entry.indent)
+      });
+    });
+    return changes;
+  }
+  removeRange(n) {
+    const last = this.nodes[n.index + n.count + 1]?.block !== n.block;
+    const marker = last && n.block === n.entry.id && this.markers.find((m) => m.supported && m.first === n.entry.from);
+    const start2 = marker ? marker.from : n.entry.from, end2 = n.end;
+    if (this.text[end2] === "\n") return { from: start2, to: end2 + 1, insert: "" };
+    return { from: Math.max(0, start2 - 1), to: end2, insert: "" };
+  }
+  target(id) {
+    if (!id) return void 0;
+    const node = this.byId.get(id);
+    if (!node) throw Error("找不到选中的父节点，请重新选择。");
+    return node;
+  }
+  renameOutline(n, title) {
+    this.writable(n);
+    if (n.block !== n.entry.id) throw Error("大纲首项已变化，请重新选择。");
+    const marker = this.markers.find((m) => m.first === n.entry.from);
+    const line = heading3(title);
+    if (marker?.heading) {
+      const { from: from2, to } = marker.heading;
+      return [{ from: from2, to, insert: line }];
+    }
+    const from = n.entry.from;
+    return [{ from, to: from, insert: (marker ? "" : FORMAT_MARKER + "\n") + line + "\n" }];
+  }
+  splitOutlineIssue(n) {
+    if (declaration(n.entry)?.field) return "字段须保留在所属结构体下，请选择整个结构体。";
+    if (n.block === n.entry.id && this.nodes[n.index + n.count + 1]?.block !== n.block)
+      return "这个节点已经是独立大纲的唯一根节点。";
+  }
+  splitOutline(id, title) {
+    const { root: root2, text, remove } = this.exportSubtree(id);
+    const issue = this.splitOutlineIssue(root2);
+    if (issue) throw Error(issue);
+    const last = this.siblings(root2.block).at(-1);
+    this.checkBoundary(last);
+    const moved = retab(text, root2.entry.indent, "");
+    const right = this.text[last.end + 1] && this.text[last.end + 1] !== "\n" ? "\n" : "";
+    const outline = FORMAT_MARKER + "\n" + heading3(title.trim() || root2.entry.title) + "\n" + moved + right;
+    if (root2.end === last.end)
+      return [{ from: root2.entry.from, to: last.end, insert: "\n" + outline }];
+    return [remove, { from: last.end, to: last.end, insert: "\n\n" + outline }];
+  }
+  add(value, id, line, anchor, separate = false) {
+    if (anchor) this.writable(anchor);
+    else if (this.blocked(line.from)) throw Error("当前位置受大纲格式标记保护，请在大纲外添加源码。");
+    if (separate) {
+      const last = anchor && this.nodes.filter((n) => n.block === anchor.block).at(-1);
+      const blank2 = !last && !line.text.trim();
+      const from = last?.end ?? (blank2 ? line.from : line.to);
+      const to = last?.end ?? line.to;
+      const before = this.text.slice(0, from), after = this.text.slice(to);
+      const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+      return [{ from, to, insert: left + outlineHeader(value) + nodeText(value, id, "") + right }];
+    }
+    const parent = this.target(value.parentId);
+    if (parent) this.writable(parent);
+    const adjacent = this.nodes.find((n) => !line.text.trim() && n.entry.to + 1 === line.from || n.entry.from === line.to + 1);
+    const context = anchor || adjacent;
+    if (parent && context && parent.block !== context.block) throw Error("请选择同一大纲内的父节点。");
+    if (parent || anchor || adjacent && value.placement) {
+      const root2 = parent || this.root(context);
+      this.writable(root2);
+      const linkedSibling = parent && anchor?.parent === parent && !this.manual.has(parent.entry.id) && !this.comparable(parent, value);
+      const gap = anchor && !value.placement && (!parent || linkedSibling) ? (linkedSibling ? anchor : root2).end + 1 : this.gap(root2.block, parent, value);
+      this.checkGap(root2.block, gap);
+      const indent = parent ? this.childIndent(parent) : root2.entry.indent;
+      return [this.insertAt(gap, nodeText(value, id, indent))];
+    }
+    const blank = !line.text.trim();
+    if (adjacent) this.writable(adjacent);
+    const prefix3 = adjacent ? "" : outlineHeader(value);
+    return [{ from: blank ? line.from : line.to, to: line.to, insert: (blank ? "" : "\n") + prefix3 + nodeText(value, id, "") }];
+  }
+  split(n, draft, allocate) {
+    this.writable(n);
+    this.checkBoundary(n);
+    const e = n.entry;
+    const parts2 = sections(e.ref, draft.ref).map((ref) => ({
+      ref,
+      id: ref.url === draft.ref.url ? e.id : allocate(),
+      children: []
+    }));
+    const selected = parts2.find((p) => p.id === e.id);
+    const parents = /* @__PURE__ */ new Map();
+    for (const part of parts2) parents.set(part.id, n.parent?.entry.id || "");
+    for (let i = n.index + 1; i <= n.index + n.count; ) {
+      const child = this.nodes[i];
+      const { ref, id, title } = child.entry;
+      const part = contains(e.ref, ref) ? parts2.find((p) => contains(p.ref, ref)) : selected;
+      if (!part) throw Error("切点穿过子节点「" + title + "」" + label(ref) + "，请调整选区。");
+      parents.set(id, part.id);
+      part.children.push(this.text.slice(child.entry.from, child.end));
+      i += child.count + 1;
+    }
+    const original = this.text.slice(e.from, e.to);
+    const texts = parts2.map((part) => {
+      const { id, ref } = part;
+      const lineNotes = new Map([...e.lineNotes].filter(([line]) => ref.start <= line && line <= ref.end));
+      const value = part === selected ? { ...e, ref, title: draft.title, note: draft.note, lineNotes, parentId: parents.get(id) } : { ref, title: label(ref), note: "", detail: "", lineNotes, parentId: parents.get(id) };
+      const header2 = part === selected ? nodeText(value, id, e.indent, original, e) : nodeText(value, id, e.indent);
+      return [header2, ...part.children].join("\n");
+    });
+    return { changes: [{ from: e.from, to: n.end, insert: texts.join("\n") }], parents };
+  }
+  edit(n, value) {
+    this.writable(n);
+    const parent = this.target(value.parentId), e = n.entry;
+    if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
+    if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
+      throw Error("不能将节点移到自身或其子节点下。");
+    const updated = nodeText(value, e.id, e.indent, this.text.slice(e.from, e.to), e, this.childIndent(n));
+    const changes = [{ from: e.from, to: e.to, insert: updated }];
+    if (value.ref.url !== e.ref.url && declaration(e)?.field === "") {
+      for (const child of this.nodes.slice(n.index + 1, n.index + n.count + 1)) {
+        if (child.parent !== n) continue;
+        const field = child.entry, d = declaration(field);
+        if (!d?.field || contains(value.ref, field.ref)) continue;
+        if (field.ref.url !== e.ref.url)
+          throw Error("新范围不包含字段「" + field.title + "」" + label(field.ref) + "，请先核对字段行号。");
+        const ref = value.ref;
+        const draft = { ...field, ref, parentId: e.id, declaration: { name: d.name, field: d.field, root: ref, ref } };
+        changes.push({ from: field.from, to: field.to, insert: nodeText(draft, field.id, field.indent, this.text.slice(field.from, field.to), field) });
+      }
+    }
+    if (parent === n.parent && !value.placement) return changes;
+    if (changes.length > 1) throw Error("请先保存声明范围，再移动节点。");
+    const gap = !parent && !value.placement ? this.root(n).end + 1 : this.gap(n.block, parent, value, n);
+    return this.relocate(n, parent, gap, updated + this.text.slice(e.to, n.end));
+  }
+  /** The transfer planner works on the exact Markdown, not serialized nodes. */
+  exportSubtree(id, path = "") {
+    const n = this.target(id);
+    if (!n) throw Error("请选择源码节点。");
+    this.writable(n, path);
+    this.checkBoundary(n);
+    if (this.text.includes("\r")) throw Error("源笔记包含 CRLF，请先转换为 LF 再转移子树。");
+    const nodes = this.nodes.slice(n.index, n.index + n.count + 1);
+    for (const child of nodes) this.writable(child);
+    return { root: n, nodes, text: this.text.slice(n.entry.from, n.end), remove: this.removeRange(n) };
+  }
+  insertSubtree(content2, indent, title, anchorId, asChild = false) {
+    if (this.text.includes("\r")) throw Error("目标笔记包含 CRLF，请先转换为 LF 再转移子树。");
+    const anchor = this.target(anchorId || "");
+    if (anchor) {
+      this.writable(anchor);
+      if (asChild) {
+        this.checkBoundary(anchor);
+        const gap2 = anchor.end + 1;
+        this.checkGap(anchor.block, gap2);
+        return { change: this.insertAt(gap2, retab(content2, indent, this.childIndent(anchor))), parentId: anchor.entry.id };
+      }
+      const root2 = this.root(anchor);
+      const sibling = this.siblings(root2.block, void 0).at(-1);
+      this.writable(sibling);
+      this.checkBoundary(sibling);
+      const gap = sibling.end + 1;
+      this.checkGap(root2.block, gap);
+      return { change: this.insertAt(gap, retab(content2, indent, root2.entry.indent)), parentId: "" };
+    }
+    const moved = retab(content2, indent, "");
+    const prefix3 = !this.text || this.text.endsWith("\n\n") ? "" : this.text.endsWith("\n") ? "\n" : "\n\n";
+    return { change: { from: this.text.length, to: this.text.length, insert: prefix3 + FORMAT_MARKER + "\n" + heading3(title) + "\n" + moved + "\n" }, parentId: "" };
+  }
+  remove(n, subtree) {
+    this.writable(n);
+    this.checkBoundary(n);
+    if (subtree || !n.firstChild) return [this.removeRange(n)];
+    const promoted = this.text.slice(n.firstChild.entry.from, n.end);
+    return [{ from: n.entry.from, to: n.end, insert: retab(promoted, n.firstChild.entry.indent, n.entry.indent) }];
+  }
+};
+
+// src/transfer.ts
+function applyText(text, changes) {
+  let cursor = 0, result = "";
+  for (const c of [...changes].sort((a4, b) => a4.from - b.from || a4.to - b.to)) {
+    if (c.from < cursor || c.to < c.from || c.to > text.length) throw Error("编辑区间重叠或越界，已取消转移。");
+    result += text.slice(cursor, c.from) + c.insert;
+    cursor = c.to;
+  }
+  return result + text.slice(cursor);
+}
+function allocateId(used) {
+  let id;
+  do {
+    const bytes = new Uint8Array(8);
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    id = "co-" + Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
+  } while (used.has(id));
+  return id;
+}
+function closingBackticks(text, run, from = 0) {
+  for (let at2 = text.indexOf(run, from); at2 >= 0; at2 = text.indexOf(run, at2 + run.length)) if (text[at2 - 1] !== "`" && text[at2 + run.length] !== "`") return at2;
+  return -1;
+}
+function wikiLinks(text) {
+  const links = [];
+  let offset = 0, fence = "", inline2 = "", comment2 = false;
+  for (const line of text.split("\n")) {
+    const marker = /^(?:[ \t]*(?:>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+))*[ \t]*(`{3,}|~{3,})(.*)\r?$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      offset += line.length + 1;
+      continue;
+    }
+    if (marker && !comment2) {
+      fence = marker[1];
+      inline2 = "";
+      offset += line.length + 1;
+      continue;
+    }
+    let i = 0;
+    if (inline2) {
+      if (!line.trim()) inline2 = "";
+      else {
+        const end2 = closingBackticks(line, inline2);
+        if (end2 < 0) {
+          offset += line.length + 1;
+          continue;
+        }
+        i = end2 + inline2.length;
+        inline2 = "";
+      }
+    }
+    while (i < line.length) {
+      if (comment2) {
+        const end2 = line.indexOf("-->", i);
+        if (end2 < 0) break;
+        comment2 = false;
+        i = end2 + 3;
+        continue;
+      }
+      if (line.startsWith("<!--", i)) {
+        comment2 = true;
+        i += 4;
+        continue;
+      }
+      if (line[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (line[i] === "`") {
+        const run = /^`+/.exec(line.slice(i))[0], end2 = closingBackticks(line, run, i + run.length);
+        if (end2 >= 0) {
+          i = end2 + run.length;
+          continue;
+        }
+        const continuation2 = text.slice(offset + line.length + 1).split(/\n[ \t]*\n/, 1)[0];
+        if (continuation2.trim() && closingBackticks(continuation2, run) >= 0) {
+          inline2 = run;
+          break;
+        }
+        i += run.length;
+        continue;
+      }
+      if (line.startsWith("[[", i)) {
+        const match = /^\[\[([^[\]|\r\n]+)(\|[^[\]\r\n]*)?\]\]/.exec(line.slice(i));
+        if (match) {
+          links.push({ from: offset + i, to: offset + i + match[0].length, link: match[1], alias: match[2] || "" });
+          i += match[0].length;
+          continue;
+        }
+      }
+      i++;
+    }
+    offset += line.length + 1;
+  }
+  return links;
+}
+function splitLink(link) {
+  const hash2 = link.indexOf("#");
+  return hash2 < 0 ? { file: link, sub: "" } : { file: link.slice(0, hash2), sub: link.slice(hash2) };
+}
+function fullLink(path, from, sub, resolve2) {
+  if (path === from && sub) return sub;
+  for (const f of [path.replace(/\.md$/i, ""), path]) {
+    if (f && !/[#|[\]\r\n]/.test(f) && resolve2(f, from) === path) return f + sub;
+  }
+  throw Error("不能创建无歧义的链接：" + path + "（来源：" + from + "）");
+}
+function linkEdit(link, value) {
+  if (value === link.link) return;
+  return { from: link.from, to: link.to, insert: "[[" + value + link.alias + "]]" };
+}
+function planTransfer(notes2, choice2, resolve2, allocate = allocateId) {
+  const { source, destination: destination2, id, mode } = choice2;
+  if (source === destination2) throw Error("请选择另一篇笔记。");
+  const srcText = notes2.get(source), destText = notes2.get(destination2);
+  if (srcText === void 0 || destText === void 0) throw Error("源或目标笔记不存在。");
+  const src = new OutlineTree(srcText), dest = new OutlineTree(destText);
+  const exported = src.exportSubtree(id, source);
+  const srcIds = blockIdLines(srcText), destIds = blockIdLines(destText), used = new Set(destIds.keys());
+  if (choice2.anchor) {
+    const rows = destIds.get(choice2.anchor);
+    if (rows && rows.length > 1) throw Error(duplicateMessage(destination2, choice2.anchor, rows));
+  }
+  const idMap = /* @__PURE__ */ new Map();
+  for (const n of exported.nodes) {
+    const old = n.entry.id;
+    if (srcIds.get(old)?.length !== 1) throw Error("源笔记存在重复块 ID · " + source + "#^" + old + " · 第 " + srcIds.get(old)?.join("、") + " 行");
+    const next = mode === "move" && !used.has(old) ? old : allocate(/* @__PURE__ */ new Set([...used, ...srcIds.keys()]));
+    if (used.has(next) || !/^co-[a-zA-Z0-9-]+$/.test(next)) throw Error("无法分配唯一块 ID。");
+    used.add(next);
+    idMap.set(old, next);
+  }
+  let references = 0;
+  const relocated = (link) => {
+    const { file: file2, sub } = splitLink(link.link), path = file2 ? resolve2(file2, source) : source;
+    const block = /^#\^(co-[a-zA-Z0-9-]+)$/.exec(sub)?.[1];
+    if (!path) {
+      if (file2 && resolve2(file2, destination2)) throw Error("未解析的链接转移后可能指向其他笔记：" + link.link);
+      return;
+    }
+    if (path === source && block && idMap.has(block)) {
+      const result2 = linkEdit(link, "#^" + idMap.get(block));
+      if (result2) references++;
+      return result2;
+    }
+    const current = file2 ? resolve2(file2, destination2) : destination2;
+    if (current === path) return;
+    const result = linkEdit(link, fullLink(path, destination2, sub, resolve2));
+    if (result) references++;
+    return result;
+  };
+  const movedEdits = wikiLinks(exported.text).map(relocated).filter((v) => !!v);
+  for (const n of exported.nodes) {
+    const old = n.entry.id, next = idMap.get(old);
+    if (next === old) continue;
+    const pos = n.entry.from - exported.root.entry.from;
+    const line = exported.text.slice(pos).split("\n", 1)[0];
+    const match = /[ \t]+\^(co-[a-zA-Z0-9-]+)[ \t]*$/.exec(line);
+    if (!match || match[1] !== old) throw Error("无法定位块 ID：" + old);
+    const from = pos + match.index + match[0].indexOf("^") + 1;
+    movedEdits.push({ from, to: from + old.length, insert: next });
+  }
+  const moved = applyText(exported.text, movedEdits);
+  const insert = dest.insertSubtree(moved, exported.root.entry.indent, exported.root.entry.title, choice2.anchor, choice2.asChild);
+  const changes = /* @__PURE__ */ new Map([[destination2, [insert.change]]]);
+  if (mode === "move") {
+    changes.set(source, [exported.remove]);
+    for (const [path, text] of notes2) {
+      for (const match of text.matchAll(/\]\([^\r\n)]*#(?:\^|%5E)(co-[a-zA-Z0-9-]+)\b/gi)) {
+        if (idMap.has(match[1])) throw Error("存在 Markdown 格式的块链接，请改用双链后再移动：" + path);
+      }
+      for (const link of wikiLinks(text)) {
+        if (path === source && link.from >= exported.remove.from && link.to <= exported.remove.to) continue;
+        const { file: file2, sub } = splitLink(link.link), block = /^#\^(co-[a-zA-Z0-9-]+)$/.exec(sub)?.[1];
+        if (!block || !idMap.has(block)) continue;
+        const target = file2 ? resolve2(file2, path) : path;
+        if (file2 && !target) throw Error("存在无法解析的同 ID 双链，请先修复引用：" + path + " · " + link.link);
+        if (target !== source) continue;
+        const change = linkEdit(link, fullLink(destination2, path, "#^" + idMap.get(block), resolve2));
+        if (change) {
+          const list = changes.get(path) || [];
+          list.push(change);
+          changes.set(path, list);
+          references++;
+        }
+      }
+    }
+  }
+  const edits = [];
+  for (const [path, delta] of changes) {
+    const before = notes2.get(path), after = applyText(before, delta);
+    if (before === after) continue;
+    const prev = path === source ? src : path === destination2 ? dest : new OutlineTree(before), next = new OutlineTree(after);
+    prev.verifyProtected(next);
+    const expected = new Map(prev.nodes.map((n) => [n.entry.id, { parent: n.parent?.entry.id || "", ref: n.entry.ref.url, status: n.entry.status, unknown: n.entry.unknownMetadata }]));
+    if (path === source && mode === "move") for (const old of idMap.keys()) expected.delete(old);
+    if (path === destination2) for (const n of exported.nodes) expected.set(idMap.get(n.entry.id), { parent: n === exported.root ? insert.parentId : idMap.get(n.parent.entry.id), ref: n.entry.ref.url, status: n.entry.status, unknown: n.entry.unknownMetadata });
+    if (expected.size !== next.nodes.length || next.nodes.some((n) => {
+      const e = expected.get(n.entry.id);
+      return !e || e.parent !== (n.parent?.entry.id || "") || e.ref !== n.entry.ref.url || e.status !== n.entry.status || JSON.stringify(e.unknown) !== JSON.stringify(n.entry.unknownMetadata);
+    })) throw Error("转移会改变无关节点或布局：" + path);
+    if (path === destination2) {
+      const counts = blockIdLines(after);
+      for (const nextId of idMap.values()) if (counts.get(nextId)?.length !== 1) throw Error("目标笔记块 ID 冲突：" + nextId);
+    }
+    edits.push({ path, before, after, changes: delta });
+  }
+  edits.sort((a4, b) => (a4.path === destination2 ? 0 : a4.path === source ? 2 : 1) - (b.path === destination2 ? 0 : b.path === source ? 2 : 1));
+  return { choice: choice2, idMap, edits, sourceGuard: { path: source, before: srcText, after: srcText, changes: [] }, nodes: exported.nodes.length, references, rootTitle: exported.root.entry.title };
+}
+function reverse(edit) {
+  return { path: edit.path, before: edit.after, after: edit.before, changes: [{ from: 0, to: edit.after.length, insert: edit.before }] };
+}
+async function recoverTransfer(applied, io) {
+  const pending2 = [...applied], restored = [];
+  const checkRestored = async () => {
+    for (const note2 of restored) if (await io.read(note2.path) !== note2.before) throw Error("恢复期间笔记又被修改：" + note2.path);
+  };
+  while (pending2.length) {
+    const original = pending2.at(-1), edit = reverse(original);
+    try {
+      await checkRestored();
+      const current = await io.read(edit.path);
+      if (current !== edit.after) {
+        if (current !== edit.before) throw Error("笔记已被修改，不能覆盖：" + edit.path);
+        await io.write(edit);
+        if (await io.read(edit.path) !== edit.after) throw Error("恢复结果无法验证：" + edit.path);
+      }
+      restored.push(original);
+      pending2.pop();
+      await checkRestored();
+    } catch (error) {
+      return { ok: false, message: String(error), pending: [...applied] };
+    }
+  }
+  return { ok: true, message: "已恢复到转移前的内容。", pending: [] };
+}
+async function executeTransfer(plan, io) {
+  const applied = [];
+  try {
+    for (const edit of plan.edits) {
+      if (edit.path === plan.choice.source) {
+        for (const done of applied) if (await io.read(done.path) !== done.after) throw Error("转移期间笔记又被修改：" + done.path);
+      }
+      if (await io.read(edit.path) !== edit.before) throw Error("笔记已变化：" + edit.path);
+      applied.push(edit);
+      await io.write(edit);
+      if (await io.read(edit.path) !== edit.after) throw Error("写入结果无法验证：" + edit.path);
+    }
+    for (const done of applied) if (await io.read(done.path) !== done.after) throw Error("转移期间笔记又被修改：" + done.path);
+    return { ok: true, message: "转移成功。", pending: plan.choice.mode === "copy" ? [...applied, plan.sourceGuard] : applied };
+  } catch (error) {
+    if (applied.length && !applied.some((edit) => edit.path === plan.choice.source)) applied.push(plan.sourceGuard);
+    const recovered = await recoverTransfer(applied, io);
+    return { ok: false, message: String(error) + (recovered.ok ? "；已回滚完成的写入。" : "；恢复未完成：" + recovered.message), pending: recovered.pending };
+  }
+}
+
+// src/relations.ts
+var relationKinds = ["条件实现", "待确认", "宏定义", "内嵌", "指针", "保护", "依赖", ...Object.keys(symbolRelations)];
+var encode2 = (ref) => encodeURIComponent(ref.url).replaceAll("-", "%2D");
+function relations(detail) {
+  const rows = [];
+  if (!detail.includes("<!-- co-relation ")) return rows;
+  const links = new Map(wikiLinks(detail).map((l) => [l.from, l.link]));
+  let offset = 0;
+  for (const [row, raw] of detail.split("\n").entries()) {
+    const start2 = offset;
+    offset += raw.length + 1;
+    const m = /^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
+    if (!m || !relationKinds.includes(m[4])) continue;
+    const link = links.get(start2 + raw.indexOf("[["));
+    if (!link) continue;
+    const evidence = m[6] ? parseRef(m[6]) : void 0;
+    if (evidence === null) continue;
+    rows.push({ row, raw, link, origin: m[1], destination: m[2], line: Number(m[3]), kind: m[4], evidence, condition: m[7] });
+  }
+  return rows;
+}
+function changed(encoded, ref) {
+  try {
+    const old = parseRef(decodeURIComponent(encoded));
+    if (old && old.repo !== ref.repo) return "仓库已改绑";
+    if (old && old.sha !== ref.sha) return "提交已变化";
+  } catch {
+    return "位置编码损坏";
+  }
+  return "文件或范围已变化";
+}
+function problem(source, r, target, catalog) {
+  const e = source.entry;
+  if (source.duplicateId) return "来源块 ID 重复";
+  if (source.shared || e.unsafeMetadata) return "来源元数据无效或非原始节点";
+  if (encode2(e.ref) !== r.origin) return "来源" + changed(r.origin, e.ref);
+  if (r.line < e.ref.start || r.line > e.ref.end) return "来源行已超出节点范围";
+  if (!target) return "目标 · " + (catalog?.missing(r.link, source.path) ?? "不存在");
+  if (target.duplicateId) return "目标块 ID 重复";
+  if (target.shared || target.entry.unsafeMetadata) return "目标元数据无效或非原始节点";
+  if (encode2(target.entry.ref) !== r.destination) return "目标" + changed(r.destination, target.entry.ref);
+  const required = symbolTarget(r.kind);
+  if (required && target.entry.kind !== required) return required === "macro" ? "宏引用需要指向宏定义" : "变量访问需要指向全局变量";
+  if (r.kind === "条件实现" && (!r.evidence || target.entry.kind !== "function" || e.kind !== "call")) return "条件实现需要调用点、函数定义和赋值依据";
+  if (r.evidence && (r.evidence.repo.toLowerCase() !== e.ref.repo.toLowerCase() || r.evidence.sha !== e.ref.sha)) return "依据须与来源同仓库同提交";
+}
+function lineSymbols(root2, children) {
+  const lines = /* @__PURE__ */ new Map();
+  for (const entry of [root2, ...children]) {
+    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
+    for (const record2 of relations(entry.detail)) {
+      if (!symbolTarget(record2.kind) && record2.kind !== "宏定义") continue;
+      if (record2.origin !== encode2(entry.ref) || record2.line < entry.ref.start || record2.line > entry.ref.end) continue;
+      const list = lines.get(record2.line) ?? [];
+      const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record2.raw)?.[1] || record2.link;
+      list.push({ entry, record: record2, title });
+      lines.set(record2.line, list);
+    }
+  }
+  return lines;
+}
+function hasDispatch(detail) {
+  return relations(detail).some((r) => r.kind === "条件实现" || r.kind === "待确认");
+}
+function relationIndex(nodes, catalog) {
+  return nodes.filter((n) => !n.shared).flatMap((source) => relations(source.entry.detail).map((record2) => {
+    const target = catalog.lookup(record2.link, source.path);
+    return { source, record: record2, target, error: problem(source, record2, target, catalog) };
+  }));
+}
+function editRelation(source, prior, next) {
+  const e = source.entry, lines = e.detail ? e.detail.split("\n") : [];
+  if (prior && lines[prior.row] !== prior.raw) throw Error("关系已变化。");
+  if (!next) {
+    if (!prior) throw Error("请选择一条关系。");
+    lines.splice(prior.row, 1);
+    return lines.join("\n");
+  }
+  const { target, link, input } = next, { kind, line, evidence } = input, condition = input.condition.trim();
+  if (!condition || /[\r\n]|<!--|\[\[/.test(condition) || targetParts(link)?.id !== target.entry.id) throw Error("请填写单行条件或说明并选择有效目标。");
+  const title = target.entry.title.replace(/[[\]|\r\n]/g, " ");
+  const row = prior?.row ?? lines.length;
+  const raw = "<!-- co-relation " + encode2(e.ref) + " " + encode2(target.entry.ref) + " --> L" + line + " " + kind + " [[" + link + "|" + title + "]]" + (evidence ? " [依据](" + evidence.url + ")" : "") + " · " + condition;
+  lines[row] = raw;
+  const result = lines.join("\n"), records = relations(result), r = records.find((x) => x.row === row);
+  if (!r || r.raw !== raw || r.link !== link) throw Error("关系格式或详情中的 Markdown 未闭合。");
+  const error = problem(source, r, target);
+  if (error) throw Error(error);
+  if (symbolTarget(kind) && records.some((x) => x.row !== row && x.kind === kind && x.line === line && x.link === link))
+    throw Error("此行已记录该符号的相同操作，请编辑已有关系。");
+  if (records.some((x) => x.row !== row && x.raw === raw)) throw Error("已有相同关系。");
+  return result;
+}
+
+// src/field-access.ts
+var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
+var key2 = (path, id) => JSON.stringify([path, id]);
+var sameRevision = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha;
+var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
+function expressions(text) {
+  const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
+  return matches.map((m) => ({ object: m[1], field: m[2] }));
+}
+function accesses(detail) {
+  if (!detail.includes("<!-- co-access ")) return [];
+  const scan = detail.replace(/^<!-- co-access [^\n]*? -->/gm, (m) => "[[co-access]]".padEnd(m.length));
+  const links = new Map(wikiLinks(scan).map((l) => [l.from, l.link]));
+  const found = [];
+  let offset = 0;
+  for (const [row, raw] of detail.split("\n").entries()) {
+    const start2 = offset;
+    offset += raw.length + 1;
+    if (links.get(start2) !== "co-access") continue;
+    const m = /^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
+    if (!m) continue;
+    const link = links.get(start2 + raw.length - m[6].length - (m[7] === void 0 ? 0 : m[7].length + 3)) || "";
+    found.push({
+      row,
+      raw,
+      origin: m[1],
+      qualified: m[2],
+      line: Number(m[3]),
+      operation: m[4],
+      object: m[5] || "",
+      link,
+      note: m[7] || ""
+    });
+  }
+  return found;
+}
+function lineAccesses(root2, children) {
+  const lines = /* @__PURE__ */ new Map();
+  const file2 = origin(root2.ref);
+  for (const entry of [root2, ...children]) {
+    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
+    for (const access of accesses(entry.detail)) {
+      if (access.origin !== file2 || access.line < entry.ref.start || access.line > entry.ref.end) continue;
+      const records = lines.get(access.line) ?? [];
+      records.push({ entry, access });
+      lines.set(access.line, records);
+    }
+  }
+  return lines;
+}
+function accessDetail(detail) {
+  if (!detail.includes("<!-- co-")) return detail;
+  const lines = detail.split("\n");
+  for (const a4 of [...accesses(detail), ...relations(detail)]) lines[a4.row] = a4.raw.slice(a4.raw.indexOf("--> ") + 4);
+  return lines.join("\n");
+}
+function proseEditor(detail) {
+  const records = [...accesses(detail), ...relations(detail)].sort((a4, b) => a4.row - b.row);
+  const rows = new Set(records.map((r) => r.row));
+  const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
+  return { prose, merge: (value) => {
+    if (value === prose) return detail;
+    const next = [...value ? [value] : [], ...records.map((r) => r.raw)].join("\n");
+    if (records.length && accesses(next).length + relations(next).length !== records.length)
+      throw Error("请检查详情中的代码围栏或注释，确保已有源码关联仍可解析。");
+    return next;
+  } };
+}
+var fieldKey = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
+function fieldChoices(nodes, source, query, resolve2, recent = []) {
+  const text = query.trim(), ref = parseRef(text);
+  const part = targetParts(text.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
+  const path = part && (part.file ? resolve2(part.file, source.path) : source.path);
+  const results = nodes.filter((n) => {
+    const d = declaration(n.entry);
+    if (n.shared || !d?.field || n.entry.unsafeMetadata || !sameRevision(n.entry.ref, source.entry.ref)) return false;
+    if (part) return n.path === path && n.entry.id === part.id;
+    if (ref) return contains(n.entry.ref, ref);
+    const haystack = ["struct", d.qualified, n.entry.fieldType, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
+    return text.toLowerCase().split(/\s+/).every((term) => haystack.includes(term));
+  });
+  const rank2 = (n) => {
+    const d = declaration(n.entry);
+    if (text === d.qualified) return 0;
+    if (text === d.field || text === d.field.split(".").at(-1)) return 1;
+    return 2;
+  };
+  const order = new Map(recent.map((key3, i) => [key3, i]));
+  const recency = (n) => order.get(fieldKey(n)) ?? recent.length;
+  return results.sort((a4, b) => rank2(a4) - rank2(b) || recency(a4) - recency(b));
+}
+function accessIndex(nodes, resolve2) {
+  const actual = nodes.filter((n) => !n.shared);
+  const targets = new Map(actual.map((n) => [key2(n.path, n.entry.id), n]));
+  const incoming = /* @__PURE__ */ new Map(), outgoing = /* @__PURE__ */ new Map();
+  const stack = [];
+  let previous;
+  for (const source of actual) {
+    const { entry: e, path } = source;
+    if (!previous || previous.path !== path || previous.entry.to + 1 < e.from) stack.length = 0;
+    while (stack.length && width(stack.at(-1).entry.indent) >= width(e.indent)) stack.pop();
+    stack.push(source);
+    previous = source;
+    for (const access of accesses(e.detail)) {
+      const part = targetParts(access.link);
+      const file2 = part && (part.file ? resolve2(part.file, path) : path);
+      const target = file2 && part ? targets.get(key2(file2, part.id)) : void 0;
+      const decl = target && declaration(target.entry);
+      const error = access.origin !== origin(e.ref) ? "来源版本或文件已变化" : access.line < e.ref.start || access.line > e.ref.end ? "访问行已超出节点范围" : !target ? "找不到目标块" : !decl?.field || decl.qualified !== access.qualified || target.entry.unsafeMetadata ? "目标字段不匹配" : !sameRevision(e.ref, target.entry.ref) ? "仓库或提交不匹配" : void 0;
+      const owner = [...stack].reverse().find((n) => n.entry.kind === "function" && contains(n.entry.ref, e.ref)) || source;
+      const row = { source, owner, access, target, error };
+      const id = key2(path, e.id);
+      if (!outgoing.has(id)) outgoing.set(id, []);
+      outgoing.get(id).push(row);
+      if (!error && target) {
+        const to = key2(target.path, target.entry.id);
+        if (!incoming.has(to)) incoming.set(to, []);
+        incoming.get(to).push(row);
+      }
+    }
+  }
+  return {
+    from: (n) => outgoing.get(key2(n.path, n.entry.id)) || [],
+    to: (n) => incoming.get(key2(n.path, n.entry.id)) || []
+  };
+}
+function editAccess(source, rows, prior, next) {
+  const e = source.entry;
+  const lines = e.detail ? e.detail.split("\n") : [];
+  if (prior && lines[prior.row] !== prior.raw) throw Error("记录已变化，请重新打开。");
+  if (!next) {
+    if (!prior) throw Error("请选择要解除的关联。");
+    lines.splice(prior.row, 1);
+    return lines.join("\n");
+  }
+  const { target, link, input } = next;
+  const d = declaration(target.entry);
+  if (!d?.field || target.entry.unsafeMetadata || target.shared || source.shared || !sameRevision(target.entry.ref, e.ref) || targetParts(link)?.id !== target.entry.id)
+    throw Error("请选择同一仓库、同一提交的字段。");
+  const { line, operation } = input, object = input.object.trim(), note2 = input.note.trim();
+  if (!Number.isSafeInteger(line) || line < e.ref.start || line > e.ref.end) throw Error("访问行超出来源范围。");
+  if (!operations.includes(operation) || /[\r\n\x60]/.test(object) || /[\r\n]|<!--\s*\/?co-/.test(note2))
+    throw Error("请检查操作、单行对象表达式及说明。");
+  const duplicate = rows.find((r) => !r.error && r.target?.path === target.path && r.target.entry.id === target.entry.id && r.access.line === line && r.access.object === object && r.access.operation === operation);
+  if (duplicate && prior && duplicate.access.row !== prior.row) throw Error("已存在相同的访问记录。");
+  if (duplicate && !prior && (!note2 || duplicate.access.note === note2)) return e.detail;
+  const raw = "<!-- co-access " + origin(e.ref) + " " + d.qualified + " --> L" + line + " " + operation + " " + (object ? "`" + object + "` " : "") + "[[" + link + "|" + d.qualified + "]]" + (note2 ? " · " + note2 : "");
+  const row = prior?.row ?? duplicate?.access.row ?? lines.length;
+  lines[row] = raw;
+  const result = lines.join("\n");
+  if (!accesses(result).some((a4) => a4.row === row && a4.raw === raw && a4.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
+  return result;
+}
+
+// src/lifecycle.ts
+var categories = ["源码推断", "实测", "待验证"];
+function pinAccess({ source, target, access: a4 }) {
+  return { source: source.entry.ref.url, line: a4.line, qualified: a4.qualified, declaration: target.entry.ref.url, operation: a4.operation, object: a4.object };
+}
+function matchLife(record2, rows) {
+  const matched = rows.filter((r) => {
+    if (r.error || !r.target || r.source.duplicateId || r.source.entry.unsafeMetadata) return false;
+    const pin3 = pinAccess(r);
+    return Object.keys(pin3).every((k) => record2[k] === pin3[k]);
+  });
+  return matched.length === 1 ? matched[0] : void 0;
+}
+function validate(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const r of rows) {
+    if (!r || Object.keys(r).length !== 11 || ![r.alias, r.object, r.before, r.after, r.trigger, r.qualified].every((s) => typeof s === "string" && s.length <= 256 && !/[\r\n\0]|(?:^|\s)(?:\/|~\/|[a-z]:[\\/])/i.test(s)) || !r.alias.trim() || !r.qualified || !operations.includes(r.operation) || !categories.includes(r.category) || typeof r.source !== "string" || typeof r.declaration !== "string" || parseRef(r.source)?.url !== r.source || parseRef(r.declaration)?.url !== r.declaration || !Number.isSafeInteger(r.line) || r.line < 1)
+      throw Error("对象记录无效，请填写别名和简短的单行说明，勿写入本机路径。");
+    const key3 = JSON.stringify([r.source, r.line, r.qualified, r.declaration, r.operation, r.object]);
+    if (seen.has(key3)) throw Error("同一步的访问记录重复，请重新选择。");
+    seen.add(key3);
+  }
+}
+function encodeLife(records) {
+  validate(records);
+  return records.map((r) => "<!-- co-life v=1 " + encodeURIComponent(JSON.stringify(r)).replaceAll("-", "%2D") + " -->").join("\n");
+}
+function readLife(text) {
+  const lines = text.split("\n"), records = [];
+  let count = 0, error = "";
+  while (/^<!-- co-life\b/.test(lines[count] ?? "")) {
+    const m = /^<!-- co-life v=1 (\S+) -->$/.exec(lines[count++]);
+    try {
+      if (!m) throw Error();
+      const json = decodeURIComponent(m[1]);
+      if (encodeURIComponent(json).replaceAll("-", "%2D") !== m[1]) throw Error();
+      records.push(JSON.parse(json));
+    } catch {
+      error = "对象标记损坏或版本未知，仅可读取。";
+    }
+  }
+  try {
+    validate(records);
+  } catch {
+    error = "对象记录重复或损坏，仅可读取。";
+  }
+  return { raw: lines.slice(0, count).join("\n"), records: error ? [] : records, markdown: lines.slice(count).join("\n"), error };
+}
+function lifeProblem(record2, node, rows) {
+  if (node.entry.ref.url !== record2.source) {
+    return node.entry.ref.sha !== parseRef(record2.source)?.sha ? "来源提交已变化" : "来源位置已改绑";
+  }
+  if (matchLife(record2, rows)) return "";
+  const matches = rows.filter((row) => matchLife(record2, [row]));
+  if (matches.length > 1) return "访问匹配不唯一";
+  const related = rows.filter((r) => r.access.line === record2.line && r.access.qualified === record2.qualified);
+  if (related.length === 1 && related[0].error) return related[0].error;
+  return rows.length ? "访问或声明证据已变化" : "访问记录不存在";
+}
+
+// src/reference-format.ts
+var inline = "<!-- co-ref inline v=1 -->";
+var start = "<!-- co-ref card v=1 -->";
+var flow = "<!-- co-ref flow v=1 -->";
+var end = "<!-- /co-ref -->";
+function referenceLink(node, target) {
+  const native = blockLink(node.path, node.entry);
+  return target ? "[[" + target + native.slice(native.indexOf("|")) : native;
+}
+function cardText(node, target) {
+  return referenceLink(node, target) + inline;
+}
+function flowText(steps2) {
+  if (!steps2.length) throw Error("请先选择摘录节点。");
+  return [flow, ...steps2.map(({ node, depth, target }) => "  ".repeat(depth) + "- " + referenceLink(node, target)), end].join("\n");
+}
+function flowContextChange(text, block, index, value, records) {
+  const link = index === null ? void 0 : block.links[index];
+  if (block.kind !== "flow" || index !== null && !link) throw Error("无法定位流程步骤。");
+  const owner = link ?? block;
+  const from = link?.to ?? block.from + flow.length, to = owner.context?.to ?? from;
+  const eol = text.startsWith("\r\n", from) ? "\r\n" : "\n";
+  const indent = "  ".repeat((link?.depth ?? 0) + 1);
+  const markdown = value.trim() ? value.replace(/\r\n?/g, "\n") : "";
+  const life = link?.context?.life;
+  if (life?.error) throw Error(life.error);
+  const raw = records ? encodeLife(records) : life?.raw ?? "";
+  const combined = [raw, markdown].filter(Boolean).join("\n");
+  const insert = combined ? combined.split("\n").map((line, i) => eol + (!link && !i ? "- " : indent) + ">" + (line ? " " + line : "")).join("") : "";
+  const next = text.slice(0, from) + insert + text.slice(to);
+  const parsed = parseReferences(next).find((r) => r.from === block.from && r.kind === "flow");
+  const saved = index === null ? parsed?.context : parsed?.links[index]?.context;
+  if (!parsed || (saved?.life?.raw ?? "") !== raw || parsed.to !== block.to + insert.length - (to - from) || (saved?.markdown ?? "") !== markdown || parsed.links.length !== block.links.length || parsed.links.some((l, i) => l.link !== block.links[i].link))
+    throw Error("注解影响了流程结构，请检查代码围栏或 HTML 注释是否闭合。");
+  return { from, to, insert };
+}
+function parseReferences(text) {
+  if (!text.includes(start) && !text.includes(flow) && !text.includes(inline)) return [];
+  const skip = literalLines(text.replace(/\r\n/g, "\n"));
+  const probe = text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm, (s) => "[[x]]".padEnd(s.length));
+  const visible = new Map(wikiLinks(probe).map((l) => [l.from, l]));
+  const result = [];
+  let offset = 0, nested = 0, open;
+  for (const [i, raw] of text.split("\n").entries()) {
+    const from = offset, line = raw.replace(/\r$/, "");
+    offset += raw.length + 1;
+    if (skip.has(i)) {
+      open = void 0;
+      continue;
+    }
+    if (visible.has(from) && /^<!-- co-ref\b.* -->$/.test(line)) {
+      open = !nested && (line === start || line === flow) ? { kind: line === start ? "card" : "flow", from, to: 0, lineStart: i, lineEnd: 0, links: [] } : void 0;
+      nested++;
+    } else if (line === end && visible.has(from)) {
+      if (nested) nested--;
+      if (open && open.links.length && (open.kind === "flow" || open.links.length === 1)) result.push({ ...open, lineEnd: i, to: from + line.length });
+      open = void 0;
+    } else if (open) {
+      if (open.kind === "flow") {
+        const step = open.links.at(-1), owner = step ?? open;
+        const prefix4 = (!step && !owner.context ? "- " : "  ".repeat((step?.depth ?? 0) + 1)) + ">";
+        if (line === prefix4 || line.startsWith(prefix4 + " ")) {
+          const prior = owner.context ? owner.context.markdown + "\n" : "";
+          owner.context = { markdown: prior + line.slice(prefix4.length + 1), to: from + line.length };
+          continue;
+        }
+      }
+      const prefix3 = open.kind === "flow" ? /^(?: {2})*- /.exec(line)?.[0] : "";
+      if (prefix3 === void 0) {
+        open = void 0;
+        continue;
+      }
+      const depth = prefix3 ? prefix3.length / 2 - 1 : 0;
+      if (depth > (open.links.at(-1)?.depth ?? -1) + 1) {
+        open = void 0;
+        continue;
+      }
+      const link = visible.get(from + prefix3.length);
+      if (!link || link.to !== from + line.length || !targetParts(link.link)) open = void 0;
+      else open.links.push({ ...link, depth });
+    } else if (!nested && line.includes(inline)) {
+      for (const match of line.matchAll(/\[\[/g)) {
+        const at2 = from + match.index, link = visible.get(at2);
+        if (!link || text[at2 - 1] === "!" || !targetParts(link.link) || !text.startsWith(inline, link.to)) continue;
+        result.push({ kind: "inline", from: at2, to: link.to + inline.length, lineStart: i, lineEnd: i, links: [{ ...link, depth: 0 }] });
+      }
+    }
+  }
+  for (const block of result) for (const { context } of block.links) {
+    if (!context?.markdown.startsWith("<!-- co-life")) continue;
+    const life = readLife(context.markdown);
+    if (life.raw) {
+      context.life = life;
+      context.markdown = life.markdown;
+    }
+  }
+  return result;
+}
+
+// src/reference-boundary.ts
+function inProse(text, pos) {
+  const tree = new OutlineTree(text);
+  return !tree.blocked(pos) && !literalLines(text).has(text.slice(0, pos).split("\n").length - 1) && !tree.nodes.some(({ entry: e }) => e.from <= pos && pos <= e.to) && !parseReferences(text).some((r) => r.kind === "inline" ? r.from < pos && pos < r.to : r.from <= pos && pos <= r.to);
+}
+function verifyOutlines(text, next, from, before = new OutlineTree(text)) {
+  const after = new OutlineTree(next);
+  before.verifyProtected(after);
+  const shifted = (pos) => pos === void 0 || pos < from ? pos : pos + next.length - text.length;
+  if (before.markers.length !== after.markers.length || before.markers.some((m, i) => {
+    const nextMarker = after.markers[i];
+    return shifted(m.from) !== nextMarker.from || shifted(m.heading?.from) !== nextMarker.heading?.from || shifted(m.first) !== nextMarker.first;
+  })) throw Error("此处会影响大纲标题或格式标记，请换一个正文位置。");
+  if (before.nodes.length !== after.nodes.length || before.nodes.some(({ entry: e, parent }, i) => {
+    const n = after.nodes[i];
+    return parent?.entry.id !== n.parent?.entry.id || text.slice(e.from, e.to) !== next.slice(n.entry.from, n.entry.to);
+  })) throw Error("此处会影响大纲，请换一个正文位置。");
+}
+function verifyLinkInsert(text, pos, insert) {
+  if (!inProse(text, pos)) throw Error("请在大纲外的普通正文中插入。");
+  const next = text.slice(0, pos) + insert + text.slice(pos);
+  verifyOutlines(text, next, pos);
+  return next;
+}
+
+// src/archive-service.ts
+var import_obsidian19 = require("obsidian");
+var import_commands = require("@codemirror/commands");
+
+// src/definition-picker.ts
+var import_obsidian16 = require("obsidian");
 
 // node_modules/@lezer/cpp/dist/index.js
 var RawString2 = 1;
@@ -17402,7 +17646,7 @@ var FlowEditModal = class extends CodeOutlineModal {
 
 // src/reference-view.ts
 var import_obsidian31 = require("obsidian");
-var import_state3 = require("@codemirror/state");
+var import_state4 = require("@codemirror/state");
 var import_view2 = require("@codemirror/view");
 
 // src/flow-context.ts
@@ -18014,7 +18258,7 @@ var ReferenceView = class {
         return [import_view2.Decoration.replace({ block: block.kind !== "inline", widget }).range(from, to)];
       }));
     };
-    return import_state3.StateField.define({
+    return import_state4.StateField.define({
       create: render,
       update: (value, tr2) => tr2.docChanged || tr2.selection || tr2.state.field(import_obsidian31.editorInfoField, false)?.file?.path !== tr2.startState.field(import_obsidian31.editorInfoField, false)?.file?.path || tr2.state.field(import_obsidian31.editorLivePreviewField, false) !== tr2.startState.field(import_obsidian31.editorLivePreviewField, false) ? render(tr2.state) : value,
       provide: (f) => import_view2.EditorView.decorations.from(f)
@@ -19384,7 +19628,7 @@ var ShareModal = class extends CodeOutlineModal {
 };
 
 // src/transfer-service.ts
-var import_state4 = require("@codemirror/state");
+var import_state5 = require("@codemirror/state");
 var import_commands5 = require("@codemirror/commands");
 var TransferService = class {
   constructor(app) {
@@ -19457,7 +19701,7 @@ var TransferService = class {
         if (editor.state.readOnly || editor.state.doc.toString() !== edit.before) throw Error("编辑窗口不可写或已变化：" + edit.path);
         const changes = editor.state.changes(edit.changes);
         if (changes.apply(editor.state.doc).toString() !== edit.after) throw Error("无法验证编辑结果：" + edit.path);
-        editor.dispatch({ changes, annotations: [import_state4.Transaction.userEvent.of("input.outline.transfer"), import_state4.Transaction.addToHistory.of(false), import_commands5.isolateHistory.of("full")] });
+        editor.dispatch({ changes, annotations: [import_state5.Transaction.userEvent.of("input.outline.transfer"), import_state5.Transaction.addToHistory.of(false), import_commands5.isolateHistory.of("full")] });
         await view.save();
       } else {
         await this.app.vault.process(file2, (text) => {
@@ -19530,7 +19774,7 @@ var TransferService = class {
 
 // src/plugin/outline-writes.ts
 var import_commands6 = require("@codemirror/commands");
-var import_state5 = require("@codemirror/state");
+var import_state6 = require("@codemirror/state");
 var import_view3 = require("@codemirror/view");
 var import_obsidian35 = require("obsidian");
 function freshId(used) {
@@ -19560,7 +19804,7 @@ function createOutlineWrites(ctx) {
       for (const node of tree2.nodes) {
         if (deleting && current && (node === current || deleting === "subtree" && node.index > current.index && node.index <= current.index + current.count)) continue;
         const retained = next.byId.get(node.entry.id)?.entry;
-        const metadata2 = node.entry.id === id && form?.kind === "struct" && form.declaration && !hasDeclaration(node.entry) ? [...node.entry.unknownMetadata, declarationMarker(form.declaration, form.ref).trim()] : node.entry.unknownMetadata;
+        const metadata2 = node.entry.id === id && form?.kind === "struct" && form.declaration && !hasDeclaration(node.entry) ? [...node.entry.unknownMetadata, declarationMarker(form.declaration, form.ref).trim()] : retained && hasDeclaration(node.entry) && retained.ref.url !== node.entry.ref.url ? node.entry.unknownMetadata.map((token) => correctedMarker(node.entry, retained.ref, token)).filter(Boolean) : node.entry.unknownMetadata;
         if (retained && (retained.unknownMetadata.length !== metadata2.length || retained.unknownMetadata.some((raw, i) => raw !== metadata2[i]))) {
           throw Error("操作会改变未知元数据，已取消。");
         }
@@ -19584,7 +19828,7 @@ function createOutlineWrites(ctx) {
       view.dispatch({
         changes: edits,
         effects: focus && !keepPosition && ctx.reader?.view !== view ? [revealParents.of([id, ...ancestors]), import_view3.EditorView.scrollIntoView(focus.entry.from, { y: "nearest" })] : [],
-        annotations: [import_state5.Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), import_commands6.isolateHistory.of("full")]
+        annotations: [import_state6.Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), import_commands6.isolateHistory.of("full")]
       });
       return true;
     } catch (err) {
@@ -19617,6 +19861,81 @@ function createOutlineWrites(ctx) {
 
 // src/plugin/outline-forms.ts
 var import_obsidian40 = require("obsidian");
+
+// src/class-conversion-modal.ts
+var ClassConversionModal = class extends CodeOutlineModal {
+  constructor(app, store, tree, id, commit) {
+    super(app, "title");
+    this.store = store;
+    this.tree = tree;
+    this.id = id;
+    this.commit = commit;
+    this.active = false;
+  }
+  onOpen() {
+    this.active = true;
+    const root2 = this.contentEl;
+    root2.addClass("co-modal", "co-class-conversion");
+    root2.createEl("h2", { text: "转换为 Rust class" });
+    const summary = root2.createDiv({ text: "正在查找同一文件中的结构体与实现…" });
+    const options = root2.createDiv("co-class-editor");
+    options.hidden = true;
+    const issue = root2.createDiv({ cls: "co-parent-help", attr: { role: "alert" } });
+    const actions = root2.createDiv("co-form-actions");
+    actions.createEl("button", { type: "button", text: "取消" }).onclick = () => this.close();
+    const confirm = actions.createEl("button", { type: "button", cls: "mod-cta", text: "确认转换" });
+    confirm.disabled = true;
+    const entry = this.tree.byId.get(this.id).entry;
+    const choice2 = (text) => {
+      const row = options.createEl("label");
+      const box = row.createEl("input", { type: "checkbox" });
+      box.checked = true;
+      row.createSpan({ text });
+      return box;
+    };
+    const error = (e) => e instanceof Error ? e.message : String(e);
+    void this.store.get(entry.ref).then((lines) => {
+      if (!this.active) return;
+      const plan = prepareClass(this.tree, this.id, lines);
+      const { struct, ref, methods, missingFields, missing: missing2 } = plan;
+      summary.textContent = "新建 class 父节点「" + plan.name + "」 " + label(ref) + "。保留原数据结构、字段、块 ID 和注释。";
+      options.hidden = false;
+      const correct = struct.ref.url === entry.ref.url ? void 0 : choice2("修正结构体声明范围 " + label(entry.ref) + " → " + label(struct.ref));
+      if (correct) options.createDiv({ cls: "co-parent-help", text: "沿用原范围的字段会同步调整。请核对绑定旧范围的源码关系。" });
+      const list = options.createDiv("co-class-members");
+      for (const e of methods) list.createDiv({ text: "移到 class 下 · " + e.title + " " + label(e.ref) });
+      const count = missingFields.length + missing2.length;
+      const add2 = count ? choice2("补充 " + count + " 个未记录的字段和成员") : void 0;
+      const more = options.createDiv("co-class-members");
+      for (const f of missingFields) more.createDiv({ text: "新增字段 · " + f.field + " " + label(f.ref) });
+      for (const m of missing2) more.createDiv({ text: "新增成员 · " + m.title + " " + label(m.ref) });
+      let result;
+      const preview = () => {
+        result = void 0;
+        more.hidden = !add2?.checked;
+        issue.textContent = "";
+        try {
+          result = plan.build(correct?.checked ?? false, add2?.checked ?? false);
+        } catch (e) {
+          issue.textContent = error(e);
+        }
+        confirm.disabled = !result;
+      };
+      if (correct) correct.onchange = preview;
+      if (add2) add2.onchange = preview;
+      preview();
+      confirm.onclick = () => {
+        if (result && this.commit(result)) this.close();
+      };
+    }).catch((e) => {
+      if (this.active) summary.textContent = error(e);
+    });
+  }
+  onClose() {
+    this.active = false;
+    this.contentEl.empty();
+  }
+};
 
 // src/detail-editor.ts
 function detailEditor(parent, app, initial, path) {
@@ -19841,88 +20160,6 @@ var SplitOutlineModal = class extends CodeOutlineModal {
   }
 };
 
-// src/rust-class.ts
-var import_state6 = require("@codemirror/state");
-function* items(list) {
-  for (let node = list.firstChild; node; node = node.nextSibling) {
-    const item = node.name === "AttributeItem" ? node.lastChild : node;
-    if (item) yield item;
-  }
-}
-function rustClasses(lines, selection) {
-  if (!/\.rs$/i.test(selection.path) || selection.end > lines.length) return [];
-  const source = import_state6.Text.of(lines), text = lines.join("\n");
-  const start2 = source.line(selection.start).from, end2 = source.line(selection.end).to;
-  const line = (offset) => source.lineAt(offset).number;
-  const range = (n) => fileRange(selection, line(n.from), line(n.to - 1));
-  const raw = (n) => n ? text.slice(n.from, n.to) : "";
-  const path = (n) => {
-    if (n?.name === "GenericType") return path(n.firstChild);
-    return n?.name === "TypeIdentifier" || n?.name === "ScopedTypeIdentifier" ? raw(n).replace(/\s/g, "") : "";
-  };
-  const groups = /* @__PURE__ */ new Map();
-  function visit(list, scope) {
-    for (const item of items(list)) {
-      if (item.from >= end2) break;
-      if (item.to <= start2) continue;
-      const body = item.getChild("DeclarationList");
-      if (item.name === "ModItem" && body) {
-        visit(body, scope + raw(item.getChild("BoundIdentifier")) + "::");
-        continue;
-      }
-      if (!["StructItem", "EnumItem", "ImplItem", "TraitItem"].includes(item.name)) continue;
-      const ref = range(item);
-      if (!contains(selection, ref)) continue;
-      let invalid = false;
-      item.cursor().iterate((n) => {
-        if (n.type.isError) invalid = true;
-      });
-      if (invalid) continue;
-      const impl = item.name === "ImplItem", trait = item.name === "TraitItem";
-      const separator = item.getChild("for");
-      const types = Array.from(items(item)).filter((n) => path(n));
-      const name3 = impl ? path(types.at(-1)) : raw(item.getChild("TypeIdentifier"));
-      if (!name3 || impl && (!body || types.length !== (separator ? 2 : 1))) continue;
-      const key3 = scope + (trait ? "trait " : "") + name3;
-      const group = groups.get(key3) ?? { name: key3, members: [] };
-      groups.set(key3, group);
-      const members2 = group.members;
-      if (item.name === "StructItem") {
-        const identifier = name3.replace(/^r#/, "");
-        const declaration2 = /^[A-Za-z_]\w*$/.test(identifier) ? { name: identifier, root: ref, ref } : void 0;
-        const fields = [];
-        const seen = /* @__PURE__ */ new Set();
-        for (const field of item.getChild("FieldDeclarationList")?.getChildren("FieldDeclaration") || []) {
-          const id = field.getChild("FieldIdentifier");
-          const fieldName = raw(id).replace(/^r#/, "");
-          if (!id || !declaration2 || !/^\w+$/.test(fieldName) || seen.has(fieldName)) continue;
-          const fieldType = text.slice(id.to, field.to).replace(/^\s*:\s*/, "").replace(/\s+/g, " ").replace(/< | >/g, (s) => s.trim());
-          fields.push({ field: fieldName, fieldType, note: "", ref: range(field) });
-          seen.add(fieldName);
-        }
-        members2.push({ kind: "struct", title: "struct " + name3, ref, declaration: declaration2, fields });
-      } else if (item.name === "EnumItem") {
-        members2.push({ kind: "block", title: "enum " + name3, ref });
-        for (const variant of item.getChild("EnumVariantList")?.getChildren("EnumVariant") || []) {
-          members2.push({ kind: "block", title: name3 + "::" + raw(variant.getChild("Identifier")), ref: range(variant) });
-        }
-      } else if (body) {
-        const owner = separator ? "<" + name3 + " as " + path(types[0]) + ">" : name3;
-        for (const member2 of items(body)) {
-          const fn2 = member2.name === "FunctionItem", constant = member2.name === "ConstItem";
-          if (!fn2 && !constant && !["TypeItem", "AssociatedType"].includes(member2.name)) continue;
-          const id = member2.getChild(fn2 || constant ? "BoundIdentifier" : "TypeIdentifier");
-          if (!id) continue;
-          const kind = fn2 && member2.getChild("Block") ? "function" : constant ? "global" : "block";
-          members2.push({ kind, title: owner + "::" + raw(id) + (fn2 ? "()" : ""), ref: range(member2) });
-        }
-      }
-    }
-  }
-  visit(parser.parse(text).topNode, "");
-  return [...groups.values()].filter((group) => group.members.length);
-}
-
 // src/class-editor.ts
 function classEditor(form, existingTitle, descendants2, refresh) {
   const panel = form.createDiv("co-class-editor");
@@ -19937,6 +20174,8 @@ function classEditor(form, existingTitle, descendants2, refresh) {
   const selected = () => groups[picker.selectedIndex];
   const key3 = (item) => JSON.stringify([item.ref.url, item.kind, item.title]);
   const saved = new Set(descendants2.map(key3));
+  const structures = descendants2.filter((e) => declaration(e)?.field === "");
+  const methods = new Set(descendants2.filter((e) => e.kind === "function").map((e) => e.ref.url));
   const choices = /* @__PURE__ */ new Map();
   const show = () => {
     picker.hidden = groups.length < 2;
@@ -19952,8 +20191,10 @@ function classEditor(form, existingTitle, descendants2, refresh) {
       hint.textContent = !loaded ? "请等待源码加载，或取消自动拆分。" : "未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
       return;
     }
+    const methodCounts = /* @__PURE__ */ new Map();
+    for (const m of group.members) if (m.kind === "function") methodCounts.set(m.ref.url, (methodCounts.get(m.ref.url) ?? 0) + 1);
     for (const member2 of group.members) {
-      const prior = saved.has(key3(member2));
+      const prior = saved.has(key3(member2)) || member2.kind === "function" && methodCounts.get(member2.ref.url) === 1 && methods.has(member2.ref.url) || !!member2.declaration && structures.some((e) => declaration(e)?.name === member2.declaration?.name && sameFile(e.ref, member2.ref) && e.ref.start <= member2.ref.end && e.ref.end >= member2.ref.start);
       const row = list.createEl("label");
       const box = row.createEl("input", { type: "checkbox" });
       box.disabled = prior;
@@ -19963,7 +20204,7 @@ function classEditor(form, existingTitle, descendants2, refresh) {
       if (member2.fields?.length) name3.createEl("small", { text: member2.fields.map((f) => f.field + " " + label(f.ref)).join("、") });
       row.createEl("small", { text: label(member2.ref) });
     }
-    hint.textContent = "按源码顺序添加勾选项。已有的同名同类型、同范围成员会跳过。";
+    hint.textContent = "按源码顺序添加勾选项。已记录的声明和方法会跳过。";
   };
   split.onchange = show;
   picker.onchange = () => {
@@ -20134,7 +20375,7 @@ function structureEditor(form, initial) {
     const type = input(panel.createEl("label", { text: "字段类型" }), "co-field-type", "字段类型", "留空时从源码推断");
     type.value = initial.fieldType || "";
     return { panel, update: () => {
-    }, read: () => ({ fieldType: type.value.trim() }) };
+    }, read: (ref) => ({ fieldType: type.value.trim(), declaration: { ...existing, ref } }) };
   }
   const name3 = input(panel.createEl("label", { text: "结构名" }), "co-struct-name", "结构名", "留空使用标题中的标识符，如 dentry");
   const prior = initial.existingFields || [];
@@ -20174,7 +20415,7 @@ function structureEditor(form, initial) {
       name3.focus();
       throw Error("请填写结构名，例如 dentry。标题可以使用中文。");
     }
-    const declaration2 = owner || { name: identifier, root: ref, ref };
+    const declaration2 = existing ? { ...existing, root: ref, ref } : owner || { name: identifier, root: ref, ref };
     validateDeclaration(declaration2, ref);
     const fields = [], used = new Set(prior), ids2 = /* @__PURE__ */ new Set();
     for (const row of drafts2.values()) {
@@ -20371,7 +20612,8 @@ var OutlineModal = class extends CodeOutlineModal {
     this.previewUrl = "";
     this.path = "";
   }
-  openFor(view) {
+  openFor(view, convert) {
+    this.convert = convert;
     this.origin = view;
     this.path = view ? filePath(view) : "";
     this.open();
@@ -20453,10 +20695,25 @@ var OutlineModal = class extends CodeOutlineModal {
     typeRow.createSpan({ text: "节点类型" });
     const type = kindSelector(typeRow, kind, "co-type");
     type.disabled = !!this.defining || !!this.initial.declaration;
-    if (this.editing && this.initial.declaration) {
+    const bound = this.editing ? this.initial.declaration : void 0;
+    let bounds;
+    if (bound) {
       url.readOnly = true;
-      const d = this.initial.declaration;
-      typeRow.textContent = (d.field ? "字段 · " + d.name + "." + d.field : "数据结构 · " + d.name) + " · 声明范围固定";
+      typeRow.textContent = bound.field ? "字段 · " + bound.name + "." + bound.field : "数据结构 · " + bound.name;
+      if (this.convert) typeRow.createEl("button", { type: "button", text: "转换为 Rust class…", cls: "co-convert-class" }).onclick = () => submit(false, true);
+      const row = source.createDiv("co-declaration-bounds");
+      preview.before(row);
+      row.createSpan({ text: "声明行号" });
+      bounds = row.createEl("input", { type: "text", cls: "co-declaration-range", attr: { "aria-label": "声明行号" } });
+      bounds.value = label(bound.ref);
+      row.createEl("button", { type: "button", text: "预览范围" }).onclick = () => applyBounds();
+      bounds.onkeydown = (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          applyBounds();
+        }
+      };
+      row.createSpan({ cls: "co-parent-help", text: "输入起止行或拖选行号，保存后生效。" });
     }
     const structure = structureEditor(fields, this.initial);
     const rust = classEditor(fields, this.editing && kind === "class" ? title.value : void 0, this.descendants, () => refreshTitle());
@@ -20605,12 +20862,14 @@ var OutlineModal = class extends CodeOutlineModal {
     const review = (next) => {
       recursion?.(next ?? void 0);
       const previous = this.initial.ref;
-      const excluded = previous && next ? this.descendants.filter((e) => contains(previous, e.ref) && !contains(next, e.ref)) : [];
+      const outside = previous && next ? this.descendants.filter((e) => contains(previous, e.ref) && !contains(next, e.ref)) : [];
+      const excluded = outside.filter((e) => !bound || !declaration(e)?.field);
+      const inherited = outside.filter((e) => bound && declaration(e)?.field && e.ref.url === previous?.url);
       diff.textContent = previous && next && previous.url !== next.url ? "范围变化  " + label(previous) + " → " + label(next) : "";
       if (confirmRange.dataset.url !== next?.url) confirmBox.checked = false;
       confirmRange.dataset.url = next?.url || "";
       confirmRange.hidden = !excluded.length;
-      affected.textContent = excluded.map((e) => e.title + " " + label(e.ref)).join("、");
+      affected.textContent = excluded.map((e) => e.title + " " + label(e.ref)).join("、") + (inherited.length ? "  沿用结构体范围的字段将同步调整：" + inherited.map((e) => e.title).join("、") : "") + (bound && next && previous?.url !== next.url ? " 调整后请核对绑定旧范围的源码关系。" : "");
     };
     review(this.initial.ref || null);
     const notes2 = new Map(this.initial.lineNotes);
@@ -20635,6 +20894,28 @@ var OutlineModal = class extends CodeOutlineModal {
         refreshTitle();
       });
     }
+    const applyBounds = () => {
+      if (!bound || !bounds) return true;
+      try {
+        const next = parseRange(bound.ref, bounds.value);
+        if (bound.field && !contains(bound.root, next)) throw Error("字段须保留在结构体范围 " + label(bound.root) + " 内。");
+        if (!compatible(next)) {
+          const lost = [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource));
+          throw Error("新范围不包含行批注 " + lost.map((n) => "L" + n).join("、") + "，请先处理。");
+        }
+        if (next.url !== url.value) {
+          if (preview.querySelector(".co-line-input")?.value.trim()) throw Error("请先保存或取消行批注。");
+          if (sourceLines && next.end > sourceLines.length) throw Error("行号超出文件范围。");
+          url.value = next.url;
+          updatePreview();
+        }
+        return true;
+      } catch (e) {
+        new import_obsidian39.Notice(e instanceof Error ? e.message : String(e));
+        bounds.focus();
+        return false;
+      }
+    };
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
@@ -20668,8 +20949,8 @@ var OutlineModal = class extends CodeOutlineModal {
       }, void 0, {
         notes: notes2,
         selectRange: (next, whole) => {
-          if (this.editing && this.initial.declaration) {
-            new import_obsidian39.Notice("声明范围固定，可添加普通子节点记录局部源码。");
+          if (bound?.field && !contains(bound.root, next)) {
+            new import_obsidian39.Notice("字段须保留在结构体范围 " + label(bound.root) + " 内。");
             return false;
           }
           if (parseRef(url.value.trim())?.url !== current) return false;
@@ -20677,7 +20958,8 @@ var OutlineModal = class extends CodeOutlineModal {
             new import_obsidian39.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
             return false;
           }
-          if (whole && !kind) updateKind("function");
+          if (bounds) bounds.value = label(next);
+          if (whole && !kind && !bound) updateKind("function");
           review(next);
           current = this.previewUrl = url.value = next.url;
           void this.routing?.update();
@@ -20729,7 +21011,8 @@ var OutlineModal = class extends CodeOutlineModal {
       next.onclick = () => submit(true);
     }
     const save = actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
-    const submit = (again) => {
+    const submit = (again, convert = false) => {
+      if (!applyBounds()) return;
       if (root2.classList.contains("co-writing")) writing(false);
       if (!this.routing?.active() && !this.sameNote()) return;
       const ref = parseRef(url.value.trim());
@@ -20788,6 +21071,15 @@ var OutlineModal = class extends CodeOutlineModal {
         lineNotes: notes2,
         parentId: parentSelect.value
       };
+      if (convert && this.convert) {
+        const old = this.initial;
+        if (value.ref.url !== old.ref?.url || value.title !== old.title || value.note !== old.note || value.detail !== old.detail || value.fields?.length || value.status !== old.status || value.parentId !== old.parentId || value.placement || style.color !== old.style?.color || style.icon !== old.style?.icon || !sameNotes(notes2, old.lineNotes)) {
+          new import_obsidian39.Notice("请先保存当前修改，再转换为 Rust class。");
+          return;
+        }
+        this.convert(() => this.finish());
+        return;
+      }
       if (this.routing?.active()) {
         void this.routing.save(value, again);
         return;
@@ -21047,6 +21339,22 @@ function createOutlineForms(ctx) {
     const value = { ...n.entry, parentId, lineNotes };
     return ctx.writes.commit(view, tree, () => tree.edit(n, value), entry.id, parentId, void 0, true);
   }
+  function convertClass(view, entry, done) {
+    const tree = ctx.tree(view), n = tree.byId.get(entry.id), path = filePath(view);
+    if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url || !canConvertClass(n.entry)) {
+      new import_obsidian40.Notice("数据结构已变化，请重新打开。");
+      return;
+    }
+    new ClassConversionModal(ctx.app, ctx.store, tree, entry.id, (plan) => {
+      if (filePath(view) !== path) {
+        new import_obsidian40.Notice("原笔记已切换，请重新打开。");
+        return false;
+      }
+      const saved = ctx.writes.commit(view, tree, () => [plan.change], plan.classId, plan.parentId, void 0, false, plan.parents);
+      if (saved) done?.();
+      return saved;
+    }).open();
+  }
   function edit(view, entry, placement) {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
@@ -21071,7 +21379,9 @@ function createOutlineForms(ctx) {
       },
       false,
       tree.nodes.slice(n.index + 1, n.index + n.count + 1).map((child) => child.entry)
-    ).openFor(view);
+    ).openFor(view, canConvertClass(n.entry) && n.parent?.entry.kind !== "class" ? (done) => {
+      if (ctx.writes.unchanged(view, tree.text)) convertClass(view, n.entry, done);
+    } : void 0);
   }
   function remove(view, entry) {
     const tree = ctx.tree(view);
@@ -21164,7 +21474,7 @@ function createOutlineForms(ctx) {
       separate && preferredParent === "" && tree.nodes.length ? ctx.writes.splitContext(view, tree) : void 0
     ).openFor(view);
   }
-  return { add: add2, edit, remove, fromSelection, changeStatus, annotate, renameOutline };
+  return { add: add2, edit, convertClass, remove, fromSelection, changeStatus, annotate, renameOutline };
 }
 
 // src/plugin/archive-actions.ts
@@ -25371,6 +25681,8 @@ function createNodeActions(ctx) {
         case "share":
         case "shareTree":
           return ctx.sharing.open({ type: request.type === "share" ? "single" : "tree", path: filePath(view), id: entry.id }, view);
+        case "convertClass":
+          return ctx.forms.convertClass(view, entry);
         case "edit":
           return ctx.edit(view, entry);
         case "transfer":
