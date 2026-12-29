@@ -744,6 +744,7 @@ var colors = {
   cyan: "青色"
 };
 var icons = {
+  box: "Rust class 图标",
   hash: "宏符号",
   variable: "变量符号",
   boxes: "数据结构图标",
@@ -773,6 +774,7 @@ function parseStyle(body) {
 // src/kinds.ts
 var kinds = {
   function: { label: "函数定义", color: "purple", icon: "square-function" },
+  class: { label: "Rust class", color: "cyan", icon: "box" },
   struct: { label: "数据结构", color: "blue", icon: "boxes" },
   macro: { label: "宏定义", color: "pink", icon: "hash" },
   global: { label: "全局变量", color: "cyan", icon: "variable" },
@@ -1486,10 +1488,22 @@ function parseV1({ lines, skip }) {
 // src/formats/v1/serializer.ts
 function nodeText(value, id, indent, original, current, fieldIndent) {
   const text = singleNode(value, id, indent, original, current);
+  if (!value.classMembers?.length && !value.fields?.length) return text;
+  const nested = fieldIndent ?? indent + (indent.includes("	") ? "	" : "  ");
+  if (value.classMembers?.length) {
+    if (value.kind !== "class" || value.fields?.length) throw Error("请将成员添加到 Rust class 节点。");
+    const children2 = value.classMembers.map((member2) => nodeText({
+      ...member2,
+      note: "",
+      detail: "",
+      lineNotes: /* @__PURE__ */ new Map(),
+      parentId: id
+    }, member2.id, nested));
+    return [text, ...children2].join("\n");
+  }
   if (!value.fields?.length) return text;
   const owner = current && declaration(current) || value.declaration;
   if (!owner || owner.field) throw Error("请选择数据结构作为字段的父节点。");
-  const nested = fieldIndent ?? indent + (indent.includes("	") ? "	" : "  ");
   const children = value.fields.map(({ id: childId, field, fieldType, note: note2, ref }) => singleNode({
     title: field,
     kind: "block",
@@ -2280,6 +2294,8 @@ function archiveEdit(a4, value, choice2) {
       names.add(field.field);
     }
   }
+  if (existing && value.kind === "class" && (value.classMembers?.length || existing.kind !== "class"))
+    throw Error("该范围已有记录。请另存为独立节点，或在原节点中编辑拆分。");
   if (existing) {
     if (value.note || value.detail || value.lineNotes.size || value.status || value.fields?.length) {
       const n = tree.byId.get(id);
@@ -2337,8 +2353,9 @@ function archiveEdit(a4, value, choice2) {
       if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
-  } else if (!choice2.inbox && !fn2 && !parents.length && (value.kind === "macro" || value.kind === "global")) {
+  } else if (!choice2.inbox && (value.kind === "class" || !fn2 && !parents.length && (value.kind === "macro" || value.kind === "global"))) {
     if (exact.length && choice2.duplicate !== "new") throw Error("请选择复用的记录或另存节点。");
+    expected = "";
     const title = value.title || a4.title;
     const content2 = nodeText({ ...value, title }, id, "").replace(" ^" + id, " <!-- co-archive symbol --> ^" + id);
     const { change } = tree.insertSubtree(content2, "", title + " · " + (choice2.alias?.trim() || ref.sha.slice(0, 8)));
@@ -2384,10 +2401,11 @@ function archiveEdit(a4, value, choice2) {
   if (tree.text.includes("\r\n")) changes = changes.map((c) => ({ ...c, insert: c.insert.replace(/\r?\n/g, "\r\n") }));
   const text = applyText(tree.text, changes), next = new OutlineTree(text), result = next.byId.get(id);
   tree.verifyProtected(next);
+  const members2 = tree.verifyClassMembers(next, id, value);
   if (!result || result.entry.unsafeMetadata || !identicalRange(result.entry.ref, ref) || d && declaration(result.entry)?.qualified !== (d.field ? d.name + "." + d.field : d.name) || !existing && (result.parent?.entry.id || "") !== expected || value.fields?.some((f) => {
     const child = next.byId.get(f.id);
     return child?.parent?.entry.id !== id || child.entry.unsafeMetadata || declaration(child.entry)?.field !== f.field;
-  }) || next.nodes.length !== tree.nodes.length + added + (value.fields?.length || 0) || tree.nodes.some((n) => {
+  }) || next.nodes.length !== tree.nodes.length + added + members2.size + (value.fields?.length || 0) || tree.nodes.some((n) => {
     const retained = next.byId.get(n.entry.id);
     return !retained || retained.parent?.entry.id !== n.parent?.entry.id || retained.entry.ref.url !== n.entry.ref.url;
   })) throw Error("保存结果无法安全解析，请检查标题、注释和列表缩进。");
@@ -2850,11 +2868,11 @@ var ExcerptBasket = class extends Excerpt {
     if (raw == null) return;
     this.loadDraft(parseDraft(raw));
   }
-  loadDraft(items) {
+  loadDraft(items2) {
     this.unread = false;
     this.conflict = void 0;
-    if (items) {
-      this.items = items;
+    if (items2) {
+      this.items = items2;
       this.reindex();
       this.warning = "";
     } else {
@@ -2883,15 +2901,15 @@ var ExcerptBasket = class extends Excerpt {
       return false;
     }
     if (raw == null) return true;
-    const items = parseDraft(raw);
+    const items2 = parseDraft(raw);
     if (!this.revision || decision === "restore") {
-      this.loadDraft(items);
+      this.loadDraft(items2);
       this.revision++;
       return false;
     }
-    if (items?.length === 0 || decision === "overwrite") return true;
-    this.conflict = { raw, items };
-    const warning = (items ? "本机已有 " + items.length + " 步草稿。" : "本机草稿损坏或版本不支持。") + "已保留原数据，本次修改未保存，重启可能丢失。";
+    if (items2?.length === 0 || decision === "overwrite") return true;
+    this.conflict = { raw, items: items2 };
+    const warning = (items2 ? "本机已有 " + items2.length + " 步草稿。" : "本机草稿损坏或版本不支持。") + "已保留原数据，本次修改未保存，重启可能丢失。";
     if (this.warning !== warning) new import_obsidian9.Notice(warning);
     this.warning = warning;
     return false;
@@ -5860,6 +5878,13 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
       return;
     }
     const mode = area === "inside" ? "child" : "sibling";
+    if (kind === "class" && mode === "child") {
+      const parentId = parentChoices(source, tools.children, selection).id;
+      if (parentId) {
+        if (tools.apply({ mode, ref: selection, kind, parentId, title: label(selection), note: "" }, true)) reset();
+        return;
+      }
+    }
     if (kind === "flow" && selection.start === selection.end && supportsStructure(selection.path)) {
       const { start: start2 } = selection;
       const flow2 = flowAt(lines, start2, selection.path);
@@ -5913,6 +5938,7 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
       parent.value = id;
     }
     const type = split ? void 0 : kindSelector(panel, initial, "co-quick-kind");
+    if (type && !/\.rs$/i.test(ref.path)) type.querySelector('option[value="class"]')?.remove();
     const title = panel.createEl("input", { type: "text", cls: "co-quick-title", attr: { "aria-label": "节点标题" } });
     title.placeholder = "标题（默认 " + label(ref) + "）";
     const updateTitle = () => {
@@ -6048,7 +6074,8 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
       button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
       button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
       const definitions3 = group("定义", "co-define");
-      for (const id of ["function", "struct", "macro", "global"]) {
+      for (const id of ["function", "class", "struct", "macro", "global"]) {
+        if (id === "class" && !/\.rs$/i.test(ref.path)) continue;
         button(definitions3, kinds[id].label, () => typed(id), "co-" + id).dataset.color = kinds[id].color;
       }
     } else {
@@ -6393,7 +6420,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let alive = true;
   let lines = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
-  const suggest = () => onTitle?.(suggestTitle(lines, ref), snippet(lines, ref));
+  const suggest = () => onTitle?.(suggestTitle(lines, ref), snippet(lines, ref), lines);
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
   const symbols = ranges?.symbol ? lineSymbols(ranges.entry, ranges.children) : void 0;
@@ -7727,9 +7754,9 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     }
   }
   class CalloutOutline extends import_view.WidgetType {
-    constructor(items) {
+    constructor(items2) {
       super();
-      this.items = items;
+      this.items = items2;
     }
     eq(other) {
       return other instanceof CalloutOutline && this.items.length === other.items.length && this.items.every((item, i) => item.eq(other.items[i]));
@@ -7873,7 +7900,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry, r])) : void 0;
       const display = (i) => projected ? projected.get(rows[i].entry) : rows[i];
       const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout].join(",");
-      const items = [];
+      const items2 = [];
       for (let i = start2; i < end2; i++) {
         const row = display(i), entry = row.entry;
         if (groupClosed || flow2) i = end2 - 1;
@@ -7903,11 +7930,11 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           tabs || void 0,
           reading
         );
-        if (callout) items.push(widget);
+        if (callout) items2.push(widget);
         else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
       }
       if (callout) {
-        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items) }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
+        ranges.push(import_view.Decoration.replace({ block: true, widget: new CalloutOutline(items2) }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
       }
       start2 = end2;
     }
@@ -8141,6 +8168,31 @@ var OutlineTree = class {
     }
     if (before.length !== after.length || before.some((text, i) => text !== after[i]))
       throw Error("操作会影响未知格式的大纲，已取消。");
+  }
+  verifyClassMembers(next, id, value) {
+    const added = /* @__PURE__ */ new Map();
+    if (!value?.classMembers?.length) return added;
+    const root2 = next.byId.get(id)?.entry;
+    if (!root2 || root2.kind !== "class" || root2.ref.url !== value.ref.url || root2.unsafeMetadata || !/\.rs$/i.test(root2.ref.path))
+      throw Error("请重新核对 Rust class 的源码范围。");
+    const check = (childId, parentId, ref) => {
+      const child = next.byId.get(childId);
+      if (this.byId.has(childId) || added.has(childId) || child?.parent?.entry.id !== parentId || child.entry.unsafeMetadata || child.entry.ref.url !== ref.url || !contains(child.parent.entry.ref, ref))
+        throw Error("成员的源码范围或归属有误，已取消拆分。");
+      added.set(childId, parentId);
+      return child.entry;
+    };
+    for (const member2 of value.classMembers) {
+      const entry = check(member2.id, id, member2.ref);
+      if (entry.kind !== member2.kind || entry.title !== member2.title || declaration(entry)?.name !== member2.declaration?.name)
+        throw Error("成员无法安全写入，请核对拆分预览。");
+      for (const field of member2.fields || []) {
+        const child = check(field.id, member2.id, field.ref);
+        if (declaration(child)?.field !== field.field || child.fieldType !== (field.fieldType || void 0))
+          throw Error("字段无法安全写入，请核对拆分预览。");
+      }
+    }
+    return added;
   }
   parents(exclude, block = exclude?.block) {
     const names = [];
@@ -14273,7 +14325,7 @@ function decodeCandidates(file2, raw) {
     return ref;
   };
   const source = location3(data.source), seen = /* @__PURE__ */ new Set();
-  const items = data.items.map((item) => {
+  const items2 = data.items.map((item) => {
     if (!item || typeof item !== "object" || !("role" in item) || !("url" in item) || item.role !== "definition" && item.role !== "evidence" || Object.keys(item).length !== 2) throw Error("候选角色或字段无效。");
     const ref = location3(item.url), key3 = item.role + ref.url;
     if (!sameRevision(source, ref)) throw Error("仓库或提交与起点不同，请重新投递。");
@@ -14281,8 +14333,8 @@ function decodeCandidates(file2, raw) {
     seen.add(key3);
     return { role: item.role, ref };
   });
-  if (!items.some((i) => i.role === "definition")) throw Error("批次缺少目标定义，请先暂存依据再合并送审。");
-  return { id: data.id, source, items };
+  if (!items2.some((i) => i.role === "definition")) throw Error("批次缺少目标定义，请先暂存依据再合并送审。");
+  return { id: data.id, source, items: items2 };
 }
 function candidateNodes(nodes, ref, kind) {
   return nodes.filter((n) => n.entry.kind === kind && !n.shared && !n.duplicateId && !n.entry.unsafeMetadata && contains(n.entry.ref, ref));
@@ -14346,7 +14398,7 @@ async function writingIntent(batch, source, choices, catalog, results, proofHash
     const { from, to, implementations, lineNotes, ...fields } = node.entry;
     return [pin2(node), catalog.ancestors(node).map(pin2), { ...fields, detail }, [...lineNotes]];
   };
-  const items = await Promise.all(choices.map(async ({ target, index, proof }, i) => ({
+  const items2 = await Promise.all(choices.map(async ({ target, index, proof }, i) => ({
     index,
     proof,
     target: pin2(target),
@@ -14355,13 +14407,13 @@ async function writingIntent(batch, source, choices, catalog, results, proofHash
   const origin2 = pin2(source);
   const digest2 = await fingerprint(JSON.stringify([
     batch,
-    items,
+    items2,
     results,
     proofHash,
     snapshot(source, plan.detail),
     choices.map((c) => snapshot(c.target))
   ]));
-  return { source: origin2, items, results, digest: digest2 };
+  return { source: origin2, items: items2, results, digest: digest2 };
 }
 async function verifyWriting(batch, w2, c, store) {
   if (!w2.source || !w2.items?.length || !w2.digest) throw Error("旧回执缺少节点和依据快照。");
@@ -18024,8 +18076,8 @@ var ReferenceView = class {
           const quotes = Array.from(copy.querySelectorAll("blockquote,.callout")).filter((q2) => !q2.parentElement?.closest("blockquote,.callout"));
           const owners = new Set(quotes.map((q2) => q2.closest("li")));
           for (const q2 of quotes) q2.remove();
-          const items = Array.from(copy.querySelectorAll("li"));
-          if (items.length !== expected.length || quotes.length !== expected.filter(Boolean).length || items.some((li, i) => expected[i] !== owners.has(li))) return false;
+          const items2 = Array.from(copy.querySelectorAll("li"));
+          if (items2.length !== expected.length || quotes.length !== expected.filter(Boolean).length || items2.some((li, i) => expected[i] !== owners.has(li))) return false;
         }
         const links = copy.querySelectorAll("a.internal-link[data-href]");
         if (links.length !== block.links.length || !Array.from(links).every((a4, i) => a4.getAttribute("data-href") === block.links[i].link)) return false;
@@ -18679,9 +18731,9 @@ function flowOrigin(path, b) {
   };
 }
 var SavedBasket = class extends Excerpt {
-  constructor(items) {
+  constructor(items2) {
     super();
-    this.items = items;
+    this.items = items2;
     this.reindex();
   }
 };
@@ -19522,6 +19574,7 @@ function createOutlineWrites(ctx) {
           throw Error("字段无法安全写入，请检查字段名和说明。");
         expected.set(field.id, id);
       }
+      tree2.verifyClassMembers(next, id, form).forEach((parent, child) => expected.set(child, parent));
       reassigned?.forEach((parent, child) => expected.set(child, parent));
       if (expected.size !== next.nodes.length || next.nodes.some((n) => expected.get(n.entry.id) !== (n.parent?.entry.id || "")))
         throw Error("操作会改变其他节点的归属，请检查列表缩进或重复的块 ID。");
@@ -19787,6 +19840,171 @@ var SplitOutlineModal = class extends CodeOutlineModal {
     this.contentEl.empty();
   }
 };
+
+// src/rust-class.ts
+var import_state6 = require("@codemirror/state");
+function* items(list) {
+  for (let node = list.firstChild; node; node = node.nextSibling) {
+    const item = node.name === "AttributeItem" ? node.lastChild : node;
+    if (item) yield item;
+  }
+}
+function rustClasses(lines, selection) {
+  if (!/\.rs$/i.test(selection.path) || selection.end > lines.length) return [];
+  const source = import_state6.Text.of(lines), text = lines.join("\n");
+  const start2 = source.line(selection.start).from, end2 = source.line(selection.end).to;
+  const line = (offset) => source.lineAt(offset).number;
+  const range = (n) => fileRange(selection, line(n.from), line(n.to - 1));
+  const raw = (n) => n ? text.slice(n.from, n.to) : "";
+  const path = (n) => {
+    if (n?.name === "GenericType") return path(n.firstChild);
+    return n?.name === "TypeIdentifier" || n?.name === "ScopedTypeIdentifier" ? raw(n).replace(/\s/g, "") : "";
+  };
+  const groups = /* @__PURE__ */ new Map();
+  function visit(list, scope) {
+    for (const item of items(list)) {
+      if (item.from >= end2) break;
+      if (item.to <= start2) continue;
+      const body = item.getChild("DeclarationList");
+      if (item.name === "ModItem" && body) {
+        visit(body, scope + raw(item.getChild("BoundIdentifier")) + "::");
+        continue;
+      }
+      if (!["StructItem", "EnumItem", "ImplItem", "TraitItem"].includes(item.name)) continue;
+      const ref = range(item);
+      if (!contains(selection, ref)) continue;
+      let invalid = false;
+      item.cursor().iterate((n) => {
+        if (n.type.isError) invalid = true;
+      });
+      if (invalid) continue;
+      const impl = item.name === "ImplItem", trait = item.name === "TraitItem";
+      const separator = item.getChild("for");
+      const types = Array.from(items(item)).filter((n) => path(n));
+      const name3 = impl ? path(types.at(-1)) : raw(item.getChild("TypeIdentifier"));
+      if (!name3 || impl && (!body || types.length !== (separator ? 2 : 1))) continue;
+      const key3 = scope + (trait ? "trait " : "") + name3;
+      const group = groups.get(key3) ?? { name: key3, members: [] };
+      groups.set(key3, group);
+      const members2 = group.members;
+      if (item.name === "StructItem") {
+        const identifier = name3.replace(/^r#/, "");
+        const declaration2 = /^[A-Za-z_]\w*$/.test(identifier) ? { name: identifier, root: ref, ref } : void 0;
+        const fields = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (const field of item.getChild("FieldDeclarationList")?.getChildren("FieldDeclaration") || []) {
+          const id = field.getChild("FieldIdentifier");
+          const fieldName = raw(id).replace(/^r#/, "");
+          if (!id || !declaration2 || !/^\w+$/.test(fieldName) || seen.has(fieldName)) continue;
+          const fieldType = text.slice(id.to, field.to).replace(/^\s*:\s*/, "").replace(/\s+/g, " ").replace(/< | >/g, (s) => s.trim());
+          fields.push({ field: fieldName, fieldType, note: "", ref: range(field) });
+          seen.add(fieldName);
+        }
+        members2.push({ kind: "struct", title: "struct " + name3, ref, declaration: declaration2, fields });
+      } else if (item.name === "EnumItem") {
+        members2.push({ kind: "block", title: "enum " + name3, ref });
+        for (const variant of item.getChild("EnumVariantList")?.getChildren("EnumVariant") || []) {
+          members2.push({ kind: "block", title: name3 + "::" + raw(variant.getChild("Identifier")), ref: range(variant) });
+        }
+      } else if (body) {
+        const owner = separator ? "<" + name3 + " as " + path(types[0]) + ">" : name3;
+        for (const member2 of items(body)) {
+          const fn2 = member2.name === "FunctionItem", constant = member2.name === "ConstItem";
+          if (!fn2 && !constant && !["TypeItem", "AssociatedType"].includes(member2.name)) continue;
+          const id = member2.getChild(fn2 || constant ? "BoundIdentifier" : "TypeIdentifier");
+          if (!id) continue;
+          const kind = fn2 && member2.getChild("Block") ? "function" : constant ? "global" : "block";
+          members2.push({ kind, title: owner + "::" + raw(id) + (fn2 ? "()" : ""), ref: range(member2) });
+        }
+      }
+    }
+  }
+  visit(parser.parse(text).topNode, "");
+  return [...groups.values()].filter((group) => group.members.length);
+}
+
+// src/class-editor.ts
+function classEditor(form, existingTitle, descendants2, refresh) {
+  const panel = form.createDiv("co-class-editor");
+  const toggle2 = panel.createEl("label");
+  const split = toggle2.createEl("input", { type: "checkbox", cls: "co-class-split" });
+  split.checked = existingTitle === void 0;
+  toggle2.createSpan({ text: "自动拆分为子节点" });
+  const picker = panel.createEl("select", { cls: "co-class-picker", attr: { "aria-label": "要拆分的 Rust 类型" } });
+  const hint = panel.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
+  const list = panel.createDiv("co-class-members");
+  let groups = [], current = "", loaded = false;
+  const selected = () => groups[picker.selectedIndex];
+  const key3 = (item) => JSON.stringify([item.ref.url, item.kind, item.title]);
+  const saved = new Set(descendants2.map(key3));
+  const choices = /* @__PURE__ */ new Map();
+  const show = () => {
+    picker.hidden = groups.length < 2;
+    list.hidden = !split.checked;
+    choices.clear();
+    list.empty();
+    const group = selected();
+    if (!split.checked) {
+      hint.textContent = "仅保存父节点，保留已有子节点。";
+      return;
+    }
+    if (!group) {
+      hint.textContent = !loaded ? "请等待源码加载，或取消自动拆分。" : "未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
+      return;
+    }
+    for (const member2 of group.members) {
+      const prior = saved.has(key3(member2));
+      const row = list.createEl("label");
+      const box = row.createEl("input", { type: "checkbox" });
+      box.disabled = prior;
+      box.checked = !prior;
+      choices.set(box, member2);
+      const name3 = row.createSpan({ text: member2.title + (prior ? "（已有）" : "") });
+      if (member2.fields?.length) name3.createEl("small", { text: member2.fields.map((f) => f.field + " " + label(f.ref)).join("、") });
+      row.createEl("small", { text: label(member2.ref) });
+    }
+    hint.textContent = "按源码顺序添加勾选项。已有的同名同类型、同范围成员会跳过。";
+  };
+  split.onchange = show;
+  picker.onchange = () => {
+    show();
+    refresh();
+  };
+  const update = (enabled, ref, lines) => {
+    panel.hidden = !enabled;
+    if (!enabled) return;
+    const url = ref?.url || "";
+    if (current === url && loaded === !!lines && picker.options.length) return;
+    current = url;
+    loaded = !!lines;
+    groups = ref && lines ? rustClasses(lines, ref) : [];
+    picker.empty();
+    for (const group of groups) {
+      const option2 = picker.createEl("option", { text: group.name + " · " + label(group.members[0].ref) });
+      if (group.name === existingTitle) option2.selected = true;
+    }
+    show();
+  };
+  const read2 = (ref) => {
+    if (panel.hidden) return;
+    if (!/\.rs$/i.test(ref.path)) throw Error("Rust class 仅支持 .rs 源码。");
+    if (!split.checked) return;
+    if (current !== ref.url || !selected()) throw Error(hint.textContent || "请先核对拆分预览。");
+    const ids2 = /* @__PURE__ */ new Set();
+    const fresh = () => {
+      const id = allocateId(ids2);
+      ids2.add(id);
+      return id;
+    };
+    const members2 = [];
+    for (const [box, member2] of choices) {
+      if (box.checked) members2.push({ ...member2, id: fresh(), fields: member2.fields?.map((field) => ({ ...field, id: fresh() })) });
+    }
+    if (!members2.length) throw Error("请勾选要添加的成员，或取消自动拆分。");
+    return members2;
+  };
+  return { panel, update, read: read2, title: () => panel.hidden ? void 0 : selected()?.name };
+}
 
 // src/declaration-picker.ts
 var import_obsidian37 = require("obsidian");
@@ -20111,6 +20329,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
     form.inert = true;
     try {
       const other = choice2("other");
+      if (other && value.classMembers?.length) throw Error("仅复用不会写入拆分的成员。请改选继续归档。");
       if (other && (value.note || value.detail || value.lineNotes.size || value.fields?.length))
         throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const node = other ? await service.reuse(plan.other[Number(other)]) : await service.save(
@@ -20240,6 +20459,13 @@ var OutlineModal = class extends CodeOutlineModal {
       typeRow.textContent = (d.field ? "字段 · " + d.name + "." + d.field : "数据结构 · " + d.name) + " · 声明范围固定";
     }
     const structure = structureEditor(fields, this.initial);
+    const rust = classEditor(fields, this.editing && kind === "class" ? title.value : void 0, this.descendants, () => refreshTitle());
+    let sourceLines;
+    const updateClass = () => {
+      const ref = parseRef(url.value.trim());
+      type.querySelector('option[value="class"]').disabled = !!ref && !/\.rs$/i.test(ref.path);
+      rust.update(kind === "class", ref, ref?.url === this.previewUrl ? sourceLines : void 0);
+    };
     let archiveDeclaration;
     const updateStructure = () => structure.update(archiveDeclaration ? !archiveDeclaration.field : kind === "struct" || !!this.initial.declaration, archiveDeclaration);
     const linked = typeRow.createSpan({ cls: "co-link-status" });
@@ -20251,11 +20477,11 @@ var OutlineModal = class extends CodeOutlineModal {
       duplicates.textContent = "";
       duplicates.hidden = true;
       if (kind !== "function" || !ref) return;
-      void this.findDuplicates(ref).then((items) => {
+      void this.findDuplicates(ref).then((items2) => {
         if (!this.alive || token !== duplicateToken || kind !== "function" || ref.url !== parseRef(url.value.trim())?.url) return;
-        if (!items.length) return;
+        if (!items2.length) return;
         duplicates.hidden = false;
-        duplicates.textContent = `已有 ${items.length} 份相同源码区间的分析：${items.slice(0, 3).map((n) => n.path + " · " + n.title).join("、")}。可通过全库源码节点搜索复用；也可继续创建独立分析。`;
+        duplicates.textContent = `已有 ${items2.length} 份相同源码区间的分析：${items2.slice(0, 3).map((n) => n.path + " · " + n.title).join("、")}。可通过全库源码节点搜索复用；也可继续创建独立分析。`;
       }, () => {
       });
     };
@@ -20265,6 +20491,7 @@ var OutlineModal = class extends CodeOutlineModal {
       if (style.icon === old.icon) style.icon = fresh.icon;
       kind = next;
       type.value = kind || "";
+      updateClass();
       updateStructure();
       for (const button5 of controls.querySelectorAll("button[data-choice]"))
         button5.setAttribute("aria-pressed", String(button5.dataset.choice === style[button5.dataset.group]));
@@ -20364,7 +20591,7 @@ var OutlineModal = class extends CodeOutlineModal {
       updatePlacement();
       placement = () => position.value ? { at: position.value, ref: reference.value } : void 0;
     }
-    fields.append(typeRow, structure.panel, controls);
+    fields.append(typeRow, structure.panel, rust.panel, controls);
     const analysis = field("分析状态").createEl("select", { cls: "co-status-select" });
     fillStatusSelect(analysis, this.initial.status);
     if (this.editing) fields.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -20393,7 +20620,7 @@ var OutlineModal = class extends CodeOutlineModal {
     const refreshTitle = () => {
       if (this.manualTitle) return;
       const name3 = kind && definitionName(kind, selectedLines);
-      title.value = declarationTitle || name3 || sourceTitle;
+      title.value = declarationTitle || rust.title() || name3 || sourceTitle;
     };
     if (this.archive) {
       const local = [...form.querySelectorAll(".co-parent-path,.co-duplicate-hint")];
@@ -20416,6 +20643,8 @@ var OutlineModal = class extends CodeOutlineModal {
       if ((ref?.url || "") === this.previewUrl) return;
       sourceTitle = "";
       selectedLines = [];
+      sourceLines = void 0;
+      updateClass();
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = void 0;
@@ -20428,8 +20657,10 @@ var OutlineModal = class extends CodeOutlineModal {
         return;
       }
       let current = ref.url;
-      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion, selected) => {
-        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) {
+      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion, selected, lines) => {
+        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current) {
+          sourceLines = lines;
+          updateClass();
           sourceTitle = suggestion;
           selectedLines = selected;
           refreshTitle();
@@ -20527,7 +20758,7 @@ var OutlineModal = class extends CodeOutlineModal {
       }
       let structureValue;
       try {
-        structureValue = structure.read(ref, title.value.trim());
+        structureValue = { ...structure.read(ref, title.value.trim()), classMembers: rust.read(ref) };
       } catch (e) {
         new import_obsidian39.Notice(e instanceof Error ? e.message : String(e));
         return;
@@ -20783,7 +21014,8 @@ function createOutlineForms(ctx) {
       }
       return saved;
     };
-    if (!more && draft.kind !== "struct") return save(initial, false);
+    if (!more && draft.kind !== "struct" && draft.kind !== "class") return save(initial, false);
+    if (draft.kind === "class" && initial.title === label(draft.ref)) initial.title = "";
     new OutlineModal(ctx.app, ctx.store, initial, false, tree.parents(void 0, n.block), save).openFor(view);
     return true;
   }
@@ -24258,7 +24490,7 @@ function createRelations(ctx) {
 
 // src/plugin/node-actions.ts
 var import_commands12 = require("@codemirror/commands");
-var import_state6 = require("@codemirror/state");
+var import_state7 = require("@codemirror/state");
 var import_obsidian54 = require("obsidian");
 
 // src/version.ts
@@ -25253,7 +25485,7 @@ function createNodeActions(ctx) {
       },
       commit: (changes) => {
         if (path !== filePath(view) || !ctx.writes.unchanged(view, tree.text)) throw Error("原笔记已变化，请重新预览。");
-        view.dispatch({ changes, annotations: [import_state6.Transaction.userEvent.of("input.outline"), import_commands12.isolateHistory.of("full")] });
+        view.dispatch({ changes, annotations: [import_state7.Transaction.userEvent.of("input.outline"), import_commands12.isolateHistory.of("full")] });
         ctx.index.clear();
         ctx.library.changed();
         ctx.bridge.changed();
