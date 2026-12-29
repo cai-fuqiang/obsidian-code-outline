@@ -1,4 +1,4 @@
-# Code Outline 1.4.6
+# Code Outline 1.4.7
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -20,7 +20,7 @@ Code Outline helps you read source code and write notes alongside it in Obsidian
 
 Each reference stores the repository, commit, file path and line range. Click the line range to expand the source. Select a smaller range to add a child note. You can keep a short explanation next to the code and put longer Markdown notes in the detail editor.
 
-For Rust, paste a permalink covering a complete `struct` and its `impl` blocks, or just a complete `impl`. Choose **Rust class** as the node type, review the suggested fields and methods, and save. The parent keeps the selected range. Each child links to its own lines.
+For Rust, paste a permalink covering a complete `struct` and its `impl` blocks, or just a complete `impl`. Choose **Rust class** as the node type, review the suggested fields and methods, and save. The parent keeps the selected range. Each child links to its own lines. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
 
 Try [VFS Path Walk](examples/VFS-Path-Walk.md) to see line annotations. Open [VFS Summary](examples/VFS-Summary.md) alongside [VFS Call Chain](examples/VFS-Call-Chain.md) to follow links between notes. Keep the original filenames so the links resolve.
 

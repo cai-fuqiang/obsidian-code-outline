@@ -166,3 +166,105 @@ test("large impl blocks keep every method and its pinned line range in order",()
     assert.equal(m.ref.url,ref((3+i*3)+"-L"+(5+i*3)).url);
   }
 });
+
+const machine=Array.from({length:75},()=>"");
+for(const [line,text] of Object.entries({
+  15:"pub struct StateMachine<T> {",16:"  function: StateFn<T>,",17:"  end_state: bool,",18:"}",
+  22:"type StateFn<T> = fn(&mut T) -> StateMachine<T>;",24:"impl<T> StateMachine<T> {",
+  31:"  pub fn new() -> Self {",35:"    todo!()",36:"  }",
+  43:"  fn next() {",45:"  }",53:"  pub fn finish() {",55:"  }",
+  64:"  fn run(&self) {",72:"  }",73:"}",75:"impl Other {fn stop(){}}"
+}))machine[line-1]=text;
+const legacy=[
+  "<!-- code-outline format=1 -->","## 待归类",
+  "- [StateMachine]("+ref("15-L22").url+") 原注释 <!-- co-type struct --> <!-- co-decl struct StateMachine 15 22 --> <!-- co-selected 15 15 --> <!-- co-future info --> ^co-machine",
+  "  <!-- co-detail -->","  [[#^co-state|查看字段]]","  <!-- /co-detail -->",
+  "  - [L17]("+ref(17).url+") 💬 结束标志",
+  "  - [finish()]("+ref("53-L55").url+") <!-- co-type function --> ^co-finish",
+  "  - [next()]("+ref("43-L45").url+") <!-- co-type function --> ^co-next",
+  "    - [解释]("+ref(44).url+") <!-- co-type block --> ^co-log",
+  "  - [State]("+ref(16).url+") 类型关系 <!-- co-type block --> <!-- co-field StateMachine.State 16 16 --> <!-- co-datatype StateFn%3CT%3E --> ^co-state",
+  "  - [new()]("+ref("31-L36").url+") 用于初始化 <!-- co-type function --> ^co-new",
+  "- [other]("+ref(75).url+") ^co-other"
+].join("\n");
+function oldMachine(t,doc=legacy){
+  const env=setup(t,doc);
+  host.requestUrl=async()=>({status:200,text:machine.join("\n")});
+  return {...env,entry:()=>env.tree().byId.get("co-machine").entry};
+}
+const convertSave=".co-class-conversion .mod-cta";
+test("fixed declaration editor corrects a broad Rust range, including selection metadata, without touching children",async t=>{
+  const {p,view,tree,entry}=oldMachine(t);
+  p.edit(view,entry());await tick();
+  q(".co-declaration-range").value="15-18";save();await tick();
+  const expected=legacy.replace("#L15-L22","#L15-L18").replace("StateMachine 15 22","StateMachine 15 18");
+  assert.equal(tree().text,expected,String(warnings.at(-1)));
+  assert(undo(view));assert.equal(tree().text,legacy);
+  p.edit(view,entry());await tick();
+  q('.co-form-preview [data-line="18"] .co-preview-number').dispatchEvent(new window.MouseEvent("click",{bubbles:true,shiftKey:true}));
+  assert.equal(q(".co-declaration-range").value,"L15–18");
+  save();assert.equal(tree().text,expected);
+});
+test("structure conversion matches old method links and renamed fields, keeps notes, aliases and nested IDs, and undoes atomically",async t=>{
+  const {p,view,tree,entry}=oldMachine(t);
+  p.edit(view,entry());await tick();
+  q(".co-convert-class").click();await tick();
+  assert.equal(tree().text,legacy);
+  const preview=q(".co-class-conversion").textContent;
+  assert.match(preview,/L15–22 → L15–18/);
+  assert.match(preview,/type StateFn/);
+  assert.equal(q(convertSave).disabled,false,preview);
+  q(convertSave).click();await tick();
+  const result=tree(),root=result.nodes[0],structure=result.byId.get("co-machine");
+  assert.equal(root.entry.kind,"class",String(warnings.at(-1)));
+  assert.equal(root.entry.ref.url,ref("15-L73").url);
+  assert.equal(structure.parent,root);
+  assert.equal(structure.entry.ref.url,ref("15-L18").url);
+  assert.equal(structure.entry.detail,"[[#^co-state|查看字段]]");
+  assert.equal(structure.entry.lineNotes.get(17),"结束标志");
+  assert.equal(result.byId.get("co-state").entry.fieldType,"StateFn<T>");
+  assert.deepEqual(result.nodes.filter(n=>n.parent===structure).map(n=>n.entry.title).sort(),["State","end_state"]);
+  assert.deepEqual(result.nodes.filter(n=>n.parent===root).map(n=>n.entry.title),["StateMachine","type StateFn","new()","next()","finish()","StateMachine::run()"]);
+  assert.equal(result.byId.get("co-new").entry.note,"用于初始化");
+  assert.equal(result.byId.get("co-log").parent.entry.id,"co-next");
+  assert.equal(result.byId.get("co-other").parent,undefined);
+  assert(!document.querySelector(".co-node-editor"));
+  p.edit(view,root.entry);await tick();q(".co-class-split").click();
+  assert.equal(document.querySelectorAll(".co-class-members input:checked").length,0);
+  q(".co-node-editor .co-form-actions button:not(.co-danger-link)").click();
+  assert(undo(view));assert.equal(tree().text,legacy);
+});
+test("range repair blocks lost annotations and individual fields, updates inherited field links, and enforces field ownership",async t=>{
+  const old=legacy.replace("co-selected 15 15","co-selected 22 22")
+    .replace("  - [finish()", "  - [inherited]("+ref("15-L22").url+") <!-- co-type block --> <!-- co-field StateMachine.all 15 22 --> ^co-all\n  - [finish()");
+  const {p,view,tree,entry}=oldMachine(t,old);
+  p.edit(view,entry());await tick();
+  q(".co-declaration-range").value="15-16";save();
+  assert.match(warnings.at(-1),/行批注/);
+  q(".co-declaration-range").value="17-18";save();
+  assert.match(warnings.at(-1),/字段.*State/);
+  assert.equal(tree().text,old);
+  q(".co-declaration-range").value="15-18";save();await tick();
+  assert.equal(tree().byId.get("co-all").entry.ref.url,ref("15-L18").url);
+  assert.match(tree().text,/co-field StateMachine.all 15 18/);
+  assert.doesNotMatch(tree().text,/co-selected/);
+  p.edit(view,tree().byId.get("co-all").entry);await tick();
+  q(".co-declaration-range").value="22";save();assert.match(warnings.at(-1),/结构体范围/);
+  q(".co-declaration-range").value="17";save();
+  assert.equal(tree().byId.get("co-all").entry.ref.url,ref(17).url);
+});
+test("context conversion of a legacy block can keep original bounds, skip extras and refuses a stale note",async t=>{
+  const old=legacy.replace("co-type struct","co-type block");
+  const {p,view,tree,entry}=oldMachine(t,old);
+  p.order(view,entry(),{type:"convertClass"});await tick();
+  view.dispatch({changes:{from:old.length,insert:"\n编辑中"}});
+  q(convertSave).click();assert.equal(tree().text,old+"\n编辑中");
+  q(".co-class-conversion .co-form-actions button").click();
+  p.order(view,entry(),{type:"convertClass"});await tick();
+  for(const box of document.querySelectorAll(".co-class-conversion input"))box.click();
+  q(convertSave).click();await tick();
+  assert.equal(entry().kind,"struct");
+  assert.equal(entry().ref.url,ref("15-L22").url);
+  assert.equal(tree().nodes.length,8);
+  assert.equal(tree().byId.get("co-machine").parent.entry.kind,"class");
+});

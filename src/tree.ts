@@ -28,7 +28,7 @@ function outlineHeader(value:FormValue) {
   return FORMAT_MARKER+"\n"+heading(value.outlineTitle?.trim() || value.title)+"\n";
 }
 
-function retab(text: string, old: string, next: string): string {
+export function retab(text: string, old: string, next: string): string {
   if (old === next) return text;
   return text.split("\n").map(line => {
     if (!line) return "";
@@ -415,7 +415,22 @@ export class OutlineTree {
     if (parent && parent.index >= n.index && parent.index <= n.index + n.count)
       throw Error("不能将节点移到自身或其子节点下。");
     const updated = nodeText(value,e.id,e.indent,this.text.slice(e.from,e.to),e,this.childIndent(n));
-    if (parent===n.parent && !value.placement) return [{from:e.from,to:e.to,insert:updated}];
+    const changes:Change[]=[{from:e.from,to:e.to,insert:updated}];
+    if(value.ref.url!==e.ref.url&&declaration(e)?.field===""){
+      for(const child of this.nodes.slice(n.index+1,n.index+n.count+1)){
+        if(child.parent!==n)continue;
+        const field=child.entry,d=declaration(field);
+        if(!d?.field||contains(value.ref,field.ref))continue;
+        if(field.ref.url!==e.ref.url)
+          throw Error("新范围不包含字段「"+field.title+"」"+label(field.ref)+"，请先核对字段行号。");
+        // Fields without their own line numbers inherit the structure range.
+        const ref=value.ref;
+        const draft={...field,ref,parentId:e.id,declaration:{name:d.name,field:d.field,root:ref,ref}};
+        changes.push({from:field.from,to:field.to,insert:nodeText(draft,field.id,field.indent,this.text.slice(field.from,field.to),field)});
+      }
+    }
+    if (parent===n.parent && !value.placement) return changes;
+    if(changes.length>1)throw Error("请先保存声明范围，再移动节点。");
     const gap=!parent && !value.placement ? this.root(n).end+1 : this.gap(n.block,parent,value,n);
     return this.relocate(n,parent,gap,updated+this.text.slice(e.to,n.end));
   }

@@ -3,7 +3,7 @@ import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
 import { parseStyle, Style, styleMarker } from "../../style";
 import type { FormValue } from "../../modal";
 import type { Entry } from "../model";
-import {declaration,declarationMarker,hasDeclaration} from "../../declarations";
+import {correctedMarker,declaration,declarationMarker,hasDeclaration,validateDeclaration} from "../../declarations";
 
 export const heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>(?:https|co-git):\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
 const metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^[\]|]+)\|函数定义\]\])?/g;
@@ -73,8 +73,16 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
     const decl=value.declaration?declarationMarker(value.declaration,value.selection||value.ref):"";
     return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+" ^"+id;
   }
-  if(hasDeclaration(current)&&(current.ref.url!==value.ref.url||current.kind!==value.kind))
-    throw Error("结构体与字段的声明范围和类型固定。请另行归档新声明，或添加普通子节点。");
+  const resize=hasDeclaration(current)&&current.ref.url!==value.ref.url;
+  if(resize||hasDeclaration(current)&&current.kind!==value.kind){
+    const prior=declaration(current),next=value.declaration;
+    if(!prior||!next||next.ref.url!==value.ref.url||prior.name!==next.name||prior.field!==(next.field||"")||
+       (current.kind!==value.kind&&(prior.field||value.kind!=="struct")))
+      throw Error("请在编辑窗口调整声明范围，结构名和字段路径不能修改。");
+    validateDeclaration(next,value.ref);
+    for(const line of value.lineNotes.keys())if(line<value.ref.start||line>value.ref.end)
+      throw Error("新范围不包含「"+current.title+"」的行批注 L"+line+"。");
+  }
 
   const old=heading.exec(original)?.groups;
   if (!old || old.id!==id) throw Error("节点格式已变化，无法安全写回。");
@@ -95,7 +103,10 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
     else if(key==="datatype" && changeType) body+=datatype;
     else if(key==="fieldset" && changeGroup) body+=marker;
     else if(key==="status" && !keepStatus) body+=status;
-    else body+=raw;
+    else if(resize&&["decl","field","selected"].includes(key)){
+      const token=correctedMarker(current,value.ref,raw.trimStart());
+      if(token)body+=raw.slice(0,raw.indexOf("<"))+token;
+    }else body+=raw;
   }
   if(changeType&&!current.fieldType)body+=datatype;
   if(changeGroup&&!current.fieldGroup)body+=marker;

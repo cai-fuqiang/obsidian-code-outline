@@ -3,7 +3,7 @@ import type {SyntaxNode} from "@lezer/common";
 import {parser} from "@lezer/rust";
 import type {Declaration} from "./declarations";
 import type {FieldDraft} from "./modal";
-import {contains,fileRange} from "./ranges";
+import {contains,fileRange,expanded} from "./ranges";
 import type {Ref} from "./source";
 
 export type ClassMember={
@@ -14,7 +14,7 @@ export type ClassMember={
   fields?:Omit<FieldDraft,"id">[];
 };
 export type ClassDraft=Omit<ClassMember,"fields">&{id:string;fields?:FieldDraft[]};
-export type RustClass={name:string;members:ClassMember[]};
+export type RustClass={name:string;ref:Ref;members:ClassMember[]};
 
 function* items(list:SyntaxNode) {
   for(let node=list.firstChild;node;node=node.nextSibling){
@@ -25,7 +25,7 @@ function* items(list:SyntaxNode) {
 
 // Parse the whole file so a selection inside a comment, macro or method can
 // never turn into a top-level item just because its surrounding lines are gone.
-export function rustClasses(lines:string[],selection:Ref):RustClass[] {
+export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustClass[] {
   if(!/\.rs$/i.test(selection.path)||selection.end>lines.length)return [];
   const source=Text.of(lines),text=lines.join("\n");
   const start=source.line(selection.start).from,end=source.line(selection.end).to;
@@ -37,6 +37,7 @@ export function rustClasses(lines:string[],selection:Ref):RustClass[] {
     return n?.name==="TypeIdentifier"||n?.name==="ScopedTypeIdentifier"?raw(n).replace(/\s/g,""):"";
   };
   const groups=new Map<string,RustClass>();
+  const aliases=new Map<string,ClassMember>();
   function visit(list:SyntaxNode,scope:string) {
     for(const item of items(list)){
       if(item.from>=end)break;
@@ -45,6 +46,10 @@ export function rustClasses(lines:string[],selection:Ref):RustClass[] {
       if(item.name==="ModItem"&&body){
         visit(body,scope+raw(item.getChild("BoundIdentifier"))+"::");
         continue;
+      }
+      if(aliasesIn&&item.name==="TypeItem"&&item.getChild(";")){
+        const name=raw(item.getChild("TypeIdentifier"));
+        aliases.set(scope+name,{kind:"block",title:"type "+name,ref:range(item)});
       }
       if(!["StructItem","EnumItem","ImplItem","TraitItem"].includes(item.name))continue;
       const ref=range(item);
@@ -59,7 +64,8 @@ export function rustClasses(lines:string[],selection:Ref):RustClass[] {
       const name=impl?path(types.at(-1)):raw(item.getChild("TypeIdentifier"));
       if(!name||impl&&(!body||types.length!==(separator?2:1)))continue;
       const key=scope+(trait?"trait ":"")+name;
-      const group=groups.get(key)??{name:key,members:[] as ClassMember[]};
+      const group=groups.get(key)??{name:key,ref,members:[] as ClassMember[]};
+      group.ref=expanded(group.ref,ref);
       groups.set(key,group);
       const members=group.members;
       if(item.name==="StructItem"){
@@ -95,5 +101,16 @@ export function rustClasses(lines:string[],selection:Ref):RustClass[] {
     }
   }
   visit(parser.parse(text).topNode,"");
+  if(aliasesIn&&aliases.size)for(const group of groups.values()){
+    const scope=group.name.slice(0,group.name.lastIndexOf(":")+1);
+    const within=expanded(aliasesIn,group.ref);
+    const used=new Set<ClassMember>();
+    for(const m of group.members)for(const f of m.fields||[]){
+      const name=/^([A-Za-z_]\w*)\b/.exec(f.fieldType)?.[1];
+      const alias=name&&aliases.get(scope+name);
+      if(alias&&contains(within,alias.ref))used.add(alias);
+    }
+    group.members.push(...used);
+  }
   return [...groups.values()].filter(group=>group.members.length);
 }

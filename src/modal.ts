@@ -11,13 +11,15 @@ import {classEditor} from "./class-editor";
 import type {ClassDraft} from "./rust-class";
 import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
-import type {Declaration} from "./declarations";
+import {declaration,type Declaration} from "./declarations";
+import type {Entry} from "./formats";
+import {parseRange} from "./declaration-picker";
 import type {ArchiveContext} from "./archive-service";
 import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
-import { canAttach, encodeAnnotation, LineNotes } from "./annotations";
+import { canAttach, encodeAnnotation, LineNotes, sameNotes } from "./annotations";
 import { colors, icons, Style } from "./style";
 import { Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
@@ -38,7 +40,9 @@ export class OutlineModal extends CodeOutlineModal {
   private path="";
   private detached?:WorkspaceLeaf;
   private details?:ReturnType<typeof detailEditor>;
-  openFor(view?:EditorView){
+  private convert?: (done:()=>void)=>void;
+  openFor(view?:EditorView,convert?:(done:()=>void)=>void){
+    this.convert=convert;
     this.origin=view;
     this.path=view?filePath(view):"";
     this.open();
@@ -57,7 +61,7 @@ export class OutlineModal extends CodeOutlineModal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string;kind?:Kind}[] = [], private defining?:{ref:Ref;title:string},
+    private remove?: () => void, private newBlock = false, private descendants: Entry[] = [], private defining?:{ref:Ref;title:string},
     private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext, private split?:SplitContext) {
     super(app);
   }
@@ -124,10 +128,20 @@ export class OutlineModal extends CodeOutlineModal {
     typeRow.createSpan({text:"节点类型"});
     const type=kindSelector(typeRow,kind,"co-type");
     type.disabled=!!this.defining||!!this.initial.declaration;
-    if(this.editing&&this.initial.declaration){
+    const bound=this.editing?this.initial.declaration:undefined;
+    let bounds:HTMLInputElement|undefined;
+    if(bound){
       url.readOnly=true;
-      const d=this.initial.declaration;
-      typeRow.textContent=(d.field?"字段 · "+d.name+"."+d.field:"数据结构 · "+d.name)+" · 声明范围固定";
+      typeRow.textContent=bound.field?"字段 · "+bound.name+"."+bound.field:"数据结构 · "+bound.name;
+      if(this.convert)typeRow.createEl("button",{type:"button",text:"转换为 Rust class…",cls:"co-convert-class"}).onclick=()=>submit(false,true);
+      const row=source.createDiv("co-declaration-bounds");
+      preview.before(row);
+      row.createSpan({text:"声明行号"});
+      bounds=row.createEl("input",{type:"text",cls:"co-declaration-range",attr:{"aria-label":"声明行号"}});
+      bounds.value=label(bound.ref);
+      row.createEl("button",{type:"button",text:"预览范围"}).onclick=()=>applyBounds();
+      bounds.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();applyBounds();}};
+      row.createSpan({cls:"co-parent-help",text:"输入起止行或拖选行号，保存后生效。"});
     }
     const structure=structureEditor(fields,this.initial);
     const rust=classEditor(fields,this.editing&&kind==="class"?title.value:undefined,this.descendants,()=>refreshTitle());
@@ -273,12 +287,16 @@ export class OutlineModal extends CodeOutlineModal {
     const review = (next:Ref|null) => {
       recursion?.(next??undefined);
       const previous=this.initial.ref;
-      const excluded=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
+      const outside=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
+      const excluded=outside.filter(e=>!bound||!declaration(e)?.field);
+      const inherited=outside.filter(e=>bound&&declaration(e)?.field&&e.ref.url===previous?.url);
       diff.textContent=previous && next && previous.url!==next.url ? "范围变化  "+label(previous)+" → "+label(next) : "";
       if (confirmRange.dataset.url!==next?.url) confirmBox.checked=false;
       confirmRange.dataset.url=next?.url || "";
       confirmRange.hidden=!excluded.length;
-      affected.textContent=excluded.map(e=>e.title+" "+label(e.ref)).join("、");
+      affected.textContent=excluded.map(e=>e.title+" "+label(e.ref)).join("、")+
+        (inherited.length?"  沿用结构体范围的字段将同步调整："+inherited.map(e=>e.title).join("、"):"")+
+        (bound&&next&&previous?.url!==next.url?" 调整后请核对绑定旧范围的源码关系。":"");
     };
     review(this.initial.ref || null);
     const notes = new Map(this.initial.lineNotes);
@@ -303,6 +321,24 @@ export class OutlineModal extends CodeOutlineModal {
         refreshTitle();
       });
     }
+    const applyBounds=()=>{
+      if(!bound||!bounds)return true;
+      try{
+        const next=parseRange(bound.ref,bounds.value);
+        if(bound.field&&!contains(bound.root,next))throw Error("字段须保留在结构体范围 "+label(bound.root)+" 内。");
+        if(!compatible(next)){
+          const lost=[...notes.keys()].filter(n=>!canAttach(next,n,noteSource));
+          throw Error("新范围不包含行批注 "+lost.map(n=>"L"+n).join("、")+"，请先处理。");
+        }
+        if(next.url!==url.value){
+          if(preview.querySelector<HTMLInputElement>(".co-line-input")?.value.trim())throw Error("请先保存或取消行批注。");
+          if(sourceLines&&next.end>sourceLines.length)throw Error("行号超出文件范围。");
+          url.value=next.url;
+          updatePreview();
+        }
+        return true;
+      }catch(e){new Notice(e instanceof Error?e.message:String(e));bounds.focus();return false;}
+    };
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
@@ -334,13 +370,14 @@ export class OutlineModal extends CodeOutlineModal {
       }, undefined, {
         notes,
         selectRange: (next,whole) => {
-          if(this.editing&&this.initial.declaration){new Notice("声明范围固定，可添加普通子节点记录局部源码。");return false;}
+          if(bound?.field&&!contains(bound.root,next)){new Notice("字段须保留在结构体范围 "+label(bound.root)+" 内。");return false;}
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
             new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");
             return false;
           }
-          if(whole && !kind)updateKind("function");
+          if(bounds)bounds.value=label(next);
+          if(whole && !kind&&!bound)updateKind("function");
           review(next);
           current = this.previewUrl = url.value = next.url;
           void this.routing?.update();
@@ -380,7 +417,8 @@ export class OutlineModal extends CodeOutlineModal {
       next.onclick = () => submit(true);
     }
     const save=actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
-    const submit = (again: boolean) => {
+    const submit = (again: boolean,convert=false) => {
+      if(!applyBounds())return;
       if(root.classList.contains("co-writing"))writing(false);
       if(!this.routing?.active()&&!this.sameNote())return;
       const ref = parseRef(url.value.trim());
@@ -407,6 +445,15 @@ export class OutlineModal extends CodeOutlineModal {
       const value: FormValue = { ...structureValue, ref, style, kind, status:(analysis.value || undefined) as AnalysisStatus|undefined, placement:placement(), outlineTitle:outlineTitle?.value.trim(),target:kind==="call"?this.initial.target:undefined, title: title.value.trim(), note: note.value.trim(),
         detail: detail.value.replace(/\r\n?/g,"\n"),
         lineNotes:notes, parentId: parentSelect.value };
+      if(convert&&this.convert){
+        const old=this.initial;
+        if(value.ref.url!==old.ref?.url||value.title!==old.title||value.note!==old.note||value.detail!==old.detail||
+           value.fields?.length||value.status!==old.status||value.parentId!==old.parentId||value.placement||
+           style.color!==old.style?.color||style.icon!==old.style?.icon||!sameNotes(notes,old.lineNotes!)){
+          new Notice("请先保存当前修改，再转换为 Rust class。");return;
+        }
+        this.convert(()=>this.finish());return;
+      }
       if(this.routing?.active()){void this.routing.save(value,again);return;}
       if (this.saveValue(value, again)) this.finish();
     };

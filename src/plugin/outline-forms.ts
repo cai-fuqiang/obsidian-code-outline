@@ -1,5 +1,7 @@
 import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
+import {canConvertClass} from "../class-conversion";
+import {ClassConversionModal} from "../class-conversion-modal";
 import { declaration } from "../declarations";
 import { filePath } from "../definitions";
 import { proseEditor } from "../field-access";
@@ -102,6 +104,19 @@ export function createOutlineForms(ctx: Context) {
     return ctx.writes.commit(view,tree,()=>tree.edit(n,value),entry.id,parentId,undefined,true);
   }
 
+  function convertClass(view:EditorView,entry:Entry,done?:()=>void) {
+    const tree=ctx.tree(view),n=tree.byId.get(entry.id),path=filePath(view);
+    if(!n||n.entry.from!==entry.from||n.entry.ref.url!==entry.ref.url||!canConvertClass(n.entry)){
+      new Notice("数据结构已变化，请重新打开。");return;
+    }
+    new ClassConversionModal(ctx.app,ctx.store,tree,entry.id,plan=>{
+      if(filePath(view)!==path){new Notice("原笔记已切换，请重新打开。");return false;}
+      const saved=ctx.writes.commit(view,tree,()=>[plan.change],plan.classId,plan.parentId,undefined,false,plan.parents);
+      if(saved)done?.();
+      return saved;
+    }).open();
+  }
+
   function edit(view: EditorView, entry: Entry, placement?:Placement): void {
     const tree = ctx.tree(view);
     const n = tree.byId.get(entry.id);
@@ -117,7 +132,9 @@ export function createOutlineForms(ctx: Context) {
       value => ctx.writes.placed(view,value,ctx.writes.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId,undefined,false,undefined,value)),
       () => { if (ctx.writes.unchanged(view, tree.text)) remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
-    ).openFor(view);
+    ).openFor(view,canConvertClass(n.entry)&&n.parent?.entry.kind!=="class"?done=>{
+      if(ctx.writes.unchanged(view,tree.text))convertClass(view,n.entry,done);
+    }:undefined);
   }
 
   function remove(view: EditorView, entry: Entry): void {
@@ -187,5 +204,5 @@ export function createOutlineForms(ctx: Context) {
       separate && preferredParent==="" && tree.nodes.length ? ctx.writes.splitContext(view,tree) : undefined).openFor(view);
   }
 
-  return { add, edit, remove, fromSelection, changeStatus, annotate, renameOutline };
+  return { add, edit, convertClass, remove, fromSelection, changeStatus, annotate, renameOutline };
 }

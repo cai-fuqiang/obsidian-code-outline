@@ -1,10 +1,11 @@
-import type {Kind} from "./kinds";
-import {label} from "./ranges";
+import type {Entry} from "./formats";
+import {declaration} from "./declarations";
+import {label,sameFile} from "./ranges";
 import {rustClasses,type ClassDraft,type ClassMember,type RustClass} from "./rust-class";
 import type {Ref} from "./source";
 import {allocateId} from "./transfer";
 
-export function classEditor(form:HTMLElement,existingTitle:string|undefined,descendants:{ref:Ref;title:string;kind?:Kind}[],refresh:()=>void){
+export function classEditor(form:HTMLElement,existingTitle:string|undefined,descendants:Entry[],refresh:()=>void){
   const panel=form.createDiv("co-class-editor");
   const toggle=panel.createEl("label");
   const split=toggle.createEl("input",{type:"checkbox",cls:"co-class-split"});
@@ -15,8 +16,10 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
   const list=panel.createDiv("co-class-members");
   let groups:RustClass[]=[],current="",loaded=false;
   const selected=()=>groups[picker.selectedIndex];
-  const key=(item:{ref:Ref;title:string;kind?:Kind})=>JSON.stringify([item.ref.url,item.kind,item.title]);
+  const key=(item:Pick<Entry,"ref"|"title"|"kind">)=>JSON.stringify([item.ref.url,item.kind,item.title]);
   const saved=new Set(descendants.map(key));
+  const structures=descendants.filter(e=>declaration(e)?.field==="");
+  const methods=new Set(descendants.filter(e=>e.kind==="function").map(e=>e.ref.url));
   const choices=new Map<HTMLInputElement,ClassMember>();
   const show=()=>{
     picker.hidden=groups.length<2;
@@ -29,8 +32,13 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
       hint.textContent=!loaded?"请等待源码加载，或取消自动拆分。":"未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
       return;
     }
+    const methodCounts=new Map<string,number>();
+    for(const m of group.members)if(m.kind==="function")methodCounts.set(m.ref.url,(methodCounts.get(m.ref.url)??0)+1);
     for(const member of group.members){
-      const prior=saved.has(key(member));
+      const prior=saved.has(key(member))||
+        (member.kind==="function"&&methodCounts.get(member.ref.url)===1&&methods.has(member.ref.url))||
+        (!!member.declaration&&structures.some(e=>declaration(e)?.name===member.declaration?.name&&
+          sameFile(e.ref,member.ref)&&e.ref.start<=member.ref.end&&e.ref.end>=member.ref.start));
       const row=list.createEl("label");
       const box=row.createEl("input",{type:"checkbox"});
       box.disabled=prior;
@@ -40,7 +48,7 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
       if(member.fields?.length)name.createEl("small",{text:member.fields.map(f=>f.field+" "+label(f.ref)).join("、")});
       row.createEl("small",{text:label(member.ref)});
     }
-    hint.textContent="按源码顺序添加勾选项。已有的同名同类型、同范围成员会跳过。";
+    hint.textContent="按源码顺序添加勾选项。已记录的声明和方法会跳过。";
   };
   split.onchange=show;
   picker.onchange=()=>{show();refresh();};

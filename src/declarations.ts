@@ -1,5 +1,5 @@
 import type {Entry} from "./formats/model";
-import {contains,fileRange} from "./ranges";
+import {contains,fileRange,sameFile} from "./ranges";
 import type {Ref} from "./source";
 import {scanC} from "./structure";
 
@@ -34,6 +34,17 @@ export function declaration(e:Entry) {
 }
 export function hasDeclaration(e:Entry){
   return e.unknownMetadata.some(t=>/^<!--\s*co-(decl|field)\b/.test(t));
+}
+
+// A range correction can change only these tokens. Keep all other metadata verbatim.
+export function correctedMarker(entry:Entry,ref:Ref,token:string){
+  const d=declaration(entry);
+  if(!d||!sameFile(entry.ref,ref))throw Error("声明范围只能在同一文件、同一提交内调整。");
+  if(/^<!-- co-(decl struct|field) /.test(token))
+    return token.replace(/ \d+ \d+ -->$/," "+ref.start+" "+ref.end+" -->");
+  const selected=/^<!-- co-selected (\d+) (\d+) -->$/.exec(token);
+  if(selected&&(Number(selected[1])<ref.start||Number(selected[2])>ref.end))return "";
+  return token;
 }
 
 // Accept a type followed by ordinary pointer/scalar/array declarators.

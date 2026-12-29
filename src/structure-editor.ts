@@ -15,7 +15,7 @@ export function structureEditor(form:HTMLElement,initial:Partial<FormValue>) {
   if(existing?.field){
     const type=input(panel.createEl("label",{text:"字段类型"}),"co-field-type","字段类型","留空时从源码推断");
     type.value=initial.fieldType||"";
-    return {panel,update:()=>{},read:()=>({fieldType:type.value.trim()})};
+    return {panel,update:()=>{},read:(ref:Ref)=>({fieldType:type.value.trim(),declaration:{...existing,ref}})};
   }
   const name=input(panel.createEl("label",{text:"结构名"}),"co-struct-name","结构名","留空使用标题中的标识符，如 dentry");
   const prior=initial.existingFields||[];
@@ -48,7 +48,7 @@ export function structureEditor(form:HTMLElement,initial:Partial<FormValue>) {
     if(panel.hidden)return {};
     const identifier=name.value.trim()||/^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(title)?.[1];
     if(!identifier){name.focus();throw Error("请填写结构名，例如 dentry。标题可以使用中文。");}
-    const declaration=owner||{name:identifier,root:ref,ref};
+    const declaration=existing?{...existing,root:ref,ref}:owner||{name:identifier,root:ref,ref};
     validateDeclaration(declaration,ref);
     const fields:FieldDraft[]=[], used=new Set(prior), ids=new Set<string>();
     for(const row of drafts.values()){

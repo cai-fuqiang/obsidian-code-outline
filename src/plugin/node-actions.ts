@@ -23,7 +23,7 @@ import type CodeOutlinePlugin from "../main";
 import { freshId } from "./outline-writes";
 
 type Context = Pick<CodeOutlinePlugin,
-  "app" | "bridge" | "edit" | "fieldAccess" | "index" | "library" |
+  "app" | "bridge" | "forms" | "edit" | "fieldAccess" | "index" | "library" |
   "linkDefinition" | "noteLinks" | "orders" | "reader" | "references" | "sharing" |
   "store" | "transfers" | "tree" | "writes">;
 
@@ -36,6 +36,7 @@ export function createNodeActions(ctx: Context) {
     try {
       switch(request.type) {
         case "share":case "shareTree":return ctx.sharing.open({type:request.type==="share"?"single":"tree",path:filePath(view),id:entry.id},view);
+        case "convertClass":return ctx.forms.convertClass(view,entry);
         case "edit":return ctx.edit(view,entry);
         case "transfer":return transfer(view,entry);
         case "splitOutline":{

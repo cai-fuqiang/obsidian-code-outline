@@ -2,7 +2,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
-import { declaration, declarationMarker, hasDeclaration } from "../declarations";
+import { correctedMarker, declaration, declarationMarker, hasDeclaration } from "../declarations";
 import { filePath } from "../definitions";
 import type { FormValue } from "../modal";
 import { revealParents } from "../outline";
@@ -48,6 +48,8 @@ export function createOutlineWrites(ctx: Context) {
         const retained=next.byId.get(node.entry.id)?.entry;
         const metadata=node.entry.id===id&&form?.kind==="struct"&&form.declaration&&!hasDeclaration(node.entry)
           ? [...node.entry.unknownMetadata,declarationMarker(form.declaration,form.ref).trim()]
+          : retained&&hasDeclaration(node.entry)&&retained.ref.url!==node.entry.ref.url
+          ? node.entry.unknownMetadata.map(token=>correctedMarker(node.entry,retained.ref,token)).filter(Boolean)
           : node.entry.unknownMetadata;
         if (retained && (retained.unknownMetadata.length!==metadata.length ||
           retained.unknownMetadata.some((raw,i)=>raw!==metadata[i]))) {
