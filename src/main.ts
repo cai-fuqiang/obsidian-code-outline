@@ -99,11 +99,12 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
     this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
-    this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node));
+    this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node),this.favorites);
     this.registerView?.(ANNOTATION_VIEW,annotationView);
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
     this.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
+    this.addCommand({id:"knowledge-search",name:"聚焦源码知识库搜索",callback:()=>void this.library.show(true).catch(e=>new Notice(String(e)))});
     this.addRibbonIcon("library","打开源码知识库",showLibrary);
     const invalidate=(path:string)=>{if(/\.md$/i.test(path))this.noteRevision++;this.index.invalidate(path);this.refs.changed();this.bridge?.changed();this.library.changed();};
     if(this.app.vault) {

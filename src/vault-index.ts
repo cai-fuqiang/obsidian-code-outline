@@ -38,12 +38,15 @@ export function identicalRange(a:Ref,b:Ref) {
   return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end;
 }
 export function identicalSource(a:Entry,b:Entry) {return identicalRange(a.ref,b.ref);}
+export function searchFields({path,entry,version}:IndexedNode){
+  const decl=declaration(entry);
+  return [path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()];
+}
 export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) {
   const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
-  return nodes.filter(({path,entry,version})=>{
-    if(definitions && !definitionNode(entry))return false;
-    const decl=declaration(entry);
-    const corpus=norm([path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()].join("\n"));
+  return nodes.filter(node=>{
+    if(definitions && !definitionNode(node.entry))return false;
+    const corpus=norm(searchFields(node).join("\n"));
     return terms.every(term=>corpus.includes(term));
   });
 }

@@ -13,9 +13,15 @@ import {label} from "./ranges";
 type Favorite={path:string;id:string;url:string};
 export class Favorites {
   private key:string;
+  private session?:Favorite[];
+  onChange?:()=>void;
   constructor(app:App){this.key="favorites:"+noteScope(app,"nodes");}
   read():Favorite[]{
-    const list:unknown=JSON.parse(readState(window.localStorage,this.key)||"[]");
+    if(this.session)return this.session.slice();
+    let raw:string|undefined|null;
+    try{raw=readState(window.localStorage,this.key);}
+    catch{this.session=[];return [];}
+    const list:unknown=JSON.parse(raw||"[]");
     if(!Array.isArray(list)||!list.every((f:unknown):f is Favorite=>!!f&&typeof f==="object"&&
       "path" in f&&typeof f.path==="string"&&"id" in f&&typeof f.id==="string"&&"url" in f&&typeof f.url==="string"))throw Error("收藏数据异常。");
     return list;
@@ -27,7 +33,14 @@ export class Favorites {
       if(!list.some(f=>f.path===node.path&&f.id===node.entry.id&&f.url===node.entry.ref.url))
         list.push({path:node.path,id:node.entry.id,url:node.entry.ref.url});
     }
-    writeState(window.localStorage,this.key,JSON.stringify(list));
+    try{
+      if(this.session||!window.localStorage)throw Error();
+      writeState(window.localStorage,this.key,JSON.stringify(list));
+    }catch{
+      new Notice("本机存储不可用，收藏更改只在本次会话有效。");
+      this.session=list;
+    }
+    this.onChange?.();
   }
   toggle(node:IndexedNode){
     const old=this.read().find(f=>f.path===node.path&&f.id===node.entry.id&&f.url===node.entry.ref.url);
