@@ -12423,6 +12423,7 @@ var _KnowledgePanel = class _KnowledgePanel {
   }
   entryView(host, visible, target) {
     const graph = this.graph, service = this.library.entries, tree = graph.tree;
+    host.addClass("co-k-entries");
     const sections2 = graph.sections();
     const marked = new Set([...graph.manual].map(identity2));
     for (const [id, name2] of service.marks) if (!marked.has(id)) {
@@ -12445,13 +12446,17 @@ var _KnowledgePanel = class _KnowledgePanel {
         const line = last.record?.line ?? last.site.entry.ref.start;
         const go = (to, line2) => void service.visit(to, route, line2).catch((e) => new import_obsidian33.Notice(String(e)));
         b.onclick = () => go(node);
-        const site = row.createEl("button", { type: "button", cls: "co-k-trace", text: (back ? "循环 · " : "") + (last.record ? "条件 " : "") + "L" + line });
+        const site = row.createEl("button", { type: "button", cls: "co-k-trace co-k-site" });
+        if (back) site.createSpan({ text: "循环" });
+        if (last.record) site.createSpan({ text: "条件" });
+        site.createSpan({ text: "L" + line });
         site.title = [last.site.entry.ref.path, last.record?.condition, last.record?.evidence?.url].filter(Boolean).join("\n");
         site.onclick = () => go(last.site, line);
       }
       const count = tree.group(branch2).total;
       if (back || !count) return;
       const children = box.createDiv("co-k-indent co-k-downstream");
+      children.style.setProperty("--co-k-depth", String(route.edges.length + 2));
       const toggle2 = iconButton(row, "chevron-right", "展开下游 " + node.entry.title, () => {
         this.expand.set(key3, !!children.hidden);
         this.persistFolds();

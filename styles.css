@@ -1352,7 +1352,36 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
   color:var(--text-muted); background:transparent; padding:3px; height:auto; font-variant-numeric:tabular-nums;
 }
 .co-knowledge button.co-k-trace:is(:hover,:focus-visible) {color:var(--text-accent); background:var(--background-modifier-hover);}
-.co-knowledge .co-k-downstream .co-k-downstream .co-k-downstream {margin-left:0; padding-left:0; border:0;}
+/* Entry rows keep the full selection width. Only the contents are indented. */
+.co-knowledge .co-k-entries {min-width:min-content; --co-k-depth:0; --co-k-step:16px;}
+.co-k-entries .co-k-indent {
+  --co-k-depth:1;
+  position:relative; padding:0; margin:0; border:0;
+}
+.co-k-entries .co-k-indent::before {
+  content:""; position:absolute; inset-block:0; pointer-events:none;
+  inset-inline-start:calc((var(--co-k-depth) - 1) * var(--co-k-step) + 10px);
+  border-inline-start:1px solid var(--background-modifier-border);
+}
+.co-k-entries .co-k-row:has(> .co-k-node) {
+  display:grid; grid-template-columns:20px minmax(5.5em,1fr) minmax(2.6em,max-content) 20px minmax(3.2em,max-content);
+  gap:0; padding-inline-start:calc(var(--co-k-depth) * var(--co-k-step)); border-radius:5px;
+}
+.co-k-entries .co-k-row > [aria-expanded] {grid-column:1; justify-self:center;}
+.co-k-entries .co-k-row > .co-k-node {grid-column:2;}
+.co-k-entries .co-k-type {width:14px; justify-content:center;}
+.co-k-entries .co-k-row > .co-k-trace {grid-column:3; justify-self:stretch; padding-inline:0;}
+.co-k-entries .co-k-row > .co-k-star {grid-column:4; padding-inline:3px;}
+.co-k-entries .co-k-row > .co-k-site {
+  grid-column:5; display:grid; justify-content:end; justify-items:end; padding-inline-end:3px;
+}
+.co-k-entries .co-k-row:has(> .co-k-node:hover) {background:var(--background-modifier-hover);}
+.co-k-entries .co-k-row:has(> .co-k-node[aria-current="true"]) {
+  background:var(--background-modifier-active-hover); box-shadow:inset 2px 0 var(--interactive-accent);
+}
+.co-knowledge .co-k-entries button.co-k-node:is(:hover,[aria-current="true"]) {
+  background:transparent; box-shadow:none;
+}
 .co-knowledge .co-k-type[aria-label] {font-size:1.16em; line-height:1;}
 .co-knowledge .co-k-row > button[aria-expanded] {padding:2px;}
 .co-knowledge .co-k-row > button[aria-expanded] svg {width:14px; height:14px;}
