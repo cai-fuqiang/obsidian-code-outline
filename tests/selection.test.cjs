@@ -56,7 +56,7 @@ test("reverse drag extracts a child without reloading; source, position, embedde
   assert.equal(v.dom.querySelectorAll(".co-track").length,6);
   assert.match(el(".co-track").getAttribute("aria-label"),/^定位 /);
   assert(el(".co-preview-row.co-annotated .co-embedded.co-expanded"));
-  assert.equal(el(".co-embedded-note").textContent,"**note**");
+  assert.equal(el(".co-embedded-note strong").textContent,"note");
   assert(!el(".co-embedded").textContent.includes("branch"));
   click(".co-compact");assert.equal(v.dom.querySelectorAll(".co-preview-row[hidden]").length,5);
   assert(!el(".co-embedded").classList.contains("co-expanded"));
@@ -330,6 +330,64 @@ test("context Shift selection can be copied and assigned to current node without
   assert.equal(result.nodes[1].entry.ref.url,link(32,36));
   assert(!root().querySelector(".co-embedded"));
   assert(undo(v));assert.equal(tree().text,parent);
+});
+
+test("inline summaries format code and emphasis without changing the Markdown being edited",async t=>{
+  const note="`factory.template_pool` 必须是 ==绝对路径==，否则 **返回** *None* ~~旧值~~";
+  const text=[parent,item("branch",14,16,1).replace("**branch**",note)].join("\n");
+  const {el,click,tree}=await open(t,text);
+  const brief=el(".co-embedded-note");
+  for(const [tag,value] of [["code","factory.template_pool"],["mark","绝对路径"],["strong","返回"],["em","None"],["del","旧值"]])
+    assert.equal(q(brief,tag).textContent,value);
+  click(".co-annotation-mode button:first-child");
+  click(".co-embedded-note code");
+  assert(el('[data-line="15"]').hidden);
+  click(".co-embedded-note strong");
+  assert(!el('[data-line="15"]').hidden);
+  q(brief,"mark").dispatchEvent(new window.MouseEvent("dblclick",{bubbles:true}));
+  const label=[...document.querySelectorAll(".co-modal label")].find(l=>l.textContent==="简注");
+  assert.equal(q(label,"input").value,note);
+  assert.equal(tree().text,text);
+});
+
+test("summary links open relative to the source without folding, editing or triggering fold hover",async t=>{
+  const note="参考 [[目录/笔记#^co-test|定义]] 与 [**说明**](https://example.org/doc)";
+  const text=[parent,item("branch",14,16,1).replace("**branch**",note)].join("\n");
+  const {p,el,root,tree}=await open(t,text);
+  const opened=[];
+  p.app.workspace.openLinkText=(...args)=>opened.push(args);
+  const brief=el(".co-embedded-note"),link=q(brief,"a.internal-link");
+  assert.equal(link.textContent,"定义");
+  assert(!link.closest("button"));
+  link.focus();
+  assert(!root().querySelector(".co-fold-preview,.co-annotation-card"));
+  link.click();
+  link.dispatchEvent(new window.MouseEvent("click",{ctrlKey:true,bubbles:true,cancelable:true}));
+  link.dispatchEvent(new window.MouseEvent("dblclick",{bubbles:true}));
+  assert.deepEqual(opened,[["目录/笔记#^co-test","Sample.md",false],["目录/笔记#^co-test","Sample.md",true]]);
+  assert(!document.querySelector(".co-modal"));
+  const external=q(brief,"a[target=_blank]");
+  assert.equal(external.href,"https://example.org/doc");
+  external.addEventListener("click",e=>e.preventDefault());
+  q(external,"strong").click();
+  assert.equal(el(".co-embedded-title").getAttribute("aria-expanded"),"true");
+  brief.click();
+  assert.equal(el(".co-embedded-title").getAttribute("aria-expanded"),"false");
+  assert.equal(tree().text,text);
+});
+
+test("briefs keep code literal, omit block rendering and never mount images or raw HTML",async t=>{
+  const note="# `[[不是链接]] ==x== <T>` ![[图.png]] ![图](https://example.org/image) <img src=x> [x](javascript:void(0))";
+  const text=[parent,item("branch",14,16,1).replace("**branch**",note),
+    "  - [详情]("+link(20,22)+") ^co-detail","    <!-- co-detail -->","    **首行** `a == b`","    下一行","    <!-- /co-detail -->"].join("\n");
+  const {el,tree}=await open(t,text);
+  const brief=el(".co-embedded-note");
+  assert.equal(q(brief,"code").textContent,"[[不是链接]] ==x== <T>");
+  assert(!brief.querySelector("img,a,h1,mark,p,pre"));
+  assert(brief.textContent.includes("![[图.png]]"));
+  assert.equal(el(".co-detail-excerpt strong").textContent,"首行");
+  assert.equal(el(".co-detail-excerpt").textContent,"首行 a == b");
+  assert.equal(tree().text,text);
 });
 
 test("annotation column keeps descriptions, uses lone titles and shows ranges for collapsed notes",async t=>{

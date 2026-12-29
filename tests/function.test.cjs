@@ -91,9 +91,12 @@ test("reader keeps one source, handles bidirectional location, editing and undo 
   assert.equal(root.querySelectorAll(".co-preview-row").length,9);
   act('[aria-label="定位子节点 L6"]');assert.match(q(".is-active",root).textContent,/increment/);
   act('[title="编辑 increment"]');
-  document.querySelectorAll(".co-modal input")[2].value="important";
+  document.querySelectorAll(".co-modal input")[2].value="==important== `x++`";
   click('[title="蓝色"]');click(".co-modal .mod-cta");await tick();
   assert.match(q(".is-active",root).textContent,/important/);
+  assert.equal(q(".co-embedded-note mark",root).textContent,"important");
+  assert.equal(q(".co-embedded-note code",root).textContent,"x++");
+  assert(v.state.doc.toString().includes("==important== `x++`"));
   assert.equal(q(".is-active",root).dataset.color,"blue");
   act('[title="撤销笔记修改"]');await tick();act('[title="撤销笔记修改"]');await tick();
   assert.equal(v.state.doc.toString(),doc+"\n\nordinary");

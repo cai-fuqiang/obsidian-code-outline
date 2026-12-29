@@ -3,6 +3,7 @@ import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
 import { styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
+import { inlineNote, type OpenLink } from "./inline-note";
 import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
@@ -277,7 +278,7 @@ export function annotationColumn(row:HTMLElement) {
 
 // Keep every overlapping range individually accessible.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
-  folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>) {
+  folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>,openLink?:OpenLink) {
   if (!tools.children.length) return;
   const linked=new Map(tools.children.map(c=>[c.id,c]));
   const headers = new Map<string,HTMLButtonElement>();
@@ -388,10 +389,24 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     headers.set(child.id,toggle);
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
     const caption=summary.createSpan({cls:"co-embedded-label",text:label(ref)});
-    if (note) summary.createSpan({text:note,cls:"co-embedded-note"});
     const prose=child.detail&&proseEditor(child.detail).prose.trim();
-    if(!note && prose) summary.createSpan({text:prose.split("\n")[0],cls:"co-embedded-note co-detail-excerpt"});
-    if(!note && !prose){
+    if(note || prose){
+      const brief=summary.createSpan({cls:"co-embedded-note"});
+      if(!note)brief.addClass("co-detail-excerpt");
+      inlineNote(brief,note || prose.split("\n",1)[0],openLink);
+      // Links must be independently focusable, outside the fold button.
+      if(brief.querySelector("a")){
+        chip.append(brief);
+        toggle.setAttribute("aria-label",label(ref)+" "+brief.textContent);
+        brief.onclick=e=>{
+          e.stopPropagation();
+          if(!(e.target as Element).closest("a"))toggleRange(child.id);
+        };
+        brief.ondblclick=e=>{
+          if((e.target as Element).closest("a"))e.stopPropagation();
+        };
+      }
+    }else{
       caption.textContent=child.definitionTitle || child.title.trim() || label(ref);
       if(child.target && !child.definitionTitle)void tools.externalTitle?.(child.target).then(title=>{
         if(title)caption.textContent=title;

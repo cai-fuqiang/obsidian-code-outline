@@ -46,7 +46,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   const entries=new Map(tools.children.map(e=>[e.id,e]));
   const trigger=(node:EventTarget|null)=>{
     const el=node as Element|null;
-    if(!el?.closest || el.closest(".co-embedded-actions,.co-call-target"))return null;
+    if(!el?.closest || el.closest(".co-embedded-actions,.co-call-target,.co-embedded-note a"))return null;
     return el.closest<HTMLElement>(".co-embedded,.co-line-note-text,.co-track");
   };
   let card:HTMLElement|undefined,anchor:HTMLElement|undefined;

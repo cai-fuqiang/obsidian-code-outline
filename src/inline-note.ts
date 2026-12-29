@@ -1,0 +1,62 @@
+import {Lexer, Marked, type Token} from "marked";
+
+export type OpenLink=(href:string,event:MouseEvent)=>void;
+
+// Only lex inline syntax. Running a full note renderer for each row would also
+// start embeds and Markdown post-processors while the source is being laid out.
+const notes=new Marked({extensions:[{
+  name:"annotation",level:"inline",
+  start:src=>src.search(/==|!?\[\[/),
+  tokenizer(src){
+    const wiki=/^(!?)\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/.exec(src);
+    if(wiki){
+      const [raw,embed,href,alias]=wiki;
+      if(embed)return {type:"text",raw,text:raw};
+      return {type:"wiki",raw,href:href.trim(),text:alias||href};
+    }
+    const highlight=/^==(?![=\s])(.+?)(?<!\s)==(?!=)/.exec(src);
+    if(highlight)return {type:"mark",raw:highlight[0],tokens:this.lexer.inlineTokens(highlight[1])};
+  }
+}]});
+
+export function inlineNote(el:HTMLElement,text:string,openLink?:OpenLink){
+  if(!/[`*_~\\\[]|==|https?:\/\/|www\./i.test(text)){el.textContent=text;return;}
+  function append(parent:HTMLElement,tokens:Token[],inLink=false){
+    for(const token of tokens){
+      switch(token.type){
+        case "codespan":
+          parent.createEl("code",{text:token.text});
+          break;
+        case "strong":case "em":case "del":case "mark":
+          append(parent.createEl(token.type),token.tokens!,inLink);
+          break;
+        case "wiki":case "link":{
+          const href=token.href.trim();
+          const external=token.type==="link" && /^https?:\/\//i.test(href);
+          if(inLink || !href || (!external && (!openLink || /^[a-z][\w+.-]*:/i.test(href)))){
+            parent.append(token.raw);
+            break;
+          }
+          const link=parent.createEl("a");
+          if(external){
+            link.href=href;
+            link.target="_blank";
+            link.rel="noopener noreferrer";
+          }else{
+            link.addClass("internal-link");
+            link.dataset.href=href;
+            link.href="#";
+            link.onclick=e=>openLink!(href,e);
+          }
+          if(token.type==="wiki")link.textContent=token.text;
+          else append(link,token.tokens!,true);
+          break;
+        }
+        case "escape":case "text":parent.append(token.text);break;
+        default:parent.append(token.raw); // HTML and images stay literal.
+      }
+    }
+  }
+  try{append(el,Lexer.lexInline(text,notes.defaults));}
+  catch{el.textContent=text;}
+}
