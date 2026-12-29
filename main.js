@@ -3304,6 +3304,64 @@ function modeSwitch(actions, code, mode, onChange) {
   update(mode);
   return group;
 }
+function initialRanges(host) {
+  try {
+    return readState(host.ownerDocument.defaultView?.localStorage, "show-ranges") === "true";
+  } catch {
+    return false;
+  }
+}
+function drawBrackets(children, rows) {
+  const ends = [0, 0, 0];
+  const ordered = [...children].sort((a3, b) => a3.ref.start - b.ref.start || b.ref.end - a3.ref.end);
+  for (const { ref, style } of ordered) {
+    const lane = ends.findIndex((end2) => end2 < ref.start);
+    if (lane < 0) continue;
+    ends[lane] = ref.end;
+    for (let n = ref.start; n <= ref.end; n++) {
+      const number = rows.get(n)?.querySelector(".co-preview-number");
+      if (!number) continue;
+      const rail = number.createSpan({ cls: "co-range-bracket", attr: { "aria-hidden": "true" } });
+      rail.dataset.color = style.color;
+      rail.style.setProperty("--co-lane", String(lane));
+      if (n === ref.start) rail.addClass("co-range-start");
+      if (n === ref.end) rail.addClass("co-range-end");
+    }
+  }
+}
+function rangeSwitch(actions, code, children, rows, marked, enabled, onChange) {
+  const button5 = actions.createEl("button", { type: "button", cls: "co-toggle-ranges", text: "代码范围" });
+  button5.title = "常显所有节点的代码范围";
+  let drawn = false;
+  const update = () => {
+    button5.setAttribute("aria-pressed", String(enabled));
+    code.classList.toggle("co-show-ranges", enabled);
+    if (!enabled && !drawn) return;
+    if (!drawn) {
+      drawBrackets(children, rows);
+      drawn = true;
+    }
+    for (const [line, color] of marked) {
+      const row = rows.get(line);
+      if (!row) continue;
+      if (enabled) row.dataset.color = color;
+      else delete row.dataset.color;
+    }
+  };
+  button5.onclick = (event) => {
+    event.stopPropagation();
+    const mark = bookmark(code, "");
+    enabled = !enabled;
+    update();
+    onChange(enabled);
+    restorePosition(code, mark);
+    try {
+      writeState(code.ownerDocument.defaultView?.localStorage, "show-ranges", String(enabled));
+    } catch {
+    }
+  };
+  update();
+}
 function annotationHover(root, code, tools, rows, tree, renderer) {
   const doc = root.ownerDocument;
   const entries = new Map(tools.children.map((e) => [e.id, e]));
@@ -3325,21 +3383,22 @@ function annotationHover(root, code, tools, rows, tree, renderer) {
     for (let n = start2; n <= last; n++) {
       const row = rows.get(n);
       if (!row || row.hidden) continue;
+      highlighted.push({ row, color: row.dataset.color });
       row.dataset.color = entry.style.color;
       row.classList.add("co-fold-preview");
-      highlighted.push(row);
     }
-    highlighted[0]?.classList.add("co-fold-start");
-    highlighted[highlighted.length - 1]?.classList.add("co-fold-end");
+    highlighted[0]?.row.classList.add("co-fold-start");
+    highlighted[highlighted.length - 1]?.row.classList.add("co-fold-end");
     target.classList.add("co-fold-anchor");
     tree?.highlight(entry.id);
     return expanded2 ? "点击折叠" : "点击展开";
   };
   const close = () => {
     window.clearTimeout(timer);
-    for (const row of highlighted) {
+    for (const { row, color } of highlighted) {
       row.classList.remove("co-fold-preview", "co-fold-start", "co-fold-end");
-      delete row.dataset.color;
+      if (color === void 0) delete row.dataset.color;
+      else row.dataset.color = color;
     }
     highlighted.length = 0;
     anchor?.classList.remove("co-fold-anchor");
@@ -6129,7 +6188,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
   const linked = new Map(tools.children.map((c) => [c.id, c]));
   const headers = /* @__PURE__ */ new Map();
   const starts = /* @__PURE__ */ new Set();
-  const marked = /* @__PURE__ */ new Set();
+  const marked = /* @__PURE__ */ new Map();
   const closedByTree = (id) => !!tools.tree?.closed.has(id);
   const fold = (change, expand = []) => {
     if (busy()) {
@@ -6195,7 +6254,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
     const { ref, style } = child;
     for (let n = ref.start; n <= ref.end; n++) {
       if (marked.has(n)) continue;
-      marked.add(n);
+      marked.set(n, style.color);
       const gutter = rows.get(n)?.querySelector(".co-line-gutter");
       if (!gutter) continue;
       const mark = button(gutter, "", () => {
@@ -6260,6 +6319,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
     } else {
       caption.textContent = child.title.trim() || label(ref);
     }
+    if (note2 || caption.textContent !== label(ref)) summary.dataset.range = label(ref);
     if (tools.status) {
       const badge = button(chip, "", () => tools.status?.(child), "co-embedded-status");
       badge.title = child.status ? "修改分析状态 · " + statusLabel(child.status) : "设置分析状态";
@@ -6297,6 +6357,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
       toggle2.insertBefore(tag2, summary);
       if (!hasBrief && title) {
         caption.textContent = title;
+        summary.dataset.range = label(ref);
         if (distinct) summary.createSpan({ cls: "co-site-title", text: site });
       }
       const row2 = chip.createSpan({ cls: "co-definition-row" });
@@ -6324,7 +6385,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
   const tree = annotationTree(code, tools.children, headers);
   refresh();
   tools.controls?.(refresh, toggleRange, () => fold(() => folded.clear(), tools.children.filter((c) => closedByTree(c.id)).map((c) => c.id)));
-  return { refresh, tree };
+  return { refresh, tree, marked };
 }
 
 // src/preview.ts
@@ -6402,6 +6463,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let revision2 = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
   let hideAnnotations = false;
+  let showRanges = initialRanges(root);
   let mode = initialMode(root);
   let disposeHover;
   const notes2 = new Map(annotations?.notes);
@@ -7024,6 +7086,9 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     if (tools && picker) {
       const active = picker;
       const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.());
+      if (embedded) rangeSwitch(actions, code, tools.children, rows, embedded.marked, showRanges, (next) => {
+        showRanges = next;
+      });
       if (embedded || notes2.size) disposeHover = annotationHover(root, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
       const nav = navigation({
         code,

@@ -509,8 +509,8 @@
   font-family:var(--font-text,system-ui);font-size:1em;line-height:1.45;
   border-bottom:1px solid var(--co-line);box-shadow:0 3px 8px #10102009;
 }
-.co-preview button.co-layout {white-space:nowrap;font-size:.92em;margin-right:.25em}
-.co-preview button.co-layout[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint)}
+.co-preview button:is(.co-layout,.co-toggle-ranges) {white-space:nowrap;font-size:.92em;margin-right:.25em}
+.co-preview button:is(.co-layout,.co-toggle-ranges)[aria-pressed=true] {color:var(--co-purple);background:var(--co-tint)}
 
 .co-preview .co-selection select,.co-preview .co-note-owner,.co-preview .co-overlap {
   max-width:100%;min-width:0;font:inherit;color:var(--co-fg);background:var(--co-sub);
@@ -527,12 +527,34 @@
 .co-preview .co-match {color:inherit;background:#e8b23665;border-radius:2px}
 .co-preview .co-current {color:var(--co-bg);background:var(--co-purple)}
 .co-preview .co-target {background:var(--co-tint)}
+/* Permanent ranges sit below navigation, selection and the active fold preview. */
+.co-preview .co-show-ranges .co-preview-row[data-color]:not(.co-folded-code,.co-fold-preview,.co-target,.co-picked,.co-field-hover,:hover) {
+  background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 6%,var(--co-bg));
+}
+.co-preview .co-show-ranges .co-preview-row[data-color] a.co-preview-number {align-self:stretch}
+.co-preview .co-show-ranges .co-expanded .co-embedded-summary[data-range]::before {
+  content:attr(data-range);margin-inline-end:.55em;font:.9em var(--co-mono);white-space:nowrap;
+}
+.co-preview .co-range-bracket {display:none}
+.co-preview .co-show-ranges :where(.co-preview-row:not(.co-folded-code,.co-fold-preview)) .co-range-bracket {
+  display:block;position:absolute;inset-block:0;left:calc(100% - .45em + var(--co-lane) * .35em);
+  width:.32em;border-left:2px solid currentColor;color:var(--co-accent,var(--co-purple));opacity:.72;pointer-events:none;
+}
+.co-preview .co-show-ranges .co-range-bracket.co-range-start {
+  top:2px;border-top:2px solid currentColor;border-top-left-radius:3px;
+}
+.co-preview .co-show-ranges .co-range-bracket.co-range-end {
+  bottom:2px;border-bottom:2px solid currentColor;border-bottom-left-radius:3px;
+}
+@container co-source (max-width:740px) {
+  .co-preview .co-show-ranges .co-preview-row[data-color] a.co-preview-number {grid-row:span 2}
+}
 /* Follow the hovered node across the source without moving code or line numbers. */
 .co-preview .co-preview-row.co-fold-preview {
   --co-fold-ink:var(--co-accent,var(--co-purple));
   background:color-mix(in srgb,var(--co-fold-ink) 10%,var(--co-bg));
 }
-.co-preview .co-fold-preview [data-color=default] {--co-accent:var(--co-purple)}
+.co-preview .co-preview-row[data-color] [data-color=default] {--co-accent:var(--co-purple)}
 .co-preview .co-fold-preview a.co-preview-number {
   align-self:stretch;color:var(--co-fold-ink);
   background:color-mix(in srgb,var(--co-fold-ink) 14%,var(--co-bg));
