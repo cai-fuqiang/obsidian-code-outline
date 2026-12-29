@@ -1,6 +1,6 @@
 import {noteRenderer} from "./note-renderer";
 export {noteRenderer} from "./note-renderer";
-import {externalTitles,localTitles} from "./annotation-titles";
+import {externalDefinitions,localDefinitions,sameDefinition} from "./annotation-definitions";
 import {hasDispatch} from "./relations";
 import {accessDetail,type AccessSelection} from "./field-access";
 import {declaration} from "./declarations";
@@ -145,7 +145,7 @@ export function outlineExtension(
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
-          entry.definitionTitle===prior.definitionTitle && entry.path === prior.path && entry.rangePath===prior.rangePath && entry.ancestors.every((id,k)=>id===prior.ancestors[k]) &&
+          sameDefinition(entry.definition,prior.definition) && entry.path === prior.path && entry.rangePath===prior.rangePath && entry.ancestors.every((id,k)=>id===prior.ancestors[k]) &&
           entry.fieldType===prior.fieldType && entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState &&
@@ -403,7 +403,7 @@ export function outlineExtension(
           ready:(_nav,_code,read)=>{current=read;saved.set(key,read);},
           save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
-            externalTitle:externalTitles(app,view.state.field(editorInfoField,false)?.file?.path||""),
+            externalDefinition:externalDefinitions(app,view.state.field(editorInfoField,false)?.file?.path||""),
             entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
             edit:child=>edit(child,view),
@@ -558,11 +558,11 @@ export function outlineExtension(
     const linked = new Map<string,LinkedEntry[]>();
     const embedded = new Set<string>();
     if (extract && ui.source.size) {
-      const localTitle=localTitles(rows,()=>state.doc.toString());
+      const localDefinition=localDefinitions(rows,()=>state.doc.toString());
       rows.forEach((row,index) => {
         const {entry}=row;
         if (embedded.has(entry.id) || !showSource(row)) return;
-        const matches = descendants(rows,index,localTitle);
+        const matches = descendants(rows,index,localDefinition);
         linked.set(entry.id,matches);
         if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
       });

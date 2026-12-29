@@ -3,11 +3,13 @@ import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
 import { styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
-import { inlineNote, type OpenLink } from "./inline-note";
+import {noteRenderer} from "./note-renderer";
+import {withDefinition} from "./annotation-definitions";
+import { inlineNote } from "./inline-note";
 import { Kind, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
-import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange } from "./ranges";
+import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -278,7 +280,7 @@ export function annotationColumn(row:HTMLElement) {
 
 // Keep every overlapping range individually accessible.
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
-  folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>,openLink?:OpenLink) {
+  folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>,render?:ReturnType<typeof noteRenderer>) {
   if (!tools.children.length) return;
   const linked=new Map(tools.children.map(c=>[c.id,c]));
   const headers = new Map<string,HTMLButtonElement>();
@@ -393,7 +395,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     if(note || prose){
       const brief=summary.createSpan({cls:"co-embedded-note"});
       if(!note)brief.addClass("co-detail-excerpt");
-      inlineNote(brief,note || prose.split("\n",1)[0],openLink);
+      inlineNote(brief,note || prose.split("\n",1)[0],render?.openLink);
       // Links must be independently focusable, outside the fold button.
       if(brief.querySelector("a")){
         chip.append(brief);
@@ -407,18 +409,16 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
         };
       }
     }else{
-      caption.textContent=child.definitionTitle || child.title.trim() || label(ref);
-      if(child.target && !child.definitionTitle)void tools.externalTitle?.(child.target).then(title=>{
-        if(title)caption.textContent=title;
-      }).catch(()=>{/* Keep the call-site caption if the linked note is unavailable. */});
+      caption.textContent=child.title.trim() || label(ref);
     }
     if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
     if(prose){
       const indicator=chip.createSpan({cls:"co-embedded-info"});
       setIcon(indicator,"text");
     }
+    let follow:HTMLButtonElement|undefined;
     if(child.kind==="call" && tools.follow) {
-      const follow=button(chip,child.target?"进入定义":hasDispatch(child.detail)?"源码关系":"关联定义",()=>tools.follow?.(child),"co-call-target");
+      follow=button(chip,child.target?"进入定义":hasDispatch(child.detail)?"源码关系":"关联定义",()=>tools.follow?.(child),"co-call-target");
       follow.setAttribute("aria-description",child.target || "保留调用点，单独关联定义");
       follow.ondblclick=e=>e.stopPropagation();
     }
@@ -430,6 +430,42 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     setIcon(edit,"pencil");
     edit.setAttribute("aria-label","编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
+
+    withDefinition(child,tools,(definition,sourcePath)=>{
+      const range=label(definition.ref);
+      const title=definition.title.trim()===range?"":definition.title.trim();
+      const site=child.title.trim();
+      const hasBrief=!!(note||prose);
+      const distinct=site && site!==label(ref) && site!==title;
+      chip.addClass("co-linked-call");
+      const tag=toggle.createSpan({cls:"co-call-tag",text:"调用"});
+      toggle.insertBefore(tag,summary);
+      if(!hasBrief && title){
+        // Simple mode retains the definition caption. Detailed mode can show both names.
+        caption.textContent=title;
+        if(distinct)summary.createSpan({cls:"co-site-title",text:site});
+      }
+      const row=chip.createSpan({cls:"co-definition-row"});
+      row.dataset.color=definition.style.color;
+      row.ondblclick=event=>event.stopPropagation();
+      const info=row.createSpan({cls:"co-definition-info"});
+      info.createSpan({cls:"co-definition-tag",text:"定义"});
+      if(!sameFile(ref,definition.ref))
+        info.createSpan({cls:"co-definition-file",text:definition.ref.path.split("/").pop()});
+      info.createSpan({cls:"co-definition-range",text:range});
+      const brief=definition.note || proseEditor(definition.detail).prose.trim().split("\n",1)[0];
+      const body=info.createSpan({cls:"co-definition-body"});
+      if(title && (hasBrief || distinct))body.createSpan({cls:"co-definition-title",text:title});
+      if(brief){
+        const openLink=sourcePath?noteRenderer(render?.app,sourcePath).openLink:render?.openLink;
+        inlineNote(body.createSpan({cls:"co-embedded-note"}),brief,openLink);
+      }
+      if(definition.status)styleStatus(info.createSpan({cls:"co-embedded-status"}),definition.status);
+      if(follow){
+        follow.setAttribute("aria-description",[title,definition.ref.path,range].filter(Boolean).join(" · "));
+        row.append(follow);
+      }
+    });
   }
   const tree=annotationTree(code,tools.children,headers);
   refresh();

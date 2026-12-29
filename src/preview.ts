@@ -596,7 +596,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     let ready:(()=>void)|undefined;
     if (tools && picker) {
       const active=picker;
-      const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows,annotations?.annotationRenderer?.().openLink);
+      const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows,annotations?.annotationRenderer?.());
       if(embedded || notes.size)disposeHover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
       const nav=navigation({code,rows,actions,lines,ref,folded,refresh:embedded?.refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});

@@ -16,7 +16,7 @@ export type RangeActions = {
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
   locate: (entry: Entry) => void;
-  externalTitle?:(target:string)=>Promise<string|undefined>;
+  externalDefinition?:(target:string)=>Promise<{entry:Entry;sourcePath:string}|undefined>;
   follow?: (entry:Entry)=>void;
   addField?:(line:number)=>void;
   access?:(entry:Entry,selection:AccessSelection)=>void;
@@ -77,8 +77,8 @@ export function sections(original: Ref, selection: Ref): Ref[] {
 }
 
 // Build a projection without changing the user's logical order or ownership.
-export type LinkedEntry = Entry & { ancestors:string[]; path:string; rangePath:string; definitionTitle?:string };
-export function descendants(rows:readonly {entry:Entry;depth:number;block:string}[], at:number,localTitle?:(target:string)=>string|undefined):LinkedEntry[] {
+export type LinkedEntry = Entry & { ancestors:string[]; path:string; rangePath:string; definition?:Entry };
+export function descendants(rows:readonly {entry:Entry;depth:number;block:string}[], at:number,localDefinition?:(target:string)=>Entry|undefined):LinkedEntry[] {
   const root = rows[at];
   const path = [root.entry];
   const found:LinkedEntry[] = [];
@@ -89,8 +89,8 @@ export function descendants(rows:readonly {entry:Entry;depth:number;block:string
     if (contains(root.entry.ref,row.entry.ref)) {
       const chain=[...path,row.entry];
       const rangePath=chain.slice(1).map(({ref})=>sameFile(root.entry.ref,ref)?label(ref):ref.path+" "+label(ref)).join(" › ");
-      const definitionTitle=row.entry.target?localTitle?.(row.entry.target):undefined;
-      found.push({...row.entry,definitionTitle,ancestors:path.map(e=>e.id),path:chain.map(e=>e.title).join(" › "),rangePath});
+      const definition=row.entry.target?localDefinition?.(row.entry.target):undefined;
+      found.push({...row.entry,definition,ancestors:path.map(e=>e.id),path:chain.map(e=>e.title).join(" › "),rangePath});
     }
     path.push(row.entry);
   }

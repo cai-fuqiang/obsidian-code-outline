@@ -457,6 +457,43 @@ test("title-only labels prefer a unique definition and track renames outside the
   assert.equal(caption("site").textContent,"site");
 });
 
+test("a call and its linked definition keep separate summaries, cards and fold ownership",async t=>{
+  const text=[parent,
+    "  - [validate()]("+link(14,16)+") 校验参数 <!-- co-type call --> [[#^co-def|函数定义]] <!-- co-status doing --> ^co-site",
+    "    - [L15]("+link(15)+") 💬 调用批注",
+    "", "- [validate()]("+link(53,88)+") 返回 `config` <!-- co-type function --> <!-- co-status done --> ^co-def",
+    "  <!-- co-detail -->","  定义详情","  <!-- /co-detail -->",
+    "  - [L55]("+link(55)+") 💬 定义批注"
+  ].join("\n");
+  const {v,el,root,tree,click}=await open(t,text);
+  const toggle=el(".co-embedded-title");
+  assert.equal(el(".co-embedded-title .co-embedded-note").textContent,"校验参数");
+  assert.equal(el(".co-embedded > .co-embedded-status").textContent,"分析中");
+  const definition=el(".co-definition-row");
+  assert.equal(q(definition,".co-definition-range").textContent,"L53–88");
+  assert.equal(q(definition,".co-embedded-status").textContent,"已理解");
+  assert.equal(q(definition,"code").textContent,"config");
+  assert.equal(q(definition,".co-call-target").textContent,"进入定义");
+  definition.dispatchEvent(new window.MouseEvent("dblclick",{bubbles:true}));
+  assert(!document.querySelector(".co-modal"));
+  assert.equal(toggle.getAttribute("aria-expanded"),"true");
+  toggle.click();
+  assert(el('[data-line="15"]').hidden);
+  assert.equal(root().querySelectorAll(".co-embedded-title").length,1);
+  click(".co-annotation-mode button:first-child");
+  toggle.focus();
+  const parts=el(".co-annotation-card").querySelectorAll(".co-annotation-section");
+  assert.equal(parts.length,2);
+  assert.match(parts[0].textContent,/函数调用L14–16.*分析中.*调用批注/);
+  assert.match(parts[1].textContent,/函数定义L53–88.*已理解.*定义详情.*定义批注/);
+  assert(!parts[0].textContent.includes("co-def"));
+  assert(!parts[1].textContent.includes("调用批注"));
+  assert.equal(tree().text,text);
+  const from=text.indexOf("config");
+  v.dispatch({changes:{from,to:from+6,insert:"factory_config"}});await tick();
+  assert.equal(el(".co-definition-row code").textContent,"factory_config");
+});
+
 test("reader resolves shared cross-note titles once without opening a tab",async t=>{
   const text=[parent,
     "  - [site]("+link(14)+") <!-- co-type call --> [[Other#^co-def|函数定义]] ^co-site",
@@ -469,7 +506,7 @@ test("reader resolves shared cross-note titles once without opening a tab",async
   p.app.metadataCache={getFirstLinkpathDest:(name,source)=>name==="Other"&&source==="Sample.md"?{path:"Other.md",extension:"md"}:null};
   p.app.vault={cachedRead:async()=>{
     reads++;
-    return "- [init_factory_command()]("+link(50,60)+") <!-- co-type function --> ^co-def\n"+
+    return "- [init_factory_command()]("+link(50,60).replace("fs/namei.c","lib/init.c")+") 参考 [[说明]] <!-- co-type function --> ^co-def\n"+
       "- [wrong]("+link(65)+") <!-- co-type block --> ^co-block";
   }};
   click(".co-read");await tick();
@@ -478,6 +515,14 @@ test("reader resolves shared cross-note titles once without opening a tab",async
   assert.equal(caption("site"),"init_factory_command()");
   assert.equal(caption("again"),"init_factory_command()");
   assert.equal(caption("backup"),"backup");
+  assert.equal(reader.querySelectorAll(".co-definition-row").length,2);
+  assert.equal(q(reader,".co-definition-file").textContent,"init.c");
+  const opened=[];
+  p.app.workspace.openLinkText=(...args)=>opened.push(args);
+  q(reader,".co-definition-row a").click();
+  assert.deepEqual(opened,[["说明","Other.md",false]]);
+  q(reader,".co-embedded-title").focus();await tick();
+  assert.equal(q(reader,".co-annotation-section + .co-annotation-section .co-annotation-brief").dataset.sourcePath,"Other.md");
   assert.equal(reads,1);
   assert.equal(tree().text,text);
   q(reader,'[title="退出阅读"]').click();

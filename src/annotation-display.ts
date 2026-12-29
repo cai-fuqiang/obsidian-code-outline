@@ -1,12 +1,13 @@
 import {annotationButton,annotationContent} from "./annotation-window";
-import type {noteRenderer} from "./note-renderer";
+import {withDefinition} from "./annotation-definitions";
+import {noteRenderer} from "./note-renderer";
 import { bookmark, restorePosition } from "./reading-state";
 import { styleStatus } from "./analysis-state";
 import { kinds } from "./kinds";
 import type { Entry } from "./outline";
 import type { AnnotationTree } from "./annotation-tree";
 import { readState, writeState } from "./local-state";
-import { label, type RangeActions } from "./ranges";
+import { label, sameFile, type RangeActions } from "./ranges";
 
 export type AnnotationRenderer=()=>ReturnType<typeof noteRenderer>;
 
@@ -98,25 +99,41 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     if(!target.isConnected||target.closest("[hidden]"))return close();
     const panel=card=root.createDiv({cls:"co-annotation-card",attr:{role:"group","aria-description":"注释详情"}});
     panel.dataset.color=entry.style.color;
-    const meta=panel.createDiv({cls:"co-annotation-meta"});
-    meta.createSpan({text:entry.kind?kinds[entry.kind].label:"普通节点"});
-    meta.createSpan({text:label(entry.ref)});
-    if(action)meta.createSpan({text:action});
-    if(entry.status)styleStatus(meta.createSpan(),entry.status);
-    const linked=entries.get(entry.id);
-    if(tree && linked){
-      meta.createSpan({text:"第 "+linked.ancestors.length+" 层"});
-      if(linked.ancestors.length>1)panel.createDiv({cls:"co-annotation-path",text:linked.rangePath});
-    }
     const render=renderer?.();release=render?.unload;
     const line=Number(target.closest<HTMLElement>("[data-line]")?.dataset.line)||undefined;
-    if(render?.app){
-      const open=annotationButton(meta,render.app,render.sourcePath,entry,line,()=>{
-        if(card===panel)close();
-      });
-      open.createSpan({text:"独立窗口"});
-    }
-    annotationContent(panel,entry,render,line);
+    const linked=entries.get(entry.id);
+    const section=(item:Entry,content:typeof render,current?:number)=>{
+      const part=panel.createDiv({cls:"co-annotation-section"});
+      part.dataset.color=item.style.color;
+      const meta=part.createDiv({cls:"co-annotation-meta"});
+      meta.createSpan({text:item!==entry?"函数定义":item.kind?kinds[item.kind].label:"普通节点"});
+      meta.createSpan({text:label(item.ref)});
+      if(item===entry && action)meta.createSpan({text:action});
+      if(item.status)styleStatus(meta.createSpan(),item.status);
+      if(item===entry && tree && linked){
+        meta.createSpan({text:"第 "+linked.ancestors.length+" 层"});
+        if(linked.ancestors.length>1)part.createDiv({cls:"co-annotation-path",text:linked.rangePath});
+      }
+      if(content?.app){
+        const open=annotationButton(meta,content.app,content.sourcePath,item,current,()=>{
+          if(card===panel)close();
+        });
+        open.createSpan({text:"独立窗口"});
+      }
+      if((item!==entry || item.target) && item.title.trim() && item.title!==label(item.ref))
+        part.createDiv({cls:"co-annotation-name",text:item.title});
+      if(!sameFile(item.ref,entry.ref) && (item.note || item.detail || item.lineNotes.size))
+        part.createDiv({cls:"co-annotation-path",text:item.ref.path});
+      return annotationContent(part,item,content,current);
+    };
+    const link=section(entry,render,line);
+    if(linked)withDefinition(linked,tools,(definition,sourcePath)=>{
+      if(card!==panel)return;
+      link?.remove();
+      const content=sourcePath?noteRenderer(render?.app,sourcePath):render;
+      if(content!==render)release=()=>{render?.unload();content?.unload();};
+      section(definition,content);
+    });
     panel.onmouseenter=()=>window.clearTimeout(timer);
     panel.onmouseleave=leave;
     panel.addEventListener("focusin",()=>window.clearTimeout(timer));

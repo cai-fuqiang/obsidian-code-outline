@@ -1,4 +1,4 @@
-import {externalTitles,localTitles} from "./annotation-titles";
+import {externalDefinitions,localDefinitions} from "./annotation-definitions";
 import { App, Notice, setIcon } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
@@ -79,7 +79,7 @@ export class ComparisonPane {
       }
     }
     const body=host.createDiv({cls:"co-compare-body"});
-    const children=descendants(rows,at,localTitles(rows,()=>snapshot));
+    const children=descendants(rows,at,localDefinitions(rows,()=>snapshot));
     const fresh=()=>{
       if(this.live&&this.view.dom.isConnected&&filePath(this.view)===this.file&&!this.view.state.readOnly&&this.view.state.doc.toString()===snapshot)return true;
       new Notice("对照笔记已变化，请重新选择后保存。");return false;
@@ -89,7 +89,7 @@ export class ComparisonPane {
       save:(line,text,position,owner)=>{
         this.state=position;return fresh()&&this.actions.annotate(this.view,owner||entry,line,text);
       },
-      ranges:{externalTitle:externalTitles(this.app,this.file),entry,children,inlineOnly:false,reader:true,toggleLayout:()=>{},
+      ranges:{externalDefinition:externalDefinitions(this.app,this.file),entry,children,inlineOnly:false,reader:true,toggleLayout:()=>{},
         edit:child=>this.actions.edit(this.view,child),
         locate:child=>this.nav?.jump(child.ref.start,child.ref.end,false),
         apply:(draft,more,position)=>{this.state=position;return fresh()&&this.actions.apply(this.view,entry,draft,more);},

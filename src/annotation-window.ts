@@ -26,7 +26,7 @@ export function annotationContent(panel:HTMLElement,entry:Entry,render?:ReturnTy
       row.createSpan({text:"L"+n});row.createSpan({text:note});
     }
   }
-  if(entry.target)panel.createDiv({cls:"co-annotation-link",text:"关联定义 · "+entry.target});
+  if(entry.target)return panel.createDiv({cls:"co-annotation-link",text:"关联定义 · "+entry.target});
   if(!entry.note&&!entry.detail&&!entry.lineNotes.size&&!entry.target)
     panel.createDiv({cls:"co-annotation-link",text:entry.ref.path+" · "+entry.ref.sha.slice(0,8)});
 }

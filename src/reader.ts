@@ -5,7 +5,7 @@ import type {IndexedNode} from "./vault-index";
 import {fieldHover} from "./field-hover";
 import {annotationButton} from "./annotation-window";
 import {CodeOutlineModal} from "./modal-base";
-import {externalTitles,localTitles} from "./annotation-titles";
+import {externalDefinitions,localDefinitions} from "./annotation-definitions";
 import {hasDispatch} from "./relations";
 import type {Arrival} from "./excerpt";
 import {blockIdLines,checkBlockId} from "./formats";
@@ -643,7 +643,7 @@ export class FunctionReader extends CodeOutlineModal {
     if(!this.byId.has(this.active))this.active=root.id;
     if(this.code)this.restoreListTop=this.list.scrollTop;
     this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
-    const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id),localTitles(rows,()=>this.snapshot));
+    const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id),localDefinitions(rows,()=>this.snapshot));
     const childrenById=new Set(children.map(e=>e.id));
     this.drawEntryRoute();
     this.crumbs.replaceChildren();
@@ -1004,7 +1004,7 @@ export class FunctionReader extends CodeOutlineModal {
         return fresh() && this.actions.annotate(owner||root,line,text);
       },
       ranges:{
-        externalTitle:externalTitles(this.hostApp,this.file),
+        externalDefinition:externalDefinitions(this.hostApp,this.file),
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
         tree:{closed:this.collapsed,expand:ids=>{
           for(const id of ids) this.collapsed.delete(id);

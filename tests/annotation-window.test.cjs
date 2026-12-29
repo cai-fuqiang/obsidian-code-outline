@@ -154,3 +154,20 @@ test("field card supports keyboard dismissal and clears on scroll, rebuild and c
   plugin.reader.close();
   assert(!document.querySelector(".co-field-card"));
 });
+
+test("a linked definition opens its own annotation window without the call line",async t=>{
+  const text=[
+    "- [setup()]("+base+"1-L3) <!-- co-type function --> ^co-root",
+    "  - [validate()]("+base+"2) <!-- co-type call --> [[#^co-def|函数定义]] ^co-site",
+    "", "- [validate()]("+base+"8-L11) 返回配置 <!-- co-type function --> ^co-def"
+  ].join("\n");
+  const {windows}=await setup(t,text);
+  const toggle=q(".co-reader .co-embedded-title");
+  toggle.focus();
+  q(".co-annotation-section + .co-annotation-section .co-annotation-popout").click();await tick();
+  const view=windows[0].view;
+  assert.deepEqual(view.getState(),{path:"笔记/配置.md",id:"co-def",line:undefined});
+  assert.equal(q(".co-annotation-brief",view.contentEl).textContent,"返回配置");
+  assert.equal(toggle.getAttribute("aria-expanded"),"true");
+  q('.co-reader [title="退出阅读"]').click();
+});

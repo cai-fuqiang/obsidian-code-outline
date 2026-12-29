@@ -263,6 +263,43 @@
 .co-preview [data-annotation-mode=detailed] .co-embedded:is(:hover,:focus-within) {
   background:color-mix(in srgb,var(--co-accent,var(--co-purple)) 13%,transparent);
 }
+/* One folding control per call. Its linked definition has its own reading row. */
+.co-preview :is(.co-call-tag,.co-site-title,.co-definition-info) {display:none}
+.co-preview .co-definition-row {display:contents}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-linked-call {
+  container:co-linked / inline-size;flex-wrap:wrap;row-gap:0;
+}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) :is(.co-site-title,.co-call-tag) {display:inline}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-embedded-label:has(+ .co-site-title) {display:none}
+.co-preview :is(.co-call-tag,.co-definition-tag) {flex:none;font-size:.86em;font-weight:600;white-space:nowrap}
+.co-preview :is(.co-site-title,.co-definition-title) {font:500 .9em var(--co-mono)}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-row {
+  display:flex;align-items:baseline;gap:.55em;flex:0 0 100%;min-width:0;
+  border-top:1px solid color-mix(in srgb,currentColor 13%,transparent);
+  padding-block:.12em;color:var(--co-accent,var(--co-purple));
+}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {
+  display:flex;align-items:baseline;flex:1;gap:.45em;min-width:0;
+}
+.co-preview .co-definition-file {max-width:8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.co-preview :is(.co-definition-file,.co-definition-range) {font:.85em var(--co-mono);color:var(--co-soft);white-space:nowrap}
+.co-preview .co-definition-body {flex:1;min-width:0;overflow-wrap:anywhere}
+.co-preview .co-definition-body:not(:empty,:has(a)) {
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.co-preview .co-definition-title:not(:last-child) {margin-inline-end:.55em}
+.co-preview .co-definition-row button.co-call-target {color:inherit;align-self:center}
+@container co-linked (max-width:31em) {
+  .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {display:contents}
+  .co-preview .co-linked-call .co-definition-row {flex-wrap:wrap;row-gap:0}
+  .co-preview .co-definition-row .co-call-target {margin-inline-start:auto}
+  .co-preview .co-definition-body {order:1;flex-basis:100%}
+  .co-preview .co-definition-body:empty {display:none}
+}
+.co-preview .co-annotation-section + .co-annotation-section {
+  margin-top:.65rem;padding-top:.55rem;border-top:1px solid var(--co-line);
+}
+.co-preview .co-annotation-name {font:500 .94em/1.5 var(--co-mono);margin-top:.25em}
 .co-preview .co-annotation-card {
   position:absolute;inset:auto;z-index:10;box-sizing:border-box;
   width:min(28rem,calc(100% - 16px));max-width:calc(100vw - 16px);
