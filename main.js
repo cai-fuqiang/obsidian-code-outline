@@ -5,6 +5,10 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __typeError = (msg) => {
+  throw TypeError(msg);
+};
+var __defNormalProp = (obj, key3, value) => key3 in obj ? __defProp(obj, key3, { enumerable: true, configurable: true, writable: true, value }) : obj[key3] = value;
 var __export = (target, all) => {
   for (var name2 in all)
     __defProp(target, name2, { get: all[name2], enumerable: true });
@@ -26,6 +30,20 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var __publicField = (obj, key3, value) => __defNormalProp(obj, typeof key3 !== "symbol" ? key3 + "" : key3, value);
+var __accessCheck = (obj, member2, msg) => member2.has(obj) || __typeError("Cannot " + msg);
+var __privateGet = (obj, member2, getter) => (__accessCheck(obj, member2, "read from private field"), getter ? getter.call(obj) : member2.get(obj));
+var __privateAdd = (obj, member2, value) => member2.has(obj) ? __typeError("Cannot add the same private member more than once") : member2 instanceof WeakSet ? member2.add(obj) : member2.set(obj, value);
+var __privateSet = (obj, member2, value, setter) => (__accessCheck(obj, member2, "write to private field"), setter ? setter.call(obj, value) : member2.set(obj, value), value);
+var __privateMethod = (obj, member2, method) => (__accessCheck(obj, member2, "access private method"), method);
+var __privateWrapper = (obj, member2, setter, getter) => ({
+  set _(value) {
+    __privateSet(obj, member2, value, setter);
+  },
+  get _() {
+    return __privateGet(obj, member2, getter);
+  }
+});
 
 // src/main.ts
 var main_exports = {};
@@ -427,7 +445,7 @@ var SourceStore = class {
         store.put({ key: key3, content, used: Date.now() });
         const req = store.getAll();
         req.onsuccess = () => {
-          const entries = req.result.sort((a, b) => b.used - a.used);
+          const entries = req.result.sort((a3, b) => b.used - a3.used);
           let chars = 0;
           entries.forEach((entry, i) => {
             chars += entry.content.length;
@@ -600,12 +618,12 @@ function literalLines(text) {
     if (!fence && /^\s+<!-- co-detail -->\s*$/.test(line)) {
       const indent = line.slice(0, line.indexOf("<"));
       const end2 = indent + "<!-- /co-detail -->";
-      for (let j = i + 1; j < lines.length; j++) {
-        if (lines[j].trimEnd() === end2) {
-          for (let k = i; k <= j; k++) skip.add(k);
+      for (let j2 = i + 1; j2 < lines.length; j2++) {
+        if (lines[j2].trimEnd() === end2) {
+          for (let k = i; k <= j2; k++) skip.add(k);
           break;
         }
-        if (lines[j].trim() && !lines[j].startsWith(indent)) break;
+        if (lines[j2].trim() && !lines[j2].startsWith(indent)) break;
       }
       continue;
     }
@@ -646,22 +664,22 @@ function scanNote(text) {
       marker.version = previous.version = void 0;
     }
     markers.push(marker);
-    let j = i + 1;
-    while (j < lines.length && !lines[j].text.trim()) j++;
-    const title = /^##[ \t]+(.+?)\s*$/.exec(lines[j]?.text || "")?.[1]?.trim();
+    let j2 = i + 1;
+    while (j2 < lines.length && !lines[j2].text.trim()) j2++;
+    const title = /^##[ \t]+(.+?)\s*$/.exec(lines[j2]?.text || "")?.[1]?.trim();
     if (title) {
-      marker.heading = { from: lines[j].from, to: lines[j].to, title };
-      marker.to = lines[j++].to;
-      while (j < lines.length && !lines[j].text.trim()) j++;
+      marker.heading = { from: lines[j2].from, to: lines[j2].to, title };
+      marker.to = lines[j2++].to;
+      while (j2 < lines.length && !lines[j2].text.trim()) j2++;
     }
-    if (j === lines.length || !bullet.test(lines[j].text)) continue;
-    marker.first = lines[j].from;
+    if (j2 === lines.length || !bullet.test(lines[j2].text)) continue;
+    marker.first = lines[j2].from;
     if (marker.supported) continue;
-    for (let k = j; k < lines.length; k++) {
+    for (let k = j2; k < lines.length; k++) {
       const raw = lines[k].text;
       if (!raw.trim()) continue;
       if (!skip.has(k) && prefix2.test(raw)) break;
-      if (k > j && !/^\s/.test(raw) && (!bullet.test(raw) || !lines[k - 1].text.trim())) break;
+      if (k > j2 && !/^\s/.test(raw) && (!bullet.test(raw) || !lines[k - 1].text.trim())) break;
       marker.to = lines[k].to;
     }
     while (i + 1 < lines.length && lines[i + 1].from <= marker.to) skip.add(++i);
@@ -708,9 +726,9 @@ function encodeAnnotation(ref, line, text) {
   if (!Number.isSafeInteger(line) || !canAttach(ref, line, ref.url) || !text.trim() || /[\r\n]/.test(text) || /\^[\w-]+\s*$/.test(text)) throw Error("行批注应为单行，末尾不能包含块 ID。");
   return "[L" + line + "](" + ref.url.split("#")[0] + "#L" + line + ") 💬 " + text.trim();
 }
-function sameNotes(a, b) {
-  if (a.size !== b.size) return false;
-  for (const [line, text] of a) if (b.get(line) !== text) return false;
+function sameNotes(a3, b) {
+  if (a3.size !== b.size) return false;
+  for (const [line, text] of a3) if (b.get(line) !== text) return false;
   return true;
 }
 
@@ -776,8 +794,8 @@ function editorRange(entry) {
   }
   return ref;
 }
-function sameFile(a, b) {
-  return a.url.split("#")[0] === b.url.split("#")[0];
+function sameFile(a3, b) {
+  return a3.url.split("#")[0] === b.url.split("#")[0];
 }
 function contains(outer, inner) {
   return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
@@ -802,11 +820,11 @@ function sections(original, selection) {
   if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
   return result;
 }
-function descendants(rows, at, localTitle) {
-  const root = rows[at];
+function descendants(rows, at2, localTitle) {
+  const root = rows[at2];
   const path = [root.entry];
   const found = [];
-  for (let i = at + 1; i < rows.length; i++) {
+  for (let i = at2 + 1; i < rows.length; i++) {
     const row = rows[i];
     if (row.block !== root.block || row.depth <= root.depth) break;
     path.length = row.depth - root.depth;
@@ -822,7 +840,7 @@ function descendants(rows, at, localTitle) {
 }
 function parentChoices(root, children, selection) {
   const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
-  const sorted = matches.sort((a, b) => a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
+  const sorted = matches.sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
   const first = sorted[0];
   const id = !first ? root.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
   return { matches: sorted, id };
@@ -912,11 +930,11 @@ function scanRust(lines) {
         const boundary = Math.max(head.lastIndexOf(";"), head.lastIndexOf("{"), head.lastIndexOf("}"));
         const lead = head.slice(boundary + 1);
         const prefix3 = lead.trim();
-        const fn = /(?:^|\n)\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*?>\s*)?\(/.exec(lead);
-        const closedParams = fn && prefix3.includes(")") && !/=>|!\s*\(|=\s*$/.test(prefix3);
-        if (fn && closedParams) {
-          name2 = fn[1];
-          start2 = first + head.slice(0, boundary + 1 + fn.index).split("\n").length - 1 + (fn[0].startsWith("\n") ? 1 : 0);
+        const fn2 = /(?:^|\n)\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*?>\s*)?\(/.exec(lead);
+        const closedParams = fn2 && prefix3.includes(")") && !/=>|!\s*\(|=\s*$/.test(prefix3);
+        if (fn2 && closedParams) {
+          name2 = fn2[1];
+          start2 = first + head.slice(0, boundary + 1 + fn2.index).split("\n").length - 1 + (fn2[0].startsWith("\n") ? 1 : 0);
         } else {
           const branch2 = /^(?:\s*}\s*)?(else\s+if|if|else|match|while|for|loop)\b/.exec(prefix3);
           const arm = /^([^{};]+?)\s*=>\s*$/.exec(prefix3);
@@ -937,7 +955,7 @@ function scanRust(lines) {
     pairs,
     functionAt: (line) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line && p.close.line >= line),
     blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && clean[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || p.start !== first || p.close.line !== last)),
-    pairAt: (line, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt) => pt.line === line && pt.column === col))
+    pairAt: (line, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line && pt2.column === col))
   };
 }
 function rustFlowAt(lines, line) {
@@ -1026,7 +1044,7 @@ function scanC(lines) {
     clean,
     functionAt: (line) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line && p.close.line >= line),
     blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && lines[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || first !== p.start || last !== p.close.line)),
-    pairAt: (line, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt) => pt.line === line && pt.column === col))
+    pairAt: (line, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line && pt2.column === col))
   };
 }
 function flowAt(lines, line, path = "") {
@@ -1345,24 +1363,24 @@ function parseV1({ lines, skip }) {
     };
     const details = [];
     let detailIndent;
-    let j = i + 1;
-    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j]?.text || "");
+    let j2 = i + 1;
+    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j2]?.text || "");
     if (begin && width(begin[1]) > width(entry.indent)) {
       const end2 = begin[1] + "<!-- /co-detail -->";
-      let k = j + 1;
+      let k = j2 + 1;
       for (; k < lines.length && lines[k].text.trimEnd() !== end2; k++) {
         if (lines[k].text && !lines[k].text.startsWith(begin[1])) break;
       }
       if (lines[k]?.text.trimEnd() === end2) {
         detailIndent = begin[1];
-        for (let n = j + 1; n < k; n++) details.push(lines[n].text.slice(begin[1].length));
+        for (let n = j2 + 1; n < k; n++) details.push(lines[n].text.slice(begin[1].length));
         entry.to = lines[k].to;
-        j = k + 1;
+        j2 = k + 1;
       } else entry.unsafeMetadata = true;
     }
-    for (; j < lines.length; j++) {
-      const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j].text);
-      if (!child || skip.has(j) || width(child[1]) <= width(entry.indent) || detailIndent !== void 0 && detailIndent !== child[1] || /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
+    for (; j2 < lines.length; j2++) {
+      const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j2].text);
+      if (!child || skip.has(j2) || width(child[1]) <= width(entry.indent) || detailIndent !== void 0 && detailIndent !== child[1] || /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
       detailIndent = child[1];
       const annotation = readAnnotation(child[2], ref);
       if (begin && !annotation) break;
@@ -1370,11 +1388,11 @@ function parseV1({ lines, skip }) {
         if (entry.lineNotes.has(annotation[0])) entry.unsafeMetadata = true;
         else entry.lineNotes.set(...annotation);
       } else details.push(child[2]);
-      entry.to = lines[j].to;
+      entry.to = lines[j2].to;
     }
     entry.detail = details.join("\n");
     entries.push(entry);
-    i = j - 1;
+    i = j2 - 1;
   }
   return entries;
 }
@@ -1402,12 +1420,12 @@ function nodeText(value, id, indent, original, current, fieldIndent) {
 function singleNode(value, id, indent, original, current) {
   const [oldHeader, ...oldDetails] = original?.split("\n") || [];
   const header = writeHeader(value, id, indent, oldHeader, current);
-  const notes = value.lineNotes;
-  if (current && current.detail === value.detail && sameNotes(notes, current.lineNotes))
+  const notes2 = value.lineNotes;
+  if (current && current.detail === value.detail && sameNotes(notes2, current.lineNotes))
     return [header, ...oldDetails].join("\n");
   const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
   const prefix3 = childIndent + "- ";
-  const remaining = new Map(notes);
+  const remaining = new Map(notes2);
   const keepDetails = value.detail === current?.detail;
   const details = [];
   const annotations = [];
@@ -1431,7 +1449,7 @@ function singleNode(value, id, indent, original, current) {
     for (const line of ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"])
       details.push(line ? childIndent + line : "");
   }
-  for (const [line, text] of [...remaining].sort(([a], [b]) => a - b))
+  for (const [line, text] of [...remaining].sort(([a3], [b]) => a3 - b))
     annotations.push(prefix3 + encodeAnnotation(value.ref, line, text));
   return [header, ...details, ...annotations].join("\n");
 }
@@ -1448,6 +1466,11 @@ function parseEntries(text) {
 var import_obsidian5 = require("obsidian");
 function noteRenderer(app, view, newTab = false) {
   const sourcePath = typeof view === "string" ? view : view.state.field(import_obsidian5.editorInfoField, false)?.file?.path || "";
+  const openLink = (href, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void app?.workspace.openLinkText(href, sourcePath, newTab || e.metaKey || e.ctrlKey);
+  };
   let component;
   const markdown = (el, text) => {
     if (!app || !text) {
@@ -1466,19 +1489,17 @@ function noteRenderer(app, view, newTab = false) {
       const link = e.target.closest("a.internal-link");
       const href = link?.dataset.href || link?.getAttribute("href");
       if (!href || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      void app.workspace.openLinkText(href, sourcePath, newTab || e.metaKey || e.ctrlKey);
+      openLink(href, e);
     });
     return rendered;
   };
-  return { app, sourcePath, markdown, unload: () => component?.unload() };
+  return { app, sourcePath, markdown, openLink: app ? openLink : void 0, unload: () => component?.unload() };
 }
 
 // src/field-access.ts
 var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
 var key = (path, id) => JSON.stringify([path, id]);
-var sameRevision = (a, b) => a.repo.toLowerCase() === b.repo.toLowerCase() && a.sha === b.sha;
+var sameRevision = (a3, b) => a3.repo.toLowerCase() === b.repo.toLowerCase() && a3.sha === b.sha;
 var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
 function expressions(text) {
   const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
@@ -1528,13 +1549,13 @@ function lineAccesses(root, children) {
 function accessDetail(detail) {
   if (!detail.includes("<!-- co-")) return detail;
   const lines = detail.split("\n");
-  for (const a of [...accesses(detail), ...relations(detail)]) lines[a.row] = a.raw.slice(a.raw.indexOf("--> ") + 4);
+  for (const a3 of [...accesses(detail), ...relations(detail)]) lines[a3.row] = a3.raw.slice(a3.raw.indexOf("--> ") + 4);
   return lines.join("\n");
 }
 function proseEditor(detail) {
-  const records = [...accesses(detail), ...relations(detail)].sort((a, b) => a.row - b.row);
+  const records = [...accesses(detail), ...relations(detail)].sort((a3, b) => a3.row - b.row);
   const rows = new Set(records.map((r) => r.row));
-  const prose = detail.split("\n").filter((_, i) => !rows.has(i)).join("\n");
+  const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
   return { prose, merge: (value) => {
     if (value === prose) return detail;
     const next = [...value ? [value] : [], ...records.map((r) => r.raw)].join("\n");
@@ -1564,7 +1585,7 @@ function fieldChoices(nodes, source, query, resolve2, recent = []) {
   };
   const order = new Map(recent.map((key3, i) => [key3, i]));
   const recency = (n) => order.get(fieldKey(n)) ?? recent.length;
-  return results.sort((a, b) => rank2(a) - rank2(b) || recency(a) - recency(b));
+  return results.sort((a3, b) => rank2(a3) - rank2(b) || recency(a3) - recency(b));
 }
 function accessIndex(nodes, resolve2) {
   const actual = nodes.filter((n) => !n.shared);
@@ -1625,7 +1646,7 @@ function editAccess(source, rows, prior, next) {
   const row = prior?.row ?? duplicate?.access.row ?? lines.length;
   lines[row] = raw;
   const result = lines.join("\n");
-  if (!accesses(result).some((a) => a.row === row && a.raw === raw && a.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
+  if (!accesses(result).some((a3) => a3.row === row && a3.raw === raw && a3.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
   return result;
 }
 
@@ -1738,7 +1759,7 @@ var ReferenceCatalog = class {
   accesses(node) {
     if (!node.entry.detail) return [];
     this.fields ?? (this.fields = accessIndex(this.nodes, this.resolve));
-    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a, b) => a.access.line - b.access.line);
+    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a3, b) => a3.access.line - b.access.line);
   }
 };
 
@@ -1796,8 +1817,8 @@ var norm = (s) => s.toLowerCase();
 function definitionNode(entry) {
   return (!entry.kind || entry.kind === "function") && !hasDeclaration(entry);
 }
-function identicalRange(a, b) {
-  return norm(a.repo) === norm(b.repo) && a.sha === b.sha && a.path === b.path && a.start === b.start && a.end === b.end;
+function identicalRange(a3, b) {
+  return norm(a3.repo) === norm(b.repo) && a3.sha === b.sha && a3.path === b.path && a3.start === b.start && a3.end === b.end;
 }
 function searchFields({ path, entry, version }) {
   const decl = declaration(entry);
@@ -1946,7 +1967,7 @@ function sourceMatches(nodes, ref, mode, symbol) {
     if (decl?.field && e.ref.start !== e.ref.end && structures.has(e.ref.url)) return 3;
     return e.kind === "function" || decl?.field === "" ? 2 : 1;
   };
-  if (mode !== "file") matches.sort(({ entry: a }, { entry: b }) => rank2(a) - rank2(b) || a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
+  if (mode !== "file") matches.sort(({ entry: a3 }, { entry: b }) => rank2(a3) - rank2(b) || a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
   const name2 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
   const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name2 === e.title));
   return { matches, historical };
@@ -2008,7 +2029,7 @@ function fieldLayout(scope) {
     if (row.depth === scope[0].depth + 1) sections2.push([]);
     sections2.at(-1).push(row);
   }
-  const fields = sections2.filter(([r]) => declaration(r.entry)?.field).sort(([a], [b]) => a.entry.ref.start - b.entry.ref.start);
+  const fields = sections2.filter(([r]) => declaration(r.entry)?.field).sort(([a3], [b]) => a3.entry.ref.start - b.entry.ref.start);
   const other = sections2.filter(([r]) => !declaration(r.entry)?.field).flat();
   const groups = /* @__PURE__ */ new Map();
   for (const section of fields) {
@@ -2016,7 +2037,7 @@ function fieldLayout(scope) {
     if (!groups.has(key3)) groups.set(key3, []);
     groups.get(key3).push(section);
   }
-  const ordered = [...groups].sort(([a], [b]) => Number(!a) - Number(!b));
+  const ordered = [...groups].sort(([a3], [b]) => Number(!a3) - Number(!b));
   return { fields: fields.map(([r]) => r.entry), groups: ordered, other, flat: [scope[0], ...fields.flat(), ...other] };
 }
 function fieldDescription(entry, lines) {
@@ -2183,18 +2204,18 @@ var managed = (e) => !!groupId(e) || pending(e) || hasDeclaration(e);
 function enclosing(lines, ref, parsed) {
   if (!supportsStructure(ref.path)) return;
   const scan = parsed || scanSource(lines, ref.path);
-  const fn = scan.functionAt(ref.start);
-  if (!fn || fn.close.line < ref.end) return;
+  const fn2 = scan.functionAt(ref.start);
+  if (!fn2 || fn2.close.line < ref.end) return;
   function nameOf(p) {
     if (!p) return;
     if ("name" in p && typeof p.name === "string") return p.name;
     const header = scan.clean.slice(p.start - 1, p.open.line - 1).concat(scan.clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
     return /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1];
   }
-  const name2 = nameOf(fn);
+  const name2 = nameOf(fn2);
   if (!name2) return;
   return {
-    ref: fileRange(ref, fn.start, fn.close.line),
+    ref: fileRange(ref, fn2.start, fn2.close.line),
     title: name2 + "()",
     unique: scan.pairs.filter((p) => p.functionBody && nameOf(p) === name2).length === 1
   };
@@ -2212,10 +2233,10 @@ function inspectArchive(text, ref, lines, manual, ownerId) {
   if (!ownerId && content && content !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan = lines && /\.(c|h)$/i.test(ref.path) ? scanC(lines) : void 0;
-  const fn = lines && enclosing(lines, ref, scan);
-  const result = lines && scan && !fn ? scanDeclarations(lines, ref, scan) : { declarations: [] };
+  const fn2 = lines && enclosing(lines, ref, scan);
+  const result = lines && scan && !fn2 ? scanDeclarations(lines, ref, scan) : { declarations: [] };
   const stored = [];
-  if (!fn && !result.declarations.length && /\.(c|h)$/i.test(ref.path)) {
+  if (!fn2 && !result.declarations.length && /\.(c|h)$/i.test(ref.path)) {
     for (const { entry, parent } of tree.nodes) {
       const d = declaration(entry);
       if (!d || !contains(entry.ref, ref)) continue;
@@ -2231,37 +2252,37 @@ function inspectArchive(text, ref, lines, manual, ownerId) {
   const parents = tree.nodes.filter((n) => {
     if (!contains(n.entry.ref, ref) || identicalRange(n.entry.ref, ref)) return false;
     const root = tree.byId.get(n.block).entry;
-    return root.kind === "function" && contains(root.ref, ref) && (!fn || identicalRange(root.ref, fn.ref));
-  }).map((n) => n.entry).sort((a, b) => a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
+    return root.kind === "function" && contains(root.ref, ref) && (!fn2 || identicalRange(root.ref, fn2.ref));
+  }).map((n) => n.entry).sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
   const candidates = roots.filter((e) => e.kind === "function" && e.ref.repo === ref.repo && e.ref.path === ref.path && e.ref.sha !== ref.sha && !!groupId(e));
   const groups = Array.from(new Map(candidates.map((e) => [groupId(e), e])).values());
-  const matching = groups.filter((e) => e.title === fn?.title && !roots.some((r) => r.ref.sha === ref.sha && groupId(r) === groupId(e)));
-  const group = fn?.unique && matching.length === 1 ? groupId(matching[0]) : void 0;
+  const matching = groups.filter((e) => e.title === fn2?.title && !roots.some((r) => r.ref.sha === ref.sha && groupId(r) === groupId(e)));
+  const group = fn2?.unique && matching.length === 1 ? groupId(matching[0]) : void 0;
   const ambiguous = parents.slice(1).some((p) => !contains(p.ref, parents[0].ref) || identicalRange(p.ref, parents[0].ref));
   const inbox = roots.find((e) => sameFile(e.ref, ref) && pending(e));
   const title = lines ? suggestTitle(lines, ref) : label(ref);
-  const kind = fn && fn.ref.start === ref.start ? "block" : /^(if|else|match|for|while|switch|case)\b/.test(title) ? "flow" : /^[a-zA-Z_]\w*\(\)$/.test(title) ? "call" : "block";
-  return { tree, ref, ownerId, fn, parents, ambiguous, exact, groups, group, inbox, title, kind, ...result, stored, lines };
+  const kind = fn2 && fn2.ref.start === ref.start ? "block" : /^(if|else|match|for|while|switch|case)\b/.test(title) ? "flow" : /^[a-zA-Z_]\w*\(\)$/.test(title) ? "call" : "block";
+  return { tree, ref, ownerId, fn: fn2, parents, ambiguous, exact, groups, group, inbox, title, kind, ...result, stored, lines };
 }
-function matchDeclaration(a, d) {
-  validateDeclaration(d, a.ref, a.lines?.length);
-  const roots = a.tree.nodes.filter((n) => (a.ownerId ? n.entry.id === a.ownerId : !n.parent) && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
+function matchDeclaration(a3, d) {
+  validateDeclaration(d, a3.ref, a3.lines?.length);
+  const roots = a3.tree.nodes.filter((n) => (a3.ownerId ? n.entry.id === a3.ownerId : !n.parent) && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
   if (roots.length > 1) throw Error("存在多个相同的结构体定义，请先整理重复记录。");
   const root = roots[0];
   if (!d.field || !root) return { root, existing: d.field ? void 0 : root?.entry };
-  const fields = a.tree.nodes.filter((n) => n.parent === root && declaration(n.entry)?.qualified === d.name + "." + d.field);
+  const fields = a3.tree.nodes.filter((n) => n.parent === root && declaration(n.entry)?.qualified === d.name + "." + d.field);
   if (fields.length > 1 || fields.some((n) => !identicalRange(n.entry.ref, d.ref)))
     throw Error("同名字段已存在且范围不唯一，请核对字段路径和声明范围。");
   return { root, existing: fields[0]?.entry };
 }
-function archiveEdit(a, value, choice2) {
-  const { tree, fn, parents, exact, inbox, declarations } = a;
-  if (a.ref.url !== value.ref.url) throw Error("选区已变化，请重新预览。");
+function archiveEdit(a3, value, choice2) {
+  const { tree, fn: fn2, parents, exact, inbox, declarations } = a3;
+  if (a3.ref.url !== value.ref.url) throw Error("选区已变化，请重新预览。");
   if (choice2.inbox && value.declaration) throw Error("请切换归档对象，待归类节点不能保存数据结构。");
   const d = choice2.inbox ? void 0 : choice2.manual ?? value.declaration ?? (choice2.member !== void 0 ? declarations.find((c) => (c.field || "") === choice2.member) : declarations.length === 1 ? declarations[0] : void 0);
   if (!choice2.inbox && declarations.length && !d) throw Error("请先选择要记录的成员。");
-  const match = d && matchDeclaration(a, d);
-  const ref = d?.ref || a.ref;
+  const match = d && matchDeclaration(a3, d);
+  const ref = d?.ref || a3.ref;
   const existing = match ? match.existing : exact.find((e) => e.id === choice2.duplicate);
   const ids2 = new Set(Array.from(tree.text.matchAll(/\^(co-[\w-]+)\s*$/gm), (m) => m[1]));
   const fresh = () => {
@@ -2298,7 +2319,7 @@ function archiveEdit(a, value, choice2) {
       kind: d.field ? "block" : "struct",
       target: void 0,
       ref,
-      selection: a.ref,
+      selection: a3.ref,
       declaration: d,
       style: !d.field && !value.kind && value.style?.icon === "none" && value.style.color === "default" ? kindStyle("struct") : value.style,
       title: value.title || d.field || title,
@@ -2339,27 +2360,27 @@ function archiveEdit(a, value, choice2) {
     }
   } else {
     if (exact.length && choice2.duplicate !== "new") throw Error("请选择复用的记录或另存节点。");
-    const whole = !choice2.inbox && (value.kind === "function" || !!fn && identicalRange(fn.ref, ref));
-    if (value.kind === "function" && fn && !identicalRange(fn.ref, ref))
+    const whole = !choice2.inbox && (value.kind === "function" || !!fn2 && identicalRange(fn2.ref, ref));
+    if (value.kind === "function" && fn2 && !identicalRange(fn2.ref, ref))
       throw Error("选区只覆盖函数的一部分。请点击「选择当前函数」，或改用调用点、逻辑块类型。");
-    const child = { ...value, title: value.title || a.title, placement: void 0, parentId: expected, kind: choice2.inbox ? "block" : value.kind || a.kind };
+    const child = { ...value, title: value.title || a3.title, placement: void 0, parentId: expected, kind: choice2.inbox ? "block" : value.kind || a3.kind };
     if (!value.kind) child.style = kindStyle(child.kind);
     added = 1;
     if (!whole && parent) {
       const n = tree.byId.get(parent.id);
       changes = tree.add(child, id, { from: n.entry.from, to: n.entry.to, text: "" }, n);
     } else if (!whole && parents.length) throw Error("请选择归属的父节点。");
-    else if (!whole && !fn && inbox) {
+    else if (!whole && !fn2 && inbox) {
       changes = [tree.insertSubtree(nodeText(child, id, "").replace(" ^" + id, " <!-- co-inbox pending --> ^" + id), "", "", inbox.id).change];
     } else {
       expected = "";
-      const rootId = whole || !fn ? id : fresh();
-      const isFunction = whole || !!fn;
-      const title = whole ? value.title || fn?.title || a.title : fn?.title || "待归类";
+      const rootId = whole || !fn2 ? id : fresh();
+      const isFunction = whole || !!fn2;
+      const title = whole ? value.title || fn2?.title || a3.title : fn2?.title || "待归类";
       const group = choice2.group || fresh();
-      if (choice2.group && (!a.groups.some((e) => groupId(e) === group) || tree.nodes.some((n) => n.entry.ref.sha === ref.sha && groupId(n.entry) === group)))
+      if (choice2.group && (!a3.groups.some((e) => groupId(e) === group) || tree.nodes.some((n) => n.entry.ref.sha === ref.sha && groupId(n.entry) === group)))
         throw Error("该版本组无效或已有当前提交，请选择独立函数组。");
-      const root = whole ? { ...value, title, kind: "function", style: value.kind === "function" ? value.style : kindStyle("function") } : fn ? { title, ref: fn.ref, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" } : child;
+      const root = whole ? { ...value, title, kind: "function", style: value.kind === "function" ? value.style : kindStyle("function") } : fn2 ? { title, ref: fn2.ref, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" } : child;
       const marker = isFunction ? "group " + group : "inbox pending";
       let content = nodeText(root, rootId, "").replace(" ^" + rootId, " <!-- co-" + marker + " --> ^" + rootId);
       if (rootId !== id) {
@@ -2452,8 +2473,8 @@ var OrderControls = class {
     handle.setAttribute("aria-label", (projected ? "节点操作 " : "调整顺序 ") + entry.title);
     (0, import_obsidian8.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
     let number;
-    const showNumber = (on) => {
-      if (!on) {
+    const showNumber = (on2) => {
+      if (!on2) {
         number?.remove();
         number = void 0;
         return;
@@ -2972,7 +2993,7 @@ function level({ rows, state }) {
   for (let id = focus; id; id = index.get(id).parent ?? "") path.push(index.get(id).entry);
   const steps = children.get(focus);
   const sortable = steps.length > 1 && steps.every((e) => sameFile(e.ref, steps[0].ref));
-  if (sortable && state.byLine) steps.sort((a, b) => a.ref.start - b.ref.start);
+  if (sortable && state.byLine) steps.sort((a3, b) => a3.ref.start - b.ref.start);
   return { path: path.reverse(), steps, children, sortable };
 }
 function renderFlow(body, view, actions) {
@@ -3097,7 +3118,7 @@ function annotationContent(panel, entry, render, line) {
   if (entry.detail) section("co-annotation-detail", accessDetail(entry.detail));
   if (entry.lineNotes.size) {
     const list = panel.createDiv({ cls: "co-annotation-lines" });
-    for (const [n, note2] of [...entry.lineNotes].sort(([a], [b]) => a - b)) {
+    for (const [n, note2] of [...entry.lineNotes].sort(([a3], [b]) => a3 - b)) {
       const row = list.createDiv();
       if (n === line) row.classList.add("is-current");
       row.createSpan({ text: "L" + n });
@@ -3227,7 +3248,7 @@ function annotationHover(root, code, tools, rows, tree, renderer) {
   const entries = new Map(tools.children.map((e) => [e.id, e]));
   const trigger = (node) => {
     const el = node;
-    if (!el?.closest || el.closest(".co-embedded-actions,.co-call-target")) return null;
+    if (!el?.closest || el.closest(".co-embedded-actions,.co-call-target,.co-embedded-note a")) return null;
     return el.closest(".co-embedded,.co-line-note-text,.co-track");
   };
   let card, anchor;
@@ -3433,13 +3454,13 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
         const fragment = createFragment();
         let last = 0;
         for (const { hit, i } of group) {
-          const a = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
-          if (b <= a) continue;
-          fragment.append(text.slice(last, a));
+          const a3 = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
+          if (b <= a3) continue;
+          fragment.append(text.slice(last, a3));
           const mark = createEl("mark");
           mark.className = "co-match";
           mark.dataset.match = String(i);
-          mark.textContent = text.slice(a, b);
+          mark.textContent = text.slice(a3, b);
           fragment.append(mark);
           last = b;
         }
@@ -3500,7 +3521,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     count.textContent = current + 1 + " / " + hits.length;
   }
   let searched = false;
-  function find(word = false, at) {
+  function find(word = false, at2) {
     hits = [];
     current = -1;
     const query = input.value;
@@ -3520,7 +3541,7 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     paint(hits);
     count.textContent = query ? "0 / " + hits.length : "";
     if (hits.length) {
-      if (at) current = hits.findIndex((h) => h.line === at.line && h.col === at.col) - 1;
+      if (at2) current = hits.findIndex((h) => h.line === at2.line && h.col === at2.col) - 1;
       move(1, !searched);
       searched = true;
     }
@@ -3574,11 +3595,11 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     return { line, col: prefix3.toString().length };
   }
   code.onclick = (e) => {
-    const at = point(e);
-    if (!at) return;
-    focus = at.line;
+    const at2 = point(e);
+    if (!at2) return;
+    focus = at2.line;
     if (!isC) return;
-    const pair = scan().pairAt(focus, at.col) || scan().pairAt(focus, at.col - 1);
+    const pair = scan().pairAt(focus, at2.col) || scan().pairAt(focus, at2.col - 1);
     if (pair) {
       close();
       paint([pair.open, pair.close].map((p) => ({ line: p.line, col: p.column, size: 1 })));
@@ -3587,13 +3608,13 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     }
   };
   code.ondblclick = (e) => {
-    const at = point(e);
-    if (!at) return;
-    const word = Array.from(lines[at.line - 1].matchAll(/[A-Za-z_]\w*/g)).find((m) => m.index <= at.col && m.index + m[0].length >= at.col);
+    const at2 = point(e);
+    if (!at2) return;
+    const word = Array.from(lines[at2.line - 1].matchAll(/[A-Za-z_]\w*/g)).find((m) => m.index <= at2.col && m.index + m[0].length >= at2.col);
     if (!word) return;
     input.value = word[0];
     tools.hidden = false;
-    find(true, { line: at.line, col: word.index, size: word[0].length });
+    find(true, { line: at2.line, col: word.index, size: word[0].length });
   };
   if (isC) icon(actions, "braces", "选择代码块，再点扩大", () => {
     const range = selected(), first = range?.start ?? focus, last = range?.end ?? focus;
@@ -3686,6 +3707,2004 @@ function annotationTree(code, children, headers) {
   return { layout, highlight: highlight2, dispose: () => observer?.disconnect() };
 }
 
+// node_modules/marked/lib/marked.esm.js
+function fe() {
+  return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
+}
+var j = fe();
+function Ue(a3) {
+  j = a3;
+}
+var ge = { exec: () => null };
+function le(a3) {
+  let e = [];
+  return (n) => {
+    let t = Math.max(0, Math.min(3, n - 1)), s = e[t];
+    return s || (s = a3(t), e[t] = s), s;
+  };
+}
+var Ot = /(^|[^\[])\^/g;
+function g(a3, e = "") {
+  let n = typeof a3 == "string" ? a3 : a3.source, t = { replace: (s, r) => {
+    let i = typeof r == "string" ? r : r.source;
+    return i = i.replace(Ot, "$1"), n = n.replace(s, i), t;
+  }, getRegex: () => new RegExp(n, e) };
+  return t;
+}
+var Ke = ((a3 = "") => {
+  try {
+    return !!new RegExp("(?<=1)(?<!1)" + a3);
+  } catch {
+    return false;
+  }
+})();
+var Tt = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
+var wt = g(/^ *([^\n ].*)\n {0,3}(delimiter)/).replace("delimiter", Tt).getRegex();
+var Qe = /\[[\t\fxX\p{Z}]\]/u;
+var Pt = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: g(/^marker[ \t]+\S/, "u").replace("marker", Qe).getRegex(), listReplaceTask: g(/^marker[ \t]+/, "u").replace("marker", Qe).getRegex(), listTaskCheckbox: Qe, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: g(/^header(?:\n|$)/).replace("header", wt).getRegex(), tableDelimiter: /[:|]/, tableDelimiterRow: g(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace("delimiter", Tt).getRegex(), tableContent: /[^ \t\r\n]/, tableRowBlankLine: /\n[ \t]*$/, tableAlignChars: /^\||\|[ \t]*$/g, tableAlignRight: /^[ \t]*-+:[ \t]*$/, tableAlignCenter: /^[ \t]*:-+:[ \t]*$/, tableAlignLeft: /^[ \t]*:-+[ \t]*$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: Ot, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a3) => new RegExp(`^( {0,3}${a3})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: le((a3) => new RegExp(`^ {0,${a3}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}#`)), htmlBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:</?(?:${Ve})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
+var on = /^(?:[ \t]*(?:\n|$))+/;
+var an = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
+var ln = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
+var Le = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
+var un = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
+var ue = / {0,3}#{1,6}(?:[ \t\n]|$)/;
+var yt = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
+var Ve = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+var Je = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", Ve).getRegex();
+var St = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+var Re = (a3, e, n = Pt.listInterruptsParagraph) => g(a3).replace("listInterrupt", n).replace(/bull/g, yt).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, e).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/html/g, Je).getRegex();
+var xt = Re(St, ue);
+var cn = /^(?:bull |blockCode)/;
+var pn = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
+var hn = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+var O = { ...Pt, lheadingStartBlocker: Re(cn, ue), lheadingLineInterrupt: Re(pn, ue), lheadingContInterrupt: Re(hn, ue) };
+var Ct = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+var dn = /^[^\n]+/;
+var Ye = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+var fn = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", Ye).replace("title", /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/).getRegex();
+var gn = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, yt).getRegex();
+var et = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
+var kn = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", et).replace("tag", Ve).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
+var Ee = (a3, e = ue, n = false) => g(Ct).replace("hr", Le).replace("heading", e).replace("|lheading", "").replace(n ? "table" : "|table", n ? O.tableHeader : "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a3).replace("html", Je).getRegex();
+var It = Ee(O.listInterruptsParagraph);
+var _t = Ee(O.listInterruptsParagraph, ue, true);
+function Lt(a3) {
+  return a3 === _t ? It : a3;
+}
+var tt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
+var mn = Ee(tt);
+var bt = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
+var Et = (a3) => g(/^(first)(?:next)*/).replace("first", g(bt).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(bt).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a3).getRegex();
+var xn = Et(mn);
+var nt = { blockquote: xn, code: an, def: fn, fences: ln, heading: un, hr: Le, html: kn, lheading: xt, lheadingAfterDef: g(xt).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: gn, newline: on, paragraph: It, table: ge, text: dn };
+var bn = g(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/).replace("header", wt).replace("hr", Le).replace("heading", ue).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", tt).replace("html", Je).getRegex();
+var Rn = { ...nt, table: bn, paragraph: _t };
+var At = / {0,3}#{1,6}(?:\s|$)/;
+var On = Re(St, At, /bull /);
+var Tn = { ...nt, blockquote: Et(Ee(tt, At)), html: g(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", et).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: ge, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: g(Ct).replace("hr", Le).replace("heading", ` *#{1,6} *[^
+]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("lheading", On).getRegex() };
+var wn = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
+var Pn = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
+var $t = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+var yn = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
+var V = /[\p{P}\p{S}]/u;
+var ke = /[\s\p{P}\p{S}]/u;
+var me = /[^\s\p{P}\p{S}]/u;
+var Sn = g(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, ke).getRegex();
+var Cn = /[\p{Pi}\p{Ps}"']/u;
+var zt = /(?!~)[\p{P}\p{S}]/u;
+var In = /(?!~)[\s\p{P}\p{S}]/u;
+var _n = /(?:[^\s\p{P}\p{S}]|~)/u;
+var Ln = g(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", Ke ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex();
+var Mt = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
+var En = g(Mt, "u").replace(/punct/g, V).getRegex();
+var An = g(Mt, "u").replace(/punct/g, zt).getRegex();
+var $n = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/;
+var zn = g($n, "u").replace(/openQuote/g, Cn).replace(/punct/g, V).getRegex();
+var Bt = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)";
+var Mn = g(Bt, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Bn = g(Bt, "gu").replace(/\(\?=\[\\s\]\|\$\)/g, "(?=~*(?:[\\s]|$))").replace(/\(\?=punctSpace\|\$\)/g, "(?=~*(?:punctSpace|$))").replace(/\(\?=notPunctSpace\)/g, `(?=~*${me.source})`).replace(/\(\?=punct\)/g, "(?=~*punct)").replace(/notPunctSpace/g, _n).replace(/punctSpace/g, In).replace(/punct/g, zt).getRegex();
+var Dn = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)";
+var qn = g(Dn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Hn = g("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var jn = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)";
+var Fn = g(jn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Nn = g(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, V).getRegex();
+var vn = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)";
+var Zn = g(vn, "gu").replace(/notPunctSpace/g, me).replace(/punctSpace/g, ke).replace(/punct/g, V).getRegex();
+var Gn = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
+var Wn = g(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, V).getRegex();
+var Un = g(/^<(scheme:[^ \x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
+var Qn = g(et).replace("(?:-->|$)", "-->").getRegex();
+var Kn = g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", Qn).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
+var Dt = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+var _e = g(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", Dt).getRegex();
+var Ae = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+var Xn = g(/\((?:char)*\)/).replace("char", Ae).getRegex();
+var Vn = g(/\((?:char|p1)*\)/).replace("char", Ae).replace("p1", Xn).getRegex();
+var Jn = g(/\((?:char|p2)*\)/).replace("char", Ae).replace("p2", Vn).getRegex();
+var Yn = g(/(?!<)(?:char|p3)+/).replace("char", Ae).replace("p3", Jn).getRegex();
+var er = g(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", _e).replace("href", g(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", Yn).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/).getRegex();
+var tr = g(/^!?\[(label)\]\[(ref)\]/).replace("label", _e).replace("ref", Ye).getRegex();
+var nr = g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ye).getRegex();
+var Rt = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
+var rr = g(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", Dt).getRegex();
+var sr = g("reflink|nolink(?!\\()", "g").replace("reflink", g(/^!?\[(label)\]\[(ref)\]/).replace("label", rr).replace("ref", Rt).getRegex()).replace("nolink", g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Rt).getRegex()).getRegex();
+var rt = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+var qt = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+var Ht = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", qt).getRegex();
+var ir = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, Ht).getRegex();
+var st = { anyPunctuation: Gn, anyPunctuationOutsideCode: Wn, autolink: Un, blockSkip: Ln, br: $t, code: Pn, del: ge, delLDelim: ge, delRDelim: ge, emStrongLDelim: En, emStrongRDelimAst: Mn, emStrongRDelimUnd: Hn, escape: wn, link: er, nolink: nr, punctuation: Sn, reflink: tr, reflinkSearch: sr, tag: Kn, text: yn, url: ge };
+var or = { ...st, emStrongLDelim: zn, emStrongRDelimAst: qn, emStrongRDelimUnd: Fn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", _e).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", _e).getRegex() };
+function jt(a3) {
+  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a3 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a3 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a3 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", Ke ? "(?<![a-zA-Z])" : "").replace("protocol", rt).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", Ke ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
+}
+function Ft(a3) {
+  return g(a3).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
+}
+var Oe = { ...st, emStrongRDelimAst: Bn, emStrongLDelim: An, delLDelim: Nn, delRDelim: Zn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", ir).replace("protocol", rt).replace("email", g(Ht).replace("@", "(@)").getRegex()).getRegex(), del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: jt(true) };
+var Nt = { ...Oe, br: g($t).replace("{2,}", "*").getRegex(), text: Ft(Oe.text) };
+var Xe = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", qt).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", rt).getRegex(), text: jt(false) };
+var ar = { ...Xe, text: Ft(Xe.text) };
+function vt(a3) {
+  if (a3.url === Oe.url) {
+    if (a3.text === Oe.text) return Xe;
+    if (a3.text === Nt.text) return ar;
+  }
+}
+var Te = { normal: nt, gfm: Rn, pedantic: Tn };
+var J = { normal: st, gfm: Oe, breaks: Nt, pedantic: or };
+var lr = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+var Zt = (a3) => lr[a3];
+function D(a3, e) {
+  if (e) {
+    if (O.escapeTest.test(a3)) return a3.replace(O.escapeReplace, Zt);
+  } else if (O.escapeTestNoEncode.test(a3)) return a3.replace(O.escapeReplaceNoEncode, Zt);
+  return a3;
+}
+function Wt(a3) {
+  return O.numericCharacterReference.test(a3) ? a3.replace(O.numericCharacterReferenceOrAmpersand, (e, n, t) => {
+    if (n === void 0 && t === void 0) return "&amp;";
+    let s = n === void 0 ? Number.parseInt(t, 16) : Number.parseInt(n, 10);
+    return s === 0 || s > 1114111 || s >= 55296 && s <= 57343 ? "�" : s === 38 ? "&amp;" : String.fromCodePoint(s);
+  }) : a3;
+}
+function it(a3) {
+  try {
+    a3 = encodeURI(a3).replace(O.percentDecode, "%");
+  } catch {
+    return null;
+  }
+  return a3;
+}
+function $e(a3, e) {
+  let t = a3.replace(O.findPipe, (s, r, i) => {
+    let o = r;
+    for (; i[o - 1] === "\\"; ) o--;
+    return (r - o) % 2 ? "|" : " |";
+  }).split(O.splitPipe);
+  if (O.tableContent.test(t[0]) || t.shift(), t.length > 0 && !O.tableContent.test(t[t.length - 1]) && t.pop(), e) for (t.length > e && (t.length = e); t.length < e; ) t.push("");
+  for (let s = 0; s < t.length; s++) {
+    let r = t[s], i = r.search(O.tableContent);
+    if (i === -1) {
+      t[s] = "";
+      continue;
+    }
+    let o = r.length;
+    for (; !O.tableContent.test(r[o - 1]); ) o--;
+    t[s] = r.slice(i, o).replace(O.slashPipe, "|");
+  }
+  return t;
+}
+function Q(a3, e) {
+  let n = a3.length;
+  for (; n > 0 && a3[n - 1] === e; ) n--;
+  return a3.slice(0, n);
+}
+function ze(a3) {
+  let e = a3.length;
+  for (; e > 0; ) {
+    let n = a3.charCodeAt(e - 1);
+    if (n !== 32 && n !== 9 && n !== 10) break;
+    e--;
+  }
+  return a3.slice(0, e);
+}
+function ot(a3) {
+  let e = a3.split(`
+`), n = e.length - 1;
+  for (; n >= 0 && O.blankLine.test(e[n]); ) n--;
+  return e.length - n <= 2 ? a3 : e.slice(0, n + 1).join(`
+`);
+}
+function xe(a3, e = false) {
+  let n = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal, t = a3.trim().replace(n, " ").toLowerCase();
+  return t.includes("ı") ? t.split("ı").map((s) => s.toUpperCase().toLowerCase()).join("ı") : t.toUpperCase().toLowerCase();
+}
+function at(a3, e) {
+  if (a3.indexOf(e[0]) === -1 && a3.indexOf(e[1]) === -1) return -1;
+  let n = 0;
+  for (let t = 0; t < a3.length; t++) if (a3[t] === "\\") t++;
+  else if (a3[t] === e[0]) n++;
+  else if (a3[t] === e[1] && (n--, n < 0)) return t;
+  return n > 0 ? -2 : -1;
+}
+var ur = `?!.,:*_'"~`;
+function cr(a3) {
+  return a3 >= 48 && a3 <= 57 || a3 >= 65 && a3 <= 90 || a3 >= 97 && a3 <= 122;
+}
+function Ut(a3) {
+  let e = a3.length, n;
+  for (; e > 0; ) {
+    let t = a3[e - 1];
+    if (t === ")") {
+      if (n === void 0) {
+        n = 0;
+        for (let s = 0; s < e; s++) a3[s] === "(" ? n-- : a3[s] === ")" && n++;
+      }
+      if (n <= 0) break;
+      n--, e--;
+    } else if (t === ";") {
+      let s = e - 2;
+      for (; s >= 0 && cr(a3.charCodeAt(s)); ) s--;
+      e = s >= 0 && s < e - 2 && a3[s] === "&" ? s : e - 1;
+    } else if (ur.includes(t)) e--;
+    else break;
+  }
+  return e;
+}
+var te = /* @__PURE__ */ new WeakMap();
+function lt(a3) {
+  let e = { "*": -1, _: -1 }, n = -1, t = a3.length;
+  for (let s = 0; s < t; s++) {
+    let r = a3[s];
+    if (r !== "*" && r !== "_" && r !== "~") continue;
+    let i = s === 0 ? `
+` : a3[s - 1], o = s + 1;
+    for (; o < t && a3[o] === r; ) o++;
+    i !== " " && i !== "	" && i !== `
+` && i !== "\r" && i !== "\f" && (r === "~" ? n = s : e[r] = s), s = o - 1;
+  }
+  return { maskedSrc: a3, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: n };
+}
+function Gt(a3) {
+  let e = { "*": [], _: [] }, n = { "*": [], _: [] }, t = a3.length;
+  for (let r = 0; r < t; r++) {
+    let i = a3[r];
+    if (i !== "*" && i !== "_") continue;
+    let o = r === 0 ? `
+` : a3[r - 1], u = r + 1;
+    for (; u < t && a3[u] === i; ) u++;
+    o !== " " && o !== "	" && o !== `
+` && o !== "\r" && o !== "\f" && (e[i].push(r), n[i].push(u - r)), r = u - 1;
+  }
+  let s = { "*": [], _: [] };
+  for (let r of ["*", "_"]) {
+    let i = n[r], o = new Array(i.length), u = 0;
+    for (let c = i.length - 1; c >= 0; c--) u += i[c], o[c] = u;
+    s[r] = o;
+  }
+  return { closerRunStarts: e, closerCharSuffix: s };
+}
+function Qt(a3, e, n) {
+  let t = e === void 0 ? {} : lt(e);
+  n && (t.tag = n);
+  let s = te.get(a3);
+  s ? s.push(t) : te.set(a3, [t]);
+}
+function Kt(a3) {
+  let e = te.get(a3);
+  e && (e.pop(), e.length === 0 && te.delete(a3));
+}
+function Me(a3, e, n) {
+  let t = te.get(a3)?.at(-1);
+  return t?.maskedSrc === e ? t.lastPossibleEmStrongCloserIndex[n] : lt(e).lastPossibleEmStrongCloserIndex[n];
+}
+function Xt(a3, e, n, t) {
+  let s = te.get(a3)?.at(-1), r;
+  s && s.maskedSrc === e ? (s.closerRunIndex || (s.closerRunIndex = Gt(e)), r = s.closerRunIndex) : r = Gt(e);
+  let i = r.closerRunStarts[n], o = 0, u = i.length;
+  for (; o < u; ) {
+    let c = o + u >>> 1;
+    i[c] < t ? o = c + 1 : u = c;
+  }
+  return o < i.length ? r.closerCharSuffix[n][o] : 0;
+}
+function Be(a3, e) {
+  let n = te.get(a3)?.at(-1);
+  return n?.maskedSrc === e ? n.lastPossibleDelCloserIndex : lt(e).lastPossibleDelCloserIndex;
+}
+function ut(a3, e) {
+  let n = te.get(a3)?.at(-1)?.tag;
+  return n && n.currentSrc === e ? n : void 0;
+}
+function we(a3, e) {
+  let n = a3.lastGt ?? (a3.lastGt = a3.src.lastIndexOf(">"));
+  if (n <= e) return false;
+  let t = a3.src, s = t.charCodeAt(e + 1);
+  return s === 63 ? (a3.lastPiEnd ?? (a3.lastPiEnd = t.lastIndexOf("?>"))) >= e + 2 : s === 33 ? t.charCodeAt(e + 2) === 45 && t.charCodeAt(e + 3) === 45 ? (a3.lastCommentEnd ?? (a3.lastCommentEnd = t.lastIndexOf("-->"))) >= e + 2 : t.startsWith("<![CDATA[", e) ? (a3.lastCdataEnd ?? (a3.lastCdataEnd = t.lastIndexOf("]]>"))) >= e + 9 : n >= e + 3 : true;
+}
+function De(a3, e = 0) {
+  let n = e, t = "";
+  for (let s of a3) if (s === "	") {
+    let r = 4 - n % 4;
+    t += " ".repeat(r), n += r;
+  } else t += s, n++;
+  return t;
+}
+function ct(a3, e, n) {
+  let t = n.blockquoteFenceClose.exec(a3)?.[1];
+  return t && t[0] === e[0] && t.length >= e.length;
+}
+function Vt(a3, e) {
+  let n = 0, t = 0;
+  for (; a3[t] === " " || a3[t] === "	"; ) {
+    let s = a3[t] === "	" ? 4 - n % 4 : 1;
+    if (n + s > e) return n < e ? " ".repeat(n + s - e) + a3.slice(t + 1) : a3.slice(t);
+    n += s, t++;
+  }
+  return a3.slice(t);
+}
+function Jt(a3) {
+  let e = "", n = 0;
+  for (let t = 0; t < a3.length; t++) {
+    let s = a3[t], r = "", i = 0, o = 0, u = 0, c = 0, l = 0;
+    for (; l < s.length && u < c + 4; l++) if (s[l] === " " || s[l] === "	") u += s[l] === " " ? 1 : 4 - u % 4;
+    else if (s[l] === ">" && (!e || i < n)) r += " ".repeat(u - r.length) + ">", u++, i++, o = l + 1, c = u + +(s[o] === " " || s[o] === "	");
+    else break;
+    i !== n && (e = "");
+    let h = i ? r + " ".repeat(u - r.length) + s.slice(l) : s, p = h.slice(c);
+    if (e) {
+      if (!ct(p, e, O)) {
+        s[o] === "	" && r.length % 4 !== 3 && (r += " ".repeat(4 - r.length % 4), o++), a3[t] = r + s.slice(o);
+        continue;
+      }
+      e = "";
+    } else {
+      if (O.blockquoteListItemStart.test(p)) break;
+      e = O.blockquoteFenceOpen.exec(p)?.[1] ?? "", n = i;
+    }
+    a3[t] = h;
+  }
+}
+var Ne = J.normal.tag;
+var ht = J.normal.autolink;
+function pr(a3, e) {
+  let n = "";
+  for (let t = 0; t < a3.length; t++) {
+    if (a3[t] === "`") {
+      let s = e.inline.code.exec(a3.slice(t));
+      if (s) {
+        n += s[0], t += s[0].length - 1;
+        continue;
+      }
+    }
+    if (a3[t] === "\\" && (a3[t + 1] === "[" || a3[t + 1] === "]")) {
+      n += a3[t + 1], t++;
+      continue;
+    }
+    n += a3[t];
+  }
+  return n;
+}
+function Yt(a3, e, n, t, s) {
+  let r = e.href, i = e.title || null, o = pr(a3[1], s), u = a3[0].charAt(0) === "!", c = t.state.inLink, l = t.state.linkEmitted, h = t.state.inRawBlock;
+  t.state.inLink = true, t.state.linkEmitted = false;
+  let p = t.inlineTokens(a3[1]), f = t.state.linkEmitted;
+  if (t.state.linkEmitted = l, t.state.inLink = c, !u) {
+    if (f) {
+      t.state.inRawBlock = h;
+      return;
+    }
+    t.state.linkEmitted = true;
+  }
+  return { type: u ? "image" : "link", raw: n, href: r, title: i, text: o, tokens: p };
+}
+function hr(a3, e, n, t) {
+  let s = n.other.indentCodeCompensation.exec(a3);
+  if (s === null) return e;
+  let r = s[1].length;
+  return e.split(`
+`).map((i) => {
+    let o = n.other.beginningSpace.exec(i);
+    if (o === null) return i;
+    let [u] = o, c = u.indexOf("	");
+    if (c !== -1 && c < r) {
+      if (t) return " ".repeat(4 - r) + i.slice(c + 1);
+      if (a3[r] === "~") return i;
+    }
+    return i.slice(Math.min(u.length, r));
+  }).join(`
+`);
+}
+function qe(a3, e, n) {
+  return a3.includes("	") ? a3.replace(n.leadingSpaceTab, (t) => De(t, e)) : a3;
+}
+function He(a3) {
+  let e = a3.indexOf(`
+`);
+  return e < 0 ? a3 : a3.slice(0, e);
+}
+function en(a3, e, n) {
+  let t = e.listTextInterrupt.exec(a3);
+  return !t || n && t[0] === "|";
+}
+function tn(a3, e, { other: n }) {
+  if (a3 === "?") return a3;
+  if (a3) return ct(e, a3, n) ? "" : a3;
+  let t = 0;
+  for (; t < 3 && e[t] === " "; ) t++;
+  return e[t] === "<" || e[t] === ">" || n.blockquoteListItemStart.test(e) ? "?" : e[t] !== "`" && e[t] !== "~" ? "" : n.blockquoteFenceOpen.exec(e)?.[1] ?? "";
+}
+function dr(a3, e, n, t, s) {
+  let r = n.split(`
+`), i = 0, o = 0;
+  for (let u of a3) {
+    if (!e.startsWith(u.raw, i)) return;
+    let c = o, l = u.raw.split(`
+`);
+    if (i += u.raw.length, o += l.length - 1, u.type !== "code" || u.codeBlockStyle === "indented") continue;
+    let h = l.at(-1) ? l : l.slice(0, -1), p = s.blockquoteFenceOpen.exec(h[0])?.[1], f = s.blockquoteFenceClose.exec(h.at(-1))?.[1];
+    if (!p) continue;
+    let d = s.indentCodeCompensation.exec(u.raw)?.[1].length ?? 0, P = r.slice(c + 1, c + h.length - (f?.[0] === p[0] && f.length >= p.length ? 1 : 0));
+    if (!P.some((L) => L.includes("	"))) continue;
+    let x = P.map((L) => Vt(L, t + d)).join(`
+`);
+    u.text = !x || x.endsWith(`
+`) ? x + `
+` : x;
+  }
+}
+function nn(a3, e, n) {
+  let t = a3, s;
+  for (; !e.test(t) && (s = n.other.nestedBlockMarker.exec(t)); ) t = t.slice(s[0].length);
+  return t;
+}
+function rn(a3, e, n, t, s) {
+  if (!e.includes("<")) return false;
+  let r = t.inline.tag === Ne, i = t.inline.autolink === ht, o = r || i ? ut(s, a3) ?? { src: a3, currentSrc: a3 } : void 0, u = o ? o.src.length - a3.length : 0, c = o ? o.lastGt ?? (o.lastGt = o.src.lastIndexOf(">")) : 0;
+  if (r && i && c <= u + n) return false;
+  for (let l = 0; l < e.length; l++) {
+    if (e[l] === "\\") {
+      l++;
+      continue;
+    }
+    if (e[l] === "`") {
+      let d = t.inline.code.exec(e.slice(l));
+      if (d) {
+        l += d[0].length - 1;
+        continue;
+      }
+    }
+    if (e[l] !== "<") continue;
+    let h = u + n + l;
+    if (r && i && c <= h) return false;
+    let p = a3.slice(n + l), f = (!r || we(o, h) ? t.inline.tag.exec(p) : null) || (!i || c > h ? t.inline.autolink.exec(p) : null);
+    if (f) {
+      if (f[0].length > e.length - l) return true;
+      l += f[0].length - 1;
+    }
+  }
+  return false;
+}
+function pt(a3) {
+  if (!a3) return false;
+  let e = a3.length - 1;
+  for (; e >= 0 && a3[e].type === "space"; ) {
+    if (a3[e].raw.includes(`
+`)) return false;
+    e--;
+  }
+  let n = a3[e];
+  return !n || n.raw.endsWith(`
+`) ? false : n.type === "paragraph" || n.type === "text" || n.type === "def" ? true : n.type === "list" ? pt(n.items.at(-1)?.tokens) : n.type === "blockquote" ? pt(n.tokens) : false;
+}
+function je(a3, e) {
+  return e?.lineColumn?.(a3.length - a3.indexOf(`
+`) - 1) === -1;
+}
+function Fe(a3, e) {
+  if (!a3 || !e.other.tableDelimiter.test(a3[2])) return;
+  let n = $e(a3[1]), t = $e(a3[2]);
+  if (n.length === t.length) return [n, t];
+}
+var fr = /* @__PURE__ */ new Set(["code", "heading", "hr", "html", "table"]);
+var w = class a {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "rules");
+    __publicField(this, "lexer");
+    this.options = e || j;
+  }
+  space(e) {
+    let n = this.rules.block.newline.exec(e);
+    if (n && n[0].length > 0) return { type: "space", raw: n[0] };
+  }
+  code(e) {
+    let n = this.lexer?.state.lastToken?.type;
+    if (!this.options.pedantic && (n === "def" || this.options.gfm && (n === "paragraph" || n === "text"))) return;
+    let t = this.rules.block.code.exec(e);
+    if (t) {
+      let s = this.options.pedantic ? t[0] : ot(t[0]), r = s.replace(this.rules.other.codeRemoveIndent, "");
+      return { type: "code", raw: s, codeBlockStyle: "indented", text: r };
+    }
+  }
+  fences(e) {
+    let n = this.rules.block.fences.exec(e);
+    if (n) {
+      let t = n[0], s = hr(t, n[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      n[3] !== void 0 && (s === "" || s.endsWith(`
+`)) && (s += `
+`);
+      let r = n[2];
+      if (r) {
+        let i = 0, o = r.length;
+        for (; i < o && (r[i] === " " || r[i] === "	"); ) i++;
+        for (; o > i && (r[o - 1] === " " || r[o - 1] === "	"); ) o--;
+        r = r.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
+      }
+      return { type: "code", raw: t, lang: r, text: s };
+    }
+  }
+  heading(e) {
+    let n = this.rules.block.heading.exec(e);
+    if (n) {
+      let t = n[2].trim();
+      if (this.rules.other.endingHash.test(t)) {
+        let s = Q(t, "#");
+        (this.options.pedantic || !s || this.rules.other.endingSpaceTabChar.test(s)) && (t = s.trim());
+      }
+      return { type: "heading", raw: Q(n[0], `
+`), depth: n[1].length, text: t, tokens: this.lexer.inline(t) };
+    }
+  }
+  hr(e) {
+    let n = this.rules.block.hr.exec(e);
+    if (n) return { type: "hr", raw: Q(n[0], `
+`) };
+  }
+  blockquote(e) {
+    let n = this.rules.block.blockquote.exec(e);
+    if (n) {
+      let t = Q(n[0], `
+`).split(`
+`), s = t.length, r = [], i = [], { pedantic: o, gfm: u } = this.options, c = u && !o, { state: l } = this.lexer, { other: h } = this.rules, { top: p, lineColumn: f, inBlockquote: d, lastToken: P } = l, x = n[0].includes("	"), L = f && x ? /* @__PURE__ */ new Map() : void 0, $ = 0, k = 0, E = 0, m, z = "";
+      l.inBlockquote = true, l.lineColumn = L && ((b) => L.get($ - 1 - b) ?? 0);
+      try {
+        for (; k < s; ) {
+          let b = m ? s : k;
+          for (; b < s && !h.blockquoteStart.test(t[b]) && !(b > k && c && h.tableDelimiterRow.test(t[b])); ) b++;
+          for (; b < s && h.blockquoteStart.test(t[b]); ) b++;
+          let R = t.slice(k, b);
+          x && !m && p && !d && Jt(R);
+          let S = E;
+          for (let I = 0; I < R.length; I++) {
+            let y = R[I];
+            if (y[0] === ">" || h.blockquoteStart.test(y)) {
+              let T = y.indexOf(">") + 1;
+              y = y.slice(T);
+              let F = y[0] === " " || y[0] === "	";
+              if (x) {
+                let A = (f?.(e.length - S) ?? 0) + T;
+                y[0] === "	" && m?.type !== "blockquote" && (y = qe(y, A, h)), L?.set($, A + Number(F));
+              }
+              F && (y = y.slice(1));
+            } else !m && I && h.listSetextUnderline.test(y) ? y = "    " + y.trimStart() : m?.type === "list" && c && h.tableDelimiterRow.test(y) && (y = y.trimStart());
+            S += t[k + I].length + 1, $ += y.length + 1, R[I] = y;
+          }
+          let M = R.join(`
+`);
+          if (m) {
+            let I = m.raw + z, y = I + `
+` + M;
+            l.lastToken = i.at(-1), l.top = p;
+            let T = this[m.type](y);
+            i.push(T);
+            let F = T.raw.slice(I.length).split(`
+`).length - 1;
+            if (m.type === "blockquote") {
+              y.slice(T.raw.length) === `
+` && (F = R.length);
+              let A = r.pop();
+              r.push(A.slice(0, Math.max(0, A.length - z.length - m.text.length)) + T.text);
+            }
+            for (let A = 0; A < F; A++) {
+              let pe = t[k++];
+              E += pe.length + 1, m.type === "list" && r.push(h.blockquoteStart.test(pe) ? R[A] : pe);
+            }
+            if (m = void 0, k === s || !h.blockquoteStart.test(t[k])) break;
+            continue;
+          }
+          if (k = b, E = S, r.push(M), l.top = true, l.lastToken = P, this.lexer.blockTokens(M, i, true), b === s) break;
+          let C = i.length - 1;
+          if (z = "", !o) for (; i[C]?.type === "space"; ) z = i[C--].raw + z;
+          let G = i[C]?.type;
+          if (fr.has(G) || G === "list" && !o && !pt(i[C].items.at(-1)?.tokens)) break;
+          (G === "blockquote" || G === "list") && (m = i[C], i.length = C);
+        }
+      } finally {
+        l.lineColumn = f, l.top = p, l.inBlockquote = d, l.lastToken = P;
+      }
+      return { type: "blockquote", raw: e.slice(0, E - 1), tokens: i, text: r.join(`
+`) };
+    }
+  }
+  list(e) {
+    let { block: n, other: t } = this.rules, s = n.list.exec(e);
+    if (s) {
+      let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u } = this.options, c = u && !o;
+      if (!o && r.lastToken?.type === "text" && !t.listInterruptsParagraph.test(e)) return;
+      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
+      for (; e && (s = d.exec(e)) && !n.hr.test(e); ) {
+        let b = "", R, S = P?.(e.length) ?? 0, M = e;
+        e = e.slice(s[0].length);
+        let C = He(s[2]), G = s[1].length, I = o ? De(C, G) : qe(C, S + G, t), y = t.blankLine.test(I), T = y ? He(e) : "", F = y ? 1 : I.search(t.nonSpaceChar);
+        F > 4 && (F = 1);
+        let A = o ? 2 : G + F;
+        if (o ? b = I.replace(t.leadingSpaceTab, "") : y || (I = I.slice(F), b = I), y && t.blankLine.test(T)) do
+          e = e.slice(T.length + 1), T = He(e);
+        while (e && t.blankLine.test(T));
+        else if (e) {
+          let he = t.nextBulletRegex(A), de = t.hrRegex(A), gt = t.fencesBeginRegex(A), kt = (o ? t.pedanticHeadingBeginRegex : t.headingBeginRegex)(A), mt = t.htmlBeginRegex(A), sn = t.blockquoteBeginRegex(A), re = false, B = o ? -2 : -1, be = 0, ye = 0, Se = "";
+          for (; e; ) {
+            let ve = He(e);
+            if (T = o ? ve.replace(t.listReplaceNesting, "  ") : ve, he.test(T) || sn.test(T) || gt.test(T) || kt.test(T) || mt.test(T) || de.test(T)) break;
+            let se = o ? T : qe(T, 0, t);
+            if (se.search(t.nonSpaceChar) >= A || t.blankLine.test(T)) b += `
+` + se.slice(A), re = false;
+            else {
+              if (y) break;
+              let ee = c && t.tableDelimiterRow.test(T);
+              if (!o && !re) {
+                let N = false, W = "";
+                for (let v of b.slice(ye).split(`
+`)) {
+                  if (Se = tn(Se, v, this.rules), B === -2) continue;
+                  let oe = v.search(t.nonSpaceChar);
+                  if (ye += v.length + 1, W && (oe < 0 || oe >= B)) {
+                    W = tn(W, v.slice(B), this.rules);
+                    continue;
+                  }
+                  if (W = "", ee && oe < 0 && B > 0 && !be) {
+                    N = true;
+                    continue;
+                  }
+                  if (N && oe >= B + 4) continue;
+                  if (N = false, B >= 0 && oe >= 0) {
+                    let U = v.slice(oe);
+                    if (oe >= B + 4 || en(U, t, ee) || ee && t.blockquoteListItemStart.test(U) && !t.listInterruptsParagraph.test(U)) continue;
+                  }
+                  B = -1;
+                  let X = ee ? De(v, S + A) : v, ae = X.includes("	") ? X : nn(X, de, this.rules), Ce = ae.search(t.nonSpaceChar);
+                  if (Ce < 0) continue;
+                  let Ie = ae.slice(Ce);
+                  if (Ce < 4 && en(Ie, t, ee)) {
+                    B = X.length - Ie.length;
+                    let U = X.indexOf(">");
+                    ee && U >= 0 && U < B && (B = U), be = ae === X ? B + 4 : 0;
+                  } else if (ee && ae !== X && !t.blockquoteStart.test(X)) {
+                    if (Ie[0] === "<") {
+                      let U = ae + b.slice(ye - 1);
+                      n.html.exec(U)?.[0] === U && (W = "?");
+                    } else W = t.blockquoteFenceOpen.exec(ae)?.[1] ?? "";
+                    B = X.length - ae.length, be = 0, N = true;
+                  } else Ce < 4 && "`~<".includes(Ie[0]) && (B = -2);
+                }
+                if (W || Se && Se !== "?") break;
+                N && (B = -1);
+              }
+              let ie = I;
+              if (!o && !b.includes(`
+`) && !I.includes("	") && (ie = nn(I, de, this.rules), t.blankLine.test(ie))) break;
+              let Ze = !re && ie.replace(t.tabCharGlobal, "    ").search(t.nonSpaceChar) >= 4;
+              if (!re) {
+                if (Ze && B < 0 || gt.test(ie) || kt.test(ie) || mt.test(ie) || de.test(ie)) break;
+                if (!o) {
+                  let N = I.replace(t.nestedContainerMarkers, "");
+                  if (n.fences.test(N) || n.heading.test(N) || n.hr.test(N)) break;
+                }
+              }
+              let Ge = !o && t.listSetextUnderline.test(T) && (Ze || re || !T.includes("	") && n.lheading.test(`${I}
+${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
+              ee && ((R ?? (R = /* @__PURE__ */ new Set())).add(b.length + 1), Ge = T.trimStart());
+              let We = !o && !re && se.startsWith("    ") ? n.list.exec(I) : null;
+              if (We?.[2]) {
+                let N = We[1].length, W = qe(We[2], N, t), v = W.search(t.nonSpaceChar);
+                v > 0 && v <= 4 && !t.nestedBlockMarker.test(W.slice(v)) && se.search(t.nonSpaceChar) >= N + v && t.listInterruptsParagraph.test(se.slice(N + v)) && (Ge = `    ${se}`);
+              }
+              b += `
+` + Ge, ye = b.length + 1, re = true;
+            }
+            y = t.blankLine.test(T), e = e.slice(ve.length + 1), I = se.slice(A);
+          }
+        }
+        let pe = M.slice(0, M.length - e.length);
+        if (f.loose || (f.loose = $, $ = t.doubleBlankLine.test(pe)), R || c && b.includes("	") && b.split(`
+`).some((he) => t.tableDelimiterRow.test(he.trimStart().replace(t.nestedContainerMarkers, "")))) {
+          let he = f.items.length;
+          L[he] = (de) => R?.has(f.items[he].text.length - de) ? -1 : S + A;
+        }
+        f.items.push({ type: "list_item", raw: pe, task: !!u && t.listIsTask.test(b), loose: false, text: b, tokens: [] }), k && E.push(A);
+      }
+      let m = f.items.at(-1);
+      if (m) m.raw = ze(m.raw), m.text = ze(m.text);
+      else return;
+      f.raw = ze(l.slice(0, l.length - e.length));
+      let z = [];
+      for (let b = 0; b < f.items.length; b++) {
+        let R = f.items[b];
+        r.top = false, z.push(i.length), r.lineColumn = L[b];
+        try {
+          R.tokens = this.lexer.blockTokens(R.text, []);
+        } finally {
+          r.lineColumn = P, r.top = x;
+        }
+        if (k && R.raw.includes("	") && R.tokens.some((S) => S.type === "code") && dr(R.tokens, R.text, R.raw, E[b], t), !f.loose) {
+          for (let S of R.tokens) if (S.type === "space" && t.anyLine.test(S.raw)) {
+            f.loose = true;
+            break;
+          }
+        }
+      }
+      for (let b = 0; b < f.items.length; b++) {
+        let R = f.items[b], S = R.tokens[0];
+        if (R.task && (S?.type === "text" || S?.type === "paragraph")) {
+          R.text = R.text.replace(t.listReplaceTask, ""), S.raw = S.raw.replace(t.listReplaceTask, ""), S.text = S.text.replace(t.listReplaceTask, "");
+          for (let C = z[b]; C < i.length; C++) if (i[C].tokens === S.tokens) {
+            i[C].src = i[C].src.replace(t.listReplaceTask, "");
+            break;
+          }
+          let M = t.listTaskCheckbox.exec(R.raw);
+          if (M) {
+            let C = { type: "checkbox", raw: M[0] + " ", checked: M[0][1] === "x" || M[0][1] === "X" };
+            R.checked = C.checked, f.loose ? S.tokens ? (S.raw = C.raw + S.raw, S.text = C.raw + S.text, S.tokens.unshift(C)) : R.tokens.unshift({ type: "paragraph", raw: C.raw, text: C.raw, tokens: [C] }) : R.tokens.unshift(C);
+          }
+        } else R.task && (R.task = false);
+        if (f.loose) {
+          R.loose = true;
+          for (let M of R.tokens) M.type === "text" && (M.type = "paragraph");
+        }
+      }
+      return f;
+    }
+  }
+  html(e) {
+    let n = this.rules.block.html.exec(e);
+    if (n) {
+      let t = this.lexer.state.lastToken?.type;
+      if (!this.options.pedantic && (t === "paragraph" || t === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
+      let s = ot(n[0]);
+      return { type: "html", block: true, raw: s, pre: n[1] === "pre" || n[1] === "script" || n[1] === "style", text: s };
+    }
+  }
+  def(e) {
+    let n = this.rules.block.def.exec(e);
+    if (n) {
+      if (!this.rules.other.startAngleBracket.test(n[2]) && at(n[2], "()") !== -1) return;
+      let t = xe(n[1], this.options.pedantic), s = n[2] ? n[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", r = n[3] ? n[3].substring(1, n[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : n[3];
+      return { type: "def", tag: t, raw: Q(n[0], `
+`), href: s, title: r };
+    }
+  }
+  table(e) {
+    let { block: n, other: t } = this.rules, s;
+    if (this.options.gfm && !this.options.pedantic) {
+      let h = e.includes(`
+`) && t.tableHeader.exec(e);
+      if (!h) return;
+      if (s = Fe(h, this.rules), !s || je(e, this.lexer?.state)) {
+        this.lexer && (this.lexer.state.rejectedTable = h[0]);
+        return;
+      }
+    }
+    let r = n.table.exec(e);
+    if (!r || (s ?? (s = Fe(r, this.rules)), !s)) return;
+    let [i, o] = s, u = r[3] && t.tableContent.test(r[3]) ? r[3].replace(t.tableRowBlankLine, "").split(`
+`) : [], c = o.map((h) => t.tableAlignRight.test(h) ? "right" : t.tableAlignCenter.test(h) ? "center" : t.tableAlignLeft.test(h) ? "left" : null), l = (h, p) => h.map((f, d) => ({ text: f, tokens: this.lexer.inline(f), header: p, align: c[d] }));
+    return { type: "table", raw: Q(r[0], `
+`), header: l(i, true), align: c, rows: u.map((h) => l($e(h, i.length), false)) };
+  }
+  lheading(e) {
+    let { block: n, other: t } = this.rules, r = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? n.lheadingAfterDef : n.lheading).exec(e);
+    if (r) {
+      if (this.options.gfm && !this.options.pedantic && t.tableDelimiter.test(r[1])) for (let o = 0, u; (u = r[1].indexOf(`
+`, o)) >= 0; o = u + 1) {
+        let c = t.tableHeader.exec(r[1].slice(o));
+        if (c && !je(e.slice(o), this.lexer?.state)) {
+          if (Fe(c, this.rules)) {
+            this.lexer && (this.lexer.state.lheadingTableStop = e.length - o);
+            return;
+          }
+          break;
+        }
+      }
+      let i = r[1].trim();
+      return !this.options.pedantic && i.includes(`
+`) && (i = i.replace(t.setextContinuationIndent, `
+`)), { type: "heading", raw: Q(r[0], `
+`), depth: r[2].charAt(0) === "=" ? 1 : 2, text: i, tokens: this.lexer.inline(i) };
+    }
+  }
+  paragraph(e) {
+    let { block: n, other: t } = this.rules, s = this.lexer.state.rejectedTable, i = (s && e.startsWith(s) ? Lt(n.paragraph) : n.paragraph).exec(e);
+    if (i) {
+      let o = i[1].endsWith(`
+`) ? i[1].slice(0, -1) : i[1], u = o.indexOf(`
+`) === -1 && o.charCodeAt(0) > 32 ? o : o.replace(t.leadingSpaceTabGlobal, "");
+      return { type: "paragraph", raw: i[0], text: u, tokens: this.lexer.inline(u) };
+    }
+  }
+  text(e) {
+    let { block: n, other: t } = this.rules, s = n.text.exec(e);
+    if (s) {
+      let r = this.lexer?.state, i = this.options.gfm && !this.options.pedantic, o = t.textIndentedContinuation.exec(e.slice(s[0].length))?.[0] ?? "", u = s[0] + o;
+      if (o && i) {
+        let l = u.lastIndexOf(`
+`), h = e.slice(l + 1);
+        Fe(t.tableHeader.exec(h), this.rules) && !je(h, r) && (u = u.slice(0, l));
+      }
+      let c = u;
+      return i && (o || je(e, r) || r?.inBlockquote && r.lastToken?.type === "text") ? c = u.replace(t.leadingSpaceTabGlobal, "") : o && (c = s[0] + o.replace(t.codeRemoveIndent, "")), { type: "text", raw: u, text: c, tokens: this.lexer.inline(c) };
+    }
+  }
+  escape(e) {
+    if (e.charCodeAt(0) !== 92) return;
+    let n = this.rules.inline.escape.exec(e);
+    if (n) return { type: "escape", raw: n[0], text: n[1] };
+  }
+  tag(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    if (this.rules.inline.tag === Ne) {
+      let t = ut(this, e);
+      if (t && !we(t, t.src.length - e.length)) return;
+    }
+    let n = this.rules.inline.tag.exec(e);
+    if (n) return !this.lexer.state.inLink && this.rules.other.startATag.test(n[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(n[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(n[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(n[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: n[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: n[0] };
+  }
+  link(e) {
+    if (this.lexer.state.linkParenPossible === false) return;
+    let n = e.charCodeAt(0);
+    if (n !== 91 && n !== 33) return;
+    let t = this.rules.inline.link.exec(e);
+    if (t) {
+      let s = t[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && rn(e, t[1], s, this.rules, this)) return;
+      let r = t[2].trim();
+      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(r)) {
+        if (!this.rules.other.endAngleBracket.test(r)) return;
+        let c = Q(r.slice(0, -1), "\\");
+        if ((r.length - c.length) % 2 === 0) return;
+      } else {
+        let c = at(t[2], "()");
+        if (c === -2) return;
+        if (c > -1) {
+          let h = (t[0].charAt(0) === "!" ? 5 : 4) + t[1].length + c;
+          t[2] = t[2].substring(0, c), t[0] = t[0].substring(0, h).trim(), t[3] = "";
+        }
+      }
+      let i = Q(t[0].slice(0, -1), "\\");
+      if ((t[0].length - i.length) % 2 === 0) return;
+      let o = t[2], u = "";
+      if (this.options.pedantic) {
+        let c = this.rules.other.pedanticHrefTitle.exec(o);
+        c && (o = c[1], u = c[3]);
+      } else u = t[3] ? t[3].slice(1, -1) : "";
+      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(r) ? o = o.slice(1) : o = o.slice(1, -1)), Yt(t, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: u && u.replace(this.rules.inline.anyPunctuation, "$1") }, t[0], this.lexer, this.rules);
+    }
+  }
+  reflink(e, n) {
+    let t = e.charCodeAt(0);
+    if (t !== 91 && t !== 33) return;
+    let s;
+    if ((s = this.rules.inline.reflink.exec(e)) || (s = this.rules.inline.nolink.exec(e))) {
+      let r = s[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && rn(e, s[1], r, this.rules, this)) return;
+      let i = n[xe(s[2] || s[1], this.options.pedantic)];
+      if (!i) {
+        let o = s[0].charAt(0);
+        return { type: "text", raw: o, text: o };
+      }
+      return Yt(s, i, s[0], this.lexer, this.rules);
+    }
+  }
+  emStrong(e, n, t = "") {
+    let s = e[0];
+    if (s !== "*" && s !== "_") return;
+    let r = n.length - e.length, i = Me(this, n, s);
+    if (i <= r) return;
+    let o = this.rules.inline.emStrongLDelim.exec(e);
+    if (!o || !o[1] && !o[2] && !o[3] && !o[4]) return;
+    let u = t === s, c = r;
+    for (; !this.options.pedantic && c > 0 && n[c - 1] === s; ) c--;
+    let l = [...n.slice(Math.max(0, c - 2), c)].at(-1) ?? "", h = l === "*" || l === "_" || this.rules.inline.punctuation.test(l);
+    c < r && (t = l);
+    let p = c < r ? h : t === "*" || t === "_" || this.rules.inline.punctuation.test(t);
+    if (o[4] && this.rules.other.unicodeAlphaNumeric.test(t)) return;
+    let f = o[1] || o[3] || "";
+    if (!f || !t || p) {
+      let d = [...o[0]].length - 1, P, x, L = d, $ = 0, k = 0, E = 0, m = 0, z = s === "*" ? "_" : "*", b = r - c + d, R = !this.options.pedantic && !!l.trim() && (!!f || s === "*" && !h), S = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, M = r + d;
+      if (i < M) return;
+      n = n.slice(-1 * e.length + d);
+      let C = i - M;
+      for (S.lastIndex = 0; (o = S.exec(n)) !== null && !(o.index > C); ) {
+        if (P = o[1] || o[2] || o[3] || o[4] || o[5] || o[6], !P) continue;
+        x = [...P].length;
+        let G = x > L - d, I = x <= k && !!((E + x) % 3 || !(E % 3 || x % 3));
+        if (I) {
+          for (; m < o.index && n[m] !== z; ) m++;
+          I = m >= o.index;
+        }
+        if (o[3] || o[4]) {
+          L += x;
+          continue;
+        } else if ((o[5] || o[6] || R && G) && b % 3 && !((b + x) % 3)) {
+          if (u && (o[5] || o[6])) break;
+          I ? ($ -= x, k -= x) : ($ += x, !this.options.pedantic && (o[5] || o[6]) && (k += x, E = x));
+          continue;
+        }
+        if (I && L <= x) {
+          if (x !== k || S.lastIndex > C) break;
+          k = 0, $ -= x, C = n.indexOf(s, S.lastIndex);
+          continue;
+        }
+        if (L -= x, G && (k = 0), L > 0) continue;
+        x = Math.min(x, x + L + $);
+        let y = [...o[0]][0].length, T = e.slice(0, d + o.index + y + x);
+        if (Math.min(d, x) % 2) {
+          let A = T.slice(1, -1);
+          return { type: "em", raw: T, text: A, tokens: this.lexer.inlineTokens(A) };
+        }
+        let F = T.slice(2, -2);
+        return { type: "strong", raw: T, text: F, tokens: this.lexer.inlineTokens(F) };
+      }
+    }
+  }
+  codespan(e) {
+    if (e.charCodeAt(0) !== 96) return;
+    let n = this.rules.inline.code.exec(e);
+    if (n) {
+      let t = n[2].replace(this.rules.other.newLineCharGlobal, " "), s = this.rules.other.nonSpaceChar.test(t), r = this.rules.other.startingSpaceChar.test(t) && this.rules.other.endingSpaceChar.test(t);
+      return s && r && (t = t.substring(1, t.length - 1)), { type: "codespan", raw: n[0], text: t };
+    }
+  }
+  br(e) {
+    let n = e.charCodeAt(0);
+    if (n !== 32 && n !== 92 && n !== 10) return;
+    let t = this.rules.inline.br.exec(e);
+    if (t) return { type: "br", raw: t[0] };
+  }
+  del(e, n, t = "") {
+    if (e.charCodeAt(0) !== 126) return;
+    let s = n.length - e.length, r = Be(this, n);
+    if (r <= s) return;
+    let i = this.rules.inline.delLDelim.exec(e);
+    if (!i) return;
+    if (!(i[1] || "") || !t || t === "*" || t === "_" || s > 0 && n[s - 1] === "_" || this.rules.inline.punctuation.test(t)) {
+      let u = [...i[0]].length - 1, c, l, h = u, p = this.rules.inline.delRDelim, f = s + u;
+      if (r < f) return;
+      n = n.slice(-1 * e.length + u);
+      let d = r - f;
+      for (p.lastIndex = 0; (i = p.exec(n)) !== null && !(i.index > d); ) {
+        if (c = i[1] || i[2] || i[3] || i[4] || i[5] || i[6], !c || (l = [...c].length, l !== u)) continue;
+        if (i[3] || i[4]) {
+          h += l;
+          continue;
+        }
+        if (h -= l, h > 0) continue;
+        l = Math.min(l, l + h);
+        let P = [...i[0]][0].length, x = e.slice(0, u + i.index + P + l), L = x.slice(u, -u);
+        return { type: "del", raw: x, text: L, tokens: this.lexer.inlineTokens(L) };
+      }
+    }
+  }
+  autolink(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    let n = this.rules.inline.autolink.exec(e);
+    if (n) {
+      let t, s;
+      return n[2] === "@" ? (t = n[1], s = "mailto:" + t) : (t = n[1], s = t), { type: "link", raw: n[0], text: t, href: s, autolink: true, tokens: [{ type: "text", raw: t, text: t }] };
+    }
+  }
+  url(e) {
+    let n;
+    if (n = this.rules.inline.url.exec(e)) {
+      let t, s;
+      return n[2] === "@" ? (t = n[0], s = "mailto:" + t) : (t = n[0].slice(0, Ut(n[0])), n[1] === "www." ? s = "http://" + t : s = t), { type: "link", raw: t, text: t, href: s, autolink: true, tokens: [{ type: "text", raw: t, text: t }] };
+    }
+  }
+  inlineText(e) {
+    return dt(e, this.rules.inline.text, this.lexer.state.inRawBlock);
+  }
+};
+function dt(a3, e, n) {
+  let t = e.exec(a3);
+  if (t) return { type: "text", raw: t[0], text: n ? t[0] : Wt(t[0]), escaped: n };
+}
+var _e2, _t2, _n2, _a_instances, r_fn, o_fn, l_fn, i_fn, a_fn, u_fn, c_fn, s_fn, _a;
+var q = (_a = class {
+  constructor(e) {
+    __privateAdd(this, _a_instances);
+    __publicField(this, "tokens");
+    __publicField(this, "options");
+    __publicField(this, "state");
+    __publicField(this, "inlineQueue");
+    __publicField(this, "tokenizer");
+    __privateAdd(this, _e2);
+    __privateAdd(this, _t2);
+    __privateAdd(this, _n2, false);
+    this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e || j, this.options.tokenizer = this.options.tokenizer || new w(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
+    let n = { other: O, block: Te.normal, inline: J.normal };
+    this.options.pedantic ? (n.block = Te.pedantic, n.inline = J.pedantic) : this.options.gfm && (n.block = Te.gfm, this.options.breaks ? n.inline = J.breaks : n.inline = J.gfm), this.tokenizer.rules = n;
+  }
+  static get rules() {
+    return { block: Te, inline: J };
+  }
+  static lex(e, n) {
+    return new _a(n).lex(e);
+  }
+  static lexInline(e, n) {
+    let t = new _a(n);
+    return e.includes("\r") && (e = e.replace(O.carriageReturn, `
+`)), t.inlineTokens(e);
+  }
+  lex(e) {
+    e = e.replace(O.carriageReturn, `
+`), this.blockTokens(e, this.tokens);
+    for (let n = 0; n < this.inlineQueue.length; n++) {
+      let t = this.inlineQueue[n];
+      this.state.inRawBlock = false, this.inlineTokens(t.src, t.tokens);
+    }
+    return this.inlineQueue = [], this.tokens;
+  }
+  blockTokens(e, n = [], t = false) {
+    this.tokenizer.lexer = this;
+    let s = this.state.lastToken;
+    this.options.pedantic && (e = e.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
+    let r = false, i = 0, o = 1 / 0, u, c = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === w.prototype.paragraph;
+    for (; e; ) {
+      if (e.length < o) o = e.length;
+      else {
+        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+      this.state.lastToken = n.at(-1);
+      let l;
+      if (this.options.extensions?.block?.some((p) => (l = p.call({ lexer: this }, e, n)) ? (e = e.substring(l.raw.length), n.push(l), r = false, true) : false)) continue;
+      if (l = this.tokenizer.space(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        l.raw.length === 1 && p !== void 0 ? (p.raw += l.raw, p === __privateGet(this, _t2) && __privateSet(this, _n2, l.raw === `
+`)) : (n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.code(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
+`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.fences(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.heading(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.hr(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.blockquote(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.list(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.html(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.def(e)) {
+        e = e.substring(l.raw.length);
+        let p = n.at(-1);
+        p?.type === "paragraph" || p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.raw, this.inlineQueue.at(-1).src = p.text, r && l.raw.includes(`
+`) && O.lheadingContInterrupt.test(l.raw) && (r = false)) : (this.tokens.links[l.tag] || (this.tokens.links[l.tag] = { href: l.href, title: l.title }), n.push(l), r = false);
+        continue;
+      }
+      if (l = this.tokenizer.table(e)) {
+        e = e.substring(l.raw.length), n.push(l), r = false;
+        continue;
+      }
+      if (r && e.length < i && (r = false, i = 0), !r) {
+        if (l = this.tokenizer.lheading(e)) {
+          e = e.substring(l.raw.length), n.push(l), i = 0;
+          continue;
+        }
+        this.state.lheadingTableStop ? (i = this.state.lheadingTableStop, this.state.lheadingTableStop = void 0) : i = 0;
+      }
+      let h = e;
+      if (this.options.extensions?.startBlock) {
+        let p = 1 / 0, f = e.slice(1), d;
+        this.options.extensions.startBlock.forEach((P) => {
+          d = P.call({ lexer: this }, f), typeof d == "number" && d >= 0 && (p = Math.min(p, d));
+        }), p < 1 / 0 && p >= 0 && (h = e.substring(0, p + 1));
+      }
+      if (this.state.top && (l = this.tokenizer.paragraph(h))) {
+        let p = n.at(-1);
+        (t || p === u && c) && p?.type === "paragraph" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, u = p) : (n.push(l), u = l), t = h.length !== e.length, e = e.substring(l.raw.length), r = false;
+        continue;
+      }
+      if (l = this.tokenizer.text(e)) {
+        e = e.substring(l.raw.length), e.indexOf(`
+`, 1) !== -1 && (__privateGet(this, _e2) ?? __privateSet(this, _e2, !this.options.pedantic && this.tokenizer.lheading === w.prototype.lheading && this.tokenizer.space === w.prototype.space && this.tokenizer.code === w.prototype.code && this.tokenizer.hr === w.prototype.hr && this.tokenizer.list === w.prototype.list && this.tokenizer.html === w.prototype.html && this.tokenizer.def === w.prototype.def && this.tokenizer.table === w.prototype.table && this.tokenizer.text === w.prototype.text), __privateGet(this, _e2) && (r ? O.lheadingLineInterrupt.test(l.raw) && (r = false) : !O.lheadingStartBlocker.test(l.raw) && !O.lheadingLineInterrupt.test(l.raw) && (r = true)));
+        let p = n.at(-1);
+        p?.type === "text" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text) : n.push(l);
+        continue;
+      }
+      if (e) {
+        __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+    }
+    return this.state.top = true, this.state.rejectedTable = void 0, this.state.lastToken = s, n;
+  }
+  inline(e, n = []) {
+    return this.inlineQueue.push({ src: e, tokens: n }), n;
+  }
+  inlineTokens(e, n = []) {
+    this.tokenizer.lexer = this;
+    let t = this.state.linkParenPossible;
+    this.state.linkParenPossible = e.includes(")");
+    try {
+      return __privateMethod(this, _a_instances, l_fn).call(this, e, n);
+    } finally {
+      this.state.linkParenPossible = t;
+    }
+  }
+}, _e2 = new WeakMap(), _t2 = new WeakMap(), _n2 = new WeakMap(), _a_instances = new WeakSet(), r_fn = function(e, n) {
+  let t = e === __privateGet(this, _t2) ? __privateGet(this, _n2) : e.raw.endsWith(`
+`);
+  e.raw += (t ? "" : `
+`) + n, __privateSet(this, _t2, e), __privateSet(this, _n2, n.length > 0 ? n.endsWith(`
+`) : true);
+}, o_fn = function(e) {
+  if (!e.includes("[")) return false;
+  let n = this.tokenizer.rules.inline.link;
+  for (let t of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (n.test(t[0]) && e.charAt(t.index - 1) !== "!") return true;
+  for (let t of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+    let s = t[0], r = s.lastIndexOf("[");
+    if (!(s.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, xe(s.slice(r + 1, -1), this.options.pedantic))) && !(r > 1 && __privateMethod(this, _a_instances, o_fn).call(this, s.slice(1, r - 1)))) return true;
+  }
+  return false;
+}, l_fn = function(e, n) {
+  let t = e.includes("*") || e.includes("_") || e.includes("~"), s = e.indexOf("<"), r = s !== -1 && e.indexOf("<", s + 1) !== -1 ? { src: e, currentSrc: e } : void 0, i = this.tokenizer.emStrong === w.prototype.emStrong && this.tokenizer.del === w.prototype.del, o = t || this.options.hooks?.emStrongMask || !i ? __privateMethod(this, _a_instances, c_fn).call(this, e, r) : e;
+  if (!t && !r) return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, false);
+  let u = t && i && !this.options.extensions?.inline?.length && this.tokenizer.escape === w.prototype.escape && this.tokenizer.tag === w.prototype.tag && this.tokenizer.link === w.prototype.link && this.tokenizer.reflink === w.prototype.reflink && this.tokenizer.codespan === w.prototype.codespan && this.tokenizer.br === w.prototype.br && this.tokenizer.autolink === w.prototype.autolink && this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText, c = this.tokenizer;
+  Qt(c, t ? o : void 0, r);
+  try {
+    return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, u, r);
+  } finally {
+    Kt(c);
+  }
+}, i_fn = function(e, n) {
+  let t = e.at(-1);
+  t?.type === "text" && !!t.escaped === this.state.inRawBlock ? (t.raw += n, t.text += n) : e.push({ type: "text", raw: n, text: n, escaped: this.state.inRawBlock });
+}, a_fn = function(e, n, t, s, r) {
+  let i = this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText && vt(this.tokenizer.rules.inline), o = e.length, u = i && e.includes("@") ? e.matchAll(i.bare) : void 0, c = u?.next().value, l = false, h = "", p = 1 / 0, f = -1;
+  for (; e; ) {
+    if (r && (r.currentSrc = e), e.length < p) p = e.length;
+    else {
+      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+    l || (h = ""), l = false;
+    let d;
+    if (this.options.extensions?.inline?.some((k) => (d = k.call({ lexer: this }, e, t)) ? (e = e.substring(d.raw.length), t.push(d), true) : false)) continue;
+    if (d = this.tokenizer.escape(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.tag(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.link(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.reflink(e, this.tokens.links)) {
+      e = e.substring(d.raw.length);
+      let k = t.at(-1);
+      d.type === "text" && k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t.push(d);
+      continue;
+    }
+    let P = s ? e[0] : "";
+    if (P === "*" || P === "_") {
+      let k = n.length - e.length;
+      if (Me(this.tokenizer, n, P) <= k) {
+        let m = 1;
+        for (; m < e.length && e.charCodeAt(m) === P.charCodeAt(0); ) m++;
+        __privateMethod(this, _a_instances, i_fn).call(this, t, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        continue;
+      } else if (k >= f) {
+        let m = false;
+        if (P === "_" && u && !this.state.inLink) {
+          for (; c && c.index + c[0].length <= k; ) c = u.next().value;
+          m = !!c && c.index + c[1].length <= k;
+        }
+        if (!m) {
+          let z = 1;
+          for (; z < e.length && e.charCodeAt(z) === P.charCodeAt(0); ) z++;
+          if (f = k + z, z > 2) {
+            let b = Xt(this.tokenizer, n, P, k + z), R = z - b;
+            if (R > 0) {
+              __privateMethod(this, _a_instances, i_fn).call(this, t, e.slice(0, R)), e = e.slice(R), P !== "_" && (h = P), l = true;
+              continue;
+            }
+          }
+        }
+      }
+    } else if (P === "~") {
+      let k = n.length - e.length;
+      if (Be(this.tokenizer, n) <= k) {
+        let m = 1;
+        for (; m < e.length && e.charCodeAt(m) === 126; ) m++;
+        __privateMethod(this, _a_instances, i_fn).call(this, t, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        continue;
+      }
+    }
+    if (d = this.tokenizer.emStrong(e, n, h)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.codespan(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.br(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.del(e, n, h)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    if (d = this.tokenizer.autolink(e)) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    let x = 1 / 0, L = 1 / 0;
+    if (u && !this.state.inLink) {
+      let k = o - e.length;
+      for (; c && c.index + c[0].length <= k; ) c = u.next().value;
+      c && (x = c.index + c[1].length - k, L = c.index + c[0].length - k);
+    }
+    if (!this.state.inLink && (!i || x <= 0 || i.urlStart.test(e)) && (d = this.tokenizer.url(e))) {
+      e = e.substring(d.raw.length), t.push(d);
+      continue;
+    }
+    let $ = e;
+    if (this.options.extensions?.startInline) {
+      let k = 1 / 0, E = e.slice(1), m;
+      this.options.extensions.startInline.forEach((z) => {
+        m = z.call({ lexer: this }, E), typeof m == "number" && m >= 0 && (k = Math.min(k, m));
+      }), k < 1 / 0 && k >= 0 && ($ = e.substring(0, k + 1));
+    }
+    if (x > 0 && L < $.length && ($ = $.slice(0, x)), d = i ? dt($, i.text, this.state.inRawBlock) : this.tokenizer.inlineText($), d) {
+      if (e = e.substring(d.raw.length), d.raw.slice(-1) !== "_") {
+        let E = d.raw, m = E.charCodeAt(E.length - 1);
+        h = m >= 56320 && m <= 57343 && E.length >= 2 && E.charCodeAt(E.length - 2) >= 55296 && E.charCodeAt(E.length - 2) <= 56319 ? E.slice(-2) : E.slice(-1);
+      }
+      l = true;
+      let k = t.at(-1);
+      k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t.push(d);
+      continue;
+    }
+    if (e) {
+      __privateMethod(this, _a_instances, s_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+  }
+  return t;
+}, u_fn = function(e, n, t) {
+  let { blockSkip: s, tag: r, autolink: i } = this.tokenizer.rules.inline, o = r === Ne, u = i === ht, c = t && e !== n, l = "", h = 0, p;
+  for (s.lastIndex = 0; p = s.exec(e); ) {
+    let f = p.index + (p[2] ? p[2].length : 0), d = p.index + p[0].length;
+    if (e.charAt(f) === "<") {
+      let P = !o || !t || we(t, f), x = !u || !t || p[0] !== "<" || c && (t.lastGt ?? (t.lastGt = n.lastIndexOf(">"))) > f;
+      if (!P && !x) {
+        s.lastIndex = f + 1;
+        continue;
+      }
+      let L = n.slice(f), $ = P && r.exec(L) || x && i.exec(L);
+      if (!$) {
+        s.lastIndex = f + 1;
+        continue;
+      }
+      d = f + $[0].length, s.lastIndex = d;
+    }
+    l += e.slice(h, f) + "[" + "a".repeat(d - f - 2) + "]", h = d;
+  }
+  return l + e.slice(h);
+}, c_fn = function(e, n) {
+  let t = e;
+  if (this.tokens.links && e.includes("[")) {
+    let s = this.tokenizer.rules.inline.reflinkSearch, r = (i) => {
+      let o = i.lastIndexOf("[");
+      if (!Object.hasOwn(this.tokens.links, xe(i.slice(o + 1, -1), this.options.pedantic))) return i;
+      if (o > 1 && i.charAt(0) !== "!") {
+        let u = i.slice(1, o - 1);
+        if (__privateMethod(this, _a_instances, o_fn).call(this, u)) return "[" + u.replace(s, r) + "][" + "a".repeat(i.length - o - 2) + "]";
+      }
+      return "[" + "a".repeat(i.length - 2) + "]";
+    };
+    t = t.replace(s, r);
+  }
+  return t = t.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (s, r, i) => i ? "+".repeat(s.length) : r ? r + s.slice(r.length, -r.length).replaceAll("`", "+") + r : s), t = __privateMethod(this, _a_instances, u_fn).call(this, t, e, n), t = this.options.hooks?.emStrongMask?.call({ lexer: this }, t) ?? t, t;
+}, s_fn = function(e) {
+  let n = "Infinite loop on byte: " + e;
+  if (this.options.silent) console.error(n);
+  else throw new Error(n);
+}, _a);
+function ft(a3, e = false) {
+  let n;
+  for (let t = 0; t < a3.length; t++) {
+    let s = a3[t], r = s;
+    if (s.type === "codespan" || s.type === "escape" || e && s.type === "text") {
+      let i = D(s.text, true);
+      i !== s.text && (r = { ...s, text: i });
+    } else if (s.type === "link" && s.autolink) {
+      let i = D(s.text, true), o = s.tokens, u = o && (o.length === 1 && o[0].type === "text" && o[0].text === s.text ? i !== s.text ? [{ ...o[0], text: i }] : o : ft(o, true));
+      (i !== s.text || u !== o) && (r = u !== o ? { ...s, text: i, tokens: u } : { ...s, text: i });
+    } else if ("tokens" in s && s.tokens) {
+      let i = ft(s.tokens, e);
+      i !== s.tokens && (r = { ...s, tokens: i });
+    }
+    r !== s ? (n || (n = a3.slice(0, t)), n.push(r)) : n && n.push(s);
+  }
+  return n || a3;
+}
+var K = class {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "parser");
+    this.options = e || j;
+  }
+  space(e) {
+    return "";
+  }
+  code({ text: e, lang: n, escaped: t }) {
+    let s = (n || "").trim().match(O.notSpaceStart)?.[0], r = e ? e.replace(O.endingNewline, "") + `
+` : "";
+    return s ? '<pre><code class="language-' + D(s) + '">' + (t ? r : D(r, true)) + `</code></pre>
+` : "<pre><code>" + (t ? r : D(r, true)) + `</code></pre>
+`;
+  }
+  blockquote({ tokens: e }) {
+    return `<blockquote>
+${this.parser.parse(e)}</blockquote>
+`;
+  }
+  html({ text: e }) {
+    return e;
+  }
+  def(e) {
+    return "";
+  }
+  heading({ tokens: e, depth: n }) {
+    return `<h${n}>${this.parser.parseInline(e)}</h${n}>
+`;
+  }
+  hr(e) {
+    return `<hr>
+`;
+  }
+  list(e) {
+    let n = e.ordered, t = e.start, s = "";
+    for (let o = 0; o < e.items.length; o++) {
+      let u = e.items[o];
+      s += this.listitem(u);
+    }
+    let r = n ? "ol" : "ul", i = n && t !== 1 ? ' start="' + t + '"' : "";
+    return "<" + r + i + `>
+` + s + "</" + r + `>
+`;
+  }
+  listitem(e) {
+    return `<li>${this.parser.parse(e.tokens)}</li>
+`;
+  }
+  checkbox({ checked: e }) {
+    return "<input " + (e ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
+  }
+  paragraph({ tokens: e }) {
+    return `<p>${this.parser.parseInline(e)}</p>
+`;
+  }
+  table(e) {
+    let n = "", t = "";
+    for (let r = 0; r < e.header.length; r++) t += this.tablecell(e.header[r]);
+    n += this.tablerow({ text: t });
+    let s = "";
+    for (let r = 0; r < e.rows.length; r++) {
+      let i = e.rows[r];
+      t = "";
+      for (let o = 0; o < i.length; o++) t += this.tablecell(i[o]);
+      s += this.tablerow({ text: t });
+    }
+    return s && (s = `<tbody>${s}</tbody>`), `<table>
+<thead>
+` + n + `</thead>
+` + s + `</table>
+`;
+  }
+  tablerow({ text: e }) {
+    return `<tr>
+${e}</tr>
+`;
+  }
+  tablecell(e) {
+    let n = this.parser.parseInline(e.tokens), t = e.header ? "th" : "td";
+    return (e.align ? `<${t} align="${e.align}">` : `<${t}>`) + n + `</${t}>
+`;
+  }
+  strong({ tokens: e }) {
+    return `<strong>${this.parser.parseInline(e)}</strong>`;
+  }
+  em({ tokens: e }) {
+    return `<em>${this.parser.parseInline(e)}</em>`;
+  }
+  codespan({ text: e }) {
+    return `<code>${D(e, true)}</code>`;
+  }
+  br(e) {
+    return "<br>";
+  }
+  del({ tokens: e }) {
+    return `<del>${this.parser.parseInline(e)}</del>`;
+  }
+  link({ href: e, title: n, text: t, tokens: s, autolink: r }) {
+    let i = r ? D(t, true) : this.parser.parseInline(s), o = it(e);
+    if (o === null) return i;
+    e = D(o, r);
+    let u = '<a href="' + e + '"';
+    return n && (u += ' title="' + D(n) + '"'), u += ">" + i + "</a>", u;
+  }
+  image({ href: e, title: n, text: t, tokens: s }) {
+    s && (t = this.parser.parseInline(ft(s), this.parser.textRenderer));
+    let r = it(e);
+    if (r === null) return D(t);
+    e = r;
+    let i = `<img src="${D(e)}" alt="${D(t)}"`;
+    return n && (i += ` title="${D(n)}"`), i += ">", i;
+  }
+  text(e) {
+    return "tokens" in e && e.tokens ? this.parser.parseInline(e.tokens) : "escaped" in e && e.escaped ? e.text : D(e.text);
+  }
+};
+var Y = class {
+  constructor() {
+    __publicField(this, "parser");
+  }
+  strong({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  em({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  codespan({ text: e }) {
+    return e;
+  }
+  del({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  html({ text: e }) {
+    return e;
+  }
+  text({ text: e }) {
+    return e;
+  }
+  link({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  image({ text: e, tokens: n }) {
+    return n ? this.parser.parseInline(n, this) : e;
+  }
+  br() {
+    return `
+`;
+  }
+  checkbox({ raw: e }) {
+    return e;
+  }
+};
+var H = class a2 {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "renderer");
+    __publicField(this, "textRenderer");
+    this.options = e || j, this.options.renderer = this.options.renderer || new K(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new Y(), this.textRenderer.parser = this;
+  }
+  static parse(e, n) {
+    return new a2(n).parse(e);
+  }
+  static parseInline(e, n) {
+    return new a2(n).parseInline(e);
+  }
+  parse(e) {
+    this.renderer.parser = this;
+    let n = "";
+    for (let t = 0; t < e.length; t++) {
+      let s = e[t], r = this.options.extensions?.renderers;
+      if (r && Object.hasOwn(r, s.type) && r[s.type]) {
+        let o = s, u = r[o.type].call({ parser: this }, o);
+        if (u !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
+          n += u === false ? "" : u ?? "";
+          continue;
+        }
+      }
+      let i = s;
+      switch (i.type) {
+        case "space": {
+          n += this.renderer.space(i);
+          break;
+        }
+        case "hr": {
+          n += this.renderer.hr(i);
+          break;
+        }
+        case "heading": {
+          n += this.renderer.heading(i);
+          break;
+        }
+        case "code": {
+          n += this.renderer.code(i);
+          break;
+        }
+        case "table": {
+          n += this.renderer.table(i);
+          break;
+        }
+        case "blockquote": {
+          n += this.renderer.blockquote(i);
+          break;
+        }
+        case "list": {
+          n += this.renderer.list(i);
+          break;
+        }
+        case "checkbox": {
+          n += this.renderer.checkbox(i);
+          break;
+        }
+        case "html": {
+          n += this.renderer.html(i);
+          break;
+        }
+        case "def": {
+          n += this.renderer.def(i);
+          break;
+        }
+        case "paragraph": {
+          n += this.renderer.paragraph(i);
+          break;
+        }
+        case "text": {
+          n += this.renderer.text(i);
+          break;
+        }
+        default: {
+          let o = 'Token with "' + i.type + '" type was not found.';
+          if (this.options.silent) return console.error(o), "";
+          throw new Error(o);
+        }
+      }
+    }
+    return n;
+  }
+  parseInline(e, n = this.renderer) {
+    n.parser = this;
+    let t = "";
+    for (let s = 0; s < e.length; s++) {
+      let r = e[s], i = this.options.extensions?.renderers;
+      if (i && Object.hasOwn(i, r.type) && i[r.type]) {
+        let u = i[r.type].call({ parser: this }, r);
+        if (u !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(r.type)) {
+          t += u === false ? "" : u ?? "";
+          continue;
+        }
+      }
+      let o = r;
+      switch (o.type) {
+        case "escape": {
+          t += n.text(o);
+          break;
+        }
+        case "html": {
+          t += n.html(o);
+          break;
+        }
+        case "link": {
+          t += n.link(o);
+          break;
+        }
+        case "image": {
+          t += n.image(o);
+          break;
+        }
+        case "checkbox": {
+          t += n.checkbox(o);
+          break;
+        }
+        case "strong": {
+          t += n.strong(o);
+          break;
+        }
+        case "em": {
+          t += n.em(o);
+          break;
+        }
+        case "codespan": {
+          t += n.codespan(o);
+          break;
+        }
+        case "br": {
+          t += n.br(o);
+          break;
+        }
+        case "del": {
+          t += n.del(o);
+          break;
+        }
+        case "text": {
+          t += n.text(o);
+          break;
+        }
+        default: {
+          let u = 'Token with "' + o.type + '" type was not found.';
+          if (this.options.silent) return console.error(u), "";
+          throw new Error(u);
+        }
+      }
+    }
+    return t;
+  }
+};
+var _a2;
+var Z = (_a2 = class {
+  constructor(e) {
+    __publicField(this, "options");
+    __publicField(this, "block");
+    this.options = e || j;
+  }
+  preprocess(e) {
+    return e;
+  }
+  postprocess(e) {
+    return e;
+  }
+  processAllTokens(e) {
+    return e;
+  }
+  emStrongMask(e) {
+    return e;
+  }
+  provideLexer(e = this.block) {
+    return e ? q.lex : q.lexInline;
+  }
+  provideParser(e = this.block) {
+    return e ? H.parse : H.parseInline;
+  }
+}, __publicField(_a2, "passThroughHooks", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"])), __publicField(_a2, "passThroughHooksRespectAsync", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"])), _a2);
+var gr = /* @__PURE__ */ new Set(["options", "parser"]);
+var kr = /* @__PURE__ */ new Set(["options", "rules", "lexer"]);
+var mr = /* @__PURE__ */ new Set(["options", "block"]);
+function ne(a3, e) {
+  if (Array.isArray(e)) for (let n = 0; n < e.length; n++) a3.push(e[n]);
+  else a3.push(e);
+}
+var _e3, _Pe_instances, t_fn, n_fn, _a3;
+var Pe = (_a3 = class {
+  constructor(...e) {
+    __privateAdd(this, _Pe_instances);
+    __privateAdd(this, _e3, 0);
+    __publicField(this, "defaults", fe());
+    __publicField(this, "options", this.setOptions);
+    __publicField(this, "parse", __privateMethod(this, _Pe_instances, t_fn).call(this, true));
+    __publicField(this, "parseInline", __privateMethod(this, _Pe_instances, t_fn).call(this, false));
+    __publicField(this, "Parser", H);
+    __publicField(this, "Renderer", K);
+    __publicField(this, "TextRenderer", Y);
+    __publicField(this, "Lexer", q);
+    __publicField(this, "Tokenizer", w);
+    __publicField(this, "Hooks", Z);
+    this.use(...e);
+  }
+  walkTokens(e, n) {
+    return this.walkTokensWithExtensions(e, n, this.defaults.extensions);
+  }
+  walkTokensWithExtensions(e, n, t) {
+    let s = [];
+    for (let r of e) switch (ne(s, n.call(this, r)), r.type) {
+      case "table": {
+        let i = r;
+        for (let o of i.header) ne(s, this.walkTokensWithExtensions(o.tokens, n, t));
+        for (let o of i.rows) for (let u of o) ne(s, this.walkTokensWithExtensions(u.tokens, n, t));
+        break;
+      }
+      case "list": {
+        let i = r;
+        ne(s, this.walkTokensWithExtensions(i.items, n, t));
+        break;
+      }
+      default: {
+        let i = r, o = t?.childTokens && Object.hasOwn(t.childTokens, i.type) ? t.childTokens[i.type] : void 0;
+        o ? o.forEach((u) => {
+          if (i[u]) {
+            let c = i[u].flat(1 / 0);
+            ne(s, this.walkTokensWithExtensions(c, n, t));
+          }
+        }) : i.tokens && ne(s, this.walkTokensWithExtensions(i.tokens, n, t));
+      }
+    }
+    return s;
+  }
+  use(...e) {
+    let n = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
+    return e.forEach((t) => {
+      let s = { ...t };
+      if (s.async = this.defaults.async || s.async || false, t.extensions && (t.extensions.forEach((r) => {
+        if (!r.name) throw new Error("extension name required");
+        if ("renderer" in r && r.renderer) {
+          let i = r.renderer, o = n.renderers[r.name];
+          o ? n.renderers[r.name] = function(...u) {
+            let c = i.apply(this, u);
+            return c === false && (c = o.apply(this, u)), c;
+          } : n.renderers[r.name] = i;
+        }
+        if ("tokenizer" in r && r.tokenizer) {
+          if (!r.level || r.level !== "block" && r.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
+          let i = n[r.level];
+          i ? i.unshift(r.tokenizer) : n[r.level] = [r.tokenizer], r.start && (r.level === "block" ? n.startBlock ? n.startBlock.push(r.start) : n.startBlock = [r.start] : r.level === "inline" && (n.startInline ? n.startInline.push(r.start) : n.startInline = [r.start]));
+        }
+        "childTokens" in r && r.childTokens && (n.childTokens[r.name] = r.childTokens);
+      }), s.extensions = n), t.renderer) {
+        let r = this.defaults.renderer || new K(this.defaults);
+        for (let i in t.renderer) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
+          if (gr.has(i)) continue;
+          let o = i, u = t.renderer[o];
+          if (u === void 0) continue;
+          let c = r[o];
+          r[o] = (...l) => {
+            let h = u.apply(r, l);
+            return h === false && (h = c.apply(r, l)), h === false ? "" : h ?? "";
+          };
+        }
+        s.renderer = r;
+      }
+      if (t.tokenizer) {
+        let r = this.defaults.tokenizer || new w(this.defaults);
+        for (let i in t.tokenizer) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
+          if (kr.has(i)) continue;
+          let o = i, u = t.tokenizer[o];
+          if (u === void 0) continue;
+          let c = r[o];
+          r[o] = (...l) => {
+            let h = u.apply(r, l);
+            return h === false && (h = c.apply(r, l)), h;
+          };
+        }
+        s.tokenizer = r;
+      }
+      if (t.hooks) {
+        let r = this.defaults.hooks || new Z();
+        for (let i in t.hooks) {
+          if (!(i in r) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
+          if (mr.has(i)) continue;
+          let o = i, u = t.hooks[o];
+          if (u === void 0) continue;
+          let c = r[o];
+          if (Z.passThroughHooks.has(i)) {
+            let l = Z.passThroughHooksRespectAsync.has(i);
+            r[o] = function(h) {
+              let p = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? r;
+              if (l && p.options.async) return (async () => {
+                let d = await u.call(p, h);
+                return c.call(p, d);
+              })();
+              let f = u.call(p, h);
+              return c.call(p, f);
+            };
+          } else r[o] = function(...l) {
+            let h = this && typeof this == "object" && this.options ? this : r;
+            if (h.options.async) return (async () => {
+              let f = await u.apply(h, l);
+              return f === false && (f = await c.apply(h, l)), f;
+            })();
+            let p = u.apply(h, l);
+            return p === false && (p = c.apply(h, l)), p;
+          };
+        }
+        s.hooks = r;
+      }
+      if (t.walkTokens) {
+        let r = this.defaults.walkTokens, i = t.walkTokens;
+        s.walkTokens = function(o) {
+          let u = [];
+          return ne(u, i.call(this, o)), r && ne(u, r.call(this, o)), u;
+        };
+      }
+      this.defaults = { ...this.defaults, ...s };
+    }), this;
+  }
+  setOptions(e) {
+    return this.defaults = { ...this.defaults, ...e }, this;
+  }
+  lexer(e, n) {
+    return q.lex(e, n ?? this.defaults);
+  }
+  parser(e, n) {
+    return H.parse(e, n ?? this.defaults);
+  }
+}, _e3 = new WeakMap(), _Pe_instances = new WeakSet(), t_fn = function(e) {
+  return (t, s) => {
+    let r = { ...s }, i = { ...this.defaults, ...r }, o = __privateMethod(this, _Pe_instances, n_fn).call(this, !!i.silent, !!i.async);
+    if (this.defaults.async === true && r.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
+    if (typeof t > "u" || t === null) return o(new Error("marked(): input parameter is undefined or null"));
+    if (typeof t != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t) + ", string expected"));
+    if (i.hooks && ((i.async || __privateGet(this, _e3) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z.prototype && (i.hooks = Object.assign(Object.create(Z.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
+      let c = i.hooks ? await i.hooks.preprocess(t) : t, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
+      i.walkTokens && await Promise.all(this.walkTokensWithExtensions(p, i.walkTokens, i.extensions));
+      let d = await (i.hooks ? await i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(p, i);
+      return i.hooks ? await i.hooks.postprocess(d) : d;
+    })().catch(o);
+    let u = i.hooks;
+    try {
+      u && (__privateWrapper(this, _e3)._++, t = u.preprocess(t));
+      let l = (i.hooks ? i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(t, i);
+      i.hooks && (l = i.hooks.processAllTokens(l)), i.walkTokens && this.walkTokensWithExtensions(l, i.walkTokens, i.extensions);
+      let p = (i.hooks ? i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(l, i);
+      return i.hooks && (p = i.hooks.postprocess(p)), p;
+    } catch (c) {
+      return o(c);
+    } finally {
+      u && __privateWrapper(this, _e3)._--;
+    }
+  };
+}, n_fn = function(e, n) {
+  return (t) => {
+    let s = t instanceof Error ? t : new Error(String(t)), r = s.message + `
+Please report this to https://github.com/markedjs/marked.`;
+    if (e) {
+      let i = "<p>An error occurred:</p><pre>" + D(r, true) + "</pre>";
+      return n ? Promise.resolve(i) : i;
+    }
+    try {
+      s.message = r;
+    } catch {
+    }
+    if (n) return Promise.reject(s);
+    throw s;
+  };
+}, _a3);
+var ce = new Pe();
+function _(a3, e) {
+  return ce.parse(a3, e);
+}
+function xr(a3, e) {
+  return ce.parseInline(a3, e);
+}
+_.options = _.setOptions = function(a3) {
+  return ce.setOptions(a3), _.defaults = ce.defaults, Ue(_.defaults), _;
+};
+_.getDefaults = fe;
+_.defaults = j;
+function br(...a3) {
+  return ce.use(...a3), _.defaults = ce.defaults, Ue(_.defaults), _;
+}
+_.use = br;
+_.walkTokens = function(a3, e) {
+  return ce.walkTokens(a3, e);
+};
+_.parseInline = xr;
+_.Parser = H;
+_.parser = H.parse;
+_.Renderer = K;
+_.TextRenderer = Y;
+_.Lexer = q;
+_.lexer = q.lex;
+_.Tokenizer = w;
+_.Hooks = Z;
+_.parse = _;
+var cs = _.options;
+var ps = _.setOptions;
+var hs = _.walkTokens;
+var ds = _.parseInline;
+var gs = H.parse;
+var ks = q.lex;
+
+// src/inline-note.ts
+var notes = new Pe({ extensions: [{
+  name: "annotation",
+  level: "inline",
+  start: (src) => src.search(/==|!?\[\[/),
+  tokenizer(src) {
+    const wiki = /^(!?)\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/.exec(src);
+    if (wiki) {
+      const [raw, embed, href, alias] = wiki;
+      if (embed) return { type: "text", raw, text: raw };
+      return { type: "wiki", raw, href: href.trim(), text: alias || href };
+    }
+    const highlight2 = /^==(?![=\s])(.+?)(?<!\s)==(?!=)/.exec(src);
+    if (highlight2) return { type: "mark", raw: highlight2[0], tokens: this.lexer.inlineTokens(highlight2[1]) };
+  }
+}] });
+function inlineNote(el, text, openLink) {
+  if (!/[`*_~\\\[]|==|https?:\/\/|www\./i.test(text)) {
+    el.textContent = text;
+    return;
+  }
+  function append(parent, tokens, inLink = false) {
+    for (const token of tokens) {
+      switch (token.type) {
+        case "codespan":
+          parent.createEl("code", { text: token.text });
+          break;
+        case "strong":
+        case "em":
+        case "del":
+        case "mark":
+          append(parent.createEl(token.type), token.tokens, inLink);
+          break;
+        case "wiki":
+        case "link": {
+          const href = token.href.trim();
+          const external = token.type === "link" && /^https?:\/\//i.test(href);
+          if (inLink || !href || !external && (!openLink || /^[a-z][\w+.-]*:/i.test(href))) {
+            parent.append(token.raw);
+            break;
+          }
+          const link = parent.createEl("a");
+          if (external) {
+            link.href = href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+          } else {
+            link.addClass("internal-link");
+            link.dataset.href = href;
+            link.href = "#";
+            link.onclick = (e) => openLink(href, e);
+          }
+          if (token.type === "wiki") link.textContent = token.text;
+          else append(link, token.tokens, true);
+          break;
+        }
+        case "escape":
+        case "text":
+          parent.append(token.text);
+          break;
+        default:
+          parent.append(token.raw);
+      }
+    }
+  }
+  try {
+    append(el, q.lexInline(text, notes.defaults));
+  } catch {
+    el.textContent = text;
+  }
+}
+
 // src/selection.ts
 var import_obsidian13 = require("obsidian");
 function button(el, text, run, cls = "") {
@@ -3712,8 +5731,8 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     if (top > 0) code.scrollTop -= top;
   }
   let prevStart = 0, prevEnd = 0;
-  const paint = (a, b) => {
-    const start2 = Math.min(a, b), end2 = Math.max(a, b);
+  const paint = (a3, b) => {
+    const start2 = Math.min(a3, b), end2 = Math.max(a3, b);
     const update = (n, active) => {
       const row = rows.get(n);
       row?.classList.toggle("co-picked", active);
@@ -3851,23 +5870,23 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     title.select();
     showPanel();
   }
-  function select(a, b, expression) {
+  function select(a3, b, expression) {
     if (editing) {
       new import_obsidian13.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
-    if (!rows.has(a) || !rows.has(b)) return;
-    anchor = a;
+    if (!rows.has(a3) || !rows.has(b)) return;
+    anchor = a3;
     if (!selection) initialTop = code.scrollTop;
-    const ref = selection = fileRange(source.ref, Math.min(a, b), Math.max(a, b));
+    const ref = selection = fileRange(source.ref, Math.min(a3, b), Math.max(a3, b));
     const kind = relation(source.ref, ref);
-    paint(a, b);
+    paint(a3, b);
     panel.replaceChildren();
     panel.createSpan({ cls: "co-range-label", text: label(ref) });
     for (const existing of tools.children.filter((child) => child.ref.url === ref.url)) button(panel, "已有子节点 · " + existing.title, () => tools.locate(existing), "co-existing");
     if (kind === "inside") {
       if (tools.access && !hasDeclaration(source)) {
-        const matches = tools.children.filter((c) => !hasDeclaration(c) && c.ref.start <= ref.start && c.ref.end >= ref.end).sort((a2, b2) => a2.ref.end - a2.ref.start - (b2.ref.end - b2.ref.start));
+        const matches = tools.children.filter((c) => !hasDeclaration(c) && c.ref.start <= ref.start && c.ref.end >= ref.end).sort((a4, b2) => a4.ref.end - a4.ref.start - (b2.ref.end - b2.ref.start));
         const target = matches[0] || source;
         let owner;
         if (matches.slice(1).some((e) => !contains(e.ref, target.ref) || e.ref.url === target.ref.url)) {
@@ -3982,7 +6001,7 @@ function annotationColumn(row) {
   row.addClass("co-annotated");
   return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
 }
-function embedChildren(code, actions, tools, folded, busy, rows) {
+function embedChildren(code, actions, tools, folded, busy, rows, openLink) {
   if (!tools.children.length) return;
   const linked = new Map(tools.children.map((c) => [c.id, c]));
   const headers = /* @__PURE__ */ new Map();
@@ -4048,7 +6067,7 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     all.textContent = folded.size || tools.children.some((c) => closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
     tree?.layout();
   }
-  const byLength = [...tools.children].sort((a, b) => a.ref.end - a.ref.start - (b.ref.end - b.ref.start));
+  const byLength = [...tools.children].sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
   for (const child of byLength) {
     const { ref, style } = child;
     for (let n = ref.start; n <= ref.end; n++) {
@@ -4099,10 +6118,23 @@ function embedChildren(code, actions, tools, folded, busy, rows) {
     headers.set(child.id, toggle2);
     const summary = toggle2.createSpan({ cls: "co-embedded-summary" });
     const caption = summary.createSpan({ cls: "co-embedded-label", text: label(ref) });
-    if (note2) summary.createSpan({ text: note2, cls: "co-embedded-note" });
     const prose = child.detail && proseEditor(child.detail).prose.trim();
-    if (!note2 && prose) summary.createSpan({ text: prose.split("\n")[0], cls: "co-embedded-note co-detail-excerpt" });
-    if (!note2 && !prose) {
+    if (note2 || prose) {
+      const brief = summary.createSpan({ cls: "co-embedded-note" });
+      if (!note2) brief.addClass("co-detail-excerpt");
+      inlineNote(brief, note2 || prose.split("\n", 1)[0], openLink);
+      if (brief.querySelector("a")) {
+        chip.append(brief);
+        toggle2.setAttribute("aria-label", label(ref) + " " + brief.textContent);
+        brief.onclick = (e) => {
+          e.stopPropagation();
+          if (!e.target.closest("a")) toggleRange(child.id);
+        };
+        brief.ondblclick = (e) => {
+          if (e.target.closest("a")) e.stopPropagation();
+        };
+      }
+    } else {
       caption.textContent = child.definitionTitle || child.title.trim() || label(ref);
       if (child.target && !child.definitionTitle) void tools.externalTitle?.(child.target).then((title) => {
         if (title) caption.textContent = title;
@@ -4173,10 +6205,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let submitting = false;
   const editor = annotations?.editor;
   const draftKey = ranges?.entry.id + "@" + ref.url;
-  const submit = (fn) => {
+  const submit = (fn2) => {
     submitting = true;
     try {
-      return fn();
+      return fn2();
     } finally {
       submitting = false;
     }
@@ -4209,14 +6241,14 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let hideAnnotations = false;
   let mode = initialMode(root);
   let disposeHover;
-  const notes = new Map(annotations?.notes);
+  const notes2 = new Map(annotations?.notes);
   const linkedNotes = /* @__PURE__ */ new Map();
   for (const child of ranges?.children || []) for (const line of child.lineNotes.keys()) {
     const sources = linkedNotes.get(line) || [];
     sources.push(child);
     linkedNotes.set(line, sources);
   }
-  const noteAt = (line, owner) => (owner?.lineNotes || notes).get(line);
+  const noteAt = (line, owner) => (owner?.lineNotes || notes2).get(line);
   let editing = null;
   const button5 = (parent, label2, action) => {
     const el = createEl("button");
@@ -4271,8 +6303,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       return;
     }
     if (!editing.owner) {
-      if (text) notes.set(line, text);
-      else notes.delete(line);
+      if (text) notes2.set(line, text);
+      else notes2.delete(line);
     }
     editing = null;
     render();
@@ -4297,7 +6329,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     if (inline2) panel.dataset.color = (owner || ranges.entry).style.color;
     (inline2 ? annotationColumn(row) : parent).appendChild(panel);
     panel.dataset.owner = owner?.id || ranges?.entry.id || "";
-    const count = Number(notes.has(line)) + (linkedNotes.get(line)?.length || 0);
+    const count = Number(notes2.has(line)) + (linkedNotes.get(line)?.length || 0);
     if (ranges && (count > 1 || active && owner))
       panel.createSpan({ cls: "co-note-origin", text: active ? (owner || ranges.entry).title : label((owner || ranges.entry).ref) });
     if (!active || !editing) {
@@ -4519,12 +6551,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       picker2.createSpan({ text: "点击结束行 · 拖动行号或 Shift 扩选" });
       if (supportsStructure(ref.path)) {
         button5(picker2, "选择当前函数", () => {
-          const fn = scanSource(lines, ref.path).functionAt(ref.start);
-          if (!fn) {
+          const fn2 = scanSource(lines, ref.path).functionAt(ref.start);
+          if (!fn2) {
             new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");
             return;
           }
-          select(fn.start, fn.close.line, true);
+          select(fn2.start, fn2.close.line, true);
         }).classList.add("co-select-function");
       }
       button5(picker2, "上方 +30", () => {
@@ -4553,7 +6585,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }))
     };
     const rows = /* @__PURE__ */ new Map();
-    if (tools && (tools.children.length || notes.size || accessLines?.size)) {
+    if (tools && (tools.children.length || notes2.size || accessLines?.size)) {
       const modes = modeSwitch(actions, code, mode, (next) => {
         mode = next;
       });
@@ -4633,14 +6665,14 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     let drag;
     let dragged = false;
     if (choose || picker) {
-      const paint = (a, b) => {
+      const paint = (a3, b) => {
         if (picker) {
-          picker.paint(a, b);
+          picker.paint(a3, b);
           return;
         }
         code.querySelectorAll(".co-preview-row").forEach((row) => {
           const n = Number(row.dataset.line);
-          row.classList.toggle("co-preview-selected", n >= Math.min(a, b) && n <= Math.max(a, b));
+          row.classList.toggle("co-preview-selected", n >= Math.min(a3, b) && n <= Math.max(a3, b));
         });
       };
       code.onpointermove = (event) => {
@@ -4692,13 +6724,13 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         gutter.className = "co-line-gutter";
         if (selected && !annotations.readOnly) {
           const line = n;
-          const available = notes.has(n) && ranges?.children.find((e) => e.ref.start <= n && n <= e.ref.end && !e.lineNotes.has(n));
+          const available = notes2.has(n) && ranges?.children.find((e) => e.ref.start <= n && n <= e.ref.end && !e.lineNotes.has(n));
           const add2 = button5(gutter, "添加行批注", () => beginNote(line, available || void 0));
           add2.className = "co-line-add";
           add2.textContent = "";
-          add2.title = notes.has(n) && !available ? "编辑行批注" : "添加行批注";
+          add2.title = notes2.has(n) && !available ? "编辑行批注" : "添加行批注";
           add2.setAttribute("aria-label", add2.title + "，第 " + n + " 行");
-          obsidian.setIcon(add2, notes.has(n) ? "message-square" : "message-square-plus");
+          obsidian.setIcon(add2, notes2.has(n) ? "message-square" : "message-square-plus");
         }
         row.appendChild(gutter);
       }
@@ -4757,7 +6789,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
       row.appendChild(number);
       const memberLine = fieldLines?.[n - ref.start]?.trim();
-      const hasNote = notes.has(n);
+      const hasNote = notes2.has(n);
       if (fieldLines && selected && !editing && (hasNote || memberLine && /\w/.test(memberLine) && !/[{}]/.test(memberLine) && (!recorded.has(n) || /[,;].*\w/.test(memberLine)))) {
         const cell = row.createSpan({ cls: "co-field-source" });
         cell.appendChild(text);
@@ -4776,12 +6808,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         const cell = row.createSpan({ cls: "co-access-source" });
         cell.appendChild(text);
         const tags = cell.createSpan({ cls: "co-line-fields" });
-        for (const { entry, access: a } of accessLines.get(n)) {
-          const hint = ["L" + n + " · " + a.operation + " " + a.qualified, a.object && "对象 " + a.object, a.note, entry.title].filter(Boolean).join("\n");
+        for (const { entry, access: a3 } of accessLines.get(n)) {
+          const hint = ["L" + n + " · " + a3.operation + " " + a3.qualified, a3.object && "对象 " + a3.object, a3.note, entry.title].filter(Boolean).join("\n");
           const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
-          tag2.dataset.operation = a.operation;
-          tag2.createSpan({ text: a.operation });
-          tag2.createSpan({ text: a.qualified });
+          tag2.dataset.operation = a3.operation;
+          tag2.createSpan({ text: a3.operation });
+          tag2.createSpan({ text: a3.qualified });
           tag2.disabled = !tools?.access && !annotations?.openField;
           tag2.onclick = (event) => {
             event.stopPropagation();
@@ -4789,8 +6821,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
               new obsidian.Notice("请先完成当前编辑。");
               return;
             }
-            if (annotations?.openField) return annotations.openField(a.raw);
-            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a.raw });
+            if (annotations?.openField) return annotations.openField(a3.raw);
+            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a3.raw });
           };
         }
       } else row.appendChild(text);
@@ -4805,8 +6837,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     let ready;
     if (tools && picker) {
       const active = picker;
-      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows);
-      if (embedded || notes.size) disposeHover = annotationHover(root, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
+      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.().openLink);
+      if (embedded || notes2.size) disposeHover = annotationHover(root, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
       const nav = navigation({
         code,
         rows,
@@ -4817,8 +6849,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         refresh: embedded?.refresh,
         selected: active.selected,
         onJump: annotations?.onJump,
-        select: (a, b) => {
-          if (!editing) active.select(a, b);
+        select: (a3, b) => {
+          if (!editing) active.select(a3, b);
         }
       });
       ready = () => annotations?.ready?.(nav, code, () => ({ top: active.scrollTop(), left: code.scrollLeft, before, after, contextOpen, folded: nav.folds() }), lines);
@@ -4939,20 +6971,20 @@ function compactRows(scope, getIds, keep) {
   const merged = /* @__PURE__ */ new Map();
   const hidden = /* @__PURE__ */ new Set();
   for (const row of scope) {
-    const fn = row.entry;
-    if (!definitionNode(fn) || fn.unsafeMetadata || ids2.get(fn.id)?.length !== 1) continue;
-    const sites = row.parent ? calls.get(fn.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent) : void 0;
+    const fn2 = row.entry;
+    if (!definitionNode(fn2) || fn2.unsafeMetadata || ids2.get(fn2.id)?.length !== 1) continue;
+    const sites = row.parent ? calls.get(fn2.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent) : void 0;
     const candidate = sites?.length === 1 ? sites[0] : void 0;
-    const site = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && candidate.entry.title === fn.title && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? candidate.entry : void 0;
-    if (!site && !fn.kind) continue;
-    const blocks = children.get(fn.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn.title && contains(fn.ref, r.entry.ref));
+    const site = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && candidate.entry.title === fn2.title && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? candidate.entry : void 0;
+    if (!site && !fn2.kind) continue;
+    const blocks = children.get(fn2.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn2.title && contains(fn2.ref, r.entry.ref));
     const block = blocks?.length === 1 && !blocks[0].hasChildren ? blocks[0].entry : void 0;
     const snippet2 = block && !block.note && plain2(block) && !keep?.(block) && ids2.get(block.id)?.length === 1 ? block : void 0;
     if (!site && !snippet2) continue;
     if (site) hidden.add(site.id);
     if (snippet2) hidden.add(snippet2.id);
     const nested = site && site.id === row.parent;
-    merged.set(fn.id, { ...row, site, snippet: snippet2, hidden: nested ? candidate.hidden : row.hidden });
+    merged.set(fn2.id, { ...row, site, snippet: snippet2, hidden: nested ? candidate.hidden : row.hidden });
   }
   if (!hidden.size) return scope;
   const result = [];
@@ -5651,26 +7683,26 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const ui = initial(state, scopeFor(state));
       return { ...ui, decorations: decorate(state, ui) };
     },
-    update(value, tr) {
-      const scope = scopeFor(tr.state);
-      const loading = value.scope !== scope || tr.docChanged && !tr.startState.doc.length;
-      let changed2 = loading || tr.docChanged || tr.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr.startState.field(import_obsidian14.editorLivePreviewField, false) !== tr.state.field(import_obsidian14.editorLivePreviewField, false);
-      const focus = tr.selection && entriesFor(tr.state).find((e) => e.from <= tr.selection.main.head && e.to >= tr.selection.main.head);
+    update(value, tr2) {
+      const scope = scopeFor(tr2.state);
+      const loading = value.scope !== scope || tr2.docChanged && !tr2.startState.doc.length;
+      let changed2 = loading || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian14.editorLivePreviewField, false) !== tr2.state.field(import_obsidian14.editorLivePreviewField, false);
+      const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
       if (focus) changed2 = true;
-      if (!changed2 && !tr.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr.state, scope) : { scope, full: new Set(value.full), versions: new Map(value.versions), flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      const ui = loading ? initial(tr2.state, scope) : { scope, full: new Set(value.full), versions: new Map(value.versions), flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       const activate = (id) => {
-        const rows = rowsFor(entriesFor(tr.state));
+        const rows = rowsFor(entriesFor(tr2.state));
         const block = rows.find((r) => r.entry.id === id)?.block;
         const root = rows.find((r) => r.entry.id === block)?.entry;
         const key3 = root && groupId(root);
         if (key3 && root) ui.versions.set(key3, root.id);
       };
       if (focus) activate(focus.id);
-      if (tr.docChanged && ui.tree.size) {
-        for (const row of rowsFor(entriesFor(tr.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
+      if (tr2.docChanged && ui.tree.size) {
+        for (const row of rowsFor(entriesFor(tr2.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
-      for (const effect of tr.effects) {
+      for (const effect of tr2.effects) {
         if (effect.is(readingVersionChanged)) ui.versions.clear();
         if (effect.is(showFlow)) {
           const { block, state } = effect.value;
@@ -5684,7 +7716,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
             ui.tree.delete(id2);
             ui.inline.delete(id2);
           }
-          const block = rowsFor(entriesFor(tr.state)).find((r) => effect.value[0] === r.entry.id)?.block;
+          const block = rowsFor(entriesFor(tr2.state)).find((r) => effect.value[0] === r.entry.id)?.block;
           if (block) {
             ui.group.delete(block);
             ui.raw.delete(block);
@@ -5696,7 +7728,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           changed2 = true;
           const block = effect.is(blockAction) ? effect.value.block : void 0;
           const action = effect.is(blockAction) ? effect.value.action : effect.value;
-          const rows = rowsFor(entriesFor(tr.state)).filter((r) => !block || r.block === block);
+          const rows = rowsFor(entriesFor(tr2.state)).filter((r) => !block || r.block === block);
           const remember = rows.some((r) => ui.source.has(r.entry.id));
           const parents = new Map(rows.map((r) => [r.entry.id, r.parent]));
           const restore = rows.some((r) => ui.lastSource.has(r.entry.id));
@@ -5752,12 +7784,12 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         changed2 = true;
       }
       if (!changed2) return value;
-      return { ...ui, decorations: decorate(tr.state, ui) };
+      return { ...ui, decorations: decorate(tr2.state, ui) };
     },
     provide: (f) => import_view.EditorView.decorations.from(f, (value) => value.decorations)
   });
   const persist = import_view.EditorView.updateListener.of((update) => {
-    if (!update.transactions.some((tr) => tr.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
+    if (!update.transactions.some((tr2) => tr2.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
     const ui = update.state.field(field);
     saveFolds(ui.scope, entriesFor(update.state), ui);
   });
@@ -5979,7 +8011,7 @@ var OutlineTree = class {
   sortChildren(parent) {
     this.writable(parent);
     const slots = this.siblings(parent.block, parent).filter((n) => this.comparable(parent, n.entry));
-    const ordered = [...slots].sort((a, b) => a.entry.ref.start - b.entry.ref.start);
+    const ordered = [...slots].sort((a3, b) => a3.entry.ref.start - b.entry.ref.start);
     const changes = [];
     slots.forEach((slot, i) => {
       const src = ordered[i];
@@ -6156,7 +8188,7 @@ var OutlineTree = class {
 // src/transfer.ts
 function applyText(text, changes) {
   let cursor = 0, result = "";
-  for (const c of [...changes].sort((a, b) => a.from - b.from || a.to - b.to)) {
+  for (const c of [...changes].sort((a3, b) => a3.from - b.from || a3.to - b.to)) {
     if (c.from < cursor || c.to < c.from || c.to > text.length) throw Error("编辑区间重叠或越界，已取消转移。");
     result += text.slice(cursor, c.from) + c.insert;
     cursor = c.to;
@@ -6174,7 +8206,7 @@ function allocateId(used) {
   return id;
 }
 function closingBackticks(text, run, from = 0) {
-  for (let at = text.indexOf(run, from); at >= 0; at = text.indexOf(run, at + run.length)) if (text[at - 1] !== "`" && text[at + run.length] !== "`") return at;
+  for (let at2 = text.indexOf(run, from); at2 >= 0; at2 = text.indexOf(run, at2 + run.length)) if (text[at2 - 1] !== "`" && text[at2 + run.length] !== "`") return at2;
   return -1;
 }
 function wikiLinks(text) {
@@ -6266,10 +8298,10 @@ function linkEdit(link, value) {
   if (value === link.link) return;
   return { from: link.from, to: link.to, insert: "[[" + value + link.alias + "]]" };
 }
-function planTransfer(notes, choice2, resolve2, allocate = allocateId) {
+function planTransfer(notes2, choice2, resolve2, allocate = allocateId) {
   const { source, destination, id, mode } = choice2;
   if (source === destination) throw Error("请选择另一篇笔记。");
-  const srcText = notes.get(source), destText = notes.get(destination);
+  const srcText = notes2.get(source), destText = notes2.get(destination);
   if (srcText === void 0 || destText === void 0) throw Error("源或目标笔记不存在。");
   const src = new OutlineTree(srcText), dest = new OutlineTree(destText);
   const exported = src.exportSubtree(id, source);
@@ -6322,7 +8354,7 @@ function planTransfer(notes, choice2, resolve2, allocate = allocateId) {
   const changes = /* @__PURE__ */ new Map([[destination, [insert.change]]]);
   if (mode === "move") {
     changes.set(source, [exported.remove]);
-    for (const [path, text] of notes) {
+    for (const [path, text] of notes2) {
       for (const match of text.matchAll(/\]\([^\r\n)]*#(?:\^|%5E)(co-[a-zA-Z0-9-]+)\b/gi)) {
         if (idMap.has(match[1])) throw Error("存在 Markdown 格式的块链接，请改用双链后再移动：" + path);
       }
@@ -6345,7 +8377,7 @@ function planTransfer(notes, choice2, resolve2, allocate = allocateId) {
   }
   const edits = [];
   for (const [path, delta] of changes) {
-    const before = notes.get(path), after = applyText(before, delta);
+    const before = notes2.get(path), after = applyText(before, delta);
     if (before === after) continue;
     const prev = path === source ? src : path === destination ? dest : new OutlineTree(before), next = new OutlineTree(after);
     prev.verifyProtected(next);
@@ -6362,7 +8394,7 @@ function planTransfer(notes, choice2, resolve2, allocate = allocateId) {
     }
     edits.push({ path, before, after, changes: delta });
   }
-  edits.sort((a, b) => (a.path === destination ? 0 : a.path === source ? 2 : 1) - (b.path === destination ? 0 : b.path === source ? 2 : 1));
+  edits.sort((a3, b) => (a3.path === destination ? 0 : a3.path === source ? 2 : 1) - (b.path === destination ? 0 : b.path === source ? 2 : 1));
   return { choice: choice2, idMap, edits, sourceGuard: { path: source, before: srcText, after: srcText, changes: [] }, nodes: exported.nodes.length, references, rootTitle: exported.root.entry.title };
 }
 function reverse(edit) {
@@ -6929,30 +8961,30 @@ async function writingIntent(batch, source, choices, catalog, results, proofHash
   ]));
   return { source: origin2, items, results, digest };
 }
-async function verifyWriting(batch, w, c, store) {
-  if (!w.source || !w.items?.length || !w.digest) throw Error("旧回执缺少节点和依据快照。");
+async function verifyWriting(batch, w2, c, store) {
+  if (!w2.source || !w2.items?.length || !w2.digest) throw Error("旧回执缺少节点和依据快照。");
   const resolve2 = (p, ref, kind) => {
     const n = c.locate(p.path, p.id);
     if (n.entry.ref.url !== p.url) throw Error((kind === "call" ? "来源" : "目标") + "已改绑或提交已变化，请重新选择。");
     if (!candidateNodes([n], ref, kind).length) throw Error("节点角色或范围已变化。");
     return n;
   };
-  const source = resolve2(w.source, batch.source, "call"), choices = [];
+  const source = resolve2(w2.source, batch.source, "call"), choices = [];
   const rows = relations(source.entry.detail);
   const hashed = await Promise.all(rows.map((r) => fingerprint(r.raw)));
-  for (const { target, index, proof, record } of w.items) {
+  for (const { target, index, proof, record } of w2.items) {
     const item = batch.items[index], evidence = proof === void 0 ? void 0 : batch.items[proof];
     if (item?.role !== "definition" || proof !== void 0 && evidence?.role !== "evidence") throw Error("候选角色不匹配。");
     const node = resolve2(target, item.ref, "function");
     const matching = rows.filter((r2, i) => hashed[i] === record && c.lookup(r2.link, source.path) === node);
     if (matching.length !== 1) throw Error(matching.length ? "关系记录不唯一。" : "关系或赋值依据已变化，可能已撤销。");
     const r = matching[0];
-    if (r.line < batch.source.start || r.line > batch.source.end || w.results[index] !== r.kind || r.evidence?.url !== evidence?.ref.url || proof !== void 0 && w.results[proof] !== "已配对")
+    if (r.line < batch.source.start || r.line > batch.source.end || w2.results[index] !== r.kind || r.evidence?.url !== evidence?.ref.url || proof !== void 0 && w2.results[proof] !== "已配对")
       throw Error("行号、角色或依据与投递不一致。");
     choices.push({ index, proof, target: node, input: r, link: r.link });
   }
   const checksum = await reviewProof(store, batch, choices);
-  if ((await writingIntent(batch, source, choices, c, w.results, checksum)).digest !== w.digest)
+  if ((await writingIntent(batch, source, choices, c, w2.results, checksum)).digest !== w2.digest)
     throw Error("节点、条件或源码证据已变化。");
   return [source, ...choices.map((x) => x.target)];
 }
@@ -7473,10 +9505,10 @@ var CandidateReview = class extends CodeOutlineModal {
     if (failed.length) root.createDiv({ text: catalog.warning + "，请处理后重新核对。" });
     const status = root.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
     status.textContent = "仅在本机审核。行号是定位线索，请核对函数范围和实际赋值。";
-    const verify2 = async (w) => {
+    const verify2 = async (w2) => {
       const snapshot = await this.index.refresh();
       const c = new ReferenceCatalog(this.app, snapshot.nodes, snapshot.failed, snapshot.conflicts);
-      const checked = await verifyWriting(batch, w, c, this.store);
+      const checked = await verifyWriting(batch, w2, c, this.store);
       await this.verifyDisk(checked);
       const latest = await this.index.refresh();
       const current = new ReferenceCatalog(this.app, latest.nodes, latest.failed, latest.conflicts);
@@ -7484,18 +9516,18 @@ var CandidateReview = class extends CodeOutlineModal {
       if (!live()) throw Error("联动已暂停或审核窗口已关闭。");
     };
     if (receipt.writing) {
-      const w = receipt.writing;
+      const w2 = receipt.writing;
       const manual = (e) => status.textContent = "上次保存中断 · " + String(e) + " 请人工复核，未自动重写。";
       try {
-        await verify2(w);
+        await verify2(w2);
         status.textContent = "已核对磁盘、节点、条件与依据。";
         const recover = bar.createEl("button", { text: "仅补回执" });
         recover.onclick = async () => {
           if (this.busy) return;
           this.busy = recover.disabled = true;
           try {
-            await verify2(w);
-            await delivery.save({ batch: receipt.batch, state: deliveryState(w.results), results: w.results });
+            await verify2(w2);
+            await delivery.save({ batch: receipt.batch, state: deliveryState(w2.results), results: w2.results });
             if (live()) this.load(batch.id);
           } catch (e) {
             manual(e);
@@ -7909,7 +9941,7 @@ var StructureGraph = class {
     for (const n of nodes) {
       const d = valid2(n);
       if (!d || !d.field) continue;
-      const parent = catalog.ancestors(n).find((a) => declaration(a.entry));
+      const parent = catalog.ancestors(n).find((a3) => declaration(a3.entry));
       const type = parent && valid2(parent);
       if (!parent || !type || type.field || type.name !== d.name || !contains(parent.entry.ref, n.entry.ref)) continue;
       this.owners.set(n, parent);
@@ -7968,14 +10000,14 @@ var StructureGraphView = class extends CodeOutlineModal {
     this.contentEl.empty();
   }
   onOpen() {
-    const root = this.contentEl, g = this.model;
+    const root = this.contentEl, g2 = this.model;
     root.addClass("co-modal", "co-reading-map", "co-structure");
     root.createEl("h2", { text: "结构关系 · " + name(this.start) });
     if (this.warning) root.createDiv({ text: this.warning });
-    if (g.problems.length) {
+    if (g2.problems.length) {
       const issues = root.createEl("details");
-      issues.createEl("summary", { text: g.problems.length + " 条无效关系，返回来源的「源码关系」修复" });
-      for (const text of g.problems) issues.createDiv({ text });
+      issues.createEl("summary", { text: g2.problems.length + " 条无效关系，返回来源的「源码关系」修复" });
+      for (const text of g2.problems) issues.createDiv({ text });
     }
     const bar = root.createDiv("co-flex");
     bar.createEl("button", { text: "重新检查" }).onclick = () => void this.reload().then(() => this.close(), (e) => new import_obsidian21.Notice(String(e)));
@@ -7990,9 +10022,9 @@ var StructureGraphView = class extends CodeOutlineModal {
     let list = root.clientWidth > 0 && root.clientWidth < 500, scale = 1, x = 0, y = 0;
     const toggle2 = bar.createEl("button"), stage = root.createDiv("co-stage"), world = stage.createDiv("co-world");
     const controls = [];
-    const action = (text, fn) => {
+    const action = (text, fn2) => {
       const b = bar.createEl("button", { text });
-      b.onclick = fn;
+      b.onclick = fn2;
       controls.push(b);
     };
     const transform = () => world.style.transform = list ? "" : "translate(" + x + "px," + y + "px) scale(" + scale + ")";
@@ -8013,9 +10045,9 @@ var StructureGraphView = class extends CodeOutlineModal {
     const fit = () => {
       if (list || !stage.clientWidth) return;
       const all = [...cards.values()], left = Math.min(...all.map((c) => c.offsetLeft)), top = Math.min(...all.map((c) => c.offsetTop));
-      const w = Math.max(...all.map((c) => c.offsetLeft + c.offsetWidth)) - left + 72, h = Math.max(...all.map((c) => c.offsetTop + c.offsetHeight)) - top + 32;
-      scale = Math.min(1, stage.clientWidth / w, stage.clientHeight / h);
-      x = (stage.clientWidth - scale * w) / 2 + scale * (16 - left);
+      const w2 = Math.max(...all.map((c) => c.offsetLeft + c.offsetWidth)) - left + 72, h = Math.max(...all.map((c) => c.offsetTop + c.offsetHeight)) - top + 32;
+      scale = Math.min(1, stage.clientWidth / w2, stage.clientHeight / h);
+      x = (stage.clientWidth - scale * w2) / 2 + scale * (16 - left);
       y = (stage.clientHeight - scale * h) / 2 + scale * (16 - top);
       transform();
     };
@@ -8028,8 +10060,8 @@ var StructureGraphView = class extends CodeOutlineModal {
       fit();
     });
     const links = root.createDiv("co-graph-links");
-    const guard = (fn) => void this.check().then((c) => {
-      if (root.isConnected) fn(c);
+    const guard = (fn2) => void this.check().then((c) => {
+      if (root.isConnected) fn2(c);
     }).catch((e) => new import_obsidian21.Notice(String(e)));
     let lines = () => {
     };
@@ -8041,7 +10073,7 @@ var StructureGraphView = class extends CodeOutlineModal {
       toggle2.textContent = list ? "切换图形" : "分层列表";
       stage.classList.toggle("is-list", list);
       controls.forEach((b) => b.hidden = list);
-      const { cards: visible, edges } = g.visible(this.start, expanded2, ["both", "out", "in"][dir.selectedIndex], kind.selectedIndex ? kind.value : "", excluded);
+      const { cards: visible, edges } = g2.visible(this.start, expanded2, ["both", "out", "in"][dir.selectedIndex], kind.selectedIndex ? kind.value : "", excluded);
       const svg = createSvg("svg");
       if (!list) world.append(svg);
       const levels = /* @__PURE__ */ new Map();
@@ -8059,7 +10091,7 @@ var StructureGraphView = class extends CodeOutlineModal {
           const b = el.createEl("button", { text, attr: { "aria-label": text + " " + name(m), "aria-expanded": String(open) } });
           b.onclick = () => {
             if (m === n) {
-              for (const field of g.fields.get(n) ?? []) {
+              for (const field of g2.fields.get(n) ?? []) {
                 expanded2.delete(field);
                 excluded.delete(field);
               }
@@ -8086,7 +10118,7 @@ var StructureGraphView = class extends CodeOutlineModal {
           });
         };
         declarationLink(buttons, n, "声明 " + label(n.entry.ref));
-        for (const field of g.fields.get(n) ?? []) {
+        for (const field of g2.fields.get(n) ?? []) {
           const row = card.createDiv("co-flex co-graph-field");
           expand(row, field);
           declarationLink(row, field, "成员 · " + name(field));
@@ -8095,17 +10127,17 @@ var StructureGraphView = class extends CodeOutlineModal {
           card.style.marginLeft = Math.min(6, depth) * 0.75 + "em";
           continue;
         }
-        const at = positions.get(n) ?? { x: 16 + depth * 264, y: levels.get(depth) ?? 16 };
-        positions.set(n, at);
-        levels.set(depth, at.y + card.offsetHeight + 30);
+        const at2 = positions.get(n) ?? { x: 16 + depth * 264, y: levels.get(depth) ?? 16 };
+        positions.set(n, at2);
+        levels.set(depth, at2.y + card.offsetHeight + 30);
         const place = () => {
-          card.style.left = at.x + "px";
-          card.style.top = at.y + "px";
+          card.style.left = at2.x + "px";
+          card.style.top = at2.y + "px";
         };
         place();
         title.onpointerdown = (e) => drag(e, (dx, dy) => {
-          at.x += dx / scale;
-          at.y += dy / scale;
+          at2.x += dx / scale;
+          at2.y += dy / scale;
           place();
           lines();
         });
@@ -8114,12 +10146,12 @@ var StructureGraphView = class extends CodeOutlineModal {
         if (list) return;
         svg.replaceChildren();
         for (const { from, to } of edges) {
-          const a = cards.get(from), b = cards.get(to);
-          const sign = a.offsetLeft <= b.offsetLeft ? 1 : -1;
-          const ax = a.offsetLeft + (sign > 0 ? a.offsetWidth : 0), ay = a.offsetTop + a.offsetHeight / 2;
+          const a3 = cards.get(from), b = cards.get(to);
+          const sign = a3.offsetLeft <= b.offsetLeft ? 1 : -1;
+          const ax = a3.offsetLeft + (sign > 0 ? a3.offsetWidth : 0), ay = a3.offsetTop + a3.offsetHeight / 2;
           const bx = b.offsetLeft + (sign > 0 ? 0 : b.offsetWidth), by = b.offsetTop + b.offsetHeight / 2;
           const path = svg.createSvg("path");
-          path.setAttribute("d", a === b ? "M" + ax + " " + (ay - 22) + " c54 -24 54 42 0 22 l9 -7 m-9 7 l10 2" : "M" + ax + " " + ay + " C" + (ax + 40 * sign) + " " + ay + " " + (bx - 40 * sign) + " " + by + " " + bx + " " + by + " l" + -8 * sign + " -5 m" + 8 * sign + " 5 l" + -8 * sign + " 5");
+          path.setAttribute("d", a3 === b ? "M" + ax + " " + (ay - 22) + " c54 -24 54 42 0 22 l9 -7 m-9 7 l10 2" : "M" + ax + " " + ay + " C" + (ax + 40 * sign) + " " + ay + " " + (bx - 40 * sign) + " " + by + " " + bx + " " + by + " l" + -8 * sign + " -5 m" + 8 * sign + " 5 l" + -8 * sign + " 5");
         }
       };
       links.createEl("h3", { text: "关系与依据 · " + edges.length });
@@ -8129,12 +10161,12 @@ var StructureGraphView = class extends CodeOutlineModal {
         const title = name(source) + " —" + r.kind + "→ " + name(target) + (from === to ? " ↻" : "") + revision2;
         item.createDiv({ text: title + " · " + r.condition });
         const show = (proof) => guard((c) => {
-          const a = c.current(source), b = c.current(target);
-          if (declaration(a.entry)?.qualified !== name(source) || declaration(b.entry)?.qualified !== name(target))
+          const a3 = c.current(source), b = c.current(target);
+          if (declaration(a3.entry)?.qualified !== name(source) || declaration(b.entry)?.qualified !== name(target))
             throw Error("声明已改绑，请重新检查。");
-          const count = relations(a.entry.detail).filter((row) => row.raw === r.raw).length;
+          const count = relations(a3.entry.detail).filter((row) => row.raw === r.raw).length;
           if (count > 1) throw Error("关系记录重复，请在来源中修复。");
-          if (!count || c.lookup(r.link, a.path) !== b) throw Error("关系或证据已变化，请重新检查。");
+          if (!count || c.lookup(r.link, a3.path) !== b) throw Error("关系或证据已变化，请重新检查。");
           new ProofModal(this.app, this.store, proof ? r.evidence : fileRange(source.entry.ref, r.line, r.line), title, r.condition).open();
         });
         item.createEl("button", { text: "来源 L" + r.line }).onclick = () => show(false);
@@ -8154,10 +10186,10 @@ var StructureGraphView = class extends CodeOutlineModal {
       e.preventDefault();
       const el = e.currentTarget;
       el.setPointerCapture(e.pointerId);
-      let a = e.clientX, b = e.clientY;
+      let a3 = e.clientX, b = e.clientY;
       el.onpointermove = (m) => {
-        move(m.clientX - a, m.clientY - b);
-        a = m.clientX;
+        move(m.clientX - a3, m.clientY - b);
+        a3 = m.clientX;
         b = m.clientY;
       };
       el.onlostpointercapture = () => {
@@ -8253,21 +10285,21 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
   let all = false, limit = pageSize, choice2;
   const sourceLabel = (n) => n.entry.ref.path + " · " + label(n.entry.ref) + " · " + n.entry.ref.sha.slice(0, 8);
   function render() {
-    const narrow = isType() && !all, q = input.value.trim().toLowerCase();
-    const terms = q.split(/\s+/);
+    const narrow = isType() && !all, q2 = input.value.trim().toLowerCase();
+    const terms = q2.split(/\s+/);
     const pool = narrow ? definitions2 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
     const matches = narrow ? pool.filter((n) => {
       const text = [declaration(n.entry)?.name, n.entry.title, sourceLabel(n), n.entry.id].join(" ").toLowerCase();
       return terms.every((t) => text.includes(t));
-    }) : searchNodes(pool, q);
+    }) : searchNodes(pool, q2);
     const ranked2 = matches.map((n) => {
       const d = declaration(n.entry), title = n.entry.title.toLowerCase(), name2 = d?.qualified.toLowerCase() || title;
       const same = sameRevision(n.entry.ref, e.ref);
       const exact = narrow && !!hint && d?.name === hint;
-      const rank2 = (q && (name2 === q || title === q) ? 32 : q && (name2.startsWith(q) || title.startsWith(q)) ? 16 : 0) + (exact ? 8 : 0) + (same ? 4 : 0) + (n.entry.ref.path === e.ref.path ? 2 : 0) + (d?.field === "" ? 1 : 0);
+      const rank2 = (q2 && (name2 === q2 || title === q2) ? 32 : q2 && (name2.startsWith(q2) || title.startsWith(q2)) ? 16 : 0) + (exact ? 8 : 0) + (same ? 4 : 0) + (n.entry.ref.path === e.ref.path ? 2 : 0) + (d?.field === "" ? 1 : 0);
       return { n, d, exact, same, rank: rank2 };
-    }).sort((a, b) => Number(b.n === choice2) - Number(a.n === choice2) || b.rank - a.rank);
-    const preferred = !q && limit === pageSize ? ranked2.filter((r) => r.exact) : [];
+    }).sort((a3, b) => Number(b.n === choice2) - Number(a3.n === choice2) || b.rank - a3.rank);
+    const preferred = !q2 && limit === pageSize ? ranked2.filter((r) => r.exact) : [];
     const shown = (preferred.length ? preferred : ranked2).slice(0, limit);
     const range = narrow ? "同仓库、同提交的类型定义" : "可选目标";
     count.textContent = range + " · " + (preferred.length ? "同名 " + preferred.length + " 项" : matches.length + " 项");
@@ -8793,11 +10825,11 @@ var LinkReader = class extends CodeOutlineModal {
   async render(body) {
     const { source, service, incoming, host } = this;
     const path = source ? filePath(source) : "";
-    const notes = await service.snapshot();
+    const notes2 = await service.snapshot();
     if (!this.live) return;
     body.empty();
     if (incoming) {
-      for (const [from, text] of notes) {
+      for (const [from, text] of notes2) {
         const links = linksIn(text, from, service.resolve).filter((l) => l.id === incoming.entry.id && l.path === incoming.path);
         for (const l of links) {
           const b = body.createEl("button", { text: l.kind + " · " + from + " · L" + l.line });
@@ -8810,8 +10842,8 @@ var LinkReader = class extends CodeOutlineModal {
       if (!body.childElementCount) body.textContent = "尚无笔记引用该节点。";
       return;
     }
-    if (!source || !notes.has(path)) throw Error("原笔记已关闭。");
-    const original = notes.get(path);
+    if (!source || !notes2.has(path)) throw Error("原笔记已关闭。");
+    const original = notes2.get(path);
     const ids2 = /* @__PURE__ */ new Map();
     const trees = /* @__PURE__ */ new Map();
     const show = (parent, file, id, seen) => {
@@ -8820,14 +10852,14 @@ var LinkReader = class extends CodeOutlineModal {
         parent.createDiv({ text: "循环引用 · " + key3 });
         return true;
       }
-      if (!notes.has(file)) return false;
-      if (!ids2.has(file)) ids2.set(file, blockIdLines(notes.get(file)));
+      if (!notes2.has(file)) return false;
+      if (!ids2.has(file)) ids2.set(file, blockIdLines(notes2.get(file)));
       const rows = ids2.get(file).get(id);
       if (rows && rows.length > 1) {
         parent.createDiv({ text: duplicateMessage(file, id, rows) });
         return false;
       }
-      if (!trees.has(file)) trees.set(file, new OutlineTree(notes.get(file)));
+      if (!trees.has(file)) trees.set(file, new OutlineTree(notes2.get(file)));
       const tree = trees.get(file), n = tree.byId.get(id);
       if (!n) return false;
       const e = n.entry, details = parent.createEl("details");
@@ -8977,8 +11009,8 @@ var BrokenLinksModal = class extends CodeOutlineModal {
 
 // src/lifecycle.ts
 var categories = ["源码推断", "实测", "待验证"];
-function pinAccess({ source, target, access: a }) {
-  return { source: source.entry.ref.url, line: a.line, qualified: a.qualified, declaration: target.entry.ref.url, operation: a.operation, object: a.object };
+function pinAccess({ source, target, access: a3 }) {
+  return { source: source.entry.ref.url, line: a3.line, qualified: a3.qualified, declaration: target.entry.ref.url, operation: a3.operation, object: a3.object };
 }
 function matchLife(record, rows) {
   const matched = rows.filter((r) => {
@@ -9117,9 +11149,9 @@ function parseReferences(text) {
       else open.links.push({ ...link, depth });
     } else if (!nested && line.includes(inline)) {
       for (const match of line.matchAll(/\[\[/g)) {
-        const at = from + match.index, link = visible.get(at);
-        if (!link || text[at - 1] === "!" || !targetParts(link.link) || !text.startsWith(inline, link.to)) continue;
-        result.push({ kind: "inline", from: at, to: link.to + inline.length, lineStart: i, lineEnd: i, links: [{ ...link, depth: 0 }] });
+        const at2 = from + match.index, link = visible.get(at2);
+        if (!link || text[at2 - 1] === "!" || !targetParts(link.link) || !text.startsWith(inline, link.to)) continue;
+        result.push({ kind: "inline", from: at2, to: link.to + inline.length, lineStart: i, lineEnd: i, links: [{ ...link, depth: 0 }] });
       }
     }
   }
@@ -9402,9 +11434,9 @@ var ExcerptModal = class extends CodeOutlineModal {
     }
     root.createDiv({ cls: "co-parent-help", text: !basket ? "将新建独立白板，可拖动节点和编辑连线。箭头表示已确认的直接调用。" : !rows.length ? "在流程或阅读窗口点「选择步骤」，勾选要保留的节点。" : "按勾选顺序整理，输出后仍保留。" + (rows.some((r) => r.item.via) ? "如需在总结里保留调用位置，请一并勾选调用点。" : "") });
     const list = root.createDiv("co-excerpt-list");
-    const change = (fn) => {
+    const change = (fn2) => {
       if (valid2()) {
-        fn();
+        fn2();
         if (!basket) void this.render();
       }
     };
@@ -9611,8 +11643,8 @@ function lifeForm(root, records, rows) {
     const match = record && matchLife(record, rows);
     select.createEl("option", { text: record && !match ? "待复核 · 请选择新的访问" : "选择已记录访问" }).value = "";
     rows.forEach((r, i) => {
-      const a = r.access;
-      const opt = select.createEl("option", { text: "L" + a.line + " · " + a.operation + " " + a.object + " · " + a.qualified + " " + (r.error ?? "") });
+      const a3 = r.access;
+      const opt = select.createEl("option", { text: "L" + a3.line + " · " + a3.operation + " " + a3.object + " · " + a3.qualified + " " + (r.error ?? "") });
       opt.disabled = !!r.error || !r.target;
       opt.value = String(i);
       if (r === match) opt.selected = true;
@@ -9782,28 +11814,28 @@ var FlowDraft = class {
     });
   }
   end(i) {
-    let j = i + 1;
-    while (j < this.rows.length && this.rows[j].depth > this.rows[i].depth) j++;
-    return j;
+    let j2 = i + 1;
+    while (j2 < this.rows.length && this.rows[j2].depth > this.rows[i].depth) j2++;
+    return j2;
   }
   sibling(i, dir) {
     const d = this.rows[i].depth;
-    let j = dir === 1 ? this.end(i) : i - 1;
-    if (dir === -1) while (j >= 0 && this.rows[j].depth > d) j--;
-    return this.rows[j]?.depth === d ? j : -1;
+    let j2 = dir === 1 ? this.end(i) : i - 1;
+    if (dir === -1) while (j2 >= 0 && this.rows[j2].depth > d) j2--;
+    return this.rows[j2]?.depth === d ? j2 : -1;
   }
   move(i, dir) {
-    const j = this.sibling(i, dir);
-    if (j < 0) return i;
-    const a = Math.min(i, j), b = Math.max(i, j), end2 = this.end(b);
+    const j2 = this.sibling(i, dir);
+    if (j2 < 0) return i;
+    const a3 = Math.min(i, j2), b = Math.max(i, j2), end2 = this.end(b);
     const last = this.rows.splice(b, end2 - b);
-    this.rows.splice(a, 0, ...last);
-    return dir === -1 ? a : a + last.length;
+    this.rows.splice(a3, 0, ...last);
+    return dir === -1 ? a3 : a3 + last.length;
   }
   remove(i, group) {
     const end2 = this.end(i);
     if (group ? end2 - i === this.rows.length : this.rows.length === 1) throw Error("请至少保留一个步骤。");
-    if (!group) for (let j = i + 1; j < end2; j++) this.rows[j].depth--;
+    if (!group) for (let j2 = i + 1; j2 < end2; j2++) this.rows[j2].depth--;
     this.rows.splice(i, group ? end2 - i : 1);
   }
   change() {
@@ -9851,14 +11883,14 @@ var FlowEditModal = class extends CodeOutlineModal {
     if (this.busy || !this.live) return;
     this.busy = true;
     const { view, path, originalDoc: doc, index, basket, draft } = this;
-    const version = basket.revision, notes = this.revision();
+    const version = basket.revision, notes2 = this.revision();
     try {
       const isInsert = anchor !== void 0;
       const snap = await index.refresh(view);
       if (snap.failed.includes(path)) throw Error("窗口内容不一致，已保留草稿。");
       if (isInsert || draft.rows.some((r) => r.added)) {
         if (!this.live) return;
-        if (basket.revision !== version || notes !== this.revision()) throw Error("摘录篮或笔记已变化，请重新核对。");
+        if (basket.revision !== version || notes2 !== this.revision()) throw Error("摘录篮或笔记已变化，请重新核对。");
         const catalog = new ReferenceCatalog(this.host, snap.nodes, snap.failed);
         const current = basket.review(catalog);
         const make = (i) => {
@@ -9874,12 +11906,12 @@ var FlowEditModal = class extends CodeOutlineModal {
           throw Error("摘录篮或来源已变化，请移除新增项后重新插入。");
         if (isInsert) {
           if (!current.length) throw Error("请先选择摘录。");
-          const at = anchor < 0 ? 0 : draft.end(anchor), level2 = anchor < 0 ? 0 : draft.rows[anchor].depth;
-          const steps = current.map((_, i) => make(i));
+          const at2 = anchor < 0 ? 0 : draft.end(anchor), level2 = anchor < 0 ? 0 : draft.rows[anchor].depth;
+          const steps = current.map((_2, i) => make(i));
           for (const s of steps) s.depth += level2;
-          draft.rows.splice(at, 0, ...steps);
+          draft.rows.splice(at2, 0, ...steps);
           this.dirty = true;
-          this.render(at);
+          this.render(at2);
           return;
         }
       }
@@ -9901,11 +11933,11 @@ var FlowEditModal = class extends CodeOutlineModal {
     const scroll = root.querySelector(".co-excerpt-list")?.scrollTop ?? 0;
     root.empty();
     root.createEl("h2", { text: "编辑步骤 · " + rows.length + " 步" });
-    const add2 = (el, text, fn, disabled = false, cls = "") => {
+    const add2 = (el, text, fn2, disabled = false, cls = "") => {
       const b = el.createEl("button", { type: "button", text, cls });
       b.disabled = disabled;
       b.onclick = () => {
-        if (this.live && !this.busy) fn();
+        if (this.live && !this.busy) fn2();
       };
       return b;
     };
@@ -9929,8 +11961,8 @@ var FlowEditModal = class extends CodeOutlineModal {
         root.querySelector(".co-basket-confirm")?.remove();
         const end2 = draft.end(i), count = end2 - i - 1;
         const panel = row.createDiv("co-basket-confirm");
-        const notes = rows.slice(i, end2).filter((s) => s.note !== void 0).length;
-        panel.createDiv({ text: "第 " + (i + 1) + " 步" + (r.note !== void 0 ? "含本文注解" : "无注解") + "，有 " + count + " 个子项。整组共 " + notes + " 条注解，移除的步骤会一并移除其注解。" });
+        const notes2 = rows.slice(i, end2).filter((s) => s.note !== void 0).length;
+        panel.createDiv({ text: "第 " + (i + 1) + " 步" + (r.note !== void 0 ? "含本文注解" : "无注解") + "，有 " + count + " 个子项。整组共 " + notes2 + " 条注解，移除的步骤会一并移除其注解。" });
         const actions2 = panel.createDiv("co-ref-actions");
         const remove = (group) => {
           draft.remove(i, group);
@@ -10123,7 +12155,7 @@ var ReferenceView = class {
     };
     return import_state3.StateField.define({
       create: render,
-      update: (value, tr) => tr.docChanged || tr.selection || tr.state.field(import_obsidian30.editorInfoField, false)?.file?.path !== tr.startState.field(import_obsidian30.editorInfoField, false)?.file?.path || tr.state.field(import_obsidian30.editorLivePreviewField, false) !== tr.startState.field(import_obsidian30.editorLivePreviewField, false) ? render(tr.state) : value,
+      update: (value, tr2) => tr2.docChanged || tr2.selection || tr2.state.field(import_obsidian30.editorInfoField, false)?.file?.path !== tr2.startState.field(import_obsidian30.editorInfoField, false)?.file?.path || tr2.state.field(import_obsidian30.editorLivePreviewField, false) !== tr2.startState.field(import_obsidian30.editorLivePreviewField, false) ? render(tr2.state) : value,
       provide: (f) => import_view2.EditorView.decorations.from(f)
     });
   }
@@ -10145,7 +12177,7 @@ var ReferenceView = class {
     const start2 = lines[section.lineStart] ?? 0, end2 = lines[section.lineEnd + 1] ?? text.length;
     const inline2 = cached.blocks.filter((r) => r.kind === "inline" && r.from >= start2 && r.to <= end2);
     if (inline2.length) {
-      const anchors = Array.from(el.querySelectorAll("a.internal-link[data-href]")).filter((a) => !a.closest("code,pre,.internal-embed,.co-reference"));
+      const anchors = Array.from(el.querySelectorAll("a.internal-link[data-href]")).filter((a3) => !a3.closest("code,pre,.internal-embed,.co-reference"));
       const links = wikiLinks(text.slice(start2, end2)).filter((l) => text[start2 + l.from - 1] !== "!");
       const byOffset = new Map(inline2.map((r) => [r.from, r]));
       const counts = /* @__PURE__ */ new Map();
@@ -10156,7 +12188,7 @@ var ReferenceView = class {
         seen.set(link.link, i + 1);
         const ref = byOffset.get(start2 + link.from);
         if (!ref) continue;
-        const matches = anchors.filter((a) => a.getAttribute("data-href") === link.link);
+        const matches = anchors.filter((a3) => a3.getAttribute("data-href") === link.link);
         if (matches.length !== counts.get(link.link)) continue;
         const root = createSpan();
         matches[i].replaceWith(root);
@@ -10180,15 +12212,15 @@ var ReferenceView = class {
         if (block.kind === "flow") {
           const expected = block.links.map((l) => !!l.context);
           if (block.context) expected.unshift(true);
-          const quotes = Array.from(copy.querySelectorAll("blockquote,.callout")).filter((q) => !q.parentElement?.closest("blockquote,.callout"));
-          const owners = new Set(quotes.map((q) => q.closest("li")));
-          for (const q of quotes) q.remove();
+          const quotes = Array.from(copy.querySelectorAll("blockquote,.callout")).filter((q2) => !q2.parentElement?.closest("blockquote,.callout"));
+          const owners = new Set(quotes.map((q2) => q2.closest("li")));
+          for (const q2 of quotes) q2.remove();
           const items = Array.from(copy.querySelectorAll("li"));
           if (items.length !== expected.length || quotes.length !== expected.filter(Boolean).length || items.some((li, i) => expected[i] !== owners.has(li))) return false;
         }
         const links = copy.querySelectorAll("a.internal-link[data-href]");
-        if (links.length !== block.links.length || !Array.from(links).every((a, i) => a.getAttribute("data-href") === block.links[i].link)) return false;
-        copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach((a) => a.remove());
+        if (links.length !== block.links.length || !Array.from(links).every((a3, i) => a3.getAttribute("data-href") === block.links[i].link)) return false;
+        copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach((a3) => a3.remove());
         return !copy.textContent?.trim() && !copy.querySelector("img,code,button,.internal-embed");
       });
       if (matches.length !== group.length) continue;
@@ -10400,8 +12432,8 @@ var ReferenceView = class {
   card(m, parent, link, node, catalog) {
     const body = parent.createDiv("co-ref-card");
     if (!node) {
-      const a = body.createEl("a", { cls: "internal-link", text: link.alias.slice(1) || link.link, attr: { "data-href": link.link, href: link.link } });
-      a.onclick = (ev) => {
+      const a3 = body.createEl("a", { cls: "internal-link", text: link.alias.slice(1) || link.link, attr: { "data-href": link.link, href: link.link } });
+      a3.onclick = (ev) => {
         ev.preventDefault();
         void this.app.workspace.openLinkText(link.link, m.path, true);
       };
@@ -10466,8 +12498,8 @@ var ReferenceView = class {
       host.createDiv({ cls: "co-ref-prose", text: prose });
     });
     if (fields.length) panel("关联字段 " + fields.length, (host) => {
-      for (const { access: a, target, error } of fields) {
-        const text = ["L" + a.line, a.operation, a.object, a.qualified, a.note, error].filter(Boolean).join(" · ");
+      for (const { access: a3, target, error } of fields) {
+        const text = ["L" + a3.line, a3.operation, a3.object, a3.qualified, a3.note, error].filter(Boolean).join(" · ");
         if (target && !error) button2(host, text, () => open(target), "co-ref-field");
         else host.createDiv({ text });
       }
@@ -10690,11 +12722,11 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const matches = all.filter((r) => (!op.value || op.value === r.access.operation) && [r.owner.entry.title, r.source.entry.title, r.source.entry.ref.path, r.access.object, r.access.note].join(" ").toLowerCase().includes(query.value.trim().toLowerCase()));
       if (lifecycle.checked) {
         const order = ["初始化", "读取", "校验", "写入", "释放", "其他"];
-        matches.sort((a, b) => order.indexOf(a.access.operation) - order.indexOf(b.access.operation));
+        matches.sort((a3, b) => order.indexOf(a3.access.operation) - order.indexOf(b.access.operation));
       }
       count.textContent = "仅统计本库明确记录的访问 · " + matches.length + " / " + all.length + " · " + target.entry.ref.sha.slice(0, 8);
       for (const r of matches) {
-        const a = r.access;
+        const a3 = r.access;
         if (this.actions.excerpt) {
           const add2 = list.createEl("label", { text: "加入摘录篮 " }).createEl("input", { type: "checkbox" });
           add2.onchange = async () => {
@@ -10712,11 +12744,11 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
         }
         const b = button3(list, "", () => {
           this.filters = { lifecycle: lifecycle.checked, query: query.value, op: op.value, version: version.value, scroll: list.scrollTop };
-          void this.jump(r.source, a.line);
+          void this.jump(r.source, a3.line);
         }, "co-index-result");
-        b.createEl("strong", { text: [a.operation, a.object, r.owner.entry.title].filter(Boolean).join(" · ") });
-        b.createSpan({ cls: "co-index-meta", text: r.source.entry.ref.path + " L" + a.line + (r.source === r.owner ? "" : " · " + r.source.entry.title) });
-        if (a.note) b.createSpan({ text: a.note });
+        b.createEl("strong", { text: [a3.operation, a3.object, r.owner.entry.title].filter(Boolean).join(" · ") });
+        b.createSpan({ cls: "co-index-meta", text: r.source.entry.ref.path + " L" + a3.line + (r.source === r.owner ? "" : " · " + r.source.entry.title) });
+        if (a3.note) b.createSpan({ text: a3.note });
       }
       if (!matches.length) list.createDiv({ cls: "co-parent-help", text: all.length ? "没有符合筛选的访问。" : "在函数源码上选行，点击「关联字段」开始记录。" });
     };
@@ -10943,19 +12975,19 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       edit();
     }
     for (const r of focus ? [focus] : rows) {
-      const a = r.access, row = list.createDiv({ cls: "co-index-result-row" });
+      const a3 = r.access, row = list.createDiv({ cls: "co-index-result-row" });
       const dest = button3(row, "", () => {
         if (r.target && !r.error) void this.jump(r.target);
       }, "co-index-result");
-      dest.createEl("strong", { text: [a.operation, a.object, a.qualified, "L" + a.line].filter(Boolean).join(" · ") });
+      dest.createEl("strong", { text: [a3.operation, a3.object, a3.qualified, "L" + a3.line].filter(Boolean).join(" · ") });
       if (r.error) {
         dest.disabled = true;
-        dest.createSpan({ text: "待修复 · " + r.error + " · " + (a.link || "链接格式异常") });
+        dest.createSpan({ text: "待修复 · " + r.error + " · " + (a3.link || "链接格式异常") });
       }
-      if (a.note) dest.createSpan({ text: a.note });
-      button3(row, r.error ? "修复" : "编辑", () => edit(a), "co-access-edit");
+      if (a3.note) dest.createSpan({ text: a3.note });
+      button3(row, r.error ? "修复" : "编辑", () => edit(a3), "co-access-edit");
       const remove = button3(row, "解除", () => {
-        if (this.actions.commit(this.node, editAccess(this.node, rows, a))) this.close();
+        if (this.actions.commit(this.node, editAccess(this.node, rows, a3))) this.close();
       }, "co-access-unlink");
       remove.title = "只解除这条关联，可撤销";
     }
@@ -10975,18 +13007,18 @@ function versionTarget(original, input) {
 function exactRanges(needle, lines, within) {
   if (!needle.length || !needle.some((s) => s.trim())) return [];
   const prefix3 = new Uint32Array(needle.length);
-  for (let i = 1, j = 0; i < needle.length; i++) {
-    while (j && needle[i] !== needle[j]) j = prefix3[j - 1];
-    if (needle[i] === needle[j]) j++;
-    prefix3[i] = j;
+  for (let i = 1, j2 = 0; i < needle.length; i++) {
+    while (j2 && needle[i] !== needle[j2]) j2 = prefix3[j2 - 1];
+    if (needle[i] === needle[j2]) j2++;
+    prefix3[i] = j2;
   }
   const found = [];
-  for (let n = within.start, j = 0; n <= within.end; n++) {
-    while (j && lines[n - 1] !== needle[j]) j = prefix3[j - 1];
-    if (lines[n - 1] === needle[j]) j++;
-    if (j === needle.length) {
-      found.push({ start: n - j + 1, end: n });
-      j = prefix3[j - 1];
+  for (let n = within.start, j2 = 0; n <= within.end; n++) {
+    while (j2 && lines[n - 1] !== needle[j2]) j2 = prefix3[j2 - 1];
+    if (lines[n - 1] === needle[j2]) j2++;
+    if (j2 === needle.length) {
+      found.push({ start: n - j2 + 1, end: n });
+      j2 = prefix3[j2 - 1];
       if (found.length >= MAX_CANDIDATES) break;
     }
   }
@@ -11001,9 +13033,9 @@ function versionCandidates(oldRef, newRef, oldLines, newLines, title) {
   for (const r of exactRanges(snippet(oldLines, oldRef), newLines, { start: 1, end: newLines.length })) add2(r, "原选区文本完全相同");
   let name2 = /^\s*([A-Za-z_]\w*)\s*\(.*\)\s*$/.exec(title)?.[1];
   if (supportsStructure(oldRef.path)) {
-    const scan = scanSource(oldLines, oldRef.path), fn = scan.functionAt(oldRef.start);
-    if (fn && fn.start === oldRef.start && fn.close.line === oldRef.end) {
-      const header = scan.clean.slice(fn.start - 1, fn.open.line - 1).concat(scan.clean[fn.open.line - 1].slice(0, fn.open.column)).join(" ");
+    const scan = scanSource(oldLines, oldRef.path), fn2 = scan.functionAt(oldRef.start);
+    if (fn2 && fn2.start === oldRef.start && fn2.close.line === oldRef.end) {
+      const header = scan.clean.slice(fn2.start - 1, fn2.open.line - 1).concat(scan.clean[fn2.open.line - 1].slice(0, fn2.open.column)).join(" ");
       const inferred = /\.rs$/i.test(oldRef.path) ? /\bfn\s+([a-zA-Z_]\w*)/.exec(header)?.[1] : /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1];
       if (inferred) name2 = inferred;
     }
@@ -11044,39 +13076,39 @@ function mapLine(line, oldLines, newLines, oldRange, newRange) {
   if (line > oldRange.start && line < oldRange.end) {
     const unique = (n) => {
       const pattern = [oldLines[n - 1]];
-      const a = exactRanges(pattern, oldLines, oldRange), b = exactRanges(pattern, newLines, newRange);
-      return a.length === 1 && b.length === 1 ? b[0].start : void 0;
+      const a3 = exactRanges(pattern, oldLines, oldRange), b = exactRanges(pattern, newLines, newRange);
+      return a3.length === 1 && b.length === 1 ? b[0].start : void 0;
     };
     const before = unique(line - 1), after = unique(line + 1);
     if (before !== void 0 && after !== void 0 && after > before) {
       if (after === before + 1) return { kind: "deleted", candidates: [] };
-      return { kind: "changed", candidates: Array.from({ length: Math.min(after - before - 1, MAX_CANDIDATES) }, (_, i) => before + i + 1) };
+      return { kind: "changed", candidates: Array.from({ length: Math.min(after - before - 1, MAX_CANDIDATES) }, (_2, i) => before + i + 1) };
     }
   }
   return { kind: "missing", candidates: [] };
 }
 function versionDiff(oldRef, newRef, oldLines, newLines) {
-  const a = snippet(oldLines, oldRef), b = snippet(newLines, newRef);
-  if (!a.length || !b.length) throw Error("选区超出源码范围。");
+  const a3 = snippet(oldLines, oldRef), b = snippet(newLines, newRef);
+  if (!a3.length || !b.length) throw Error("选区超出源码范围。");
   const rows = [];
-  const pushA = (i2) => rows.push({ kind: "remove", old: oldRef.start + i2, text: a[i2] });
-  const pushB = (j2) => rows.push({ kind: "add", next: newRef.start + j2, text: b[j2] });
-  if ((a.length + 1) * (b.length + 1) > 15e5) {
-    a.forEach((_, i2) => pushA(i2));
-    b.forEach((_, j2) => pushB(j2));
+  const pushA = (i2) => rows.push({ kind: "remove", old: oldRef.start + i2, text: a3[i2] });
+  const pushB = (j3) => rows.push({ kind: "add", next: newRef.start + j3, text: b[j3] });
+  if ((a3.length + 1) * (b.length + 1) > 15e5) {
+    a3.forEach((_2, i2) => pushA(i2));
+    b.forEach((_2, j3) => pushB(j3));
     return { rows, coarse: true };
   }
-  const cols = b.length + 1, dp = new Uint32Array((a.length + 1) * cols);
-  for (let i2 = a.length - 1; i2 >= 0; i2--) for (let j2 = b.length - 1; j2 >= 0; j2--)
-    dp[i2 * cols + j2] = a[i2] === b[j2] ? 1 + dp[(i2 + 1) * cols + j2 + 1] : Math.max(dp[(i2 + 1) * cols + j2], dp[i2 * cols + j2 + 1]);
-  let i = 0, j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      rows.push({ kind: "same", old: oldRef.start + i, next: newRef.start + j, text: a[i] });
+  const cols = b.length + 1, dp = new Uint32Array((a3.length + 1) * cols);
+  for (let i2 = a3.length - 1; i2 >= 0; i2--) for (let j3 = b.length - 1; j3 >= 0; j3--)
+    dp[i2 * cols + j3] = a3[i2] === b[j3] ? 1 + dp[(i2 + 1) * cols + j3 + 1] : Math.max(dp[(i2 + 1) * cols + j3], dp[i2 * cols + j3 + 1]);
+  let i = 0, j2 = 0;
+  while (i < a3.length || j2 < b.length) {
+    if (i < a3.length && j2 < b.length && a3[i] === b[j2]) {
+      rows.push({ kind: "same", old: oldRef.start + i, next: newRef.start + j2, text: a3[i] });
       i++;
-      j++;
-    } else if (i < a.length && (j === b.length || dp[(i + 1) * cols + j] >= dp[i * cols + j + 1])) pushA(i++);
-    else pushB(j++);
+      j2++;
+    } else if (i < a3.length && (j2 === b.length || dp[(i + 1) * cols + j2] >= dp[i * cols + j2 + 1])) pushA(i++);
+    else pushB(j2++);
   }
   return { rows, coarse: false };
 }
@@ -11166,8 +13198,8 @@ function definitions(lines, path) {
   }
   return result;
 }
-function equal(a, b, old, next) {
-  return a.end - a.start === b.end - b.start && old.slice(a.start - 1, a.end).every((s, i) => s === next[b.start + i - 1]);
+function equal(a3, b, old, next) {
+  return a3.end - a3.start === b.end - b.start && old.slice(a3.start - 1, a3.end).every((s, i) => s === next[b.start + i - 1]);
 }
 function migrate(tree, entry, original, target, old, next) {
   const mapped = /* @__PURE__ */ new Map();
@@ -11189,20 +13221,20 @@ function migrate(tree, entry, original, target, old, next) {
             if (m.kind === "exact") return m.line;
             if (m.kind === "changed" && m.candidates.length === 1) return m.candidates[0];
           };
-          const a = locate(e.ref.start), b = locate(e.ref.end);
-          if (!a || !b || b < a) throw Error(e.title + " 边界不明确");
-          ref = fileRange(target, a, b);
+          const a3 = locate(e.ref.start), b = locate(e.ref.end);
+          if (!a3 || !b || b < a3) throw Error(e.title + " 边界不明确");
+          ref = fileRange(target, a3, b);
         }
       }
     }
-    const changed2 = !equal(e.ref, ref, old, next), notes = /* @__PURE__ */ new Map();
+    const changed2 = !equal(e.ref, ref, old, next), notes2 = /* @__PURE__ */ new Map();
     for (const [line, note2] of e.lineNotes) {
       if (line < e.ref.start || line > e.ref.end) throw Error(e.title + " 批注越界");
       const dest = changed2 ? mapLine(line, old, next, e.ref, ref).line : line + ref.start - e.ref.start;
-      if (!dest || notes.has(dest)) throw Error(e.title + " 的 L" + line + " 批注需手动定位");
-      notes.set(dest, note2);
+      if (!dest || notes2.has(dest)) throw Error(e.title + " 的 L" + line + " 批注需手动定位");
+      notes2.set(dest, note2);
     }
-    mapped.set(e.id, { entry: canonical, ref, changed: changed2, notes });
+    mapped.set(e.id, { entry: canonical, ref, changed: changed2, notes: notes2 });
   }
   return [...mapped.values()];
 }
@@ -11212,7 +13244,7 @@ function planFile(tree, source, target, old, next, known = []) {
   const before = definitions(old, source.path), after = definitions(next, target.path);
   const names = /* @__PURE__ */ new Map();
   for (const [name2, ranges] of before) if (ranges.length === 1) names.set(ranges[0].start + ":" + ranges[0].end, name2);
-  const roots = sourceGroups(tree).find((g) => sameFile(source, g[0].from)) || [];
+  const roots = sourceGroups(tree).find((g2) => sameFile(source, g2[0].from)) || [];
   const existing = /* @__PURE__ */ new Set(), groups = /* @__PURE__ */ new Set();
   for (const e of [...tree.nodes.map((n) => n.entry), ...known]) {
     if (e.kind !== "function" || e.ref.path !== target.path || e.ref.repo.toLowerCase() !== target.repo.toLowerCase()) continue;
@@ -11351,7 +13383,7 @@ var FileVersionModal = class extends CodeOutlineModal {
         const controls = result.createDiv({ cls: "co-file-actions" });
         const selects = [];
         const refresh = () => {
-          const count = (a) => picks.filter((p) => p.action === a).length;
+          const count = (a3) => picks.filter((p) => p.action === a3).length;
           summary.textContent = "共享 " + count("share") + " · 独立副本 " + count("copy") + " · 跳过 " + count("skip");
           save.disabled = count("skip") === picks.length;
           selects.forEach((s, i) => s.value = picks[i].action);
@@ -11568,9 +13600,9 @@ function rank(record, terms, priority) {
     if (!field) return;
     const path = record.path.includes(term);
     if (!excerpt || !path) {
-      const at = field.lower.indexOf(term);
-      const from = Math.max(at - 16, 0);
-      excerpt = (from ? "…" : "") + field.text.slice(from, at + term.length + 36).replace(/\s+/g, " ");
+      const at2 = field.lower.indexOf(term);
+      const from = Math.max(at2 - 16, 0);
+      excerpt = (from ? "…" : "") + field.text.slice(from, at2 + term.length + 36).replace(/\s+/g, " ");
     }
     score = Math.max(score, path ? 5 : 6);
   }
@@ -11583,7 +13615,7 @@ function ranked(records, terms, favorites, recent) {
     const hit = rank(record, terms, favorites.has(record.id) ? 0 : order.get(record.id) ?? recent.length + 1);
     if (hit) hits.push(hit);
   }
-  return hits.sort((a, b) => a.score - b.score || a.priority - b.priority || compare(a.record.file, b.record.file) || a.record.node.entry.ref.start - b.record.node.entry.ref.start || compare(a.record.node.path, b.record.node.path));
+  return hits.sort((a3, b) => a3.score - b.score || a3.priority - b.priority || compare(a3.record.file, b.record.file) || a3.record.node.entry.ref.start - b.record.node.entry.ref.start || compare(a3.record.node.path, b.record.node.path));
 }
 function highlight(el, text, positions) {
   if (!positions.length) {
@@ -11784,7 +13816,7 @@ var EntrySearch = class {
       this.groups.get(root).routes.push(route);
       count++;
     }
-    const groups = [...this.groups.values()].sort((a, b) => Number(this.manual.has(b.root)) - Number(this.manual.has(a.root)) || a.routes[0].edges.length - b.routes[0].edges.length || compare(a.root.entry.ref.path, b.root.entry.ref.path) || a.root.entry.ref.start - b.root.entry.ref.start || compare(nodeKey(a.root), nodeKey(b.root)));
+    const groups = [...this.groups.values()].sort((a3, b) => Number(this.manual.has(b.root)) - Number(this.manual.has(a3.root)) || a3.routes[0].edges.length - b.routes[0].edges.length || compare(a3.root.entry.ref.path, b.root.entry.ref.path) || a3.root.entry.ref.start - b.root.entry.ref.start || compare(nodeKey(a3.root), nodeKey(b.root)));
     return { groups, partial, cycle: this.cycle, blocked: [...this.blocked] };
   }
 };
@@ -11983,7 +14015,7 @@ var EntryPaths = class extends CodeOutlineModal {
     const host = this.contentEl, token = ++this.generation;
     host.textContent = "正在核对调用关系…";
     try {
-      const g = await this.service.fresh();
+      const g2 = await this.service.fresh();
       if (!this.live || token !== this.generation) return;
       if (!this.active()) {
         this.close();
@@ -11992,59 +14024,59 @@ var EntryPaths = class extends CodeOutlineModal {
       host.empty();
       const src = this.original;
       if (src.shared) {
-        const origin2 = g.catalog.locate(src.path, src.entry.id);
+        const origin2 = g2.catalog.locate(src.path, src.entry.id);
         if (origin2.entry.ref.url !== src.shared.origin.url) throw Error("原分析已更换源码");
-        host.createDiv({ text: g.role(src) + "，共享版本不继承调用路径。" });
+        host.createDiv({ text: g2.role(src) + "，共享版本不继承调用路径。" });
         button4(host, "返回原分析", () => this.go(origin2)).focus();
         return;
       }
-      let node = g.catalog.current(src);
+      let node = g2.catalog.current(src);
       if (node.entry.kind !== src.entry.kind || node.entry.unsafeMetadata) throw Error("节点角色已变化或元数据损坏");
       if (node.entry.kind !== "function" && node.entry.kind !== "call") {
-        const owner = g.catalog.owner(node);
+        const owner = g2.catalog.owner(node);
         if (!owner) throw Error("当前节点没有所属函数");
         node = owner;
       }
-      if (node.entry.kind === "call") this.site(g, node);
-      else this.draw(g, node);
+      if (node.entry.kind === "call") this.site(g2, node);
+      else this.draw(g2, node);
       host.querySelector("button")?.focus({ preventScroll: true });
     } catch (e) {
       this.fail(e);
     }
   }
-  site(g, node) {
-    const host = this.contentEl, options = g.targets.get(node) ?? [];
+  site(g2, node) {
+    const host = this.contentEl, options = g2.targets.get(node) ?? [];
     if (options.length !== 1) host.createDiv({ text: "当前调用现场 · " + node.entry.title + " · " + location2(node) + " L" + node.entry.ref.start });
-    for (const issue of g.info(node).issues) host.createDiv({ text: issue });
+    for (const issue of g2.info(node).issues) host.createDiv({ text: issue });
     if (!options.length) {
-      host.createDiv({ text: "没有可追溯的已确认目标。" + g.catalog.warning });
+      host.createDiv({ text: "没有可追溯的已确认目标。" + g2.catalog.warning });
       button4(host, "关联定义", () => this.go(node, void 0, void 0, "link"));
       return;
     }
     if (options.length === 1) {
-      this.draw(g, options[0].to, options[0]);
+      this.draw(g2, options[0].to, options[0]);
       return;
     }
     host.createEl("h3", { text: "选择已确认目标" });
     for (const edge of options) {
       button4(host, edge.to.entry.title + " · " + (edge.record?.condition || "直接调用") + " · " + location2(edge.to), () => {
         host.empty();
-        this.draw(g, edge.to, edge);
+        this.draw(g2, edge.to, edge);
         host.querySelector("button")?.focus();
       });
     }
   }
-  draw(g, node, selected) {
-    const host = this.contentEl, service = this.service, id = identity2(node), manual = g.manual.has(node);
-    const info = g.info(node), incoming = g.incoming.get(node) ?? [];
+  draw(g2, node, selected) {
+    const host = this.contentEl, service = this.service, id = identity2(node), manual = g2.manual.has(node);
+    const info = g2.info(node), incoming = g2.incoming.get(node) ?? [];
     const heading3 = host.createEl("h2", { text: (this.menu ? "节点操作" : "追溯入口") + " · " + node.entry.title });
     heading3.title = node.entry.ref.url;
     host.createDiv({ cls: "co-parent-help", text: [
       service.marks.get(id),
       location2(node),
-      g.role(node),
+      g2.role(node),
       info.up + " 个调用函数 · " + new Set(incoming.map((e) => e.site)).size + " 处调用点 · " + info.down + " 个下游",
-      g.catalog.warning
+      g2.catalog.warning
     ].filter(Boolean).join(" · ") });
     if (selected) {
       button4(host, "当前调用现场 · " + selected.site.entry.ref.path + " L" + lineOf(selected), () => this.go(selected.site, { root: node, edges: [], selected }, lineOf(selected)));
@@ -12076,7 +14108,7 @@ var EntryPaths = class extends CodeOutlineModal {
     });
     if (this.menu) return;
     const through = /* @__PURE__ */ new Set();
-    let search = g.trace(node, g.manual, through);
+    let search = g2.trace(node, g2.manual, through);
     const draw = () => {
       const page = search.next();
       results.empty();
@@ -12084,7 +14116,7 @@ var EntryPaths = class extends CodeOutlineModal {
       for (const { root, routes } of page.groups) {
         const group = results.createDiv("co-entry-group");
         const name2 = service.marks.get(identity2(root));
-        group.createEl("strong", { text: [g.role(root), name2, root.entry.title, page.partial ? "已列 " + routes.length + " 条" : routes.length + " 条路径"].filter(Boolean).join(" · ") });
+        group.createEl("strong", { text: [g2.role(root), name2, root.entry.title, page.partial ? "已列 " + routes.length + " 条" : routes.length + " 条路径"].filter(Boolean).join(" · ") });
         group.createDiv({ cls: "co-parent-help", text: location2(root) });
         const route = (r) => ({ ...r, selected });
         button4(group, "从入口阅读", () => this.go(
@@ -12094,9 +14126,9 @@ var EntryPaths = class extends CodeOutlineModal {
           void 0,
           routes.length > 1 || page.partial ? node : void 0
         ), "mod-cta");
-        if (g.manual.has(root) && g.info(root).up) button4(group, "继续向上", () => {
+        if (g2.manual.has(root) && g2.info(root).up) button4(group, "继续向上", () => {
           through.add(root);
-          search = g.trace(node, g.manual, through);
+          search = g2.trace(node, g2.manual, through);
           draw();
         });
         for (const r of routes) {
@@ -12110,7 +14142,7 @@ var EntryPaths = class extends CodeOutlineModal {
       if (!page.groups.length && !page.partial) results.createDiv({ text: "暂无可靠入口路径。可手动标记入口或关联调用点。" });
       for (const issue of /* @__PURE__ */ new Set([...info.issues, ...page.blocked])) results.createDiv({ cls: "co-parent-help", text: issue });
       for (const site of info.sites) {
-        const edge = g.targets.get(site).find((e) => e.to === node);
+        const edge = g2.targets.get(site).find((e) => e.to === node);
         button4(results, "已知调用现场 · " + site.entry.ref.path + " L" + lineOf(edge), () => this.go(site, { root: node, edges: [], selected: edge }, lineOf(edge)));
       }
     };
@@ -12143,7 +14175,7 @@ function knowledgeTree(nodes, flat = false) {
 }
 function outlineOwners(nodes) {
   const owners = /* @__PURE__ */ new Map();
-  const notes = /* @__PURE__ */ new Map();
+  const notes2 = /* @__PURE__ */ new Map();
   const shared = /* @__PURE__ */ new Map();
   for (const n of nodes) {
     if (n.shared) {
@@ -12151,11 +14183,11 @@ function outlineOwners(nodes) {
       if (n.entry.id === n.shared.root) shared.set(key3, n);
       else if (shared.has(key3)) owners.set(n, shared.get(key3));
     } else {
-      if (!notes.has(n.path)) notes.set(n.path, []);
-      notes.get(n.path).push(n);
+      if (!notes2.has(n.path)) notes2.set(n.path, []);
+      notes2.get(n.path).push(n);
     }
   }
-  for (const entries of notes.values()) {
+  for (const entries of notes2.values()) {
     let root;
     rowsFor(entries.map((n) => n.entry)).forEach((row, i) => {
       if (!row.depth) root = entries[i];
@@ -12395,8 +14427,8 @@ var _KnowledgePanel = class _KnowledgePanel {
       b.setAttribute("aria-current", "true");
       if (host.closest(".co-k-catalog")) this.currentRow = b;
     }
-    const g = this.graph, service = this.library.entries;
-    const manual = g.manual.has(node), business = manual ? service.marks.get(id) : "";
+    const g2 = this.graph, service = this.library.entries;
+    const manual = g2.manual.has(node), business = manual ? service.marks.get(id) : "";
     const title = versionOnly ? version : e.title;
     const description = [
       type,
@@ -12413,11 +14445,11 @@ var _KnowledgePanel = class _KnowledgePanel {
     b.setAttribute("aria-description", description);
     if (this.source) {
       const icon = kind === "field" ? "list-tree" : kind === "plain" ? "dot" : kinds[kind].icon;
-      const flag = e.kind === "function" && (manual || g.role(node) === "推测入口");
-      const glyph = b.createSpan({ cls: "co-k-type", attr: { title: flag ? g.role(node) : type } });
+      const flag = e.kind === "function" && (manual || g2.role(node) === "推测入口");
+      const glyph = b.createSpan({ cls: "co-k-type", attr: { title: flag ? g2.role(node) : type } });
       if (flag) {
         glyph.textContent = manual ? "⚑" : "⚐";
-        glyph.setAttribute("aria-label", g.role(node));
+        glyph.setAttribute("aria-label", g2.role(node));
       } else (0, import_obsidian34.setIcon)(glyph, icon);
     }
     const body = b.createSpan("co-k-body");
@@ -12446,8 +14478,8 @@ var _KnowledgePanel = class _KnowledgePanel {
     }
     b.onclick = () => void this.library.open(node).catch((err) => new import_obsidian34.Notice(String(err)));
     if (this.source && (e.kind === "function" || e.kind === "call")) {
-      const info = g.info(node), fn = e.kind === "function";
-      const summary = fn ? [g.role(node), info.up + " 个调用函数", info.down + " 个下游", ...info.issues].join(" · ") : "调用现场 L" + e.ref.start;
+      const info = g2.info(node), fn2 = e.kind === "function";
+      const summary = fn2 ? [g2.role(node), info.up + " 个调用函数", info.down + " 个下游", ...info.issues].join(" · ") : "调用现场 L" + e.ref.start;
       const trace = row.createEl("button", {
         type: "button",
         cls: "co-k-trace",
@@ -12611,7 +14643,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const flat = this.layout === "list";
     const root = target && (this.owners.get(target) || target);
     const targetPath = root && fileKey(root);
-    const entries = [...branch2.children].sort(([a], [b]) => compare(a, b));
+    const entries = [...branch2.children].sort(([a3], [b]) => compare(a3, b));
     const draw = ([name2, child]) => {
       const path = [...parts2, name2], chain = [name2];
       let next = child;
@@ -12648,7 +14680,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       ([, file]) => Math.min(80, file.count)
     );
     else entries.forEach(draw);
-    const groups = [...branch2.groups].sort(([, a], [, b]) => a[0].entry.ref.start - b[0].entry.ref.start);
+    const groups = [...branch2.groups].sort(([, a3], [, b]) => a3[0].entry.ref.start - b[0].entry.ref.start);
     const render = (host, owner, versionOnly = false) => {
       const hits = matching.get(owner);
       const children = hits.filter((n) => n !== owner);
@@ -12829,7 +14861,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const failed = this.snapshot.failed.length;
     if (this.mode === "topics") {
       this.message.textContent = (failed ? failed + " 篇读取失败 · " : "") + (topics.size ? topics.size + " 篇引用笔记" : "在正文中引用源码节点后，笔记会在这里显示。");
-      for (const [path, links] of [...topics].sort(([a], [b]) => compare(a, b))) {
+      for (const [path, links] of [...topics].sort(([a3], [b]) => compare(a3, b))) {
         this.folder(result, "topic:" + path, path, "book-open", links.length, searching || topics.size === 1, (body) => {
           const open = body.createEl("button", { text: "打开专题笔记", cls: "co-k-node" });
           open.onclick = () => this.library.openTopic(path);
@@ -13041,8 +15073,8 @@ function decodeDraft(raw) {
 }
 async function importDraft(service, { ref, note: note2 }, active) {
   const plan = await service.prepare(ref);
-  const { exact, parents, ambiguous, fn, group, declarations, structure } = plan.analysis;
-  if (plan.ambiguous || exact.length > 1 || ambiguous || declarations.length > 1 || plan.analysis.stored.length || plan.offline || !declarations.length && (structure || !fn && !parents.length && !exact.length) || plan.other.length)
+  const { exact, parents, ambiguous, fn: fn2, group, declarations, structure } = plan.analysis;
+  if (plan.ambiguous || exact.length > 1 || ambiguous || declarations.length > 1 || plan.analysis.stored.length || plan.offline || !declarations.length && (structure || !fn2 && !parents.length && !exact.length) || plan.other.length)
     throw Error("归属不明确，请在 Obsidian 确认");
   if (!active()) throw Error("已停止联动");
   const prior = declarations.length ? matchDeclaration(plan.analysis, declarations[0]).existing : exact[0];
@@ -13303,7 +15335,7 @@ var ArchiveService = class {
   async folders(path, create = false) {
     const vault = this.app.vault;
     const parts2 = path.split("/");
-    const prefixes = new Set(parts2.map((_, i) => parts2.slice(0, i + 1).join("/")));
+    const prefixes = new Set(parts2.map((_2, i) => parts2.slice(0, i + 1).join("/")));
     const key3 = (s) => s.normalize("NFC").toLowerCase();
     const folded = new Set(Array.from(prefixes, key3));
     const conflict = vault.getAllLoadedFiles?.().find((f) => folded.has(key3(f.path)) && !prefixes.has(f.path));
@@ -13428,15 +15460,15 @@ function parseRange2(ref, text) {
   if (!match) throw Error("请输入行号或范围，例如 12 或 12-36。");
   return fileRange(ref, Number(match[1]), Number(match[2] || match[1]));
 }
-function declarationPicker(host, a, update, promote = false) {
-  const { declarations, structure, ref, lines } = a;
+function declarationPicker(host, a3, update, promote = false) {
+  const { declarations, structure, ref, lines } = a3;
   const panel = host.createDiv({ cls: "co-declaration" });
   const select = panel.createEl("label", { text: "归档对象" }).createEl("select", { cls: "co-archive-member" });
   const option2 = (text, value) => select.createEl("option", { text }).value = value;
-  if (declarations.length > 1 || a.stored.length) option2("请选择具体成员…", "");
+  if (declarations.length > 1 || a3.stored.length) option2("请选择具体成员…", "");
   for (const [i, d] of declarations.entries())
     option2("struct " + d.name + (d.field ? "." + d.field : "") + " · " + label(d.ref), String(i));
-  for (const [i, d] of a.stored.entries())
+  for (const [i, d] of a3.stored.entries())
     option2("复用 struct " + d.name + (d.field ? "." + d.field : "") + " · " + label(d.ref), "saved-" + i);
   if (!promote) {
     if (!structure) option2("沿用节点类型 · 无法定位时待归类", "normal");
@@ -13466,7 +15498,7 @@ function declarationPicker(host, a, update, promote = false) {
     const key3 = select.value;
     if (!key3) throw Error("请先选择具体成员。");
     if (key3.startsWith("saved-")) {
-      const d = a.stored[Number(key3.slice(6))];
+      const d = a3.stored[Number(key3.slice(6))];
       return { choice: { manual: d }, selected: d };
     }
     if (key3 === "normal") return { choice: {} };
@@ -13491,7 +15523,7 @@ function declarationPicker(host, a, update, promote = false) {
         update();
         return;
       }
-      const { existing } = matchDeclaration(a, d);
+      const { existing } = matchDeclaration(a3, d);
       update(d.field || "struct " + d.name, d);
       summary.textContent = "struct " + d.name + " " + label(d.root) + (d.field ? "  ›  " + d.field + " " + label(d.ref) : "") + (existing ? "\n已有记录 · " + existing.title + "，新说明将追加到详情" : "");
       if (lines) {
@@ -13680,11 +15712,11 @@ var VersionModal = class extends CodeOutlineModal {
       field.value = matches.length === 1 ? rangeText(matches[0]) : "";
       field.disabled = i === 0;
       const describe = box.createDiv({ cls: "co-parent-help", text: i === 0 ? "用户指定的根区间" : matches.length === 1 ? "唯一相同文本区间" : matches.length ? "多处相同文本，请选择：" + matches.map(rangeText).join("、") : "原区间未找到或不在根区间内，请手动确认" });
-      const notes = /* @__PURE__ */ new Map();
+      const notes2 = /* @__PURE__ */ new Map();
       const noteRows = box.createDiv();
       const fill = () => {
         noteRows.empty();
-        notes.clear();
+        notes2.clear();
         const next = parseRange(field.value, newLines.length);
         for (const [line, text] of e.lineNotes) {
           const info = noteRows.createDiv({ cls: "co-version-annotation" });
@@ -13704,10 +15736,10 @@ var VersionModal = class extends CodeOutlineModal {
             check();
           };
           update();
-          notes.set(line, f);
+          notes2.set(line, f);
         }
       };
-      inputs.push({ row, range: field, notes });
+      inputs.push({ row, range: field, notes: notes2 });
       field.oninput = () => {
         describe.textContent = "手动区间，请核对对应代码";
         fill();
@@ -13727,15 +15759,15 @@ var VersionModal = class extends CodeOutlineModal {
         const r = parseRange(field.range.value, newLines.length);
         if (!r) throw Error(e.title + "：请确认目标区间。");
         if (contains(original.ref, e.ref) && (r.start < rootRange.start || r.end > rootRange.end)) throw Error(e.title + "：目标区间应包含在新的根区间内。");
-        const notes = /* @__PURE__ */ new Map();
+        const notes2 = /* @__PURE__ */ new Map();
         for (const [line, input] of field.notes) {
           if (input.value.trim() === "-") continue;
           const n = parseRange(input.value, newLines.length);
           if (!n || n.start !== n.end || n.start < r.start || n.start > r.end) throw Error(e.title + " L" + line + "：请填写选区内目标行号，或明确填 -。");
-          if (notes.has(n.start)) throw Error(e.title + "：多条批注不能迁移到同一行。");
-          notes.set(n.start, e.lineNotes.get(line));
+          if (notes2.has(n.start)) throw Error(e.title + "：多条批注不能迁移到同一行。");
+          notes2.set(n.start, e.lineNotes.get(line));
         }
-        choices.push({ entry: e, ref: migratedRef(target, r), notes, changed: true });
+        choices.push({ entry: e, ref: migratedRef(target, r), notes: notes2, changed: true });
       }
       const parents = [];
       for (let i = 0; i < choices.length; i++) {
@@ -13790,30 +15822,30 @@ var TransferService = class {
     return !!this.journal?.failed;
   }
   openNotes(path, source, strict = true) {
-    const notes = [];
+    const notes2 = [];
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
       if (view.file?.path !== path) continue;
       const editor = view.editor?.cm;
-      if (view.getMode() === "source" && editor?.dom.isConnected && filePath(editor) === path && !notes.some((n) => n.editor === editor)) notes.push({ view, editor });
+      if (view.getMode() === "source" && editor?.dom.isConnected && filePath(editor) === path && !notes2.some((n) => n.editor === editor)) notes2.push({ view, editor });
       else if (view.getMode() === "source" && (!editor || !editor.dom.isConnected)) throw Error("请先关闭无法读取的编辑窗口：" + path);
     }
-    if (source && filePath(source) === path && source.dom.isConnected && !notes.some((n) => n.editor === source)) throw Error("源笔记编辑窗口已变化，请重新打开。");
-    if (notes.length > 1 && (strict || notes.some((n) => n.editor.state.doc.toString() !== notes[0].editor.state.doc.toString()))) throw Error("同一笔记有多个编辑窗口，请保留一个：" + path);
-    return notes;
+    if (source && filePath(source) === path && source.dom.isConnected && !notes2.some((n) => n.editor === source)) throw Error("源笔记编辑窗口已变化，请重新打开。");
+    if (notes2.length > 1 && (strict || notes2.some((n) => n.editor.state.doc.toString() !== notes2[0].editor.state.doc.toString()))) throw Error("同一笔记有多个编辑窗口，请保留一个：" + path);
+    return notes2;
   }
   /** A snapshot uses current editor content instead of stale cached file contents. */
   async snapshot(source) {
-    const notes = /* @__PURE__ */ new Map();
+    const notes2 = /* @__PURE__ */ new Map();
     for (const file of this.app.vault.getMarkdownFiles()) {
       const open = this.openNotes(file.path, source, false)[0];
-      notes.set(file.path, open ? open.editor.state.doc.toString() : await this.app.vault.read(file));
+      notes2.set(file.path, open ? open.editor.state.doc.toString() : await this.app.vault.read(file));
     }
-    return notes;
+    return notes2;
   }
-  countLinks(notes, guard, original, skip = /* @__PURE__ */ new Set()) {
+  countLinks(notes2, guard, original, skip = /* @__PURE__ */ new Set()) {
     const counts = original ? guard.baseline : /* @__PURE__ */ new Map();
-    for (const [path, text] of notes) {
+    for (const [path, text] of notes2) {
       if (path === guard.destination || skip.has(path) || !text.includes("#^co-")) continue;
       for (const { link } of wikiLinks(text)) {
         const part = targetParts(link);
@@ -13864,9 +15896,9 @@ var TransferService = class {
     this.busy = true;
     try {
       const current = await this.snapshot(source);
-      const equal2 = (a, b) => a.size === b.size && [...a].every(([path, text]) => b.get(path) === text);
+      const equal2 = (a3, b) => a3.size === b.size && [...a3].every(([path, text]) => b.get(path) === text);
       if (!equal2(current, preview)) throw Error("预览后笔记库内容已变化，请重新生成预览。");
-      const assigned = [...plan.idMap].filter(([a, b]) => a !== b).map(([, b]) => b);
+      const assigned = [...plan.idMap].filter(([a3, b]) => a3 !== b).map(([, b]) => b);
       const verified = planTransfer(current, plan.choice, this.resolve, () => {
         const next = assigned.shift();
         if (!next) throw Error("块 ID 分配已变化，请重新预览。");
@@ -14118,7 +16150,7 @@ var TransferModal = class extends CodeOutlineModal {
         summary.createDiv({ cls: "co-transfer-headline", text: `${plan.nodes} 个节点 · ${plan.references} 处链接调整 · ${plan.edits.length} 篇笔记写入` });
         summary.createDiv({ text: "目标：" + plan.choice.destination + " · 根节点 ID " + plan.idMap.get(this.entry.id) });
         for (const edit of plan.edits) summary.createDiv({ cls: "co-transfer-file", text: edit.path });
-        const changed2 = [...plan.idMap].filter(([a, b]) => a !== b);
+        const changed2 = [...plan.idMap].filter(([a3, b]) => a3 !== b);
         if (changed2.length) {
           const details = summary.createEl("details");
           details.createEl("summary", { text: `${changed2.length} 个块 ID 将重新分配` });
@@ -14156,15 +16188,15 @@ var TransferModal = class extends CodeOutlineModal {
         if (this.live) freeze(false);
       }
     };
-    void this.service.snapshot(this.view).then((notes) => {
+    void this.service.snapshot(this.view).then((notes2) => {
       if (!this.live) return;
-      const text = notes.get(source);
+      const text = notes2.get(source);
       const n = text !== void 0 && new OutlineTree(text).byId.get(this.entry.id);
       if (!n || n.entry.ref.url !== this.entry.ref.url || n.entry.from !== this.entry.from) {
         status.textContent = "源节点已变化，请重新选择。";
         return;
       }
-      snapshot = notes;
+      snapshot = notes2;
       fillDest();
       status.textContent = dest.value ? "选择目标后预览。" : "没有其他可用笔记。";
     }, (e) => {
@@ -14210,7 +16242,7 @@ function fieldHover(host, list, renderer, edit) {
     if (caption !== entry.title) head.createSpan({ text: entry.title });
     const meta = panel.createDiv("co-field-meta");
     meta.createDiv({ text: entry.ref.path + " · " + label(entry.ref) });
-    const notes = panel.createDiv("co-field-notes");
+    const notes2 = panel.createDiv("co-field-notes");
     const links = panel.createDiv("co-field-links");
     const tools = panel.createDiv("co-reader-item-tools");
     const position = () => {
@@ -14241,7 +16273,7 @@ function fieldHover(host, list, renderer, edit) {
       trigger.setAttribute("aria-expanded", "true");
       row.addClass("co-field-open");
       const render = renderer();
-      if (entry.note || entry.detail || entry.lineNotes.size) annotationContent(notes, entry, render);
+      if (entry.note || entry.detail || entry.lineNotes.size) annotationContent(notes2, entry, render);
       position();
       const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : void 0;
       observer?.observe(panel);
@@ -14255,7 +16287,7 @@ function fieldHover(host, list, renderer, edit) {
         doc.removeEventListener("pointerdown", outside, true);
         doc.removeEventListener("focusin", outside, true);
         render.unload();
-        notes.replaceChildren();
+        notes2.replaceChildren();
         panel.remove();
         trigger.setAttribute("aria-expanded", "false");
         row.classList.remove("co-field-open");
@@ -14287,7 +16319,7 @@ function fieldHover(host, list, renderer, edit) {
     row.addEventListener("click", (event) => {
       if (!trigger.contains(event.target)) close();
     }, true);
-    notes.ondblclick = (event) => {
+    notes2.ondblclick = (event) => {
       if (!event.target.closest("a,button,input")) {
         close();
         edit(entry);
@@ -14353,12 +16385,12 @@ var ComparisonPane = class {
     button5("关闭源码对照", "x", this.actions.close);
     const snapshot = this.view.state.doc.toString();
     const rows = this.view.dom.isConnected && filePath(this.view) === this.file ? rowsFor(parseEntries(snapshot)) : [];
-    const at = rows.findIndex((row) => row.entry.id === this.entry.id);
-    if (at < 0) {
+    const at2 = rows.findIndex((row) => row.entry.id === this.entry.id);
+    if (at2 < 0) {
       host.createDiv({ cls: "co-preview-message", text: "对照笔记已关闭、移动或节点已删除，请重新选择。" });
       return;
     }
-    const entry = rows[at].entry;
+    const entry = rows[at2].entry;
     if (entry.ref.url !== this.entry.ref.url) this.state = previous && contains(entry.ref, this.entry.ref) ? expandedPosition(previous, this.entry.ref, entry.ref) : void 0;
     else this.state = previous;
     this.entry = entry;
@@ -14378,10 +16410,10 @@ var ComparisonPane = class {
     const { markdown, unload } = noteRenderer(this.app, this.view);
     this.unloadNotes = unload;
     if (entry.note || entry.detail) {
-      const notes = host.createDiv({ cls: "co-compare-notes" });
-      if (entry.note) markdown(notes.createDiv({ cls: "co-reader-note" }), entry.note);
+      const notes2 = host.createDiv({ cls: "co-compare-notes" });
+      if (entry.note) markdown(notes2.createDiv({ cls: "co-reader-note" }), entry.note);
       if (entry.detail) {
-        const disclosure = notes.createEl("details");
+        const disclosure = notes2.createEl("details");
         disclosure.open = this.details;
         disclosure.createEl("summary", { text: "详细注释" });
         markdown(disclosure.createDiv({ cls: "co-reader-detail" }), entry.detail);
@@ -14391,7 +16423,7 @@ var ComparisonPane = class {
       }
     }
     const body = host.createDiv({ cls: "co-compare-body" });
-    const children = descendants(rows, at, localTitles(rows, () => snapshot));
+    const children = descendants(rows, at2, localTitles(rows, () => snapshot));
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
       new import_obsidian40.Notice("对照笔记已变化，请重新选择后保存。");
@@ -15029,15 +17061,15 @@ var FunctionReader = class extends CodeOutlineModal {
     }
     this.snapshot = this.view.state.doc.toString();
     const rows = rowsFor(parseEntries(this.snapshot));
-    const at = rows.findIndex((r) => r.entry.id === this.root.id);
-    if (at < 0) {
+    const at2 = rows.findIndex((r) => r.entry.id === this.root.id);
+    if (at2 < 0) {
       new import_obsidian41.Notice("阅读节点已移除，已返回笔记。");
       this.close();
       return;
     }
-    const outline = rows[at].entry;
-    const scope = rows.slice(at, at + 1);
-    for (let i = at + 1; i < rows.length && rows[i].block === rows[at].block && rows[i].depth > rows[at].depth; i++) scope.push(rows[i]);
+    const outline = rows[at2].entry;
+    const scope = rows.slice(at2, at2 + 1);
+    for (let i = at2 + 1; i < rows.length && rows[i].block === rows[at2].block && rows[i].depth > rows[at2].depth; i++) scope.push(rows[i]);
     const oldEntries = this.byId;
     this.path = scope.map((row) => row.entry);
     this.byId = new Map(this.path.map((e) => [e.id, e]));
@@ -15241,7 +17273,7 @@ var FunctionReader = class extends CodeOutlineModal {
         if (kind) line.dataset.kind = kind;
         line.dataset.node = entry.id;
         line.dataset.color = color;
-        const level2 = row.depth - rows[at].depth;
+        const level2 = row.depth - rows[at2].depth;
         line.style.setProperty("--level", String(level2));
         if (level2 > 0) line.addClass("co-nested");
         if (site) line.dataset.site = site.id;
@@ -15315,9 +17347,9 @@ var FunctionReader = class extends CodeOutlineModal {
           if (description?.raw && (entry.fieldType || description.type)) card.meta.createEl("code", { text: description.raw });
           renderFieldType(card.meta, entry, this.actions.typeJump, description, this.actions.relations);
           if (description) {
-            const preview = (on) => {
+            const preview = (on2) => {
               for (let n = entry.ref.start; n <= entry.ref.end; n++)
-                this.code?.querySelector('.co-preview-row[data-line="' + n + '"]')?.classList.toggle("co-field-hover", on);
+                this.code?.querySelector('.co-preview-row[data-line="' + n + '"]')?.classList.toggle("co-field-hover", on2);
             };
             line.onmouseenter = () => preview(true);
             line.onmouseleave = () => preview(false);
@@ -15402,14 +17434,14 @@ var FunctionReader = class extends CodeOutlineModal {
         if (this.actions.access && (!decl || decl.field)) {
           const records = accesses(entry.detail);
           if (decl || records.length) {
-            const names = [...new Set(records.map((a) => a.qualified))];
+            const names = [...new Set(records.map((a3) => a3.qualified))];
             const short = names[0]?.split(".").at(-1) || "字段";
             const link = (card?.links ?? headline).createEl("button", {
               type: "button",
               cls: "co-call-target co-access-open",
               text: decl ? "已记录访问" : short + (names.length > 1 ? " +" + (names.length - 1) : "")
             });
-            link.setAttribute("aria-description", records.map((a) => "L" + a.line + " " + a.operation + " " + a.qualified).join("\n"));
+            link.setAttribute("aria-description", records.map((a3) => "L" + a3.line + " " + a3.operation + " " + a3.qualified).join("\n"));
             link.title = (decl ? "已记录访问 " : "关联字段 ") + entry.title;
             link.onclick = () => this.actions.access?.(entry);
           } else control(actions, "list-plus", "关联字段 " + entry.title, () => this.actions.access?.(entry));
@@ -15744,8 +17776,8 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
     try {
       const p = await service.prepare(r, source, folder.value.trim(), selected);
       if (token !== id || ref()?.url !== r.url) return;
-      const { parents, fn, exact, ambiguous, groups, group, structure } = p.analysis;
-      info.textContent = (p.exists ? "归档到 " : "新建 ") + p.path + "\n" + (fn ? fn.title + " " + label(fn.ref) : structure ? "struct " + structure.name : parents.at(-1)?.title || "原选区") + "  ·  " + r.sha.slice(0, 8) + "  ›  " + label(r) + (p.offline ? "  ·  无源码缓存，可刷新重试或保存原选区" : "");
+      const { parents, fn: fn2, exact, ambiguous, groups, group, structure } = p.analysis;
+      info.textContent = (p.exists ? "归档到 " : "新建 ") + p.path + "\n" + (fn2 ? fn2.title + " " + label(fn2.ref) : structure ? "struct " + structure.name : parents.at(-1)?.title || "原选区") + "  ·  " + r.sha.slice(0, 8) + "  ›  " + label(r) + (p.offline ? "  ·  无源码缓存，可刷新重试或保存原选区" : "");
       if (p.other.length) {
         const external = select("other", p.other.some((n) => n.shared) ? "该区间已有共享分析" : "其他笔记有相同区间");
         option2(external, "继续归档，不改动其他笔记", "");
@@ -15769,7 +17801,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
         for (const e of exact) option2(duplicate, e.title + " · " + (e.note || e.id), e.id);
         option2(duplicate, "另存为独立节点", "new");
       }
-      if (!fn && !parents.length && /\.(c|h)$/i.test(r.path) && (!p.offline || p.analysis.stored.length)) {
+      if (!fn2 && !parents.length && /\.(c|h)$/i.test(r.path) && (!p.offline || p.analysis.stored.length)) {
         pick = declarationPicker(options, p.analysis, (name2, selected2) => {
           typeRow.hidden = !!name2;
           if (duplicateRow) duplicateRow.hidden = !!name2;
@@ -15780,7 +17812,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
         const parent = select("parent", "归属节点");
         if (ambiguous) option2(parent, "请选择父节点", "");
         for (const e of parents) option2(parent, e.title + " · " + label(e.ref), e.id);
-      } else if (groups.length && fn) {
+      } else if (groups.length && fn2) {
         const target = select("group", "跨版本函数组");
         option2(target, "独立函数组", "");
         for (const e of groups) option2(target, e.title + " · " + e.ref.sha.slice(0, 8), groupId(e));
@@ -16091,9 +18123,9 @@ var OutlineModal = class extends CodeOutlineModal {
       affected.textContent = excluded.map((e) => e.title + " " + label(e.ref)).join("、");
     };
     review(this.initial.ref || null);
-    const notes = new Map(this.initial.lineNotes);
+    const notes2 = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
-    const compatible = (ref) => [...notes.keys()].every((line) => canAttach(ref, line, noteSource));
+    const compatible = (ref) => [...notes2.keys()].every((line) => canAttach(ref, line, noteSource));
     let declarationTitle, sourceTitle = "";
     if (this.archive) {
       const local = [...form.querySelectorAll(".co-parent-path,.co-duplicate-hint")];
@@ -16133,7 +18165,7 @@ var OutlineModal = class extends CodeOutlineModal {
           title.value = declarationTitle || sourceTitle;
         }
       }, void 0, {
-        notes,
+        notes: notes2,
         selectRange: (next, whole) => {
           if (this.editing && this.initial.declaration) {
             new import_obsidian43.Notice("声明范围固定，可添加普通子节点记录局部源码。");
@@ -16141,7 +18173,7 @@ var OutlineModal = class extends CodeOutlineModal {
           }
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
-            new import_obsidian43.Notice("选区将排除行批注 " + [...notes.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
+            new import_obsidian43.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
             return false;
           }
           if (whole && !kind) updateKind("function");
@@ -16161,8 +18193,8 @@ var OutlineModal = class extends CodeOutlineModal {
               return false;
             }
             noteSource = current;
-            notes.set(line, text);
-          } else notes.delete(line);
+            notes2.set(line, text);
+          } else notes2.delete(line);
           feedback.textContent = "批注已暂存。点击下方“保存”后写入笔记。";
           return true;
         }
@@ -16251,7 +18283,7 @@ var OutlineModal = class extends CodeOutlineModal {
         title: title.value.trim(),
         note: note2.value.trim(),
         detail: detail.value.replace(/\r\n?/g, "\n"),
-        lineNotes: notes,
+        lineNotes: notes2,
         parentId: parentSelect.value
       };
       if (this.routing?.active()) {
@@ -16845,16 +18877,16 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
       header: (root) => {
         const tabs = root.createDiv("co-ref-actions"), all = root.createDiv("co-index-results");
         all.hidden = true;
-        const calls = tabs.createEl("button", { text: "调用点" }), notes = tabs.createEl("button", { text: "全部引用" });
-        const toggle2 = (on) => {
-          all.hidden = !on;
-          for (const el of Array.from(root.children)) if (el !== tabs && el !== all && el.tagName !== "H2") el.hidden = on;
-          calls.disabled = !on;
-          notes.disabled = on;
+        const calls = tabs.createEl("button", { text: "调用点" }), notes2 = tabs.createEl("button", { text: "全部引用" });
+        const toggle2 = (on2) => {
+          all.hidden = !on2;
+          for (const el of Array.from(root.children)) if (el !== tabs && el !== all && el.tagName !== "H2") el.hidden = on2;
+          calls.disabled = !on2;
+          notes2.disabled = on2;
         };
         calls.disabled = true;
         calls.onclick = () => toggle2(false);
-        notes.onclick = async () => {
+        notes2.onclick = async () => {
           toggle2(true);
           all.textContent = "读取中…";
           try {
@@ -17529,14 +19561,14 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
         return result;
       };
     };
-    const notes = tree.nodes.slice(n.index, n.index + n.count + 1).reduce((sum, node) => sum + node.entry.lineNotes.size, 0);
+    const notes2 = tree.nodes.slice(n.index, n.index + n.count + 1).reduce((sum, node) => sum + node.entry.lineNotes.size, 0);
     new DeleteModal(this.app, n.entry.title, n.count, (subtree) => {
       if (filePath(view) !== path) {
         new import_obsidian44.Notice("笔记已切换，请重新打开。");
         return false;
       }
       return this.commit(view, tree, () => tree.remove(n, subtree), entry.id, "", subtree ? "subtree" : "only");
-    }, n.entry.lineNotes.size, notes, this.app.vault ? preview : void 0, () => this.noteRevision).open();
+    }, n.entry.lineNotes.size, notes2, this.app.vault ? preview : void 0, () => this.noteRevision).open();
   }
   renameOutline(entry, view, title) {
     const tree = this.tree(view);
@@ -17643,3 +19675,50 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
     ).openFor(view);
   }
 };
+/*!
+# License information
+
+## Contribution License Agreement
+
+If you contribute code to this project, you are implicitly allowing your code
+to be distributed under the MIT license. You are also implicitly verifying that
+all code is your original work. `</legalese>`
+
+## Marked
+
+Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
+Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+## Markdown
+
+Copyright © 2004, John Gruber
+http://daringfireball.net/
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+* Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+This software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.
+
+*/
