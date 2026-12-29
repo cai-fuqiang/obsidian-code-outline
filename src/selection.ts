@@ -1,7 +1,7 @@
 import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
-import { styleStatus } from "./analysis-state";
+import { statusLabel, styleStatus } from "./analysis-state";
 import { annotationTree } from "./annotation-tree";
 import {noteRenderer} from "./note-renderer";
 import {withDefinition} from "./annotation-definitions";
@@ -411,7 +411,14 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }else{
       caption.textContent=child.title.trim() || label(ref);
     }
-    if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
+    if(tools.status){
+      const badge=button(chip,"",()=>tools.status?.(child),"co-embedded-status");
+      badge.title=child.status?"修改分析状态 · "+statusLabel(child.status):"设置分析状态";
+      badge.setAttribute("aria-label",badge.title+" "+label(ref));
+      badge.ondblclick=e=>e.stopPropagation();
+      if(child.status)styleStatus(badge,child.status);
+      else setIcon(badge,"list-checks");
+    }else if(child.status)styleStatus(chip.createSpan({cls:"co-embedded-status"}),child.status);
     if(prose){
       const indicator=chip.createSpan({cls:"co-embedded-info"});
       setIcon(indicator,"text");

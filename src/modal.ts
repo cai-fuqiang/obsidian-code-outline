@@ -495,13 +495,17 @@ export class StatusModal extends CodeOutlineModal {
     root.createEl("h2",{text:"分析状态 · "+this.title});
     const list=root.createDiv({cls:"co-status-choices"});
     const choice=(status?:AnalysisStatus)=>{
-      const button=list.createEl("button",{type:"button",cls:"co-status-choice",text:status?analysisStatuses[status].label:"未标记"});
-      if(status)styleStatus(button,status);
+      const button=list.createEl("button",{type:"button",cls:"co-status-choice"});
+      const badge=button.createSpan();
+      if(status)styleStatus(badge,status);
+      else badge.textContent="未标记";
+      button.createEl("small",{text:status?analysisStatuses[status].hint:"清除当前状态"});
       button.dataset.value=status||"";
       button.setAttribute("aria-pressed",String(this.current===status));
       button.onclick=()=>{if(this.apply(status))this.close();};
     };
-    choice();for(const status of Object.keys(analysisStatuses) as AnalysisStatus[])choice(status);
+    for(const status of Object.keys(analysisStatuses) as AnalysisStatus[])choice(status);
+    choice();
   }
   onClose(){this.contentEl.empty();}
 }

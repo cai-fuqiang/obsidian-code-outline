@@ -9,7 +9,7 @@ import {withReuse} from "./reuse";
 import {readingVersionChanged,rowsFor} from "./outline";
 import type {EditorView} from "@codemirror/view";
 import {App,ItemView,Notice,setIcon,type WorkspaceLeaf} from "obsidian";
-import {matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
+import {analysisStatuses,matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
 import {kinds} from "./kinds";
 import {groupId} from "./archive";
 import {readState,writeState} from "./local-state";
@@ -145,7 +145,7 @@ export class KnowledgePanel {
     this.filterButton.setAttribute("aria-expanded","false");
     this.options=root.createDiv("co-k-selects");this.options.hidden=true;
     const status=this.options.createEl("select",{attr:{"aria-label":"分析状态"}});
-    for(const [value,text] of [["all","全部状态"],["todo","待分析"],["review","待复审"],["doing","分析中"],["question","有疑问"],["done","已理解"],["unlinked","未关联调用"],["broken","失效调用"],["unset","未标记"]])
+    for(const [value,text] of [["all","全部状态"],...Object.entries(analysisStatuses).map(([id,item])=>[id,item.label]),["unlinked","未关联调用"],["broken","失效调用"],["unset","未标记"]])
       status.createEl("option",{text}).value=value;
     status.onchange=()=>{this.status=status.value as WorkFilter;this.render();};
     const kind=this.typePicker=this.options.createEl("select",{attr:{"aria-label":"节点类型"}});

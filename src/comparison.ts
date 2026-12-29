@@ -91,6 +91,7 @@ export class ComparisonPane {
       },
       ranges:{externalDefinition:externalDefinitions(this.app,this.file),entry,children,inlineOnly:false,reader:true,toggleLayout:()=>{},
         edit:child=>this.actions.edit(this.view,child),
+        status:this.actions.status?child=>{if(fresh())this.actions.status?.(this.view,child);}:undefined,
         locate:child=>this.nav?.jump(child.ref.start,child.ref.end,false),
         apply:(draft,more,position)=>{this.state=position;return fresh()&&this.actions.apply(this.view,entry,draft,more);},
       },

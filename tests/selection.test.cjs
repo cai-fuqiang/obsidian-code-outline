@@ -457,6 +457,46 @@ test("title-only labels prefer a unique definition and track renames outside the
   assert.equal(caption("site").textContent,"site");
 });
 
+test("inline status marks a temporary note without changing the linked definition",async t=>{
+  const text=[parent,
+    "  - [config_path()]("+link(14)+") Rust 语法 <!-- co-type call --> [[#^co-def|函数定义]] ^co-site",
+    "", "- [config_path()]("+link(53,88)+") 定义 <!-- co-type function --> <!-- co-status done --> ^co-def"
+  ].join("\n");
+  const {v,el,tree,click}=await open(t,text);
+  const badge=".co-embedded > button.co-embedded-status";
+  click(badge);
+  const draft=q(document,'.co-status-choice[data-value="draft"]');
+  assert.match(draft.textContent,/待整理.*临时笔记/);
+  draft.click();await tick();
+  assert.equal(tree().text,text.replace(" ^co-site"," <!-- co-status draft --> ^co-site"));
+  assert.equal(el(badge).textContent,"待整理");
+  assert.equal(el(".co-definition-row .co-embedded-status").textContent,"已理解");
+  assert.equal(el(".co-embedded-title").getAttribute("aria-expanded"),"true");
+  click(badge);
+  assert.equal(q(document,'.co-status-choice[aria-pressed="true"]').dataset.value,"draft");
+  q(document,'.co-status-choice[data-value="organized"]').click();await tick();
+  assert.equal(el(badge).textContent,"已整理");
+  assert(undo(v));await tick();
+  assert.equal(el(badge).textContent,"待整理");
+});
+
+test("reader can change and clear a review badge on the source annotation",async t=>{
+  const text=[parent,item("syntax",14,15,1).replace(" ^co-syntax"," <!-- co-status review --> ^co-syntax")].join("\n");
+  const {tree,click}=await open(t,text);
+  click(".co-read");await tick();
+  const badge=()=>q(document,".co-reader .co-embedded > button.co-embedded-status");
+  assert.equal(badge().textContent,"待复审");
+  badge().click();
+  q(document,'.co-status-choice[data-value="draft"]').click();await tick();
+  assert.equal(badge().textContent,"待整理");
+  assert.equal(tree().text,text.replace("co-status review","co-status draft"));
+  badge().click();
+  q(document,'.co-status-choice[data-value=""]').click();await tick();
+  assert.equal(badge().title,"设置分析状态");
+  assert.equal(tree().text,text.replace(" <!-- co-status review -->",""));
+  q(document,'.co-reader [title="退出阅读"]').click();
+});
+
 test("a call and its linked definition keep separate summaries, cards and fold ownership",async t=>{
   const text=[parent,
     "  - [validate()]("+link(14,16)+") 校验参数 <!-- co-type call --> [[#^co-def|函数定义]] <!-- co-status doing --> ^co-site",

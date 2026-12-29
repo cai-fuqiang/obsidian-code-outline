@@ -71,6 +71,10 @@
 .co-knowledge .co-k-state {width:6px; height:6px; border-radius:50%; background:var(--text-faint); flex:none;}
 .co-knowledge .co-k-state[data-status="question"] {background:var(--color-red);}
 .co-knowledge .co-k-state[data-status="review"] {background:var(--color-orange);}
+.co-knowledge .co-k-state[data-status="draft"] {background:var(--color-purple);}
+.co-knowledge .co-k-state[data-status="supplement"] {background:var(--color-pink);}
+.co-knowledge .co-k-state[data-status="verify"] {background:var(--color-cyan);}
+.co-knowledge .co-k-state[data-status="organized"],
 .co-knowledge .co-k-state[data-status="done"] {background:var(--color-green);}
 .co-knowledge .co-k-state[data-status="doing"] {background:var(--color-blue);}
 .co-knowledge button.co-k-node[aria-current="true"] {

@@ -118,7 +118,7 @@ function! CodeOutlineLocalPreview(first,last) abort
   let l:queue=CodeOutlineDeliveries(s:Dir(),l:link,a:first,a:last)
   call extend(l:out,l:queue)
   for l:e in l:now
-    let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问'},l:e.status,'笔记')
+    let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问','draft':'待整理','supplement':'待补充','verify':'待验证','organized':'已整理'},l:e.status,'笔记')
     call add(l:out,printf('%s  %s  L%d–%d',l:status,l:e.title,l:e.start,l:e.end))
     for l:n in sort(keys(l:e.lines),'n')
       if str2nr(l:n)>=a:first && str2nr(l:n)<=a:last | call add(l:out,'  💬 '.l:e.lines[l:n]) | endif

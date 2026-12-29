@@ -181,9 +181,12 @@
 .co-modal .co-form-field[hidden] {display:none}
 
 .co-analysis-status { --co-status-color:var(--text-muted); display:inline-flex;align-items:center;white-space:nowrap;flex:none;font-size:.76em;line-height:1.35;padding:.15em .4em;border-radius:4px;color:var(--co-status-color);background:color-mix(in srgb,var(--co-status-color) 12%,transparent); }
+.co-analysis-status[data-status=draft] { --co-status-color:var(--color-purple,#8755c7); }
+.co-analysis-status[data-status=supplement] { --co-status-color:var(--color-pink,#bc4386); }
+.co-analysis-status[data-status=verify] { --co-status-color:var(--color-cyan,#108493); }
 .co-analysis-status[data-status=doing] { --co-status-color:var(--color-blue,#4376c5); }
 .co-analysis-status[data-status=question] { --co-status-color:var(--color-orange,#c47e26); }
-.co-analysis-status[data-status=done] { --co-status-color:var(--color-green,#289667); }
+.co-analysis-status[data-status=organized], .co-analysis-status[data-status=done] { --co-status-color:var(--color-green,#289667); }
 .co-entry button.co-analysis-status {color:var(--co-status-color);padding:.15em .4em;font-size:.76em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);}
 
 /* Keep the reading columns steady as editing affordances appear. */

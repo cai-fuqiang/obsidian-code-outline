@@ -58,6 +58,25 @@ test('sidebar question and pending filters include children, aliases and live no
   assert.match(q('.co-k-node').textContent,/d_revalidate/);
   panel.dispose();assert.equal(library.panels.size,0);
 });
+test('temporary notes can be found by status in the pending sidebar',async t=>{
+  const {docs,panel,q,el}=setup(t);
+  await tick();
+  docs["Rust.md"]=root("config_path()","1-L4","a","src/config.rs","config","main",
+    "  - [is_none_or](URL2) 语法笔记 <!-- co-status draft --> ^co-syntax\n"+
+    "  - [exists](URL3) 已归纳 <!-- co-status organized --> ^co-exists\n");
+  await panel.reload();
+  q('[data-mode="pending"]').click();
+  const status=q('select[aria-label="分析状态"]');
+  status.value="draft";status.onchange();
+  assert.equal(status.selectedOptions[0].textContent,"待整理");
+  assert.equal(el.querySelectorAll(".co-k-node").length,1);
+  assert.match(q(".co-k-node").textContent,/is_none_or/);
+  status.value="organized";status.onchange();
+  assert.equal(el.querySelectorAll(".co-k-node").length,0);
+  q('[data-mode="tree"]').click();
+  assert.match(q(".co-k-node").textContent,/exists/);
+});
+
 test('left leaf is created only once and disposed on close',async t=>{
   const {app,library}=setup(t);
   const prior=host.ItemView;

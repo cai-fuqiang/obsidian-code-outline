@@ -65,8 +65,16 @@
 .co-transfer-summary:not(:empty) { padding:10px; border:1px solid var(--background-modifier-border); border-radius:8px; max-height:35vh; overflow:auto; }
 .co-transfer-headline { font-weight:600; }
 .co-transfer-file { font-size:var(--font-ui-small); color:var(--text-muted); }
-.co-status-choices {display:flex;flex-wrap:wrap;gap:8px;}
-.co-status-choices .co-status-choice {height:auto;padding:.5em .8em;font-size:1em;}
+.co-status-modal h2 {overflow-wrap:anywhere}
+.co-status-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.co-status-choices .co-status-choice {
+  display:flex;flex-direction:column;align-items:flex-start;gap:.25em;
+  height:auto;padding:.55em .7em;font-size:1em;white-space:normal;text-align:left;line-height:1.4;
+  color:var(--co-fg);background:var(--co-sub);border:1px solid var(--co-line);box-shadow:none;cursor:pointer;
+}
+.co-status-choices .co-status-choice:hover {background:var(--co-hover)}
+.co-status-choice > span {font-size:.95em;font-weight:600}
+.co-status-choice small {font-size:.82em;color:var(--co-soft)}
 .co-status-choice[aria-pressed=true] {outline:2px solid var(--interactive-accent);outline-offset:1px;}
 .modal.co-dialog-status {width:min(440px,94vw);}
 .co-index-modal .co-index-work-filter {width:100%;margin-bottom:8px;}

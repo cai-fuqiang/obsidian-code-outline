@@ -55,6 +55,20 @@ test('global queue filters unresolved nodes and writes status only to the select
   assert.deepEqual(titles(),['plain']);
   assert(undo(w));assert.equal(w.state.doc.toString(),other);
 });
+test('note statuses round-trip and only unfinished work or unresolved calls remain pending',async t=>{
+  const statuses=['draft','supplement','verify','organized'];
+  const source=statuses.map(status=>edit(item(status),{status})).join("\n");
+  assert.deepEqual(api.parseEntries(source).map(e=>e.status),statuses);
+  const {p}=setup(t,source,item('call','organized','call'));
+  p.commands.find(c=>c.id==='analysis-queue').callback();await tick();
+  const titles=()=>Array.from(document.querySelectorAll('.co-index-result .co-index-title'),e=>e.textContent).sort();
+  assert.deepEqual(titles(),['call','draft','supplement','verify']);
+  const filter=q('.co-index-work-filter');
+  for(const status of statuses){
+    filter.value=status;filter.dispatchEvent(new window.Event('change'));
+    assert.deepEqual(titles(),status==='organized'?['call','organized']:[status]);
+  }
+});
 test('comparison keeps original pane, edits and undoes in the independent source note',async t=>{
   const source=item('primary','todo'),other=item('secondary','question','function',base.replace('namei.c','dentry.c')+'10-L20');
   const {v,w}=setup(t,source,other);

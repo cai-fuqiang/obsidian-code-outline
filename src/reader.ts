@@ -1014,7 +1014,7 @@ export class FunctionReader extends CodeOutlineModal {
         onFold:()=>{this.renderTree();this.persist();},
         addField:line=>{if(fresh())this.actions.orders.addField(this.view,root,line);},
         access:this.actions.access,
-        locate:show,edit:this.actions.edit,follow:e=>void this.follow(e),
+        locate:show,edit:this.actions.edit,status:this.actions.status,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{
           this.state=position;
           return fresh() && this.actions.apply(root,draft,more);

@@ -249,6 +249,11 @@
 .co-preview .co-detail-excerpt {display:inline-block;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .co-preview .co-embedded-icon,.co-preview .co-embedded-info {display:inline-flex;align-self:center;flex:none}
 .co-preview .co-embedded-status {align-self:center;font-size:.82em}
+.co-preview .co-embedded button.co-embedded-status {flex:none;padding:.18em .3em}
+.co-preview .co-embedded button.co-embedded-status.co-analysis-status {
+  color:var(--co-status-color);font-size:.82em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);
+}
+.co-preview .co-embedded button.co-embedded-status:hover {outline:1px solid currentColor}
 .co-preview .co-embedded-info {opacity:.8}
 .co-preview [data-annotation-mode=simple] :is(.co-kind-icon,.co-embedded-info,.co-embedded-status) {display:none}
 .co-preview [data-annotation-mode=detailed] .co-embedded:not([hidden]),

@@ -15,6 +15,7 @@ export type RangeActions = {
   tree?:{closed:ReadonlySet<string>; expand:(ids:string[])=>void};
   toggleLayout: () => void;
   edit: (entry: Entry) => void;
+  status?: (entry: Entry) => void;
   locate: (entry: Entry) => void;
   externalDefinition?:(target:string)=>Promise<{entry:Entry;sourcePath:string}|undefined>;
   follow?: (entry:Entry)=>void;
