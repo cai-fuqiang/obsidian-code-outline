@@ -2,6 +2,7 @@ import {definitionName} from "./symbols";
 import type {EditorView} from "@codemirror/view";
 import type {WorkspaceLeaf} from "obsidian";
 import {filePath} from "./definitions";
+import {definitionReview} from "./definition-picker";
 import {detailEditor} from "./detail-editor";
 import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
@@ -54,7 +55,7 @@ export class OutlineModal extends CodeOutlineModal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining=false,
+    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining?:{ref:Ref;title:string},
     private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext, private split?:SplitContext) {
     super(app);
   }
@@ -120,7 +121,7 @@ export class OutlineModal extends CodeOutlineModal {
     const typeRow=fields.createDiv({cls:"co-type-row"});
     typeRow.createSpan({text:"节点类型"});
     const type=kindSelector(typeRow,kind,"co-type");
-    type.disabled=this.defining||!!this.initial.declaration;
+    type.disabled=!!this.defining||!!this.initial.declaration;
     if(this.editing&&this.initial.declaration){
       url.readOnly=true;
       const d=this.initial.declaration;
@@ -258,7 +259,9 @@ export class OutlineModal extends CodeOutlineModal {
     const confirmBox=confirmRange.createEl("input",{type:"checkbox"});
     confirmRange.createSpan({text:"确认调整范围。下列子节点将保留原链接和层级。"});
     const affected=fields.createDiv({cls:"co-parent-help"});
+    const recursion=this.defining&&definitionReview(fields,this.defining);
     const review = (next:Ref|null) => {
+      recursion?.(next??undefined);
       const previous=this.initial.ref;
       const excluded=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
       diff.textContent=previous && next && previous.url!==next.url ? "范围变化  "+label(previous)+" → "+label(next) : "";
@@ -378,6 +381,7 @@ export class OutlineModal extends CodeOutlineModal {
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
+      if(recursion&&!recursion(ref,"","",true))return;
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");confirmBox.focus();return; }
       let structureValue:Partial<FormValue>;
       try{structureValue=structure.read(ref,title.value.trim());}

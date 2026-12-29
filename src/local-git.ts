@@ -12,11 +12,12 @@ declare function require(name:"fs"):{promises:{realpath(path:string):Promise<str
 declare function require(name:"path"):{isAbsolute(path:string):boolean;join(...parts:string[]):string};
 declare const process:{env:Record<string,string|undefined>};
 
-function git(root:string,args:string[],reason:string){
+function git(root:string,args:string[],reason:string,allowNoMatch=false){
   const env:Record<string,string|undefined>={...process.env,LC_ALL:"C",GIT_NO_LAZY_FETCH:"1",GIT_NO_REPLACE_OBJECTS:"1",GIT_ALLOW_PROTOCOL:""};
   for(const name of ["GIT_DIR","GIT_COMMON_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_OBJECT_DIRECTORY","GIT_ALTERNATE_OBJECT_DIRECTORIES"])delete env[name];
   return new Promise<string>((resolve,reject)=>{
     require("child_process").execFile("git",["-C",root,...args],{env,encoding:"buffer",timeout:12000,maxBuffer:32*1024*1024,windowsHide:true},(error,data)=>{
+      if(error && allowNoMatch && (error as Error & {code?:number}).code===1)return resolve("");
       if(error)return reject(Error(reason+"（请检查 Git 安装、权限和本地对象）"));
       try{resolve(new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(data));}
       catch{reject(Error("Git 输出不是有效的 UTF-8 文本。"));}
@@ -46,10 +47,24 @@ export async function verifyRepo(repo:string,root:string){
   return real;
 }
 
-export async function gitSource(ref:Ref,map:Mapping){
+async function verifiedCommit(ref:Ref,map:Mapping){
   const root=await verifyRepo(ref.repo,map.root);
   if(!/^[a-f0-9]{40}$/.test(ref.sha)||ref.path.split("/").some(p=>!p||p==="."||p===".."||hasControlCharacter(p)||/[\\]/.test(p)))throw Error("提交或源码路径无效。");
   if((await git(root,["cat-file","-t",ref.sha],"本地缺少提交 "+ref.sha)).trim()!=="commit")throw Error("指定对象不是提交。");
+  return root;
+}
+
+export async function gitDefinitionFiles(ref:Ref,map:Mapping,name:string){
+  if(!/^[A-Za-z_]\w*$/.test(name))throw Error("函数名无效。");
+  const root=await verifiedCommit(ref,map);
+  const rust=/\.rs$/i.test(ref.path);
+  const pattern=rust?"fn[[:space:]]+(r#)?"+name+"([^[:alnum:]_]|$)":"(^|[^[:alnum:]_])"+name+"[[:space:]]*(\\(|$)";
+  const matches=await git(root,["grep","-I","-z","-l","-E","-e",pattern,ref.sha,"--",...rust?["*.rs"]:["*.c","*.h"]],"无法搜索本地提交",true);
+  return matches.split("\0").filter(s=>s.startsWith(ref.sha+":")).map(s=>s.slice(ref.sha.length+1));
+}
+
+export async function gitSource(ref:Ref,map:Mapping){
+  const root=await verifiedCommit(ref,map);
   const data=await git(root,["cat-file","blob",ref.sha+":"+ref.path],"该提交缺少文件或对象过大："+ref.path);
   if(data.includes("\0"))throw Error("不支持二进制源码。");
   return {root,data};

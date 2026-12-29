@@ -41,6 +41,7 @@ import { VersionModal } from "./version-modal";
 import { versionCopy } from "./version-copy";
 import { OrderControls, OrderRequest } from "./order";
 import { DefinitionModal, filePath, resolveIndexedNode } from "./definitions";
+import {coversCall} from "./definition-search";
 import { sourceMatches,VaultIndex, definitionNode, identicalRange, type IndexedNode } from "./vault-index";
 import { IndexModal } from "./index-modal";
 import { TransferService } from "./transfer-service";
@@ -442,7 +443,7 @@ export default class CodeOutlinePlugin extends Plugin {
     modal.open();
   }
 
-  private linkDefinition(view:EditorView,entry:Entry,refresh?:()=>void) {
+  private linkDefinition(view:EditorView,entry:Entry,refresh?:()=>void,proposed?:IndexedNode) {
     const tree=this.tree(view);
     const n=tree.byId.get(entry.id);
     if(!n || n.entry.kind!=="call" || n.entry.ref.url!==entry.ref.url || n.entry.target!==entry.target) {
@@ -466,11 +467,11 @@ export default class CodeOutlinePlugin extends Plugin {
         const saved=this.placed(view,value,this.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
         if(saved)refresh?.();
         return saved;
-      },undefined,false,[],true,ref=>this.duplicates(view,ref)).openFor(view);
+      },undefined,false,[],call,ref=>this.duplicates(view,ref)).openFor(view);
       return true;
     },this.index,view,()=>{
       if(this.unchanged(view,tree.text))void this.deep(view,call).catch(e=>new Notice(String(e)));
-    }).open();
+    },proposed).open();
   }
 
   private overview(view:EditorView,current?:Entry,state?:import("./call-tree").TreeState){
@@ -796,6 +797,7 @@ export default class CodeOutlinePlugin extends Plugin {
       const target=filePath(view)===node.path?"#^"+node.entry.id:this.index.target(node,filePath(view));
       if(node.duplicateId||!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
         throw Error("无法自动关联，请在调用点选择已有定义。");
+      if(coversCall(node.entry.ref,n.entry.ref))return this.linkDefinition(view,n.entry,undefined,node);
       const parentId=n.parent?.entry.id||"";
       if(this.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,target}),entry.id,parentId,undefined,true))
         void this.openIndexed(node,view,this.reader).catch(e=>new Notice(String(e)));
@@ -1084,7 +1086,7 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private archiveOnly(view?:EditorView,initial:Partial<FormValue>={},after?:(node:IndexedNode)=>void) {
     const ctx=this.archiveContext(view,true,after);
-    new OutlineModal(this.app,this.store,initial,false,[],()=>false,undefined,true,[],false,undefined,ctx).openFor(view);
+    new OutlineModal(this.app,this.store,initial,false,[],()=>false,undefined,true,[],undefined,undefined,ctx).openFor(view);
   }
 
   private archiveContext(view?:EditorView,only=false,after?:(node:IndexedNode)=>void):ArchiveContext {
@@ -1152,7 +1154,7 @@ export default class CodeOutlinePlugin extends Plugin {
         window.setTimeout(()=>{if (next && view.dom.isConnected) this.add(view,next.entry,undefined,value.parentId);},0);
       }
       return true;
-    },undefined,separate || !block,[],false,ref=>this.duplicates(view,ref),
+    },undefined,separate || !block,[],undefined,ref=>this.duplicates(view,ref),
       !after && preferredParent===undefined?this.archiveContext(view):undefined,
       separate && preferredParent==="" && tree.nodes.length ? this.splitContext(view,tree) : undefined).openFor(view);
   }

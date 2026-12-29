@@ -43,6 +43,28 @@ test("pinned Git reads ignore cache, HEAD, dirty files and Git replacements, fal
   store.local=undefined;await assert.rejects(store.get(internal),/未绑定/);
   assert.equal(requests,2);
 });
+test("repository definition search reads C and Rust from the selected commit, never dirty files or the network",async t=>{
+  const {git,write,ref,local}=fixture(t);
+  write("src/target.c","static int target(void) { return 1; }");
+  write("src/header.h","int target(void);");
+  write("src/vm.rs","fn caller() { save_vm(); }");
+  write("src/mod.rs","impl Hypervisor for VM { fn save_vm(&self) {} }");
+  git("add","src");git("commit","-qm","definitions");
+  const sha=git("rev-parse","HEAD");
+  write("src/target.c","int other(void) {}");write("src/mod.rs","");
+  let requests=0;
+  const store=new api.SourceStore(async()=>{requests++;return "";});store.local=local;
+  const search=async(call,name)=>{
+    const plan=await api.definitionPlan(store,call,name,[]);
+    assert.equal(plan.source,"本地 Git");
+    await plan.more(()=>true,()=>{});
+    return plan.results.map(d=>d.ref.path).sort();
+  };
+  assert.deepEqual(await search(ref(sha,"1"),"target"),["src/header.h","src/target.c"]);
+  assert.deepEqual(await search(api.sourceFile(ref(sha),"src/vm.rs"),"save_vm"),["src/mod.rs"]);
+  assert.deepEqual(await search(ref(sha,"1"),"absent"),[]);
+  assert.equal(requests,0);
+});
 for(const editor of ["vim","nvim"])test(editor+" named session opens exact range, protects dirty buffer and shows old snapshot",async t=>{
   try{execFileSync(editor,["--version"]);}catch{t.skip("editor not installed");return;}
   const {root,git,write,old,sha,ref,local}=fixture(t);

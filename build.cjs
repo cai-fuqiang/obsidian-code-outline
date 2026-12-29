@@ -20,8 +20,9 @@ if (require.main === module) {
   const {version, id} = require('./manifest.json');
   const pkg = require('./package.json');
   if (version !== pkg.version || id !== pkg.name) throw Error('Manifest and package mismatch');
-  const markedLicense = fs.readFileSync('node_modules/marked/LICENSE', 'utf8');
-  buildSync({...config, entryPoints: ['src/main.ts'], outfile: 'main.js', footer: {js: '/*!\n'+markedLicense+'\n*/'}});
+  const licenses = ['marked','@lezer/common','@lezer/highlight','@lezer/lr','@lezer/cpp','@lezer/rust']
+    .map(pkg=>pkg+'\n'+fs.readFileSync('node_modules/'+pkg+'/LICENSE','utf8')).join('\n');
+  buildSync({...config, entryPoints: ['src/main.ts'], outfile: 'main.js', footer: {js: '/*!\n'+licenses+'\n*/'}});
   fs.writeFileSync('styles.css', ['outline', 'preview', 'modal', 'reader', 'knowledge', 'reference', 'share'].map(name =>
     fs.readFileSync(name+'.css', 'utf8').trimEnd()+'\n').join('\n'));
 }

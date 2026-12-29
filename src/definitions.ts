@@ -1,4 +1,6 @@
 import {CodeOutlineModal} from "./modal-base";
+import {definitionPicker,definitionReview} from "./definition-picker";
+import {coversCall} from "./definition-search";
 import {checkBlockId,duplicateMessage} from "./formats";
 import { App, editorInfoField, MarkdownView, Notice, TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
@@ -67,7 +69,8 @@ type LinkAction={type:"existing";target:string}|{type:"new";ref:Ref}|{type:"clea
 export class DefinitionModal extends CodeOutlineModal {
   private live=false;
   constructor(private host:App,private store:SourceStore,private call:Entry,private entries:Entry[],
-    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView,private navigate?:()=>void) {super(host);}
+    private apply:(action:LinkAction)=>boolean,private index?:VaultIndex,private view?:EditorView,private navigate?:()=>void,
+    private proposed?:IndexedNode) {super(host);}
   onOpen() {
     this.live=true;
     const root=this.contentEl;
@@ -81,19 +84,25 @@ export class DefinitionModal extends CodeOutlineModal {
     select.createEl("option",{text:"选择本篇笔记中的函数或旧版节点"}).value="";
     for(const entry of this.entries) {
       if(!canDefine(entry) || entry.id===call.id)continue;
-      select.createEl("option",{text:entry.title+" · "+entry.ref.path+" "+label(entry.ref)+" · "+entry.id}).value=entry.id;
+      const warning=coversCall(entry.ref,call.ref)?"（包含调用点）":"";
+      select.createEl("option",{text:entry.title+warning+" · "+entry.ref.path+" "+label(entry.ref)+" · "+entry.id}).value=entry.id;
     }
     const input=root.createEl("label",{text:"源码永久链接或 Obsidian 块引用"}).createEl("input",{type:"text",cls:"co-definition-input"});
     input.placeholder="https://github.com/…#L123 或 [[VFS#^co-001]]";
     const info=root.createDiv({cls:"co-parent-help"});
     const suggestions=root.createDiv("co-ref-actions");
+    const review=definitionReview(root,call);
     let candidates:IndexedNode[]=[];
     let picked:IndexedNode|undefined;
     const update=()=>{
       const ref=parseRef(input.value.trim());
+      const link=targetParts(/^\[\[([^\]|]+)/.exec(input.value.trim())?.[1]||"");
+      const path=link?.file?this.host.metadataCache?.getFirstLinkpathDest(link.file,this.view?filePath(this.view):"")?.path:this.view?filePath(this.view):"";
+      const chosen=picked??(link?candidates.find(n=>n.path===path&&n.entry.id===link.id):undefined);
+      review(chosen?.entry.ref,chosen?.entry.title,chosen?chosen.path+"#"+chosen.entry.id:"");
       suggestions.empty();
-      const same=candidates.filter(n=>ref?identicalRange(n.entry.ref,ref):
-        n.entry.title===call.title&&n.entry.ref.repo.toLowerCase()===call.ref.repo.toLowerCase()&&n.entry.ref.sha===call.ref.sha);
+      const same=candidates.filter(n=>!coversCall(n.entry.ref,call.ref)&&(ref?identicalRange(n.entry.ref,ref):
+        n.entry.title===call.title&&n.entry.ref.repo.toLowerCase()===call.ref.repo.toLowerCase()&&n.entry.ref.sha===call.ref.sha));
       if(same.length&&(!input.value||ref)&&this.index&&this.view){
         suggestions.createSpan({text:ref?"相同源码范围":"同版本同名候选"});
         for(const n of same.slice(0,6)){
@@ -104,19 +113,28 @@ export class DefinitionModal extends CodeOutlineModal {
           b.onclick=()=>{picked=n;select.value="";input.value="[["+target+"]]";update();};
         }
       }
-      info.textContent=ref ? "将预览 "+ref.path+" "+label(ref)+"，确认后新增函数定义节点。" : "复用已有节点时，所有调用点共用同一份分析。";
+      info.textContent=ref ? "将预览 "+ref.path+" "+label(ref)+"，确认后新增函数定义节点。" :
+        chosen?"将关联 "+chosen.entry.title+" · "+chosen.entry.ref.path+" "+label(chosen.entry.ref):"复用已有节点时，所有调用点共用同一份分析。";
     };
     input.oninput=()=>{picked=undefined;select.value="";update();};
     select.onchange=()=>{picked=undefined;input.value=select.value?"[[#^"+select.value+"]]":"";update();};
     update();
     if(this.index && this.view) {
       const index=this.index,view=this.view;
-      void index.refresh(view).then(snapshot=>{
+      const ready=index.refresh(view).then(snapshot=>{
         if(!this.live)return;
         candidates=snapshot.nodes.filter(n=>!n.duplicateId&&canDefine(n.entry)&&
           !(n.path===filePath(view)&&n.entry.id===call.id));
         update();
       }).catch(()=>{if(this.live)info.textContent="无法读取已有定义，请重试。";});
+      const choose=(ref:Ref,node?:IndexedNode)=>{
+        const target=node&&index.target(node,filePath(view));
+        if(node&&!target){new Notice("无法建立可靠的笔记块引用，请检查笔记路径。");return;}
+        picked=node;select.value="";input.value=target?"[["+target+"]]":ref.url;update();
+      };
+      if(this.proposed)choose(this.proposed.entry.ref,this.proposed);
+      if(supportsStructure(call.ref.path))
+        definitionPicker(root,this.store,call,async()=>{await ready;return candidates;},choose,()=>this.live);
       const browse=root.createEl("button",{type:"button",cls:"co-global-definition",text:"在所有笔记中查找已有定义"});
       browse.onclick=()=>{
         const draft=parseRef(input.value.trim());
@@ -191,6 +209,7 @@ export class DefinitionModal extends CodeOutlineModal {
         if(!dest||!canDefine(dest.entry))throw Error("请选择已存在的定义节点。");
         if(picked&&(picked.path!==dest.path||picked.entry.id!==dest.entry.id||picked.entry.ref.url!==dest.entry.ref.url))
           throw Error("选择的定义已变化，请重新选择。");
+        if(!review(dest.entry.ref,dest.entry.title,dest.path+"#"+dest.entry.id,true))return;
         submit({type:"existing",target});
       }catch(e){if(this.live)new Notice(String(e));}
       finally{confirm.disabled=false;}
