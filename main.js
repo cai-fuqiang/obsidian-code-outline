@@ -52,6 +52,135 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 
+// src/ranges.ts
+function fileRange(ref, start2, end2) {
+  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || start2 < 1 || end2 < start2) throw Error("源码行号无效。");
+  const url = ref.url.split("#")[0] + "#L" + start2 + (start2 === end2 ? "" : "-L" + end2);
+  return { ...ref, start: start2, end: end2, url };
+}
+function editorRange(entry) {
+  const { ref } = entry;
+  if (entry.kind === "call") return fileRange(ref, ref.start, ref.start);
+  const selection = entry.unknownMetadata.find((t2) => t2.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
+  if (selection) {
+    const start2 = Number(selection[1]), end2 = Number(selection[2]);
+    if (start2 >= ref.start && end2 <= ref.end && start2 <= end2) return fileRange(ref, start2, end2);
+  }
+  return ref;
+}
+function sameFile(a4, b) {
+  return a4.url.split("#")[0] === b.url.split("#")[0];
+}
+function contains(outer, inner) {
+  return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
+}
+function relation(source, selected) {
+  if (contains(source, selected)) return "inside";
+  return selected.end < source.start || selected.start > source.end || !sameFile(source, selected) ? "outside" : "overlap";
+}
+function expanded(source, selected) {
+  if (!sameFile(source, selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
+  const start2 = Math.min(source.start, selected.start), end2 = Math.max(source.end, selected.end);
+  return fileRange(source, start2, end2);
+}
+function label(ref) {
+  return "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
+}
+function sections(original, selection) {
+  if (!contains(original, selection) || original.url === selection.url)
+    throw Error("请选择原区间的一部分再拆分。");
+  const result = [selection];
+  if (selection.start > original.start) result.unshift(fileRange(original, original.start, selection.start - 1));
+  if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
+  return result;
+}
+function descendants(rows, at2, localDefinition) {
+  const root2 = rows[at2];
+  const path = [root2.entry];
+  const found = [];
+  for (let i = at2 + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.block !== root2.block || row.depth <= root2.depth) break;
+    path.length = row.depth - root2.depth;
+    if (contains(root2.entry.ref, row.entry.ref)) {
+      const chain = [...path, row.entry];
+      const rangePath = chain.slice(1).map(({ ref }) => sameFile(root2.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
+      const definition2 = row.entry.target ? localDefinition?.(row.entry.target) : void 0;
+      found.push({ ...row.entry, definition: definition2, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
+    }
+    path.push(row.entry);
+  }
+  return found;
+}
+function parentChoices(root2, children, selection) {
+  const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
+  const sorted = matches.sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
+  const first = sorted[0];
+  const id = !first ? root2.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
+  return { matches: sorted, id };
+}
+
+// src/rust-titles.ts
+function modulePath(path) {
+  if (!/\.rs$/i.test(path)) return;
+  const parts2 = path.slice(0, -3).split("/");
+  const src = parts2.lastIndexOf("src");
+  if (src < 0) return;
+  const modules = parts2.slice(src + 1);
+  if (modules.at(-1) === "mod" || modules.length === 1 && /^(main|lib)$/.test(modules[0])) modules.pop();
+  if (src > 0) modules.unshift(parts2[src - 1].replaceAll("-", "_"));
+  if (modules.every((s) => /^[a-z_][a-z0-9_]*$/.test(s))) return modules.join("::");
+}
+function rustCallName(text, path) {
+  const declaration2 = /^\s*(?:(?:pub(?:\s*\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*[<(]/.exec(text);
+  const qualify = (name3) => {
+    const prefix3 = modulePath(path);
+    return prefix3 ? prefix3 + "::" + name3 : name3;
+  };
+  if (declaration2) return qualify(declaration2[1]);
+  const calls = /\b(?:self\s*\.\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*(?=\s*(?:::\s*<[^;{}()]+>)?\s*\()/g;
+  for (const match of text.matchAll(calls)) {
+    const name3 = match[0].replace(/\s+/g, "");
+    if (/^(?:if|for|while|return|match|pub|fn|let)$/.test(name3)) continue;
+    const before = text.slice(0, match.index);
+    const receiver = /^(?:self\.|Self::)([A-Za-z_]\w*)$/.exec(name3);
+    if (receiver || /\bfn\s+$/.test(before)) {
+      return qualify(receiver?.[1] ?? name3);
+    }
+    return name3;
+  }
+}
+function localTitle(entry) {
+  const short = shortRustTitle(entry);
+  if (!short) return entry.title;
+  const prefix3 = modulePath(entry.ref.path);
+  return prefix3 && entry.title === prefix3 + "::" + short ? short : entry.title;
+}
+function sameFunctionTitle(call, fn2) {
+  return call.title === fn2.title || sameFile(call.ref, fn2.ref) && localTitle(call) === localTitle(fn2);
+}
+function shortRustTitle(entry) {
+  if ((entry.kind === "call" || entry.kind === "function") && /\.rs$/i.test(entry.ref.path))
+    return /^(?:[a-z_][a-z0-9_]*::)+([A-Za-z_]\w*\(\))$/.exec(entry.title)?.[1];
+}
+function shortRustTitles(rows) {
+  const titles = /* @__PURE__ */ new Map();
+  const candidates = [];
+  for (const { entry, parent, displayTitle } of rows) {
+    const title = displayTitle ?? entry.title;
+    const short = title === entry.title ? shortRustTitle(entry) : void 0;
+    const key3 = parent + ":" + (short ?? title);
+    if (!titles.has(key3)) titles.set(key3, title);
+    else if (titles.get(key3) !== title) titles.set(key3, null);
+    if (short) candidates.push({ entry, key: key3, short });
+  }
+  const result = /* @__PURE__ */ new Map();
+  for (const { entry, key: key3, short } of candidates) {
+    if (titles.get(key3) !== null) result.set(entry, short);
+  }
+  return result;
+}
+
 // src/share-publish-modal.ts
 var import_obsidian2 = require("obsidian");
 
@@ -437,74 +566,6 @@ function styleStatus(el, status) {
 // src/index-modal.ts
 var import_obsidian16 = require("obsidian");
 
-// src/ranges.ts
-function fileRange(ref, start2, end2) {
-  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || start2 < 1 || end2 < start2) throw Error("源码行号无效。");
-  const url = ref.url.split("#")[0] + "#L" + start2 + (start2 === end2 ? "" : "-L" + end2);
-  return { ...ref, start: start2, end: end2, url };
-}
-function editorRange(entry) {
-  const { ref } = entry;
-  if (entry.kind === "call") return fileRange(ref, ref.start, ref.start);
-  const selection = entry.unknownMetadata.find((t2) => t2.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
-  if (selection) {
-    const start2 = Number(selection[1]), end2 = Number(selection[2]);
-    if (start2 >= ref.start && end2 <= ref.end && start2 <= end2) return fileRange(ref, start2, end2);
-  }
-  return ref;
-}
-function sameFile(a4, b) {
-  return a4.url.split("#")[0] === b.url.split("#")[0];
-}
-function contains(outer, inner) {
-  return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
-}
-function relation(source, selected) {
-  if (contains(source, selected)) return "inside";
-  return selected.end < source.start || selected.start > source.end || !sameFile(source, selected) ? "outside" : "overlap";
-}
-function expanded(source, selected) {
-  if (!sameFile(source, selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
-  const start2 = Math.min(source.start, selected.start), end2 = Math.max(source.end, selected.end);
-  return fileRange(source, start2, end2);
-}
-function label(ref) {
-  return "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
-}
-function sections(original, selection) {
-  if (!contains(original, selection) || original.url === selection.url)
-    throw Error("请选择原区间的一部分再拆分。");
-  const result = [selection];
-  if (selection.start > original.start) result.unshift(fileRange(original, original.start, selection.start - 1));
-  if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
-  return result;
-}
-function descendants(rows, at2, localDefinition) {
-  const root2 = rows[at2];
-  const path = [root2.entry];
-  const found = [];
-  for (let i = at2 + 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (row.block !== root2.block || row.depth <= root2.depth) break;
-    path.length = row.depth - root2.depth;
-    if (contains(root2.entry.ref, row.entry.ref)) {
-      const chain = [...path, row.entry];
-      const rangePath = chain.slice(1).map(({ ref }) => sameFile(root2.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
-      const definition2 = row.entry.target ? localDefinition?.(row.entry.target) : void 0;
-      found.push({ ...row.entry, definition: definition2, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
-    }
-    path.push(row.entry);
-  }
-  return found;
-}
-function parentChoices(root2, children, selection) {
-  const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
-  const sorted = matches.sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
-  const first = sorted[0];
-  const id = !first ? root2.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
-  return { matches: sorted, id };
-}
-
 // src/rust-structure.ts
 var closes = { ")": "(", "]": "[", "}": "{" };
 function scanRust(lines) {
@@ -765,6 +826,7 @@ function flowAt(lines, line, path = "") {
 }
 function callName(lines, first, last, path = "") {
   const text = scanSource(lines, path).clean.slice(first - 1, last).join(" ");
+  if (/\.rs$/i.test(path)) return rustCallName(text, path);
   const match = Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)).find((m) => !/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
   return match?.[1];
 }
@@ -3502,7 +3564,7 @@ function annotationHover(root2, code, tools, rows, tree, renderer) {
         });
         open.createSpan({ text: "独立窗口" });
       }
-      if ((item !== entry || item.target) && item.title.trim() && item.title !== label(item.ref))
+      if ((item !== entry || item.target || shortRustTitle(item)) && item.title.trim() && item.title !== label(item.ref))
         part.createDiv({ cls: "co-annotation-name", text: item.title });
       if (!sameFile(item.ref, entry.ref) && (item.note || item.detail || item.lineNotes.size))
         part.createDiv({ cls: "co-annotation-path", text: item.ref.path });
@@ -6011,6 +6073,11 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
     const type = split ? void 0 : kindSelector(panel, initial, "co-quick-kind");
     const title = panel.createEl("input", { type: "text", cls: "co-quick-title", attr: { "aria-label": "节点标题" } });
     title.placeholder = "标题（默认 " + label(ref) + "）";
+    const updateTitle = () => {
+      title.title = title.value;
+      title.classList.toggle("co-qualified", title.value.includes("::"));
+    };
+    title.oninput = updateTitle;
     if (split) title.value = source.title;
     if (type) {
       let previous = "";
@@ -6030,11 +6097,15 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
         previous = name3 ? name3 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
         title.value = previous;
       };
-      type.onchange = suggest;
+      type.onchange = () => {
+        suggest();
+        updateTitle();
+      };
       suggest();
     }
     button(panel, "取首行", () => {
       title.value = lines[ref.start - 1].trim().slice(0, 120);
+      updateTitle();
       note2.focus({ preventScroll: true });
     });
     const note2 = panel.createEl("input", { type: "text", cls: "co-quick-note", attr: { "aria-label": "简注" } });
@@ -6062,6 +6133,7 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
     if (!split && mode !== "expand") button(panel, "更多", () => save(true), "co-quick-more");
     button(panel, "取消", reset);
     button(panel, split ? "确认拆分" : mode === "expand" ? "确认扩展并添加" : "保存", () => save(false), "co-quick-save");
+    updateTitle();
     title.focus({ preventScroll: true });
     title.select();
     showPanel();
@@ -6237,6 +6309,7 @@ function annotationColumn(row) {
 }
 function embedChildren(code, actions, tools, folded, busy, rows, render) {
   if (!tools.children.length) return;
+  const labels = shortRustTitles(tools.children.map((entry) => ({ entry, parent: entry.ancestors.at(-1) ?? "" })));
   const linked = new Map(tools.children.map((c) => [c.id, c]));
   const headers = /* @__PURE__ */ new Map();
   const starts = /* @__PURE__ */ new Set();
@@ -6369,7 +6442,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
         };
       }
     } else {
-      caption.textContent = child.title.trim() || label(ref);
+      caption.textContent = labels.get(child) || child.title.trim() || label(ref);
     }
     if (note2 || caption.textContent !== label(ref)) summary.dataset.range = label(ref);
     if (tools.status) {
@@ -6408,7 +6481,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
       const tag2 = toggle2.createSpan({ cls: "co-call-tag", text: "调用" });
       toggle2.insertBefore(tag2, summary);
       if (!hasBrief && title) {
-        caption.textContent = title;
+        caption.textContent = distinct ? title : labels.get(child) || title;
         summary.dataset.range = label(ref);
         if (distinct) summary.createSpan({ cls: "co-site-title", text: site });
       }
@@ -7254,13 +7327,26 @@ function plain2(entry) {
 function compactTitle(site, fn2) {
   if (site.title === fn2.title) return fn2.title;
   if (site.note) return;
+  const siteTitle = sameFile(site.ref, fn2.ref) ? localTitle(site) : site.title;
+  if (siteTitle === fn2.title) return fn2.title;
   const method = /^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn2.title);
   if (!method) return;
   if (site.title === method[1]) return fn2.title;
+  if (siteTitle === method[1] && /^[A-Z]\w*::\w+\(\)$/.test(fn2.title)) return fn2.title;
   const dispatch = /^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
   if (dispatch?.[2] === fn2.title) return dispatch[1] + " → " + fn2.title;
 }
 function compactRows(scope, getIds, keep) {
+  const rows = mergeRows(scope, getIds, keep);
+  if (!rows.some((r) => r.entry.title.includes("::"))) return rows;
+  const parents = [];
+  const labels = shortRustTitles(rows.map(({ entry, depth, displayTitle }, i) => {
+    parents[depth] = i;
+    return { entry, parent: parents[depth - 1] ?? -1, displayTitle };
+  }));
+  return labels.size ? rows.map((row) => labels.has(row.entry) ? { ...row, displayTitle: labels.get(row.entry) } : row) : rows;
+}
+function mergeRows(scope, getIds, keep) {
   if (!scope.some((r) => r.entry.kind === "block" || r.entry.kind === "call")) return scope;
   const ids2 = getIds();
   const children = /* @__PURE__ */ new Map();
@@ -7388,7 +7474,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         if (this.flow?.state !== other.flow?.state || this.row.entry !== other.row.entry) return false;
       }
       if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t2, i) => t2.entry !== other.tabs?.[i].entry)) return false;
-      return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
+      return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.displayTitle === other.row.displayTitle && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && sameDefinition(entry.definition, prior.definition) && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.fieldType === other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
@@ -7569,6 +7655,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       );
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
+      if (this.row.displayTitle && this.row.displayTitle !== entry.title) title.title = entry.title + "\n" + title.title;
+      if (site && site.title !== entry.title && shortRustTitle(site)) title.title = site.title + "\n" + title.title;
       if (entry.status) {
         const badge = status ? button5(left, "co-analysis-status", "", "修改分析状态 · " + statusLabel(entry.status), () => status(entry, view)) : left.createSpan();
         styleStatus(badge, entry.status);
@@ -7933,8 +8021,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const scope = rows.slice(start2, end2);
       const compact = raw || flow2 || groupClosed || numbered ? scope : compactRows(scope, ids2, (e) => ui.source.has(e.id));
       const layout = compact === scope ? "" : ui.full.has(block) ? "full" : "compact";
-      const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry.id, r])) : void 0;
-      const display = (i) => projected ? projected.get(rows[i].entry.id) : rows[i];
+      const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry, r])) : void 0;
+      const display = (i) => projected ? projected.get(rows[i].entry) : rows[i];
       const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout].join(",");
       const items = [];
       for (let i = start2; i < end2; i++) {
@@ -15274,7 +15362,7 @@ var DefinitionModal = class extends CodeOutlineModal {
       const chosen = picked ?? (link ? candidates.find((n) => n.path === path && n.entry.id === link.id) : void 0);
       review(chosen?.entry.ref, chosen?.entry.title, chosen ? chosen.path + "#" + chosen.entry.id : "");
       suggestions.empty();
-      const same = candidates.filter((n) => !coversCall(n.entry.ref, call.ref) && (ref ? identicalRange(n.entry.ref, ref) : n.entry.title === call.title && n.entry.ref.repo.toLowerCase() === call.ref.repo.toLowerCase() && n.entry.ref.sha === call.ref.sha));
+      const same = candidates.filter((n) => !coversCall(n.entry.ref, call.ref) && (ref ? identicalRange(n.entry.ref, ref) : sameFunctionTitle(call, n.entry) && n.entry.ref.repo.toLowerCase() === call.ref.repo.toLowerCase() && n.entry.ref.sha === call.ref.sha));
       if (same.length && (!input.value || ref) && this.index && this.view) {
         suggestions.createSpan({ text: ref ? "相同源码范围" : "同版本同名候选" });
         for (const n of same.slice(0, 6)) {
@@ -15348,7 +15436,7 @@ var DefinitionModal = class extends CodeOutlineModal {
           input.value = "[[" + target + "]]";
           update();
           info.textContent = "已选择 " + node.path + " · " + node.entry.title + "，点击继续保存关联。";
-        }, draft?.url || call.title, true).open();
+        }, draft?.url || localTitle(call), true).open();
       };
     }
     if (this.navigate) {
@@ -15374,7 +15462,7 @@ var DefinitionModal = class extends CodeOutlineModal {
         lookup.disabled = true;
         const previous = input.value;
         try {
-          const name3 = /^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(call.title)?.[1];
+          const name3 = /^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(localTitle(call))?.[1];
           const lines = await this.store.get(call.ref);
           if (!this.live || input.value !== previous) return;
           const found = name3 ? localFunctions(lines, name3, call.ref.path) : [];
@@ -23286,6 +23374,8 @@ var FunctionReader = class extends CodeOutlineModal {
         if (card) name3.removeAttribute("title");
         else if (decl) name3.title = "struct " + decl.qualified + " · " + name3.title;
         else if (kind) name3.title = kinds[kind].label + " · " + name3.title;
+        if (row.displayTitle && row.displayTitle !== entry.title) name3.title = entry.title + "\n" + name3.title;
+        if (site && site.title !== entry.title && shortRustTitle(site)) name3.title = site.title + "\n" + name3.title;
         if (site) name3.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
         name3.onclick = () => {
           if (entry.kind === "call" && (layout || entry.target)) void this.follow(entry);
@@ -25230,12 +25320,12 @@ var CodeOutlinePlugin = class extends import_obsidian48.Plugin {
       await this.read(view, entry).follow(entry);
       return;
     }
-    const name3 = /^([a-zA-Z_]\w*)(?:\(\))?$/.exec(entry.title)?.[1];
+    const name3 = /^([a-zA-Z_]\w*)(?:\(\))?$/.exec(localTitle(entry))?.[1];
     const lines = await this.store.get(entry.ref).catch(() => []);
     const found = name3 ? localFunctions(lines, name3, entry.ref.path) : [];
     const ref = found.length === 1 ? fileRange(entry.ref, found[0].start, found[0].end) : void 0;
     const snapshot = await this.index.refresh(view);
-    const definitions3 = snapshot.nodes.filter((n) => n.entry.kind === "function" && (ref ? identicalRange(n.entry.ref, ref) : n.entry.ref.repo === entry.ref.repo && n.entry.ref.sha === entry.ref.sha && n.entry.title === entry.title));
+    const definitions3 = snapshot.nodes.filter((n) => n.entry.kind === "function" && (ref ? identicalRange(n.entry.ref, ref) : n.entry.ref.repo === entry.ref.repo && n.entry.ref.sha === entry.ref.sha && sameFunctionTitle(entry, n.entry)));
     const connect = (node) => {
       const tree = this.tree(view), n = tree.byId.get(entry.id);
       const target = filePath(view) === node.path ? "#^" + node.entry.id : this.index.target(node, filePath(view));

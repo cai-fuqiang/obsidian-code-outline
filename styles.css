@@ -424,6 +424,7 @@
   min-width:7em;width:auto;flex:1 1 10em;background:var(--co-sub);color:var(--co-fg);
   font:inherit;box-shadow:none;border:1px solid var(--co-line);padding:.3em .55em;height:2.25em;border-radius:5px;
 }
+.co-preview .co-selection input.co-quick-title.co-qualified {flex:2 1 20em}
 .co-preview .co-selection input.co-quick-note {flex:2 1 13em}
 .co-preview .co-selection input:focus {outline:1px solid var(--co-purple)}
 .co-selection button.co-extract,.co-selection button.co-existing,.co-preview button.co-compact {background:var(--co-tint);color:var(--co-purple)}
