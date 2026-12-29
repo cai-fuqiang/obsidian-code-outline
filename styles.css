@@ -967,6 +967,20 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-relations .co-relation-footer button {flex:none}
 .co-relations button.co-relation-more {background:transparent;color:var(--co-purple);box-shadow:none;border:0;cursor:pointer}
 
+.co-entry-paths {overflow-wrap:anywhere;}
+.co-entry-paths .co-entry-group {margin:.7em 0; padding:.85em; border:1px solid var(--co-line); border-radius:8px; background:var(--co-sub);}
+.co-entry-paths .co-entry-actions, .co-entry-route {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.4em; margin-top:.6em;
+}
+.co-entry-paths button, .co-reader .co-reader-route button {max-width:100%; height:auto; white-space:normal; overflow-wrap:anywhere; padding:.35em .55em;}
+.co-entry-paths .co-entry-route button, .co-reader .co-entry-route button {
+  background:var(--co-bg); color:var(--co-purple); box-shadow:none; font:500 .92em/1.45 var(--co-mono);
+}
+.co-entry-paths .co-entry-route .co-entry-line, .co-reader .co-entry-route .co-entry-line {color:var(--co-soft); text-decoration:underline;}
+.co-entry-route details {max-width:100%; font-size:.9em;}
+.co-entry-route summary {cursor:pointer;}
+.co-entry-paths .co-entry-actions {padding-top:.6em; border-top:1px solid var(--co-line);}
+
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal.co-dialog-reader {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;
@@ -1234,6 +1248,16 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 :is(.co-entry,.co-reader) button.co-link-type:hover {text-decoration:underline}
 .co-entry .co-left[data-kind=field] {flex-wrap:wrap}
 
+.co-reader .co-reader-route {padding:.5em 1em; background:var(--co-sub); max-height:28%; overflow:auto; overflow-wrap:anywhere; font-size:.88em;}
+.co-reader .co-reader-route[hidden] {display:none;}
+.co-reader .co-reader-route > button {color:var(--co-purple); margin-left:.5em;}
+.co-reader .co-entry-route [aria-current] {outline:1px solid var(--co-purple); background:var(--co-tint);}
+.co-reader .co-reader-bar [aria-pressed=true] {color:var(--co-purple); background:var(--co-tint);}
+@container (max-width:780px) {
+  .co-reader .co-reader-bar > .co-crumbs[aria-label] {flex:1 0 calc(100% - 4em);}
+  .co-reader .co-reader-bar {gap:.35em; padding:.45em .75em;}
+}
+
 .co-knowledge {
   display: flex; flex-direction: column; gap: 6px; height: 100%; min-width: 0;
   padding: 12px 10px 0; font-size: var(--font-ui-small); color: var(--text-normal);
@@ -1322,6 +1346,22 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
   .co-knowledge .co-k-row:not(:hover,:focus-within) .co-k-star[aria-pressed=false] {opacity:0;}
 }
 .co-knowledge .co-k-row button:focus-visible {outline:2px solid var(--interactive-accent); outline-offset:-2px;}
+
+.co-knowledge button.co-k-trace {
+  flex:none; font:var(--font-ui-smaller)/1.4 var(--font-interface); border:0; box-shadow:none;
+  color:var(--text-muted); background:transparent; padding:3px; height:auto; font-variant-numeric:tabular-nums;
+}
+.co-knowledge button.co-k-trace:is(:hover,:focus-visible) {color:var(--text-accent); background:var(--background-modifier-hover);}
+.co-knowledge .co-k-downstream .co-k-downstream .co-k-downstream {margin-left:0; padding-left:0; border:0;}
+.co-knowledge .co-k-type[aria-label] {font-size:1.16em; line-height:1;}
+.co-knowledge .co-k-row > button[aria-expanded] {padding:2px;}
+.co-knowledge .co-k-row > button[aria-expanded] svg {width:14px; height:14px;}
+.co-knowledge .co-k-trace:focus-visible[aria-label]::after {
+  content:attr(title); position:absolute; z-index:2; left:8px; right:8px; margin-top:3.6em;
+  background:var(--background-primary); color:var(--text-normal); border:1px solid var(--background-modifier-border);
+  padding:.45em; border-radius:5px; white-space:normal; overflow-wrap:anywhere; pointer-events:none;
+}
+.co-knowledge {position:relative;}
 
 .co-reference.co-entry {
   box-sizing:border-box; padding:.64em .9em; border:1px solid var(--co-line);
