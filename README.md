@@ -1,4 +1,4 @@
-# Code Outline 1.4.0
+# Code Outline 1.4.1
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -94,7 +94,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.4.0 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.4.1 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -266,7 +266,12 @@ GitHub 链接必须包含 `github.com`、`/blob/`、**完整的 40 位提交 SHA
 
 笔记「大纲」和函数阅读器默认把同名且已关联的调用点和定义合成一行，前提是两者同级，或定义是调用点唯一的子节点。定义可以是未标注类型的旧节点。函数下没有独立说明的同名逻辑块也可合并显示。
 
-手动把函数体放在调用点下时，即使还没建双链，也能只显示一行 `real_main()`。调用点下须只有这一个子节点，且两者同名。函数体可以是「函数定义」或多行普通节点，须与调用点来自同一仓库、同一提交，源码范围互不重叠。合并显示不会建立双链，仍可点「关联定义」确认关系。
+手动把函数体放在调用点下时，即使还没建双链，也能只显示一行 `real_main()`。调用点下须只有这一个子节点，且两者标题匹配。函数体可以是「函数定义」或多行普通节点，须与调用点来自同一仓库、同一提交，源码范围互不重叠。合并显示不会建立双链，仍可点「关联定义」确认关系。
+
+以上两种布局还支持下列标题写法。调用点须标为「函数调用」，有独立简注、详情或行批注时保留两行。
+
+- 调用点 `save_microvm()` 和定义 `Vm::save_microvm()` 显示为 `Vm::save_microvm()`。已写明不同类型的 `A::foo()` 和 `B::foo()` 仍分开显示。
+- 调用点 `VmmAction::SaveMicrovm()->VmmService::save_microvm()` 和定义 `VmmService::save_microvm()` 显示为 `VmmAction::SaveMicrovm → VmmService::save_microvm()`。箭头可用 `->` 或 `→`，右侧须与定义全名一致。
 
 在笔记大纲中，点左侧箭头展开函数内部步骤，点函数名预览函数体，打开源码的函数行以绿色标记。悬停或键盘聚焦时，点函数名旁的行号查看调用点，点斜箭头进入已关联的定义。工具栏的「显示完整大纲」可分别编辑和排序原始节点。
 

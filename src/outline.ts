@@ -300,7 +300,7 @@ export function outlineExtension(
       else if(kind) {left.dataset.kind=kind;row.dataset.kind=kind;left.title=kinds[kind].label;}
       left.dataset.color = color;
       if (icon !== "none") setIcon(left.createSpan({cls:"co-node-icon"}),icon);
-      const title = button(left, "co-title", entry.title, "切换源码预览", () => change("source"));
+      const title = button(left, "co-title", this.row.displayTitle??entry.title, "切换源码预览", () => change("source"));
       if(decl?.field)renderFieldType(left,entry,typeJump?field=>typeJump(field,view):undefined,
         undefined,relations?field=>relations(field,view):undefined);
       title.setAttribute("aria-expanded", String(this.sourceOpen));

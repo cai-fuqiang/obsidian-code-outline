@@ -832,7 +832,7 @@ export class FunctionReader extends CodeOutlineModal {
           if(icon==="square-function")symbol.addClass("co-reader-symbol");
           setIcon(symbol,icon);
         }
-        const caption=layout&&decl?.field||entry.title;
+        const caption=layout&&decl?.field||row.displayTitle||entry.title;
         title.createSpan({text:caption});
         const precise=layout&&decl?.field&&entry.ref.url!==outline.ref.url&&sourceLines.length&&contains(root.ref,entry.ref);
         const description=precise?fieldDescription(entry,sourceLines):undefined;

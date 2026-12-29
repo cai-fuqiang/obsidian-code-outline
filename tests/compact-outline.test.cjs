@@ -28,6 +28,78 @@ function setup(t,text=doc){
 }
 const row=id=>'[data-co-id="co-'+id+'"] ';
 const merged=["root","init","new","create","size"];
+const save=[
+  node(0,"instance","VmmInstance::save_microvm","1-L20"),
+  node(1,"action","VmmAction::SaveMicrovm()->VmmService::save_microvm","8","call","service"),
+  node(2,"service","VmmService::save_microvm","25-L50"),
+  node(3,"call","save_microvm","31","call"),
+  node(4,"vm","Vm::save_microvm","60-L80"),
+  node(5,"state","save_state","66","call")
+].join("\n");
+test("dispatch and short calls compact in both views without changing titles or links in the note",async t=>{
+  const {q,click,ids,view}=setup(t,save);
+  const compact=["instance","service","vm","state"];
+  const full=["instance","action","service","call","vm","state"];
+  const dispatch="VmmAction::SaveMicrovm → VmmService::save_microvm()";
+  assert.deepEqual(ids(),compact);
+  assert.deepEqual(ids().map(id=>q(row(id)).style.getPropertyValue("--co-depth")),["0","1","2","3"]);
+  assert.equal(q(row("service")+".co-title").textContent,dispatch);
+  assert.equal(q(row("vm")+".co-title").textContent,"Vm::save_microvm()");
+  assert.equal(q(row("service")+".co-call-target").getAttribute("aria-label"),"进入定义");
+  assert.equal(q(row("vm")+".co-call-target").getAttribute("aria-label"),"关联定义");
+  click(row("service")+".co-title");await tick();
+  assert(q(row("service")+'[data-line="25"]'));
+  click(row("service")+".co-site-location");await tick();
+  assert(document.querySelector('.co-reader [data-line="8"]'));
+  document.querySelector('[title="退出阅读"]').click();
+  click(row("instance")+".co-read");await tick();
+  const items=()=>[...document.querySelectorAll(".co-reader-item")];
+  assert.deepEqual(items().map(el=>el.dataset.node.slice(3)),compact);
+  assert.deepEqual(items().slice(1,3).map(el=>el.dataset.site),["co-action","co-call"]);
+  assert.deepEqual(items().slice(1,3).map(el=>el.querySelector(".co-reader-name").textContent),
+    [dispatch,"Vm::save_microvm()"]);
+  document.querySelector('.co-reader [title="显示完整大纲"]').click();
+  assert.deepEqual(items().map(el=>el.dataset.node.slice(3)),full);
+  document.querySelector('[title="退出阅读"]').click();
+  click('[title="显示完整大纲"]');
+  assert.deepEqual(ids(),full);
+  assert.equal(q(row("action")+".co-title").textContent,"VmmAction::SaveMicrovm()->VmmService::save_microvm()");
+  assert.equal(q(row("service")+".co-title").textContent,"VmmService::save_microvm()");
+  assert.equal(q(row("call")+".co-title").textContent,"save_microvm()");
+  assert.equal(view.state.doc.toString(),save);
+});
+test("an unlinked dispatch and a linked sibling method retain their original targets",t=>{
+  const text=[
+    node(0,"root","run","1-L20"),
+    node(1,"action","VmmAction::SaveMicrovm → VmmService::save_microvm","8","call"),
+    node(2,"service","VmmService::save_microvm","25-L50"),
+    node(3,"call","save_microvm","31","call","vm"),
+    node(3,"vm","vmm::Vm::save_microvm","60-L80")
+  ].join("\n");
+  const {ids,q,view}=setup(t,text);
+  assert.deepEqual(ids(),["root","service","vm"]);
+  assert.equal(q(row("service")+".co-title").textContent,"VmmAction::SaveMicrovm → VmmService::save_microvm()");
+  assert.equal(q(row("service")+".co-call-target").getAttribute("aria-label"),"关联定义");
+  assert.equal(q(row("vm")+".co-title").textContent,"vmm::Vm::save_microvm()");
+  assert.equal(q(row("vm")+".co-call-target").getAttribute("aria-label"),"进入定义");
+  assert.equal(view.state.doc.toString(),text);
+});
+test("qualified matches require a single compatible definition and an unannotated call",t=>{
+  const {ids,view}=setup(t,save);
+  for(const [text,id] of [
+    [save.replace("[save_microvm()","[Other::save_microvm()"),"call"],
+    [save.replace("[save_microvm()","[save_vm()"),"call"],
+    [save.replace("->VmmService","->OtherService"),"action"],
+    [save.replace("->VmmService","->step()->VmmService"),"action"],
+    [save.replace("<!-- co-type call -->","分发说明 <!-- co-type call -->"),"action"],
+    [save.replace(" ^co-call"," [[#^co-missing|函数定义]] ^co-call"),"call"],
+    [save+"\n"+node(4,"extra","fallback","32","block"),"call"],
+    [save.replace("#L31) <!-- co-type call -->","#L31) <!-- co-type function -->"),"call"]
+  ]){
+    view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text}});
+    assert(ids().includes(id),text);
+  }
+});
 const kata=[
   node(0,"main","kata-ctl: main","1-L10").replace(" <!-- co-type function -->",""),
   node(1,"site","real_main","5","call"),

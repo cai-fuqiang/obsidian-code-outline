@@ -5,7 +5,7 @@ import {contains,relation} from "./ranges";
 import {definitionNode} from "./vault-index";
 
 type Row=ReturnType<typeof rowsFor>[number];
-export type DisplayRow=Row & {site?:Entry;snippet?:Entry};
+export type DisplayRow=Row & {site?:Entry;snippet?:Entry;displayTitle?:string};
 
 // Keep the call symbol when an older, untyped body supplies the visible row.
 export function rowAppearance({entry,site}:DisplayRow){
@@ -35,6 +35,18 @@ function plain(entry:Entry){
   const style=kinds[entry.kind];
   return !entry.status&&!entry.detail&&!entry.lineNotes.size&&!entry.unknownMetadata.length&&
     !entry.unsafeMetadata&&!entry.fieldGroup&&entry.style.icon===style.icon&&entry.style.color===style.color;
+}
+
+// Match titles only after resolving the call's target or sole nested body.
+// A short call may omit its receiver, but two explicit receivers must agree.
+function compactTitle(site:Entry,fn:Entry){
+  if(site.title===fn.title)return fn.title;
+  if(site.note)return;
+  const method=/^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn.title);
+  if(!method)return;
+  if(site.title===method[1])return fn.title;
+  const dispatch=/^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
+  if(dispatch?.[2]===fn.title)return dispatch[1]+" → "+fn.title;
 }
 
 // Project the outline for reading only. The original rows still own source
@@ -68,9 +80,10 @@ export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(e
       ?r!==scope[0]&&children.get(r.entry.id)?.length===1
       :r.parent===row.parent):undefined;
     const candidate=sites?.length===1?sites[0]:undefined;
-    const site=candidate&&(!candidate.hasChildren||candidate.entry.id===row.parent)&&
-      candidate.entry.title===fn.title&&plain(candidate.entry)&&!keep?.(candidate.entry)&&ids.get(candidate.entry.id)?.length===1
-      ?candidate.entry:undefined;
+    const displayTitle=candidate&&(!candidate.hasChildren||candidate.entry.id===row.parent)&&
+      plain(candidate.entry)&&!keep?.(candidate.entry)&&ids.get(candidate.entry.id)?.length===1
+      ?compactTitle(candidate.entry,fn):undefined;
+    const site=displayTitle?candidate?.entry:undefined;
     if(!site&&!fn.kind)continue;
     const blocks=children.get(fn.id)?.filter(r=>r.entry.kind==="block"&&r.entry.title===fn.title&&
       contains(fn.ref,r.entry.ref));
@@ -81,7 +94,7 @@ export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(e
     if(snippet)hidden.add(snippet.id);
     // A folded call still needs a visible row to reopen its definition.
     const nested=site&&site.id===row.parent;
-    merged.set(fn.id,{...row,site,snippet,hidden:nested?candidate!.hidden:row.hidden});
+    merged.set(fn.id,{...row,site,snippet,displayTitle,hidden:nested?candidate!.hidden:row.hidden});
   }
   if(!hidden.size)return scope;
   const result:DisplayRow[]=[];
