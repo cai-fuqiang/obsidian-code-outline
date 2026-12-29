@@ -94,27 +94,60 @@ export function shareBindings(rows:Row[]):Binding[]{
     url:r.node?.entry.ref.url??"",digest:r.node?digest(r.node):""}));
 }
 
+const record=(value:unknown):value is Record<string,unknown>=>
+  typeof value==="object"&&value!==null&&!Array.isArray(value);
+const uuid=(v:unknown)=>typeof v==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+function validOrigin(origin:unknown){
+  if(!record(origin))return false;
+  if(origin.type==="basket"){
+    const pin=(p:unknown)=>record(p)&&typeof p.path==="string"&&typeof p.id==="string"&&typeof p.url==="string";
+    return Array.isArray(origin.choices)&&origin.choices.every((choice:unknown)=>record(choice)&&pin(choice.node)&&
+      (choice.via===undefined||record(choice.via)&&pin(choice.via.call)&&pin(choice.via.definition)));
+  }
+  if(typeof origin.path!=="string")return false;
+  if(origin.type==="flow")return Number.isInteger(origin.from)&&typeof origin.signature==="string";
+  return (origin.type==="tree"||origin.type==="single")&&typeof origin.id==="string";
+}
+
+function validPages(value:unknown){
+  return record(value)&&typeof value.repo==="string"&&typeof value.branch==="string"&&
+    (value.folder==="/"||value.folder==="/docs")&&typeof value.base==="string";
+}
+function validPublication(value:unknown){
+  if(!record(value)||!validPages(value.config)||typeof value.state!=="string"||
+    !["待核对","已上传","部署中","已上线","部署失败"].includes(value.state))return false;
+  return [value.remote,value.pending,value.live,value.previous].every(v=>v===undefined||
+    record(v)&&typeof v.sha==="string"&&/^[a-f0-9]{40}$/.test(v.sha)&&
+    typeof v.release==="string"&&/^[a-f0-9]{64}$/.test(v.release));
+}
+
+function parseRegistry(raw:string):Registry{
+  const data:unknown=JSON.parse(raw);
+  if(!record(data)||data.version!==1||!record(data.nodes)||!record(data.sources)||!record(data.shares)||
+     !Object.values(data.nodes).every(uuid)||!Object.values(data.sources).every(uuid)||
+     (data.pages!==undefined&&!validPages(data.pages))||
+     (data.publications!==undefined&&(!record(data.publications)||
+       !Object.entries(data.publications).every(([id,p])=>uuid(id)&&validPublication(p))))||
+     Object.entries(data.shares).some(([id,m])=>!uuid(id)||!record(m)||m.shareId!==id||
+       typeof m.title!=="string"||typeof m.intro!=="string"||!validOrigin(m.origin)||!Array.isArray(m.bindings)||
+       !m.bindings.every((b:unknown)=>record(b)&&uuid(b.stepId)&&typeof b.key==="string"&&
+         typeof b.signature==="string"&&typeof b.url==="string"&&typeof b.digest==="string"&&typeof b.selected==="boolean")))
+    throw Error("分享清单损坏或版本不支持，请恢复本机备份。");
+  return data as Registry;
+}
+
 export class ShareLibrary {
   private key:string;
   constructor(app:App,private storage=()=>window.localStorage){this.key="shares:"+noteScope(app,"library");}
   load():Registry{
     const raw=readState(this.storage(),this.key);
     if(raw==null)return emptyRegistry();
-    const data=JSON.parse(raw);
-    if(data?.version!==1||!data.nodes||!data.sources||!data.shares)throw Error("分享清单损坏或版本不支持，请恢复本机备份。");
-    return data;
+    return parseRegistry(raw);
   }
   save(data:Registry){writeState(this.storage(),this.key,JSON.stringify(data));}
   restore(raw:string){
     if(Object.keys(this.load().shares).length)throw Error("已有分享，请先核对清单。");
-    const data=JSON.parse(raw) as Registry;
-    const uuid=(v:string)=>typeof v==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
-    if(data?.version!==1||!data.nodes||!data.sources||!data.shares||
-      ![...Object.values(data.nodes),...Object.values(data.sources)].every(uuid)||
-      Object.entries(data.shares).some(([k,v])=>!uuid(k)||k!==v.shareId||typeof v.title!=="string"||
-        !["flow","single","tree","basket"].includes(v.origin.type)||!v.bindings.every(b=>uuid(b.stepId)&&typeof b.key==="string")))
-      throw Error("无效的分享清单。");
-    this.save(data);
+    this.save(parseRegistry(raw));
   }
   rebind(key:string,target:string,pin:Pin){
     const data=this.load();

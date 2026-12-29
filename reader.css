@@ -165,7 +165,7 @@
 }
 .co-reader button.co-type-jump code,.co-entry button.co-type-jump code {
   background:none;color:inherit;padding:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;
-  font-family:var(--co-mono);text-decoration:underline dotted;text-underline-offset:.2em;
+  font-family:var(--co-mono);border-bottom:1px dotted currentColor;
 }
 .co-type-jump svg {width:1em;height:1em;display:block}
 :is(.co-reader,.co-entry) button.co-type-jump:hover {background:var(--co-tint)}

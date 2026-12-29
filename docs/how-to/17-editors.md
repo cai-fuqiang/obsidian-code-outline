@@ -24,7 +24,7 @@ nvim -u NONE -i NONE -n -c 'lua vim.opt.rtp:prepend(vim.env.CO_ROOT); require("c
 
 ## LazyVim
 
-已经在用 LazyVim 时，先用上面的干净会话试通。要永久接入再在独立测试配置的 `lua/plugins/` 中引入 [lazyvim.lua](../../editors/lazyvim.lua)，保留仓库目录，已有同名文件别覆盖。重启，在 `:Lazy` 确认加载 `code-outline`。普通或可视模式按 `<leader>gy`。见[本地软链接和远端配置](../../README.md#neovim-与-lazyvim)。
+已经在用 LazyVim 时，先用上面的干净会话试通。要永久接入再在独立测试配置的 `lua/plugins/` 中引入 [lazyvim.lua](../../editors/lazyvim.lua)，保留仓库目录，已有同名文件别覆盖。重启，在 `:Lazy` 确认加载 `code-outline`。普通或可视模式按 `<leader>gy`。见[本地软链接和远端配置](../../README.zh-CN.md#neovim-与-lazyvim)。
 
 ## 核对复制结果
 

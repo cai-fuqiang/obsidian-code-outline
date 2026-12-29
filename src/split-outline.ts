@@ -75,6 +75,8 @@ export function outlineSourcePicker(root:HTMLElement,create:HTMLFormElement,cont
     fresh.setAttribute("aria-pressed",String(!move));
     existing.setAttribute("aria-pressed",String(move));
     create.hidden=move;
+    const focus=root.querySelector<HTMLButtonElement>(".co-editor-focus");
+    if(focus)focus.hidden=move;
     if(move)panel??=splitForm(root,context,close);
     if(panel)panel.form.hidden=!move;
     if(move)panel?.focus();

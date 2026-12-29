@@ -9,7 +9,7 @@ export function noteRenderer(app:App|undefined,view:EditorView|string,newTab=fal
     void app?.workspace.openLinkText(href,sourcePath,newTab || e.metaKey || e.ctrlKey);
   };
   let component: Component | undefined;
-  const markdown = (el:HTMLElement, text:string) => {
+  const renderMarkdown = (el:HTMLElement, text:string) => {
     if (!app || !text) { el.textContent = text; return; }
     if (!component) { component = new Component(); component.load(); }
     el.addClass("markdown-rendered");
@@ -24,5 +24,7 @@ export function noteRenderer(app:App|undefined,view:EditorView|string,newTab=fal
     });
     return rendered;
   };
-  return {app,sourcePath,markdown,openLink:app?openLink:undefined,unload:()=>component?.unload()};
+  // Rendering already falls back to plain text on failure. Only the live preview needs to wait.
+  const markdown=(el:HTMLElement,text:string)=>{void renderMarkdown(el,text);};
+  return {app,sourcePath,markdown,renderMarkdown,openLink:app?openLink:undefined,unload:()=>component?.unload()};
 }

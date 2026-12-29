@@ -86,6 +86,7 @@ test("detach carries the same draft, source selection and line notes, and saves 
   q('[data-mode="split"]').click();
   const panel=await detach();
   assert.equal(q("textarea",panel),input);
+  assert.equal(q(".co-detail-body",panel).dataset.mode,"split");
   assert.equal(q(".co-detail-preview",panel).textContent,input.value);
   assert.equal(q(".co-line-input",panel).value,"临时批注");
   assert.deepEqual(leaves[0].view.getState(),{});

@@ -52,13 +52,13 @@ export async function generate(selection:Selection,meta:{title:string;intro:stri
     const warn=(msg:string)=>warnings.push(where+" · "+msg);
     const cleaned=s.replace(/<!--[\s\S]*?(?:-->|$)|%%[\s\S]*?(?:%%|$)/g,()=>{warn("已排除隐藏标记");return "";})
       .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)\n]*\)/g,()=>{warn("附件或图片已排除");return "〔附件未分享〕";})
-      .replace(/\[\[([^|\]\n]+)(?:\|([^\]\n]*))?\]\]/g,(_,link,alias)=>{
+      .replace(/\[\[([^|\]\n]+)(?:\|([^\]\n]*))?\]\]/g,(_,link:string,alias:string|undefined)=>{
         const dest=path&&resolve(catalog.lookup(link,path));
         if(dest)return "["+(alias||"查看分析")+"](#node="+dest+")";
         external++;warn("双链目标未随本页分享");
         return (alias||"引用")+"（未随本页分享）";
       })
-      .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g,(all,label,url)=>{
+      .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g,(all,label:string,url:string)=>{
         if(/^#node=[a-f0-9-]+$/.test(url))return all;
         const ref=parseRef(url);
         if(ref&&!ref.repo.startsWith("local:")){warn("外部永久链接 "+ref.url);return all;}

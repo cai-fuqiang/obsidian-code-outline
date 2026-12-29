@@ -1,6 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { MarkdownView, Notice } from "obsidian";
+import { ItemView, MarkdownView, Notice } from "obsidian";
 import { blockLink } from "../archive";
 import { archiveNotice, retryLink, type ArchiveContext } from "../archive-service";
 import { filePath } from "../definitions";
@@ -41,7 +41,7 @@ export function createArchiveActions(ctx: Context) {
         try{
           const workspace=ctx.app.workspace;
           const active=(workspace.getActiveViewOfType(MarkdownView)?.editor as {cm?:EditorView})?.cm;
-          if((active!==source && workspace.activeLeaf?.view.getViewType()!==EDITOR_VIEW)||
+          if((active!==source && workspace.getActiveViewOfType(ItemView)?.getViewType()!==EDITOR_VIEW)||
             !selection||!source.state.selection.eq(selection)||!source.dom.isConnected||source.state.doc!==doc||source.state.readOnly||filePath(source)!==path)
             throw Error("原笔记已变化");
           const resolved=ctx.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);

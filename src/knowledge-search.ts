@@ -4,7 +4,14 @@ import {searchFields,type IndexedNode} from "./vault-index";
 export const identity=(n:IndexedNode)=>JSON.stringify([n.path,n.entry.id,n.entry.ref.url]);
 export const revision=(n:IndexedNode)=>n.entry.ref.repo.toLowerCase()+"@"+n.entry.ref.sha;
 const collator=new Intl.Collator(undefined,{numeric:true});
-export const compare=collator.compare;
+export const compare=(a:string,b:string)=>collator.compare(a,b);
+
+export function parseIdentity(key:string):[string,string,string]{
+  const parts:unknown=JSON.parse(key);
+  if(!Array.isArray(parts)||parts.length!==3||!parts.every(value=>typeof value==="string"))
+    throw Error("无效的节点标识。");
+  return [parts[0],parts[1],parts[2]];
+}
 export const fileKey=(n:IndexedNode)=>n.entry.ref.repo.toLowerCase()+"/"+n.entry.ref.path;
 
 export function nodeKind({entry:e}:IndexedNode){

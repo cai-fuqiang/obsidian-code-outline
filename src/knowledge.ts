@@ -17,7 +17,7 @@ import {noteScope} from "./reading-state";
 import {label} from "./ranges";
 import {Favorites} from "./organize";
 import {ReferenceCatalog} from "./reference-catalog";
-import {identity,revision,compare,searchRecord,nodeKind,fileLabels,fileKey,ranked,highlight,type Hit,type RecordData} from "./knowledge-search";
+import {identity,parseIdentity,revision,compare,searchRecord,nodeKind,fileLabels,fileKey,ranked,highlight,type Hit,type RecordData} from "./knowledge-search";
 import type {IndexedNode,IndexSnapshot,VaultIndex} from "./vault-index";
 
 export const KNOWLEDGE_VIEW="code-outline-knowledge";
@@ -97,6 +97,7 @@ export class KnowledgePanel {
   private get scope(){return JSON.stringify([this.mode,this.layout,this.version,this.status,this.kind]);}
   private scroll=new Map<string,number>();
   private lastScope="";
+  private lastEntries=false;
   private expand=new Map<string,boolean>();
   private favorites=new Set<string>();
   private selected=0;
@@ -119,7 +120,7 @@ export class KnowledgePanel {
     const layout=library.preference("layout");
     this.layout=layout==="tree"||layout==="entries"?layout:"list";
     try{
-      const entries=JSON.parse(library.preference("folds")||"[]");
+      const entries:unknown=JSON.parse(library.preference("folds")||"[]");
       if(Array.isArray(entries))for(const item of entries){
         if(Array.isArray(item)&&typeof item[0]==="string"&&typeof item[1]==="boolean")this.expand.set(item[0],item[1]);
       }
@@ -200,7 +201,7 @@ export class KnowledgePanel {
     this.render();
   }
   private keydown(e:KeyboardEvent){
-    if(e.isComposing||e.keyCode===229)return;
+    if(e.isComposing||e.key==="Process")return;
     if(e.key==="Escape"&&this.search.value){
       e.preventDefault();e.stopPropagation();this.search.value="";this.applyQuery();return;
     }
@@ -256,7 +257,7 @@ export class KnowledgePanel {
     const {entry:e,path}=node;
     const rev=e.ref.sha.slice(0,8),alias=node.version;
     const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
-    const row=host.createDiv("co-k-row");
+    const row=host.createDiv("co-k-row co-k-node-row");
     const b=row.createEl("button",{type:"button",cls:"co-k-node"});
     const decl=declaration(e);
     const type=decl?"struct "+decl.qualified:e.kind?kinds[e.kind].label:"普通节点";
@@ -264,6 +265,7 @@ export class KnowledgePanel {
     b.dataset.kind=kind;
     const id=identity(node);
     if(this.library.current===id&&!node.duplicateId&&!host.closest(".co-k-quick")){
+      row.addClass("co-k-current");
       b.setAttribute("aria-current","true");
       if(host.closest(".co-k-catalog"))this.currentRow=b;
     }
@@ -319,12 +321,13 @@ export class KnowledgePanel {
     }
     if(this.source&&!node.shared&&!node.duplicateId){
       const saved=this.favorites.has(id);
-      const star=iconButton(row,"star",(saved?"取消收藏 ":"收藏 ")+e.title,async()=>{
+      const toggle=async()=>{
         star.disabled=true;
         try{await this.library.toggleFavorite(node);}
         catch(err){new Notice(String(err));}
         finally{star.disabled=false;}
-      });
+      };
+      const star=iconButton(row,"star",(saved?"取消收藏 ":"收藏 ")+e.title,()=>void toggle());
       star.addClass("co-k-star");star.setAttribute("aria-pressed",String(saved));
     }
     return b;
@@ -335,7 +338,7 @@ export class KnowledgePanel {
     const sections=graph.sections();
     const marked=new Set([...graph.manual].map(identity));
     for(const [id,name] of service.marks)if(!marked.has(id)){
-      const [path,block,url]=JSON.parse(id);
+      const [path,block,url]=parseIdentity(id);
       const row=host.createDiv("co-k-row");
       row.createSpan({cls:"co-k-label",text:"失效入口 · "+(name||block)+" · "+path,attr:{title:path+"#^"+block+"\n"+url}});
       iconButton(row,"link","重新绑定入口",()=>service.repair(id));
@@ -396,7 +399,7 @@ export class KnowledgePanel {
   private saveScroll(){
     if(!this.lastScope)return;
     this.scroll.set(this.lastScope,this.result.scrollTop);
-    if(JSON.parse(this.lastScope)[1]==="entries")this.library.save("scroll:"+this.lastScope,String(this.result.scrollTop));
+    if(this.lastEntries)this.library.save("scroll:"+this.lastScope,String(this.result.scrollTop));
   }
   private persistFolds(){
     this.library.save("folds",JSON.stringify([...this.expand].slice(-500)));
@@ -496,7 +499,7 @@ export class KnowledgePanel {
       this.folder(this.result,"quick:saved","收藏","star",saved.length+missing.length,true,body=>{
         for(const n of saved)this.node(body,n);
         for(const id of missing){
-          const [path,block,url]=JSON.parse(id);
+          const [path,block,url]=parseIdentity(id);
           const row=body.createDiv("co-k-row");
           const label=row.createSpan({cls:"co-k-label",text:"待核对 · "+path+"#^"+block});
           label.title="运行「查看收藏的分析节点」修复\n"+url;
@@ -543,6 +546,7 @@ export class KnowledgePanel {
     this.lastSearch=searchKey;
     this.saveScroll();
     this.lastScope=this.query?"":this.scope;
+    this.lastEntries=this.layout==="entries";
     const scroll=sameSearch?result.scrollTop:this.scroll.get(this.lastScope)||Number(this.library.preference("scroll:"+this.lastScope))||0;
     this.currentRow=undefined;this.nextPage=undefined;
     this.search.removeAttribute("aria-activedescendant");

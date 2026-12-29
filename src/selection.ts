@@ -456,6 +456,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       inlineNote(brief,note || prose.split("\n",1)[0],render?.openLink);
       // Links must be independently focusable, outside the fold button.
       if(brief.querySelector("a")){
+        chip.addClass("co-linked-brief");
         chip.append(brief);
         toggle.setAttribute("aria-label",label(ref)+" "+brief.textContent);
         brief.onclick=e=>{
@@ -510,7 +511,10 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
         // Simple mode retains the definition caption. Detailed mode can show both names.
         caption.textContent=distinct?title:labels.get(child)||title;
         summary.dataset.range=label(ref);
-        if(distinct)summary.createSpan({cls:"co-site-title",text:site});
+        if(distinct){
+          caption.addClass("co-alt-caption");
+          summary.createSpan({cls:"co-site-title",text:site});
+        }
       }
       const row=chip.createSpan({cls:"co-definition-row"});
       row.dataset.color=definition.style.color;
@@ -526,10 +530,12 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       if(brief){
         const openLink=sourcePath?noteRenderer(render?.app,sourcePath).openLink:render?.openLink;
         inlineNote(body.createSpan({cls:"co-embedded-note"}),brief,openLink);
+        if(body.querySelector("a"))body.addClass("co-linked-brief");
       }
       if(definition.status)styleStatus(info.createSpan({cls:"co-embedded-status"}),definition.status);
       if(follow){
         follow.setAttribute("aria-description",[title,definition.ref.path,range].filter(Boolean).join(" · "));
+        row.addClass("co-with-target");
         row.append(follow);
       }
     });

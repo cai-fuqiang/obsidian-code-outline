@@ -69,6 +69,7 @@ test("standalone reader treats source as text, rejects stale source, navigates t
   }});
   t.after(()=>dom.window.close());
   const w=dom.window,d=w.document;
+  assert.equal(d.querySelector(".item.current .name"),d.querySelector(".name"));
   assert.equal(w.leak,undefined);assert.equal(d.querySelectorAll('img,a[href^="javascript"]').length,0);
   assert.match(d.querySelector(".row code").textContent,/window.leak/);
   assert.equal(d.querySelector("details strong").textContent,"说明");
@@ -76,6 +77,7 @@ test("standalone reader treats source as text, rejects stale source, navigates t
   await new Promise(r=>setTimeout(r,30));
   d.querySelector('[aria-label="定位 L1683"]').click();
   await new Promise(r=>setTimeout(r,30));
+  assert.equal(d.querySelector(".item.current .name"),d.querySelectorAll(".name")[5]);
   assert.match(w.location.hash,/line=1683/);assert.equal(d.querySelector(".target .number").textContent,"1683");
   w.location.hash=w.location.hash.replace(/source=[^&]+/,"source=old");
   await new Promise(r=>setTimeout(r,30));
@@ -86,6 +88,7 @@ test("exclusive save keeps existing bytes on collision and cancellation",async t
   const dir=fs.mkdtempSync(require("node:os").tmpdir()+"/co-save-");
   t.after(()=>fs.rmSync(dir,{recursive:true}));
   assert.throws(()=>a.htmlName("../outside.html"));
+  for(const code of [0,10,31])assert.throws(()=>a.htmlName("a"+String.fromCharCode(code)+"b"));
   await a.writeNew(dir,"page","old",()=>{});
   await assert.rejects(a.writeNew(dir,"page.html","new",()=>{}),/同名/);
   await assert.rejects(a.writeNew(dir,"cancel","cancel",()=>{throw Error("cancel")}));

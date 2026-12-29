@@ -290,7 +290,7 @@
   container:co-editor / inline-size;display:flex;flex-direction:column;height:100%;min-height:260px;
   font-size:clamp(14px,1.05vw,16px);background:var(--co-bg);
 }
-.co-node-editor [hidden] {display:none!important}
+body .co-modal.co-node-editor [hidden] {display:none}
 .co-editor-header,.co-detail-bar {display:flex;align-items:center;gap:.55em;flex-wrap:wrap}
 .co-editor-header {padding:0 2em .75em 0;border-bottom:1px solid var(--co-line)}
 .co-editor-header h2 {font-size:1.22em;margin:0}
@@ -301,7 +301,6 @@
 .co-editor-popout svg {width:1.08em;height:1.08em}
 .co-editor-header button:is(.co-editor-popout,.co-editor-focus):hover {background:var(--co-tint)}
 .co-editor-header button.co-editor-focus {margin-inline-start:auto}
-.co-node-editor:has(.co-node-form[hidden]) .co-editor-focus {display:none}
 .co-node-editor .co-outline-modes {margin-top:.7em}
 .co-node-editor .co-split-outline {overflow:auto}
 .co-node-form {min-height:0;flex:1;display:flex;flex-direction:column}
@@ -338,7 +337,7 @@
 .co-detail-preview :is(pre,table) {max-width:100%;overflow:auto}
 @container co-detail (max-width:560px) {
   .co-detail-body {grid-auto-flow:row}
-  .co-node-editor:not(.co-writing) .co-detail-body:has(textarea:not([hidden]) + .co-detail-preview:not([hidden])) > * {height:clamp(9em,22vh,20em)}
+  .co-node-editor:not(.co-writing) .co-detail-body[data-mode=split] > * {height:clamp(9em,22vh,20em)}
 }
 @container co-editor (max-width:800px) {
   .co-editor-body {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0}

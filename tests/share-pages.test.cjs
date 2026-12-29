@@ -43,6 +43,31 @@ function fake(){
  return t;
 }
 
+test("public deployment reads use the host, exclude credentials and ignore error bodies",async t=>{
+ const {host}=require("./host.cjs");
+ const loc=target.url+"?v="+"1".repeat(64);
+ const request=t.mock.method(host,"requestUrl",async()=>({status:200,text:"public"}));
+ assert.equal(await a.github.page(loc),"public");
+ assert.deepEqual(request.mock.calls[0].arguments,[{url:loc,throw:false,headers:{"Cache-Control":"no-cache"}}]);
+ request.mock.mockImplementation(async()=>({status:404,text:"unpublished"}));
+ assert.equal(await a.github.page(loc),"");
+});
+
+test("invalid saved share selections are rejected before loading or replacing the registry",()=>{
+ const bad={...a.emptyRegistry(),shares:{[id]:{shareId:id,title:"note",intro:"",origin,bindings:[
+   {stepId:a.publicId(),key:"key",signature:"",url:"",digest:"",selected:"false"}
+ ]}}};
+ for(const value of [bad,{...a.emptyRegistry(),nodes:[]},{...a.emptyRegistry(),sources:{x:null}},
+   {...a.emptyRegistry(),publications:{[id]:{...a.initialPublication(config),remote:{sha:42}}}}]){
+   let raw=null;
+   const lib=new a.ShareLibrary({},()=>({getItem:()=>raw,setItem:(_,v)=>raw=v}));
+   assert.throws(()=>lib.restore(JSON.stringify(value)),/清单/);
+   assert.equal(raw,null);
+   raw=JSON.stringify(value);
+   assert.throws(()=>lib.load(),/清单/);
+ }
+});
+
 test("Pages root and docs, first upload, two revisions, stable article, deployment and rollback",async()=>{
  const t=fake();
  assert.equal(target.path,"docs/articles/"+id+"/index.html");

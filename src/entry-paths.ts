@@ -1,7 +1,7 @@
 import {App,Notice} from "obsidian";
 import {CodeOutlineModal} from "./modal-base";
 import {IndexModal} from "./index-modal";
-import {identity} from "./knowledge-search";
+import {identity,parseIdentity} from "./knowledge-search";
 import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
 import {definition,ReadingGraph,type Route} from "./reading-entries";
@@ -27,9 +27,13 @@ export class EntryService {
   constructor(readonly app:App,private index:VaultIndex,readonly navigate:Navigate){
     this.key="reading-entries:"+noteScope(app,"library");
     try{
-      const entries=JSON.parse(readState(window.localStorage,this.key)||"[]");
-      for(const {path,id,url,name} of entries){
-        if([path,id,url,name].every(s=>typeof s==="string"))this.marks.set(JSON.stringify([path,id,url]),name);
+      const entries:unknown=JSON.parse(readState(window.localStorage,this.key)||"[]");
+      if(!Array.isArray(entries))throw Error("无效的阅读入口列表。");
+      for(const item of entries as unknown[]){
+        if(!item||typeof item!=="object"||!("path" in item)||!("id" in item)||!("url" in item)||!("name" in item))continue;
+        const {path,id,url,name}=item;
+        if(typeof path==="string"&&typeof id==="string"&&typeof url==="string"&&typeof name==="string")
+          this.marks.set(JSON.stringify([path,id,url]),name);
       }
     }catch{this.temporary=true;}
   }
@@ -49,7 +53,7 @@ export class EntryService {
     try{
       if(this.temporary||!window.localStorage)throw Error();
       writeState(window.localStorage,this.key,JSON.stringify([...this.marks].map(([key,name])=>{
-        const [path,id,url]=JSON.parse(key);return {path,id,url,name};
+        const [path,id,url]=parseIdentity(key);return {path,id,url,name};
       })));
     }catch{new Notice("本机入口存储不可用，修改仅在本次会话有效。");}
     this.listeners.forEach(f=>f());
@@ -67,7 +71,7 @@ export class EntryService {
     this.marks.set(id,name.trim());this.save();
   }
   repair(id:string){
-    new IndexModal(this.app,"重新绑定阅读入口 · "+(this.marks.get(id)||JSON.parse(id)[1]),async()=>{
+    new IndexModal(this.app,"重新绑定阅读入口 · "+(this.marks.get(id)||parseIdentity(id)[1]),async()=>{
       const snap=await this.index.refresh();
       return {...snap,nodes:snap.nodes.filter(n=>n.entry.kind==="function"&&!n.duplicateId&&!n.entry.unsafeMetadata)};
     },n=>this.set(n,this.marks.get(id)||"",id)).open();

@@ -78,7 +78,7 @@ export function receiverHint(lines:string[],call:Ref,name:string){
 }
 
 export function sourceFile(call:Ref,path:string){
-  if(path.includes("\\")||/[\x00-\x1f]/.test(path))return;
+  if(path.includes("\\")||Array.from(path).some(c=>c.charCodeAt(0)<32))return;
   const base=call.url.split("/blob/")[0]+"/blob/"+call.sha+"/";
   return parseRef(base+path.split("/").map(encodeURIComponent).join("/")+"#L1")??undefined;
 }

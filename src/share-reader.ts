@@ -1,8 +1,14 @@
 import type {Article,Analysis,Step,Source} from "./share-data";
 import {Lexer,type Token} from "marked";
-import {notes} from "./inline-note";
+import {notes,noteTokens} from "./inline-note";
 
-const data:Article=JSON.parse(document.getElementById("article")!.textContent!);
+// This script runs in a standalone HTML document, without Obsidian globals.
+const doc=window.document;
+const raw=doc.getElementById("article")?.textContent;
+if(!raw)throw Error("缺少分享内容。");
+const data=JSON.parse(raw) as Article;
+if(data?.version!==1||!Array.isArray(data.steps)||!data.steps.length||!Array.isArray(data.nodes)||!Array.isArray(data.sources))
+  throw Error("分享内容损坏或版本不支持。");
 const nodes=new Map(data.nodes.map(n=>[n.nodeId,n]));
 const files=new Map(data.sources.map(s=>[s.sourceId,s]));
 const steps=new Map(data.steps.map(s=>[s.stepId,s]));
@@ -18,7 +24,7 @@ for(const s of data.steps){
 const analysis=(s:Step)=>nodes.get(s.nodeId)!;
 const range=(n:Analysis)=>"L"+n.start+(n.start===n.end?"":"–"+n.end);
 function el<K extends keyof HTMLElementTagNameMap>(root:HTMLElement,tag:K,cls="",text=""){
-  const child=document.createElement(tag);
+  const child=root.ownerDocument.createElement(tag);
   child.className=cls;child.textContent=text;root.append(child);return child;
 }
 function button(root:HTMLElement,name:string,action:()=>void,cls=""){
@@ -33,13 +39,13 @@ function external(root:HTMLElement,name:string,url:string){
 }
 // Allow only text and a small vocabulary of generated DOM nodes. Never parse author HTML.
 function render(root:HTMLElement,tokens:Token[]){
-  for(const t of tokens){
+  for(const t of noteTokens(tokens)){
     switch(t.type){
       case "space":break;
       case "br":el(root,"br");break;
       case "strong":case "em":case "del":case "mark":case "blockquote":
-        render(el(root,t.type),t.tokens!);break;
-      case "heading":case "paragraph":render(el(root,t.type==="heading"?"h3":"p"),t.tokens!);break;
+        render(el(root,t.type),t.tokens);break;
+      case "heading":case "paragraph":render(el(root,t.type==="heading"?"h3":"p"),t.tokens);break;
       case "code":el(el(root,"pre"),"code","",t.text);break;
       case "codespan":el(root,"code","",t.text);break;
       case "list":{
@@ -65,25 +71,25 @@ function markdown(root:HTMLElement,value:string,cls=""){
   try{render(box,Lexer.lex(value,notes.defaults));}catch{box.textContent=value;}
 }
 
-const bar=el(document.body,"header");
-const toggle=button(bar,"☰",()=>drawer(!document.body.classList.contains("open")),"icon");
+const bar=el(doc.body,"header");
+const toggle=button(bar,"☰",()=>drawer(!doc.body.classList.contains("open")),"icon");
 toggle.title="切换大纲";toggle.setAttribute("aria-label",toggle.title);
 el(bar,"b","brand","Code Outline");
 const back=button(bar,"←",()=>travel(-1),"icon"),forward=button(bar,"→",()=>travel(1),"icon");
 back.title="后退";forward.title="前进";
 el(bar,"h1","",data.title);
 const theme=button(bar,"◐",()=>{
-  const dark=getComputedStyle(document.documentElement).colorScheme==="dark";
-  document.documentElement.dataset.theme=dark?"light":"dark";
+  const dark=getComputedStyle(doc.documentElement).colorScheme==="dark";
+  doc.documentElement.dataset.theme=dark?"light":"dark";
 },"icon");
 theme.title="切换明暗主题";
 const copy=button(bar,"复制定位",()=>void copyPosition(),"copy");
-const shell=el(document.body,"main"),nav=el(shell,"nav"),pane=el(shell,"article");
-const shade=button(shell,"关闭大纲",()=>drawer(false),"shade");
+const shell=el(doc.body,"main"),nav=el(shell,"nav"),pane=el(shell,"article");
+button(shell,"关闭大纲",()=>drawer(false),"shade");
 const small=()=>matchMedia("(max-width: 760px)").matches;
 function drawer(open:boolean){
-  if(!small()){document.body.classList.toggle("hide");return;}
-  document.body.classList.toggle("open",open);
+  if(!small()){doc.body.classList.toggle("hide");return;}
+  doc.body.classList.toggle("open",open);
   if(open)items.get(current)?.name.focus();else toggle.focus();
 }
 const head=el(nav,"section","intro");
@@ -122,7 +128,9 @@ function refreshTree(){
     row.hidden=s.depth>hidden;
     if(!row.hidden&&folded.has(s))hidden=s.depth;
     if(arrow){arrow.textContent=folded.has(s)?"›":"⌄";arrow.setAttribute("aria-expanded",String(!folded.has(s)));}
-    if(s===current&&!error.textContent)name.setAttribute("aria-current","true");else name.removeAttribute("aria-current");
+    const active=s===current&&!error.textContent;
+    row.classList.toggle("current",active);
+    if(active)name.setAttribute("aria-current","true");else name.removeAttribute("aria-current");
   }
   foldAll.textContent=folded.size?"展开全部":"折叠全部";
 }
@@ -211,7 +219,7 @@ function paint(root:HTMLElement,value:string){
   const tokens=/(\/\/.*|\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*"|\b(?:if|else|for|while|switch|case|break|return|static|const|struct|enum|unsigned|int|void|char|bool|long|let|fn|mut|pub|impl|match|true|false|NULL)\b|\b\d+\b|\b\w+(?=\())/g;
   let pos=0;
   for(const m of value.matchAll(tokens)){
-    const i=m.index!;root.append(value.slice(pos,i));pos=i+m[0].length;
+    const i=m.index;root.append(value.slice(pos,i));pos=i+m[0].length;
     el(root,"span",m[0][0]==="/"?"comment":m[0][0]==='"'?"string":value[pos]==="("?"function":"keyword",m[0]);
   }
   root.append(value.slice(pos));
@@ -241,6 +249,7 @@ function showCode(offset?:number){
         num.setAttribute("aria-label","定位 L"+l);
         paint(el(row,"code"),p.lines[j]);
         for(const [owner,text] of idx.notes.get(l)??[]){
+          row.classList.add("annotated");
           const note=el(row,"aside");
           button(note,owner.title,()=>go(occurrences.get(owner.nodeId)![0],l),"link");
           markdown(note,text);
@@ -264,7 +273,7 @@ function fragment(s:Step,l?:number){
   return "#node="+s.nodeId+"&source="+n.sourceId+"&step="+s.stepId+(l?"&line="+l:"");
 }
 function go(s:Step,l?:number){
-  if(small()&&document.body.classList.contains("open"))drawer(false);
+  if(small()&&doc.body.classList.contains("open"))drawer(false);
   const hash=fragment(s,l);
   if(location.protocol==="about:"){
     if(previewHistory[cursor]!==hash)previewHistory.splice(++cursor,Infinity,hash);
@@ -300,7 +309,7 @@ function restore(){
 async function copyPosition(){
   const hash=fragment(current,line);
   const url=location.protocol==="https:"&&window.top===window.self?location.origin+location.pathname+hash:hash;
-  try{await navigator.clipboard.writeText(url);copy.textContent="已复制";setTimeout(()=>copy.textContent="复制定位",1500);}
+  try{await navigator.clipboard.writeText(url);copy.textContent="已复制";window.setTimeout(()=>copy.textContent="复制定位",1500);}
   catch{
     const fallback=el(bar,"input");fallback.value=url;fallback.setAttribute("aria-label","复制定位");
     fallback.select();fallback.onblur=()=>fallback.remove();

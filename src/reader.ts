@@ -213,7 +213,7 @@ export class FunctionReader extends CodeOutlineModal {
     const service=this.actions.entries;
     if(service){
       const trace=this.traceButton=control(bar,"route","追溯入口",()=>service.show(this.currentNode(),trace));
-      const toggle=this.routeToggle=control(bar,"waypoints","入口路径",()=>{
+      this.routeToggle=control(bar,"waypoints","入口路径",()=>{
         box.hidden=!box.hidden;this.drawEntryRoute();
       });
       const box=this.routeBox=host.createDiv("co-reader-route");box.hidden=true;

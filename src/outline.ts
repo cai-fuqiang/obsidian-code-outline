@@ -327,7 +327,7 @@ export function outlineExtension(
         };
       }
       if (entry.note) markdown(site?.note?note.createDiv():note,entry.note);
-      else if(!site?.note){note.addClass("co-note-empty");note.textContent = "添加注释";}
+      else if(!site?.note){row.addClass("co-row-empty-note");note.addClass("co-note-empty");note.textContent = "添加注释";}
       editOnDoubleClick(note);
       note.onkeydown = e => {
         if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(site?.note&&!entry.note?site:entry,view);}

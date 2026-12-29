@@ -140,7 +140,7 @@
 .co-preview .co-embedded-title[aria-expanded=false]::before {content:"▸"}
 .co-preview .co-embedded-label {font-weight:550;margin-inline-end:.5em}
 .co-preview .co-embedded-note {color:var(--co-soft)}
-.co-preview .co-embedded:has(> .co-embedded-note) button.co-embedded-title {flex:none;gap:0}
+.co-preview .co-embedded.co-linked-brief button.co-embedded-title {flex:none;gap:0}
 .co-preview .co-embedded > .co-embedded-note {flex:1;min-width:0;overflow-wrap:anywhere;cursor:pointer}
 .co-preview .co-embedded-note code {
   font:.95em var(--co-mono);line-height:inherit;white-space:pre-wrap;overflow-wrap:anywhere;
@@ -306,12 +306,13 @@
 }
 /* One folding control per call. Its linked definition has its own reading row. */
 .co-preview :is(.co-call-tag,.co-site-title,.co-definition-info) {display:none}
-.co-preview .co-definition-row {display:contents}
+.co-preview .co-definition-row {display:none}
+.co-preview .co-definition-row.co-with-target {display:inline-flex;flex:none}
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-linked-call {
   container:co-linked / inline-size;flex-wrap:wrap;row-gap:0;
 }
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) :is(.co-site-title,.co-call-tag) {display:inline}
-.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-embedded-label:has(+ .co-site-title) {display:none}
+.co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-embedded-label.co-alt-caption {display:none}
 .co-preview :is(.co-call-tag,.co-definition-tag) {flex:none;font-size:.86em;font-weight:600;white-space:nowrap}
 .co-preview :is(.co-site-title,.co-definition-title) {font:500 .9em var(--co-mono)}
 .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-row {
@@ -325,15 +326,14 @@
 .co-preview .co-definition-file {max-width:8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .co-preview :is(.co-definition-file,.co-definition-range) {font:.85em var(--co-mono);color:var(--co-soft);white-space:nowrap}
 .co-preview .co-definition-body {flex:1;min-width:0;overflow-wrap:anywhere}
-.co-preview .co-definition-body:not(:empty,:has(a)) {
+.co-preview .co-definition-body:not(:empty,.co-linked-brief) {
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
 .co-preview .co-definition-title:not(:last-child) {margin-inline-end:.55em}
 .co-preview .co-definition-row button.co-call-target {color:inherit;align-self:center}
 @container co-linked (max-width:31em) {
-  .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {display:contents}
-  .co-preview .co-linked-call .co-definition-row {flex-wrap:wrap;row-gap:0}
-  .co-preview .co-definition-row .co-call-target {margin-inline-start:auto}
+  .co-preview [data-annotation-mode=detailed]:not(.co-hide-annotations) .co-definition-info {flex-wrap:wrap;row-gap:0}
+  .co-preview .co-definition-row button.co-call-target {align-self:flex-start}
   .co-preview .co-definition-body {order:1;flex-basis:100%}
   .co-preview .co-definition-body:empty {display:none}
 }

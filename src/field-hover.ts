@@ -26,7 +26,7 @@ export function fieldHover(host:HTMLElement,list:HTMLElement,renderer:()=>Return
     }});
     const dot=trigger.createSpan({cls:"co-field-status",attr:{"aria-hidden":"true"}});
     if(entry.status)styleStatus(dot,entry.status);
-    const panel=doc.createElement("div");
+    const panel=doc.adoptNode(createDiv());
     panel.className="co-field-card";panel.tabIndex=-1;
     panel.setAttribute("role","dialog");
     panel.setAttribute("aria-label",caption+" 详情");

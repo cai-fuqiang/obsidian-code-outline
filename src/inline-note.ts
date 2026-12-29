@@ -1,4 +1,10 @@
-import {Lexer, Marked, type Token} from "marked";
+import {Lexer, Marked, type MarkedToken, type Token} from "marked";
+
+// This lexer registers only these two extensions. Narrow Marked's open-ended
+// Generic token at this boundary so both renderers get discriminated fields.
+type NoteToken=MarkedToken | {type:"wiki";raw:string;href:string;text:string}
+  | {type:"mark";raw:string;tokens:Token[]};
+export const noteTokens=(tokens:Token[])=>tokens as NoteToken[];
 
 export type OpenLink=(href:string,event:MouseEvent)=>void;
 
@@ -8,7 +14,7 @@ export const notes=new Marked({extensions:[{
   name:"annotation",level:"inline",
   start:src=>src.search(/==|!?\[\[/),
   tokenizer(src){
-    const wiki=/^(!?)\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/.exec(src);
+    const wiki=/^(!?)\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]/.exec(src);
     if(wiki){
       const [raw,embed,href,alias]=wiki;
       if(embed)return {type:"text",raw,text:raw};
@@ -20,15 +26,15 @@ export const notes=new Marked({extensions:[{
 }]});
 
 export function inlineNote(el:HTMLElement,text:string,openLink?:OpenLink){
-  if(!/[`*_~\\\[]|==|https?:\/\/|www\./i.test(text)){el.textContent=text;return;}
+  if(!/[`*_~\\[]|==|https?:\/\/|www\./i.test(text)){el.textContent=text;return;}
   function append(parent:HTMLElement,tokens:Token[],inLink=false){
-    for(const token of tokens){
+    for(const token of noteTokens(tokens)){
       switch(token.type){
         case "codespan":
           parent.createEl("code",{text:token.text});
           break;
         case "strong":case "em":case "del":case "mark":
-          append(parent.createEl(token.type),token.tokens!,inLink);
+          append(parent.createEl(token.type),token.tokens,inLink);
           break;
         case "wiki":case "link":{
           const href=token.href.trim();
@@ -49,7 +55,7 @@ export function inlineNote(el:HTMLElement,text:string,openLink?:OpenLink){
             link.onclick=e=>openLink!(href,e);
           }
           if(token.type==="wiki")link.textContent=token.text;
-          else append(link,token.tokens!,true);
+          else append(link,token.tokens,true);
           break;
         }
         case "escape":case "text":parent.append(token.text);break;

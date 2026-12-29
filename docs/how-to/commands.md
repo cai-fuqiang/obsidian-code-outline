@@ -84,6 +84,6 @@
 
 ### 两种编辑器共用的命令
 
-- [URI 查询](../../README.md#通过-obsidian-打开查询和记录)用 `:CodeOutlineFind` 查位置、`:CodeOutlinePreview` 预览、`:CodeOutlineFunction` 限所属函数、`:CodeOutlineFile` 限文件、`:CodeOutlineJump` 跳分析、`:CodeOutlineReferences` 查引用、`:CodeOutlineLink` 复制块双链、`:CodeOutlineRecord` 归档预览。
+- [URI 查询](../../README.zh-CN.md#通过-obsidian-打开查询和记录)用 `:CodeOutlineFind` 查位置、`:CodeOutlinePreview` 预览、`:CodeOutlineFunction` 限所属函数、`:CodeOutlineFile` 限文件、`:CodeOutlineJump` 跳分析、`:CodeOutlineReferences` 查引用、`:CodeOutlineLink` 复制块双链、`:CodeOutlineRecord` 归档预览。
 - [本机联动](17-editors.md#可选联动)用 `:CodeOutlineQuickNote` 排队、`:CodeOutlineRefresh` 刷新、`:CodeOutlineListen` 监听。空闲映射 `<leader>cn / cp / co / cr` 对应草稿、预览、跳转、引用。
 - [送审](18-candidates.md#手动选区)用 `:CodeOutlineRelationStart`（show / clear）及 `:CodeOutlineCandidates`（selection / quickfix / send / status）。definition 和 implementation 只适用于有相应语言服务的 Neovim。

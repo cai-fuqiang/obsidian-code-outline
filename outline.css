@@ -221,7 +221,7 @@
   .co-entry .co-row:not(:hover,:focus-within) .co-left :is(.co-call-target,.co-site-location) {opacity:0;pointer-events:none}
 }
 @container (min-width:621px) {
-  .co-entry .co-row:has(.co-note-empty) {grid-template-columns:minmax(0,1fr) 7em 12em}
+  .co-entry .co-row.co-row-empty-note {grid-template-columns:minmax(0,1fr) 7em 12em}
 }
 
 /* A flow shows one level. Keep notes, source anchors and drill-down controls aligned. */

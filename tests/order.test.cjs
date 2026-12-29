@@ -239,6 +239,7 @@ test("new outline can search another group for an existing node and preserves th
   const draft=q(".co-modal input");
   draft.value=base+"1";
   q(".co-use-existing").click();
+  assert(q(".co-editor-focus").hidden);
   const panel=q(".co-split-outline"),search=q(".co-split-search",panel),select=q(".co-split-select",panel);
   assert(q('option[value="co-other"]',select).disabled);
   search.value="CO-BRANCH";search.dispatchEvent(new window.Event("input"));
@@ -246,6 +247,7 @@ test("new outline can search another group for an existing node and preserves th
   q(".co-outline-input",panel).value="单独分析";
   q(".co-outline-modes button").click();
   assert.equal(draft.value,base+"1");assert(panel.hidden);
+  assert(!q(".co-editor-focus").hidden);
   q(".co-use-existing").click();
   q(".mod-cta",panel).click();
   assert.equal(tree().markers[1].heading.title,"单独分析");

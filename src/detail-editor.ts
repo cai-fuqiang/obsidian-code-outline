@@ -33,13 +33,14 @@ export function detailEditor(parent:HTMLElement, app:App, initial:string, path:(
     // Each render owns its target. Slow embeds from an old draft cannot update the new one.
     renderer=noteRenderer(app,path(),true);
     const target=preview.createDiv();
-    void renderer.markdown(target,input.value)?.then(()=>{
+    void renderer.renderMarkdown(target,input.value)?.then(()=>{
       if(target.parentElement===preview)preview.scrollTop=atEnd?preview.scrollHeight:top;
     });
   };
   const select=(mode:Mode)=>{
     for(const button of modes.querySelectorAll("button"))
       button.setAttribute("aria-pressed",String(button.dataset.mode===mode));
+    body.dataset.mode=mode;
     input.hidden=mode==="preview";
     preview.hidden=mode==="edit";
     refresh();

@@ -1,3 +1,5 @@
+import {requestUrl} from "obsidian";
+
 export type Pages={repo:string;branch:string;folder:"/"|"/docs";base:string};
 type Version={sha:string;release:string};
 export type Publication={config:Pages;remote?:Version;pending?:Version;live?:Version;previous?:Version;
@@ -50,9 +52,13 @@ export const github:Transport={
     });
   },
   async page(url){
-    const response=await fetch(url,{credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",
-      cache:"no-store",signal:AbortSignal.timeout(12000)});
-    return response.ok?response.text():"";
+    // Only check the public Pages destination. Never pass GitHub CLI credentials here.
+    let timer:number|undefined;
+    try{
+      const timeout=new Promise<undefined>(resolve=>{timer=window.setTimeout(()=>resolve(undefined),12000);});
+      const response=await Promise.race([requestUrl({url,throw:false,headers:{"Cache-Control":"no-cache"}}),timeout]);
+      return response?.status===200?response.text:"";
+    }finally{window.clearTimeout(timer);}
   }
 };
 function validate(c:Pages){
@@ -126,6 +132,7 @@ export async function checkDeployment(t:Transport,id:string,p:Publication,save:S
   const c=p.config,{url}=destination(c,id);
   p=await inspect(t,id,p,save);
   if(p.pending||!p.remote)throw Error("尚未发现这次上传，请核对网络并重试。");
+  if(!/^[a-f0-9]{64}$/.test(p.remote.release))throw Error("分享版本标识无效。");
   const page=await t.page(url+"?v="+p.remote.release).catch(()=>"");
   if(page&&page.includes('<meta name="code-outline-release" content="'+p.remote.release+'">')&&blob(page)===p.remote.sha){
     p={...p,state:"已上线",previous:p.live?.sha===p.remote.sha?p.previous:p.live,live:p.remote};
