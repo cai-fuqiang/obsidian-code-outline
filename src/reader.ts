@@ -1,5 +1,5 @@
 import {annotationDefinitions,inlineDefinition,expandable} from "./inline-definition";
-import {breadcrumbs,continuation} from "./reader-path";
+import {breadcrumbs,continuation,flowPath} from "./reader-path";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {drawRoute,type EntryService} from "./entry-paths";
@@ -48,6 +48,7 @@ type Frame=Destination & {
 };
 type Actions = {
   entries?:EntryService;
+  saveFlow?:()=>void;
   excerpts?:BasketControls;
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
@@ -231,6 +232,7 @@ export class FunctionReader extends CodeOutlineModal {
       if(this.routeBox)this.pathObserver.observe(this.routeBox);
     }
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
+    if(this.actions.saveFlow)control(bar,"list-plus","保存当前阅读路径为流程",this.actions.saveFlow);
     if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
     control(bar,"x","退出阅读",()=>this.close());
     this.list=shell.createDiv({cls:"co-reader-list"});
@@ -338,6 +340,12 @@ export class FunctionReader extends CodeOutlineModal {
   private revealCrumb(){
     const active=this.crumbs.querySelector<HTMLElement>("[aria-current]");
     if(active)this.crumbs.scrollLeft=active.offsetLeft-(this.crumbs.clientWidth-active.offsetWidth)/2;
+  }
+
+  flowNodes(){
+    const frames=this.pathFrames().slice(0,this.trail.length+1);
+    frames.at(-1)!.branch=this.outlinePath(this.currentEntry());
+    return flowPath(frames,this.route);
   }
 
   private pathFrames(){

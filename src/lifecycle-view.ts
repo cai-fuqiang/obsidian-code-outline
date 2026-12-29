@@ -85,6 +85,7 @@ export class LifeView extends CodeOutlineModal{
         const n=catalog.lookup(l.link,this.path),life=l.context?.life;
         if(narrow&&!life?.error&&!life?.records.some(r=>names.includes(r.alias)))continue;
         const row=list?list.createEl("li",{attr:{value:String(i+1)}}):rows!.createEl("tr");
+        row.dataset.stepId=l.id;
         const title=row.createEl(list?"div":"th",{text:(i+1)+" · "+(n?.entry.title||l.link),cls:"co-life-title"});
         title.createEl("button",{text:"来源步骤"}).onclick=()=>{
           try{this.step(i);this.close();}catch(e){new Notice(String(e));}

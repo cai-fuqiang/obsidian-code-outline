@@ -1,4 +1,4 @@
-# Code Outline 1.6.0 中文指南
+# Code Outline 1.7.0 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 

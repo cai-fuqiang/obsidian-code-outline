@@ -1,4 +1,5 @@
 import {LifeView} from "./lifecycle-view";
+import {copyFlow} from "./reference-format";
 import {FlowEditModal} from "./flow-edit";
 import type {ExcerptBasket} from "./excerpt-basket";
 import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,type MarkdownPostProcessorContext} from "obsidian";
@@ -32,7 +33,7 @@ function cleanup(m:Mount){
 }
 class ReferenceWidget extends WidgetType {
   constructor(private service:ReferenceView,private path:string,private block:ReferenceBlock,private raw:string){super();}
-  eq(other:ReferenceWidget){return this.path===other.path&&this.raw===other.raw&&this.block.from===other.block.from;}
+  eq(other:ReferenceWidget){return this.block.conflict===other.block.conflict&&this.block.title===other.block.title&&this.path===other.path&&this.raw===other.raw&&this.block.from===other.block.from;}
   toDOM(view:EditorView){
     const el=createEl(this.block.kind==="inline"?"span":"div");
     this.service.mount({el,view,path:this.path,block:this.block,raw:this.raw,disposers:new Set()});
@@ -50,7 +51,7 @@ export class ReferenceView {
   private editor?:FlowEditModal;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
     private basket:()=>ExcerptBasket,private revision:()=>number,
-    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>,private share?:(path:string,b:ReferenceBlock,v?:EditorView)=>void){}
+    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>,private share?:(path:string,b:ReferenceBlock,v?:EditorView)=>void,private archive?:(done:(n:IndexedNode)=>void)=>void){}
   extension(){
     const cache=new WeakMap<EditorState["doc"],ReferenceBlock[]>();
     const render=(state:EditorState)=>{
@@ -242,6 +243,7 @@ export class ReferenceView {
   }
   private flow(m:Mount,catalog:ReferenceCatalog,nodes:(IndexedNode|undefined)[],labels:string[],folded:boolean,expanded:boolean[]){
     const {el,block,view}=m;
+    if(block.conflict){el.createDiv({cls:"is-error",text:block.conflict+"，请在源码模式修复。"});return;}
     const tools=el.createDiv("co-ref-tools");
     const edit=(index:number|null,title="")=>{
       if(!view||!this.mounts.has(el)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==m.path||
@@ -269,23 +271,25 @@ export class ReferenceView {
       if(this.editor)return;
       if(!this.mounts.has(el)||!view.dom.isConnected||view.state.readOnly||filePath(view)!==m.path||
         view.state.sliceDoc(block.from,block.to)!==m.raw){new Notice("摘录已变化，请重新打开。");return;}
-      this.editor=new FlowEditModal(this.app,view,block,catalog,this.index,this.basket(),this.revision,()=>{this.editor=undefined;});
+      this.editor=new FlowEditModal(this.app,view,block,catalog,this.index,this.basket(),this.revision,()=>{this.editor=undefined;},this.archive);
       this.editor.open();
     },"co-ref-edit");
     if(writable)button(tools,block.context?"编辑引言":"＋ 引言",()=>edit(null),"co-ref-intro-edit");
+    button(tools,"复制流程",()=>void navigator.clipboard.writeText(copyFlow(m.raw)).catch(e=>new Notice(String(e))));
     if(this.share)button(tools,"分享此流程",()=>this.share!(m.path,block,view));
     button(tools,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
       const snapshot=await this.index.refresh(m.view);
       if(!this.mounts.has(el))throw Error("摘录已变化，请重新打开。");
       return new ReferenceCatalog(this.app,snapshot.nodes);
-    }),"co-ref-board");
+    },block.links.map(l=>"<!-- co-step id="+l.id+" -->"+(l.context?.markdown?"\n"+l.context.markdown:""))),"co-ref-board");
     if(view)this.editButton(tools,view,block);
     const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
-    group.createEl("summary",{text:"流程摘录 · "+nodes.length+" 步"});
+    group.createEl("summary",{text:(block.title||"未命名流程")+" · "+nodes.length+" 步"});
     group.ontoggle=()=>m.view?.requestMeasure();
     if(block.context)renderer.markdown(group.createDiv("co-ref-intro"),block.context.markdown);
     for(const [i,link] of block.links.entries()){
       const node=nodes[i],row=group.createDiv("co-ref-step");
+      row.dataset.stepId=link.id;el.dataset.flowId=block.id;
       row.style.setProperty("--step-depth",String(Math.min(4,link.depth)));
       row.createSpan({cls:"co-ref-number",text:String(i+1)});
       const content=row.createDiv("co-ref-step-body");
@@ -302,7 +306,7 @@ export class ReferenceView {
       if(!node){step.open=true;step.createEl("summary",{text:link.alias.slice(1)||link.link});this.card(m,step,link,node,catalog);continue;}
       step.open=!!expanded[i];
       const summary=step.createEl("summary");
-      summary.createSpan({cls:"co-ref-step-title",text:node.entry.title});
+      summary.createSpan({cls:"co-ref-step-title",text:link.alias.slice(1)||node.entry.title});
       if(node.entry.note)summary.createSpan({cls:"co-ref-step-note",text:node.entry.note});
       const context=stepContext(catalog,node);
       if(context)summary.createSpan({cls:"co-ref-context",text:context});

@@ -159,7 +159,7 @@ test('wiki scanner ignores quoted fences, nested list fences, multiline code and
 test("cross-note move updates card and excerpt links, including a remapped target, leaving aliases intact",()=>{
  const map=notes();
  const topic=["问题","<!-- co-ref card v=1 -->","[[Src#^co-root|入口]]","<!-- /co-ref -->",
-   "<!-- co-ref flow v=1 -->","- [[Src#^co-child|调用点]]","  - [[Src#^co-definition|定义]]","<!-- /co-ref -->","结论"].join("\n");
+   "<!-- co-ref flow v=2 id=flow-test -->","- [[Src#^co-child|调用点]] <!-- co-step id=s1 -->","  - [[Src#^co-definition|定义]] <!-- co-step id=s2 -->","<!-- /co-ref -->","结论"].join("\n");
  map.set("Topic.md",topic);
  const p=api.planTransfer(map,{source:"Src.md",id:"co-root",destination:"Dest.md",mode:"move"},resolveFor(map),alloc());
  const next=p.edits.find(e=>e.path==="Topic.md").after;

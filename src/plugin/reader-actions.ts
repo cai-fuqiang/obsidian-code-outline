@@ -17,7 +17,7 @@ import type { IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
 
 type Context = Pick<CodeOutlinePlugin,
-  "app" | "basket" | "edit" | "favorites" | "fieldAccess" | "fields" |
+  "app" | "compose" | "basket" | "edit" | "favorites" | "fieldAccess" | "fields" |
   "forms" | "index" | "library" | "linkDefinition" | "nodes" | "openBasket" |
   "orders" | "reader" | "references" | "relations" | "remove" | "store" |
   "tree" | "writes">;
@@ -42,7 +42,7 @@ export function createReading(ctx: Context) {
     }
     ctx.reader?.close();
     const reader:FunctionReader=new FunctionReader(ctx.app,view,ctx.store,owner,{
-      entries:ctx.library.entries,orders:ctx.orders,excerpts:{original,basket:ctx.basket,open:ctx.openBasket},
+      saveFlow:()=>ctx.compose("path"),entries:ctx.library.entries,orders:ctx.orders,excerpts:{original,basket:ctx.basket,open:ctx.openBasket},
       group:(fields,name)=>{
         const view=reader.view,tree=ctx.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;

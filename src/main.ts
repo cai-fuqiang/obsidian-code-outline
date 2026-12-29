@@ -53,6 +53,7 @@ export default class CodeOutlinePlugin extends Plugin {
   readonly reading = createReading(this);
 
   // Keep existing action entry points for host callbacks and integrations.
+  readonly compose = this.workspace.compose;
   readonly openBasket = this.workspace.openBasket;
   readonly noteLinks = this.external.noteLinks;
   readonly writeCandidates = this.external.writeCandidates;
@@ -79,7 +80,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.basket = new ExcerptBasket(this.app);
     this.refs = new ReferenceView(this.app, this.index, this.store,
       () => this.basket, () => this.noteRevision, (node, view) => this.openIndexed(node, view),
-      (path, block, view) => this.sharing.open(flowOrigin(path, block), view));
+      (path, block, view) => this.sharing.open(flowOrigin(path, block), view),done=>this.archiveOnly(undefined,{},done));
     this.transfers = new TransferService(this.app);
     this.library = new KnowledgeLibrary(this.app, this.index, node => this.openIndexed(node),
       this.favorites, this.reading.visitEntry);

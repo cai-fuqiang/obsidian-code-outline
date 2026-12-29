@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {api,undo,warnings}=require("./host.cjs");
 const {setup,source,link,byText,wait}=require("./reference-fixture.cjs");
-const flow=["<!-- co-ref flow v=1 -->","- "+link,"  - "+link,"<!-- /co-ref -->"].join("\n");
+const flow=["<!-- co-ref flow v=2 id=flow-test -->","- "+link+" <!-- co-step id=s1 -->","  - "+link+" <!-- co-step id=s2 -->","<!-- /co-ref -->"].join("\n");
 const intro="**主题** 与 [[路径查找]]";
 const note=["先看 `dentry`，再查 [[Def#^co-lock|加锁]]。","","- 第一项","- 第二项","> [!note] 注意","> 本次分析","~~~c","return 0;","~~~"].join("\n");
 function change(text,index,markdown){

@@ -137,16 +137,18 @@ Format 1 的函数根可附加多个扩展标记，每个目标提交最多一�
 
 实时预览中将光标移入标记可编辑原文。阅读视图只替换可精确对应的链接段落，分段或内容有歧义时保留原文。围栏、YAML、行内代码、嵌套标记和不支持的版本不生成卡片。
 
-## 调用链摘录（co-ref flow v=1）
+## 调用链摘录（co-ref flow v=2）
 
 ~~~markdown
-<!-- co-ref flow v=1 -->
-- [[Code/linux/fs/dcache.c#^co-move|d_move()]]
-  - [[Code/linux/fs/dcache.c#^co-call|调用 __d_move()]]
-- [[Code/linux/fs/dcache.c#^co-lock|获取父目录锁]]
-  - [[Code/linux/fs/dcache.c#^co-root-check|if (IS_ROOT(dentry))]]
+<!-- co-ref flow v=2 id=flow-1 -->
+- [[Code/linux/fs/dcache.c#^co-move|d_move()]] <!-- co-step id=step-1 -->
+  - [[Code/linux/fs/dcache.c#^co-call|调用 __d_move()]] <!-- co-step id=step-2 -->
+- [[Code/linux/fs/dcache.c#^co-lock|获取父目录锁]] <!-- co-step id=step-3 -->
+  - [[Code/linux/fs/dcache.c#^co-root-check|if (IS_ROOT(dentry))]] <!-- co-step id=step-4 -->
 <!-- /co-ref -->
 ~~~
+
+同篇笔记内流程 ID 唯一，步骤 ID 在各自流程内唯一。ID 使用 ASCII 字母、数字、下划线或连字符。移动步骤保留 ID，复制时重新生成。标题取上方最近的 Markdown 标题，默认名为「未命名流程」。步骤行的末尾标记属于该次引用，注解从下一行开始。遇到重复 ID，插件报告冲突并停止定向写入。
 
 每行一条列表链接，从顶层开始，每级缩进两个空格，不能跳级。顺序由作者决定，缩进表示所选节点中的层级。允许重复引用同一节点。只选调用点和锁节点时，两条链接都在顶层。
 
@@ -160,14 +162,14 @@ Format 1 的函数根可附加多个扩展标记，每个目标提交最多一�
 在流程标记内，首个步骤前的 `- >` 列表项是引言。步骤的注解紧跟该步骤的双链，每行按列表正文的缩进添加 `>` 前缀，空行只保留前缀。子步骤的注解随层级缩进。引言和注解均可省略。
 
 ~~~markdown
-<!-- co-ref flow v=1 -->
+<!-- co-ref flow v=2 id=flow-2 -->
 - > 本文只看 **加锁** 的过程。
-- [[Code/linux/fs/dcache.c#^co-move|d_move()]]
+- [[Code/linux/fs/dcache.c#^co-move|d_move()]] <!-- co-step id=step-2 -->
   > 从这里进入下一步，参见 [[并发路径查找]]。
   >
   > - 记录调用位置
   > - 对照函数定义
-  - [[Code/linux/fs/dcache.c#^co-call|调用 __d_move()]]
+  - [[Code/linux/fs/dcache.c#^co-call|调用 __d_move()]] <!-- co-step id=step-7 -->
     > 这里是调用点。
 <!-- /co-ref -->
 ~~~
@@ -202,7 +204,7 @@ Format 1 的函数根可附加多个扩展标记，每个目标提交最多一�
 
 ## 流程中的对象记录（1.2.0）
 
-沿用 `co-ref flow v=1`。仅用户主动保存对象信息时才在对应步骤的引用注解最前面写入一至多行 `> <!-- co-life v=1 编码内容 -->`。缩进与该步骤的普通注解一致。完整示例见[兼容性样本](../tests/fixtures/format-1/lifecycle.md)。
+沿用 `co-ref flow v=2`。仅用户主动保存对象信息时才在对应步骤的引用注解最前面写入一至多行 `> <!-- co-life v=1 编码内容 -->`。缩进与该步骤的普通注解一致。完整示例见[兼容性样本](../tests/fixtures/format-1/lifecycle.md)。
 
 编码为 UTF-8 JSON 经 `encodeURIComponent` 处理后将连字符替换成 `%2D`。每条记录有以下字段。
 

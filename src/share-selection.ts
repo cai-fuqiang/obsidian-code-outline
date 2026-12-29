@@ -11,13 +11,13 @@ import type {Life} from "./lifecycle";
 
 export const publicId=()=>crypto.randomUUID();
 export type Origin={type:"tree"|"single";path:string;id:string}|{type:"basket";choices:Choice[]}
-  |{type:"flow";path:string;from:number;signature:string;block?:string};
-export type Binding={key:string;stepId:string;signature:string;url:string;digest:string;selected:boolean};
+  |{type:"flow";path:string;id:string;block:string};
+export type Binding={key:string;occurrence?:string;stepId:string;signature:string;url:string;digest:string;selected:boolean};
 export type Manifest={shareId:string;title:string;intro:string;origin:Origin;bindings:Binding[]};
 export type Registry={version:1;pages?:Pages;publications?:Record<string,Publication>;nodes:Record<string,string>;sources:Record<string,string>;shares:Record<string,Manifest>};
 export const emptyRegistry=():Registry=>({version:1,nodes:{},sources:{},shares:{}});
 export type Row={node?:IndexedNode;key:string;depth:number;error?:string;context?:string;life?:Life[];
-  via?:string;stepId:string;selected:boolean;change:string;signature:string};
+  occurrence?:string;via?:string;stepId:string;selected:boolean;change:string;signature:string};
 export type Selection={rows:Row[];scene:string;removed:string[];origin:Origin};
 export const identify=(ids:Record<string,string>,key:string)=>ids[key]??=publicId();
 
@@ -29,8 +29,8 @@ export function digest(n:IndexedNode){
   return fingerprint([e.title,e.note,e.status,e.kind,e.target,e.detail,e.fieldGroup,e.fieldType,e.unknownMetadata,[...e.lineNotes]]);
 }
 export function flowOrigin(path:string,b:ReferenceBlock):Extract<Origin,{type:"flow"}>{
-  return {type:"flow",path,from:b.from,signature:fingerprint(b.links.map(l=>l.link)),
-    block:fingerprint([b.context?.markdown,b.links.map(l=>[l.link,l.depth,l.context?.markdown,l.context?.life?.raw])])};
+  if(!b.id||b.conflict)throw Error(b.conflict||"流程缺少 ID");
+  return {type:"flow",path,id:b.id,block:fingerprint([b.context,b.links.map(l=>[l.id,l.link,l.depth,l.context])])};
 }
 class SavedBasket extends Excerpt {
   constructor(items:Choice[]){super();this.items=items;this.reindex();}
@@ -45,18 +45,14 @@ export function selectRecords(origin:Origin,catalog:ReferenceCatalog,text="",pre
       list.push({node,key:item.node.path+"#^"+item.node.id,via,depth,error,signature:via??""});
     }
   }else if(origin.type==="flow"){
-    const {path,signature,from,block:priorBlock}=origin;
-    const flows=parseReferences(text).filter(b=>b.kind==="flow");
-    const exact=flows.filter(b=>fingerprint(b.links.map(l=>l.link))===signature);
-    const same=exact.filter(b=>flowOrigin(path,b).block===priorBlock);
-    const block=same.length===1?same[0]:exact.length===1?exact[0]:!previous?exact.find(b=>b.from===from):
-      flows.length===1?flows[0]:undefined;
+    const {path,id}=origin;
+    const block=parseReferences(text).find(b=>b.kind==="flow"&&b.id===id&&!b.conflict);
     if(!block)throw Error("流程已变化或不能唯一识别，请从原流程重新选择。");
     origin=flowOrigin(path,block);
     scene=block.context?.markdown??"";
     for(const l of block.links){
       const node=catalog.lookup(l.link,path),ctx=l.context;
-      list.push({node,depth:l.depth,key:node?nodeKey(node):l.link,context:ctx?.markdown,life:ctx?.life?.records,
+      list.push({node,occurrence:l.id,depth:l.depth,key:node?nodeKey(node):l.link,context:ctx?.markdown,life:ctx?.life?.records,
         signature:fingerprint([ctx?.markdown,ctx?.life?.raw]),error:!node?catalog.missing(l.link,path):ctx?.life?.error});
     }
   }else{
@@ -81,7 +77,7 @@ export function selectRecords(origin:Origin,catalog:ReferenceCatalog,text="",pre
   const matched=new Set<Binding>();
   const rows=list.map(r=>{
     const group=buckets.get(r.key)??[];
-    const old=group.length===1&&counts.get(r.key)===1?group[0]:group.find(b=>!matched.has(b)&&b.signature===r.signature);
+    const old=r.occurrence?previous?.find(b=>b.occurrence===r.occurrence):group.length===1&&counts.get(r.key)===1?group[0]:group.find(b=>!matched.has(b)&&b.signature===r.signature);
     if(old)matched.add(old);
     const change=!previous?"":!old?"新增候选":!r.node?"失效":old.url!==r.node.entry.ref.url?"源码变化":
       old.digest!==digest(r.node)||old.signature!==r.signature?"改写":"";
@@ -90,7 +86,7 @@ export function selectRecords(origin:Origin,catalog:ReferenceCatalog,text="",pre
   return {rows,scene,origin,removed:previous?.filter(b=>b.selected&&!matched.has(b)).map(b=>b.key)??[]};
 }
 export function shareBindings(rows:Row[]):Binding[]{
-  return rows.map(r=>({stepId:r.stepId,key:r.key,signature:r.signature,selected:r.selected,
+  return rows.map(r=>({stepId:r.stepId,occurrence:r.occurrence,key:r.key,signature:r.signature,selected:r.selected,
     url:r.node?.entry.ref.url??"",digest:r.node?digest(r.node):""}));
 }
 
@@ -105,7 +101,7 @@ function validOrigin(origin:unknown){
       (choice.via===undefined||record(choice.via)&&pin(choice.via.call)&&pin(choice.via.definition)));
   }
   if(typeof origin.path!=="string")return false;
-  if(origin.type==="flow")return Number.isInteger(origin.from)&&typeof origin.signature==="string";
+  if(origin.type==="flow")return typeof origin.id==="string";
   return (origin.type==="tree"||origin.type==="single")&&typeof origin.id==="string";
 }
 

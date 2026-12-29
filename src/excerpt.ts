@@ -1,3 +1,4 @@
+import {relationIndex} from "./relations";
 import {sameRevision} from "./field-access";
 import {declaration} from "./declarations";
 import type {Kind} from "./kinds";
@@ -6,7 +7,7 @@ import type {IndexedNode} from "./vault-index";
 
 export type Arrival={call:IndexedNode;definition:IndexedNode};
 export type Pin={path:string;id:string;url:string;kind?:Kind;target?:string;qualified?:string};
-export type Choice={node:Pin;via?:{call:Pin;definition:Pin};lastTitle?:string};
+export type Choice={depth?:number;canvasNote?:string;node:Pin;via?:{call:Pin;definition:Pin};lastTitle?:string};
 export const pin=({path,entry:e}:IndexedNode):Pin=>({
   path,id:e.id,url:e.ref.url,kind:e.kind,target:e.target,qualified:declaration(e)?.qualified
 });
@@ -37,6 +38,8 @@ export function relation(catalog:ReferenceCatalog,previous:IndexedNode|undefined
   if(!index)return "本段入口";
   if(!previous)return "关联待确认";
   if(!sameRevision(previous.entry.ref,node.entry.ref))return "跨版本 · 按本文顺序";
+  const impl=relationIndex([previous],catalog).find(r=>!r.error&&r.record.kind==="条件实现"&&r.target===node);
+  if(impl)return "条件实现 · "+impl.record.condition+" · 依据 "+impl.record.evidence!.path+" L"+impl.record.evidence!.start;
   const target=catalog.definition(previous);
   const ancestors=catalog.ancestors(node);
   if(target){
@@ -71,8 +74,8 @@ export class Excerpt {
   private positions=new Map<string,number>();
   private counts=new Map<string,number>();
   revision=0;
-  constructor(nodes:IndexedNode[]=[]){
-    this.items=nodes.map(n=>choice(n));
+  constructor(nodes:IndexedNode[]=[],notes:(string|undefined)[]=[]){
+    this.items=nodes.map((n,i)=>notes[i]?{...choice(n),canvasNote:notes[i]}:choice(n));
     this.reindex();
   }
   protected reindex(){
@@ -100,6 +103,17 @@ export class Excerpt {
       return {checked:true,count,stale:false};
     }catch{return {checked:false,count,stale:true,item:old};}
   }
+  addAgain(node:IndexedNode,via?:Arrival){this.items.push(choice(node,via));this.changed();}
+  append(nodes:IndexedNode[]){this.items.push(...nodes.map(n=>choice(n)));this.changed();}
+  again(i:number){
+    if(!this.items[i])return;
+    this.items.splice(i+1,0,{...this.items[i]});this.changed();
+  }
+  arrange(depths:number[],silent=false){
+    if(depths.length!==this.items.length||depths.some((d,i)=>!Number.isInteger(d)||d<0||d>(depths[i-1]??-1)+1))
+      throw Error("流程层级不能跳级。");
+    this.items.forEach((item,i)=>item.depth=depths[i]);if(!silent)this.changed();
+  }
   toggle(node:IndexedNode,via?:Arrival){
     const item=choice(node,via),i=this.positions.get(choiceKey(item));
     if(i===undefined)this.items.push(item);
@@ -123,14 +137,13 @@ export class Excerpt {
       try{verifyArrival(catalog,current,old.via);next.via=old.via;}
       catch{/* Confirm dropping the old call context before writing. */}
     }
-    const conflict=this.positions.get(choiceKey(next));
-    if(conflict!==undefined&&conflict!==i)throw Error("已选为第 "+(conflict+1)+" 步，请选择其他节点。");
+    next.depth=old.depth;
     return next;
   }
   replace(i:number,next:Choice){this.items[i]=next;this.changed();}
   review(catalog:ReferenceCatalog){
     const stack:IndexedNode[]=[];
-    let previous:IndexedNode|undefined;
+    let previous:IndexedNode|undefined,priorDepth=-1;
     return this.items.map((item,i)=>{
       let node:IndexedNode;
       try{
@@ -138,12 +151,12 @@ export class Excerpt {
         if(item.via)verifyArrival(catalog,node,item.via);
       }catch(e){
         const error=e instanceof Error?e.message:String(e);
-        stack.length=0;previous=undefined;
+        stack.length=0;previous=undefined;priorDepth=0;
         return {item,node:undefined,depth:0,error,label:error,context:""};
       }
       const chain=catalog.ancestors(node);
       while(stack.length&&(!chain.includes(stack.at(-1)!)||!sameRevision(stack.at(-1)!.entry.ref,node.entry.ref)))stack.pop();
-      const depth=stack.length;
+      const depth=priorDepth=Math.min(priorDepth+1,item.depth??stack.length);
       const label=relation(catalog,previous,node,i);
       previous=node;
       stack.push(node);

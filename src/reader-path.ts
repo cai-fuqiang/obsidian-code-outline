@@ -55,3 +55,26 @@ export function continuation(frames:PathFrame[],here:number,route:Route,current:
   }
   return [];
 }
+
+// Only the connected prefix ending here is evidence of the current walk.
+// A frame stores its arrival site separately from its displayed breadcrumbs.
+export function flowPath(frames:PathFrame[],route?:Route){
+  let start=frames.length-1;
+  while(connected(frames,start))start--;
+  const walk:IndexedNode[]=[];
+  for(let i=start;i<frames.length;i++){
+    const f=frames[i],site=frames[i+1]?.via?.call;
+    walk.push(...steps(f,i,f.branch.length?f.branch:[f.entry]));
+    if(site&&identity(walk.at(-1)!)!==identity(site))walk.push(site);
+  }
+  if(!route||!walk.length)return walk;
+  const prefix=[route.root,...route.edges.flatMap(e=>[e.site,e.to])];
+  if(route.selected)prefix.push(route.selected.site,route.selected.to);
+  for(let i=prefix.length-1;i>=0;i--){
+    if(identity(prefix[i])!==identity(walk[0]))continue;
+    const overlap=Math.min(walk.length,prefix.length-i);
+    if(walk.slice(0,overlap).every((n,j)=>identity(n)===identity(prefix[i+j])))
+      return [...prefix.slice(0,i),...walk];
+  }
+  return walk;
+}

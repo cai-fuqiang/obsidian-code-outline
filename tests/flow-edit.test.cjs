@@ -1,9 +1,9 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {api,undo,warnings}=require("./host.cjs");
 const {setup,link,source,byText,wait}=require("./reference-fixture.cjs");
-const text=["前文","<!-- co-ref flow v=1 -->","- > 引言","- "+link,"  > 说明 A",
-  "  - [[Def#^co-def|子项]]","    > - 保留","    > ~~~c","    > int x;","    > ~~~",
-  "- "+link,"  > 说明 B","<!-- /co-ref -->","后文 "+link+"<!-- co-ref inline v=1 -->"].join("\n");
+const text=["前文","<!-- co-ref flow v=2 id=flow-test -->","- > 引言","- "+link+" <!-- co-step id=s1 -->","  > 说明 A",
+  "  - [[Def#^co-def|子项]] <!-- co-step id=s2 -->","    > - 保留","    > ~~~c","    > int x;","    > ~~~",
+  "- "+link+" <!-- co-step id=s3 -->","  > 说明 B","<!-- /co-ref -->","后文 "+link+"<!-- co-ref inline v=1 -->"].join("\n");
 const modal=()=>document.querySelector(".co-flow-editor");
 const click=s=>byText(modal(),s).click();
 const row=(i,s)=>byText(modal().querySelectorAll(".co-excerpt-row")[i],s).click();
@@ -59,4 +59,43 @@ test("draft preserves CRLF, intro, aliases and nested markdown through a down/up
   assert.ok(!next.replaceAll("\r\n","").includes("\n"));
   assert.equal(api.parseReferences(next)[0].links[0].context.markdown,"说明 B");
   draft.move(1,-1);assert.equal(api.applyText(raw,[draft.change()]),raw);
+});
+
+test("a/b/c repeat, independent edits, indent, reload, move and delete with stable IDs",async t=>{
+  const {p,open}=setup(t);
+  const catalog=new api.ReferenceCatalog(p.app,(await p.index.refresh()).nodes);
+  const def=catalog.locate("Def.md","co-def"),call=catalog.locate("Code/Caller.md","co-call");
+  let raw=api.flowText([{node:call,depth:0},{node:def,depth:1}]);
+  const read=()=>api.parseReferences(raw)[0],draft=()=>new api.FlowDraft(raw,read(),catalog,"Steps.md");
+  let d=draft();
+  for(let i=0;i<2;i++){
+    const next=d.repeat(0);d.insert(next,"child",d.rows[1].link,d.rows[1].title);
+  }
+  raw=api.applyText(raw,[d.change()]);
+  for(const [i,letter] of [..."abc"].entries())raw=api.applyText(raw,[api.flowContextChange(raw,read(),2*i+1,letter)]);
+  const ids=read().links.map(l=>l.id);
+  assert.equal(new Set(ids).size,6);
+  d=draft();d.indent(2,1);d.indent(2,-1);d.move(4,-1);
+  raw=api.applyText(raw,[d.change()]);
+  assert.deepEqual(read().links.map(l=>l.context?.markdown).filter(Boolean),["a","c","b"]);
+  assert.equal(read().links[3].id,ids[5]);
+  const view=open("Steps.md",raw);
+  await edit(view);row(2,"移除");click("移除整组");click("保存步骤");await wait();
+  assert.deepEqual(api.parseReferences(view.state.doc.toString())[0].links.map(l=>l.id),[...ids.slice(0,4)]);
+  assert(undo(view));assert.equal(view.state.doc.toString(),raw);
+  d=draft();d.replace(3,call,"Code/Caller#^co-call");
+  const updated=api.parseReferences(api.applyText(raw,[d.change()]))[0];
+  assert.equal(updated.links[3].id,ids[5]);assert.equal(updated.links[3].context.markdown,"c");
+});
+
+test("append only to the chosen flow, reject duplicate IDs and retain unrelated text",async t=>{
+  const {p}=setup(t);
+  const node=(await p.index.refresh()).nodes[0],step={node,depth:0,target:"Code/Caller#^co-move"};
+  const first=api.flowText([step]),second=api.copyFlow(first);
+  const raw=first+"\n\n## 另一条\n"+second+"\n\n正文";
+  const id=api.parseReferences(raw)[1].id;
+  const {next}=api.appendSteps(raw,id,[step],"","");
+  assert(next.startsWith(first+"\n"));assert(next.endsWith("\n\n正文"));
+  assert.deepEqual(api.parseReferences(next).map(b=>b.links.length),[1,2]);
+  assert.throws(()=>api.appendSteps(raw+"\n"+second,id,[step],"",""),/冲突/);
 });

@@ -76,7 +76,7 @@ export function insertReference(app:App,index:VaultIndex,view:EditorView,active:
 export type BasketTarget={
   view?:EditorView;
   hint:string;
-  insert?:(index:VaultIndex,steps:{node:IndexedNode;depth:number}[])=>void;
+  insert?:(index:VaultIndex,steps:{node:IndexedNode;depth:number}[],intro?:string,title?:string)=>void;
 };
 
 // Capture the destination before opening the modal. Never fall back to a
@@ -97,7 +97,7 @@ export function basketTarget(app:App,inReader:boolean):BasketTarget {
     refs.some(r=>r.from<=line.from&&line.from<=r.to)){
     return {view,hint:"请将单个光标放在正文空行，避开代码、属性、大纲和已有摘录。"};
   }
-  return {view,hint:"插入到 "+path+" · 第 "+line.number+" 行",insert(index,steps){
+  return {view,hint:"插入到 "+path+" · 第 "+line.number+" 行",insert(index,steps,intro,title){
     if(active()!==view||!view.dom.isConnected||view.state.readOnly||filePath(view)!==path||
       !view.state.doc.eq(doc)||!view.state.selection.eq(selection))throw Error("笔记或光标已变化，请重新打开摘录篮。");
     const links=steps.map(step=>{
@@ -105,12 +105,14 @@ export function basketTarget(app:App,inReader:boolean):BasketTarget {
       if(!target)throw Error("无法确认引用位置 · "+step.node.path);
       return {...step,target};
     });
-    const block=flowText(links);
-    const insert=block+"\n";
+    const block=flowText(links,intro);
+    const prefix=title?"## "+title+"\n\n":"";
+    if(title&&/[\r\n]/.test(title))throw Error("请使用单行标题。");
+    const insert=prefix+block+"\n";
     const next=text.slice(0,line.from)+insert+text.slice(line.to);
     const parsed=parseReferences(next);
-    const added=parsed.find(r=>r.from===line.from&&r.kind==="flow");
-    if(!added||added.to!==line.from+block.length||added.links.length!==links.length||
+    const added=parsed.find(r=>r.from===line.from+prefix.length&&r.kind==="flow");
+    if(!added||added.to!==line.from+prefix.length+block.length||added.links.length!==links.length||
       added.links.some((l,i)=>l.link!==links[i].target||l.depth!==links[i].depth)||
       parsed.length!==refs.length+1||parsed.filter(r=>r!==added).some((r,i)=>
         next.slice(r.from,r.to)!==text.slice(refs[i].from,refs[i].to)))

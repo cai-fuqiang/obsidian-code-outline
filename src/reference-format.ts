@@ -6,13 +6,14 @@ import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
 type FlowContext={markdown:string;to:number;life?:ReturnType<typeof readLife>};
-export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number;context?:FlowContext};
+export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number;id?:string;lineTo?:number;context?:FlowContext};
 export type ReferenceBlock={
+  id?:string;title?:string;headerTo?:number;conflict?:string;
   kind:"inline"|"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
   context?:FlowContext;
 };
 const inline="<!-- co-ref inline v=1 -->";
-const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=1 -->",end="<!-- /co-ref -->";
+const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=2 id=",end="<!-- /co-ref -->";
 export function referenceLink(node:IndexedNode,target?:string){
   const native=blockLink(node.path,node.entry);
   return target?"[["+target+native.slice(native.indexOf("|")):native;
@@ -21,18 +22,36 @@ export function cardText(node:IndexedNode,target?:string){
   return referenceLink(node,target)+inline;
 }
 
-export function flowText(steps:{node:IndexedNode;depth:number;target?:string}[]){
+export const stepLine=(link:string,id="step-"+crypto.randomUUID())=>"- "+link+" <!-- co-step id="+id+" -->";
+export function flowText(steps:{node:IndexedNode;depth:number;target?:string}[],intro=""){
   if(!steps.length)throw Error("请先选择摘录节点。");
-  return [flow,...steps.map(({node,depth,target})=>"  ".repeat(depth)+"- "+referenceLink(node,target)),end].join("\n");
+  const raw=[flow+"flow-"+crypto.randomUUID()+" -->",...steps.map(({node,depth,target})=>
+    "  ".repeat(depth)+stepLine(referenceLink(node,target))),end].join("\n");
+  const [block]=parseReferences(raw);
+  if(!block||block.links.length!==steps.length)throw Error("流程层级不能跳级。");
+  if(!intro.trim())return raw;
+  const c=flowContextChange(raw,block,null,intro);
+  return raw.slice(0,c.from)+c.insert+raw.slice(c.to);
+}
+
+export function copyFlow(text:string){
+  const [block]=parseReferences(text);
+  if(!block?.id||block.conflict||block.from||block.to!==text.length)throw Error("流程 ID 冲突或内容不完整。");
+  let result=text;
+  for(const l of [...block.links].reverse()){
+    result=result.slice(0,l.to)+" <!-- co-step id=step-"+crypto.randomUUID()+" -->"+result.slice(l.lineTo);
+  }
+  return flow+"flow-"+crypto.randomUUID()+" -->"+result.slice(block.headerTo);
 }
 
 // An introduction is a quoted first list item. A step owns the quote immediately
 // beneath its link, so repeated occurrences never share an annotation.
 export function flowContextChange(text:string,block:ReferenceBlock,index:number|null,value:string,records?:Life[]){
+  if(block.conflict)throw Error(block.conflict);
   const link=index===null?undefined:block.links[index];
   if(block.kind!=="flow"||(index!==null&&!link))throw Error("无法定位流程步骤。");
   const owner=link??block;
-  const from=link?.to??block.from+flow.length,to=owner.context?.to??from;
+  const from=link?.lineTo??block.headerTo!,to=owner.context?.to??from;
   const eol=text.startsWith("\r\n",from)?"\r\n":"\n";
   const indent="  ".repeat((link?.depth??0)+1);
   const markdown=value.trim()?value.replace(/\r\n?/g,"\n"):"";
@@ -59,17 +78,29 @@ export function parseReferences(text:string):ReferenceBlock[]{
   const probe=text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm,s=>"[[x]]".padEnd(s.length));
   const visible=new Map(wikiLinks(probe).map(l=>[l.from,l]));
   const result:ReferenceBlock[]=[];
-  let offset=0,nested=0,open:ReferenceBlock|undefined;
+  const byId=new Map<string,ReferenceBlock>();
+  let offset=0,nested=0,open:ReferenceBlock|undefined,title="未命名流程";
   for(const [i,raw] of text.split("\n").entries()){
     const from=offset,line=raw.replace(/\r$/,"");
     offset+=raw.length+1;
     if(skip.has(i)){open=undefined;continue;}
+    if(!nested&&/^#{1,6}\s+\S/.test(line))title=line.replace(/^#+\s+/,"").trim();
     if(visible.has(from)&&/^<!-- co-ref\b.* -->$/.test(line)){
-      open=(!nested&&(line===start||line===flow))?{kind:line===start?"card":"flow",from,to:0,lineStart:i,lineEnd:0,links:[]}:undefined;
+      const id=/^<!-- co-ref flow v=2 id=([\w-]+) -->$/.exec(line)?.[1];
+      open=(!nested&&(line===start||id))?{id,title,headerTo:from+line.length,kind:line===start?"card":"flow",from,to:0,lineStart:i,lineEnd:0,links:[]}:undefined;
       nested++;
     }else if(line===end&&visible.has(from)){
       if(nested)nested--;
-      if(open&&open.links.length&&(open.kind==="flow"||open.links.length===1))result.push({...open,lineEnd:i,to:from+line.length});
+      if(open&&open.links.length&&(open.kind==="flow"||open.links.length===1)){
+        open.lineEnd=i;open.to=from+line.length;
+        if(open.id){
+          const old=byId.get(open.id);
+          if(old)old.conflict=open.conflict="流程 ID 重复 · "+open.id;
+          byId.set(open.id,open);
+          if(new Set(open.links.map(l=>l.id)).size!==open.links.length)open.conflict="步骤 ID 重复 · "+open.id;
+        }
+        result.push(open);
+      }
       open=undefined;
     }else if(open){
       if(open.kind==="flow"){
@@ -86,8 +117,10 @@ export function parseReferences(text:string):ReferenceBlock[]{
       const depth=prefix?prefix.length/2-1:0;
       if(depth>(open.links.at(-1)?.depth??-1)+1){open=undefined;continue;}
       const link=visible.get(from+prefix.length);
-      if(!link||link.to!==from+line.length||!targetParts(link.link))open=undefined;
-      else open.links.push({...link,depth});
+      const suffix=link&&line.slice(link.to-from);
+      const id=suffix&&/^ <!-- co-step id=([\w-]+) -->$/.exec(suffix)?.[1];
+      if(!link||!targetParts(link.link)||(open.kind==="flow"?!id:suffix!==""))open=undefined;
+      else open.links.push({...link,depth,id:id||undefined,lineTo:from+line.length});
     }else if(!nested&&line.includes(inline)){
       for(const match of line.matchAll(/\[\[/g)){
         const at=from+match.index,link=visible.get(at);

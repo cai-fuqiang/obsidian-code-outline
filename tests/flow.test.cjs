@@ -166,18 +166,18 @@ test("select across flow levels, adjust the selection and paste a live summary w
 
 test("create a distinct summary note from the focused function and selected steps, never overwrite",async t=>{
   const {open,p,docs}=withVault(t),v=open("Code/VFS.md",sample);
-  const prior="Code/VFS - 流程总结.md",opened=[];
+  const prior="Flows/linux/流程总结.md",opened=[];
   docs.set(prior,"之前的总结");
   p.app.vault.getAbstractFileByPath=path=>docs.has(path)?{path}:null;
-  p.app.vault.create=async(path,text)=>{assert.ok(!docs.has(path));docs.set(path,text);return {path};};
+  p.app.vault.createFolder=async()=>{};p.app.vault.create=async(path,text)=>{assert.ok(!docs.has(path));docs.set(path,text);return {path};};
   p.app.workspace.getLeaf=kind=>({openFile:async file=>{assert.equal(kind,"tab");opened.push(file.path);}});
   byText(v.dom,"逻辑浏览").click();byText(v.dom,"选择步骤").click();
   v.dom.querySelector(".co-flow-path input").click();
   checkStep(v,"check").click();
   v.dom.querySelector(".co-basket").click();await wait();
-  const create=byText(document.querySelector(".co-excerpt-modal"),"新建总结笔记");
+  const create=byText(document.querySelector(".co-excerpt-modal"),"新建流程笔记");
   create.click();create.click();await wait();
-  assert.deepEqual(opened,["Code/VFS - 流程总结 2.md"]);
+  assert.deepEqual(opened,["Flows/linux/流程总结 2.md"]);
   assert.equal(docs.get(prior),"之前的总结");
   assert.deepEqual(api.parseReferences(docs.get(opened[0]))[0].links.map(l=>l.link),["Code/VFS#^co-body","Code/VFS#^co-check"]);
   assert.equal(v.state.doc.toString(),sample);
@@ -208,10 +208,10 @@ test("selections span multiple flows and a changed source requires review before
   let writes=0;
   p.app.vault.getAbstractFileByPath=()=>null;
   p.app.vault.create=async()=>{writes++;throw Error("read only");};
-  byText(modal,"新建总结笔记").click();await wait();
+  byText(modal,"新建流程笔记").click();await wait();
   assert.equal(writes,0);
   assert.match(modal.textContent,/新的解释/);
-  byText(modal,"新建总结笔记").click();await wait();
+  byText(modal,"新建流程笔记").click();await wait();
   assert.equal(writes,1);
   assert.equal(byText(modal,"复制摘录").disabled,false);
   byText(modal,"继续选择").click();

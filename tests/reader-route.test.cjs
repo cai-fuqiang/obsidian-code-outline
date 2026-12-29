@@ -312,3 +312,15 @@ test("unrelated jumps do not extend a route, and changing branches clears a reta
   assert.doesNotMatch(document.querySelector(".co-reader-route .co-entry-route").textContent,/finish/);
   assert.match(document.querySelector(".co-reader-route").textContent,/当前位置 · finish/);
 });
+
+test("flow path only joins at the current route and preserves repeated calls",()=>{
+  const {api}=require("./host.cjs");
+  const n=id=>({path:"one.md",entry:{id,ref:{url:id}}});
+  const start=n("start"),site=n("2418"),target=n("target"),inner=n("2049"),end=n("end");
+  const frame=(x,via)=>({file:x.path,entry:x.entry,branch:[x.entry],via});
+  const frames=[frame(n("search")),frame(target),frame(end,{call:inner,definition:end})];
+  const route={root:start,edges:[{site,to:target}]};
+  assert.deepEqual(api.flowPath(frames,route).map(n=>n.entry.id),["start","2418","target","2049","end"]);
+  frames.push(frame(target,{call:site,definition:target}));
+  assert.deepEqual(api.flowPath(frames,route).map(n=>n.entry.id),["start","2418","target","2049","end","2418","target"]);
+});

@@ -34,7 +34,7 @@ export function noteReferences(text:string,from:number,to:number){
 }
 
 /** Sibling control-flow nodes do not establish mutually exclusive paths. */
-export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):CanvasData {
+export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[],notes:(string|undefined)[]=[]):CanvasData {
   if(!selected.length)throw Error("请先选择节点。");
   const steps=selected.map(n=>catalog.current(n));
   const nodes:CanvasTextData[]=[],edges:CanvasEdgeData[]=[];
@@ -45,7 +45,7 @@ export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[]):Canv
     const safe=location.replace(/([\\[\]])/g,"\\$1");
     nodes.push({id:id(i+1),type:"text",x:0,y:0,width:340,
       height:112+Math.min(4,Math.floor(e.title.length/28)+Math.floor(location.length/36))*24,
-      text:blockLink(node.path,e)+"\n\n["+safe+"]("+e.ref.url+")",
+      text:blockLink(node.path,e)+"\n\n["+safe+"]("+e.ref.url+")"+(notes[i]?"\n\n"+notes[i]:""),
       color:e.kind==="call"?"4":e.kind==="flow"?"2":e.kind==="function"?"6":"5"});
     if(parent<0)continue;
     const prior=steps[parent];
@@ -73,7 +73,7 @@ export function extendCanvas(raw:string,flow:CanvasData){
     if(n.type!=="text"||typeof n.text!=="string")return;
     const link=wikiLinks(n.text)[0]?.link;
     const url=n.text.match(/\]\(((?:https:\/\/github\.com\/|co-git:\/\/)[^\s)]+#L\d+(?:-L\d+)?)\)/)?.[1];
-    if(link&&url)return JSON.stringify([link,url]);
+    if(link&&url)return JSON.stringify([link,url,n.text.match(/<!-- co-step id=([\w-]+) -->/)?.[1]]);
   };
   for(const item of [...data.nodes,...data.edges]){
     if(typeof item?.id!=="string"||used.has(item.id))throw Error("白板 ID 无效或重复。");

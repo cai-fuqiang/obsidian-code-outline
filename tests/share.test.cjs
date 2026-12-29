@@ -28,7 +28,7 @@ test("summary preserves scene, repeated occurrence identity, independent explana
   const {article:x}=await generate(first,c,registry);
   assert.deepEqual(x.steps.map(s=>s.depth),[0,1,2,2,2]);assert.equal(x.steps.filter(s=>s.context).length,3);
   assert.match(x.scene,/RCU/);assert.doesNotMatch(JSON.stringify(x),/初始化查找状态/);
-  const extra="- [[VFS-Call-Chain#^co-valid|返回]]\n  > 再读一次。\n";
+  const extra="- [[VFS-Call-Chain#^co-valid|返回]] <!-- co-step id=more -->\n  > 再读一次。\n";
   const more=choose(summary.replace("<!-- /co-ref -->",extra+"<!-- /co-ref -->"));
   const next=choose(summary.replace("- [[VFS-Call",extra+"- [[VFS-Call"),a.shareBindings(more.rows));
   assert.equal(next.rows[0].stepId,more.rows[5].stepId);

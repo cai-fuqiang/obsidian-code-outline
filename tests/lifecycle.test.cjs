@@ -53,7 +53,7 @@ test("two topics and repeated steps own different aliases, removing one record l
  const b=parse(doc),[record]=b.links[5].context.life.records;
  const make=(text,i,alias)=>api.applyText(text,[api.flowContextChange(text,parse(text),i,parse(text).links[i].context.markdown,[{...record,alias}])]);
  const summary=make(fs.readFileSync("examples/VFS-Summary.md","utf8"),2,"RCU 父项");
- const link=b.links[5],piece=doc.slice(link.from-6,link.context.to);
+ const link=b.links[5],piece=doc.slice(link.from-6,link.context.to).replace(/co-step id=[\w-]+/,"co-step id=another");
  const copy=make(doc.slice(0,link.context.to)+"\n"+piece+doc.slice(link.context.to),6,"另一次查找");
  assert.equal(parse(copy).links[5].context.life.records[0].alias,"父目录项");
  assert.equal(parse(copy).links[6].context.life.records[0].alias,"另一次查找");

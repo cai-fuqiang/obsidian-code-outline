@@ -249,7 +249,7 @@ test('legacy roots can group manually and keep metadata through edits, copies pr
 });
 test("topic cards and excerpts contribute exactly one link per occurrence and no indexed analysis",()=>{
   const topic=["<!-- co-ref card v=1 -->","[[Code/Caller#^co-call|调用]]","<!-- /co-ref -->",
-    "<!-- co-ref flow v=1 -->","- [[Code/Caller#^co-call|调用]]","- [[Def#^co-lock|父锁]]","<!-- /co-ref -->"].join("\n");
+    "<!-- co-ref flow v=2 id=flow-test -->","- [[Code/Caller#^co-call|调用]] <!-- co-step id=s1 -->","- [[Def#^co-lock|父锁]] <!-- co-step id=s2 -->","<!-- /co-ref -->"].join("\n");
   const links=api.linksIn(topic,"Topic.md",p=>p+".md");
   assert.deepEqual(links.map(l=>[l.kind,l.id,l.line]),[["链接","co-call",2],["链接","co-call",5],["链接","co-lock",6]]);
   assert.equal(links.filter(l=>l.path==="Code/Caller.md").length,2);

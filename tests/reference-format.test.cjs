@@ -26,7 +26,7 @@ test("damaged or literal references leave all source text alone",()=>{
   }
 });
 test("flow accepts exact native lists, including repeated nodes, rejects malformed or nested blocks",()=>{
-  const flow=lines=>["<!-- co-ref flow v=1 -->",...lines,"<!-- /co-ref -->"].join("\r\n");
+  const flow=lines=>["<!-- co-ref flow v=2 id=flow-test -->",...lines.map((l,i)=>l+" <!-- co-step id=s"+i+" -->"),"<!-- /co-ref -->"].join("\r\n");
   const item="- "+link,valid=flow([item,"  "+item,"    "+item,item]);
   const [r]=api.parseReferences(valid);assert.equal(r.kind,"flow");
   assert.deepEqual(r.links.map(l=>l.depth),[0,1,2,0]);
@@ -46,4 +46,19 @@ test("inline cards have one native link, no line breaks and exact ranges among o
   for(const s of ["!"+raw,"~~~\n"+raw+"\n~~~","\u0060"+raw+"\u0060","---\n"+raw+"\n---",
     "<!-- "+raw+" -->",raw.replace("v=1","v=3"),"<!-- co-ref card v=1 -->\n"+raw+"\n<!-- /co-ref -->"])
     assert.equal(api.parseReferences(s).length,0,s);
+});
+
+test("v2 step line is separate from the native link, copy renews IDs, conflicts stop writes",()=>{
+ const node={path:"A.md",entry:api.parseEntries(require("./reference-fixture.cjs").def)[0]};
+ const raw=api.flowText([0,1,1].map(depth=>({node,depth})));
+ const [a]=api.parseReferences(raw);
+ assert(a.id);assert.equal(new Set(a.links.map(l=>l.id)).size,3);
+ const text=api.applyText(raw,[api.flowContextChange(raw,a,1,"一个步骤")]);
+ assert.match(text,/co-step id=[\w-]+ -->\n    > 一个步骤/);
+ const [b]=api.parseReferences(api.copyFlow(text));assert.notEqual(b.id,a.id);
+ assert.notEqual(b.links[0].id,a.links[0].id);
+ const dup=text+"\n"+text;
+ const blocks=api.parseReferences(dup);
+ assert(blocks.every(x=>x.conflict));assert.throws(()=>api.flowContextChange(dup,blocks[0],1,"x"));
+ assert(api.parseReferences(text.replace(a.links[1].id,a.links[0].id))[0].conflict);
 });

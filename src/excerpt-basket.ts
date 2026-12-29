@@ -15,7 +15,7 @@ function validPin(p:Pin){
 }
 function validChoice(value:unknown):value is Choice{
   const item=value as Choice;
-  return item&&validPin(item.node)&&(item.lastTitle===undefined||typeof item.lastTitle==="string")&&
+  return item&&(item.depth===undefined||Number.isSafeInteger(item.depth)&&item.depth>=0)&&validPin(item.node)&&(item.lastTitle===undefined||typeof item.lastTitle==="string")&&
     (item.via===undefined||item.via&&validPin(item.via.call)&&validPin(item.via.definition));
 }
 function parseDraft(raw:string):Choice[]|undefined{
@@ -112,6 +112,7 @@ export class ExcerptBasket extends Excerpt {
   }
   protected changed(){super.changed();this.save();}
   clear(){this.locked=false;super.clear();}
+  append(nodes:IndexedNode[]){if(this.locked)throw Error("请先恢复草稿。");super.append(nodes);}
   toggle(node:IndexedNode,via?:Arrival){
     return !this.locked&&super.toggle(node,via);
   }
@@ -141,6 +142,8 @@ export function basketCheck(parent:HTMLElement,{basket,open}:BasketControls,node
     box.setAttribute("aria-label",box.title);
   };
   box.onchange=()=>{if(!basket.toggle(node,via)){update();open(basket.status(node,via).item);}};
+  const repeat=parent.createEl("button",{type:"button",text:"＋",cls:"co-excerpt-again",attr:{title:"再添加一次"}});
+  repeat.onclick=e=>{e.stopPropagation();if(!basket.locked)basket.addAgain(node,via);};
   update();
   return update;
 }

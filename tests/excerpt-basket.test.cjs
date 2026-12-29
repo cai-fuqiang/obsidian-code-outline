@@ -204,7 +204,7 @@ test("guard destination selection, text and active editor, block literal lines a
   }
 });
 
-test("repair a missing source in place, reject duplicate replacement, never edit the sources",async t=>{
+test("repair a missing source in place, confirm repeated replacement, never edit the sources",async t=>{
   const {open,p}=setup(t);
   const [root,call,target]=all();
   p.basket.toggle(root);p.basket.toggle(call);
@@ -213,8 +213,8 @@ test("repair a missing source in place, reject duplicate replacement, never edit
   assert.ok(byText(m,"复制摘录").disabled);assert.match(m.textContent,/节点已删除/);
   byText(m,"重新选择").click();await wait();
   const results=document.querySelectorAll(".co-index-result");
-  results[0].click();await wait();assert.match(warnings.at(-1),/已选为第 1 步/);
-  results[1].click();await wait();byText(m,"确认替换").click();await wait();
+  results[0].click();await wait();assert(byText(m,"确认替换"));byText(m,"取消").click();
+  byText(m,"重新选择").click();await wait();document.querySelectorAll(".co-index-result")[1].click();await wait();byText(m,"确认替换").click();await wait();
   assert.equal(byText(m,"复制摘录").disabled,false);
   assert.equal(p.basket.status(target).checked,true);
   assert.equal(v.state.doc.toString(),trimmed);
@@ -231,23 +231,23 @@ test("exporting existing repeated references stays isolated from the basket",asy
   assert.equal(p.basket.size,1);assert.equal(p.basket.status(root).checked,true);
 });
 
-test("changing the first step changes the suggested file, a collision after preview requires confirmation",async t=>{
+test("changing the first step keeps the selected folder, a collision after preview requires confirmation",async t=>{
   const {open,p,docs}=setup(t);
   const [root,,target]=all(),writes=[];
   p.app.vault.getAbstractFileByPath=path=>docs.has(path)?{path}:null;
-  p.app.vault.create=async(path,text)=>{writes.push(path);docs.set(path,text);return {path}};
+  p.app.vault.createFolder=async()=>{};p.app.vault.create=async(path,text)=>{writes.push(path);docs.set(path,text);return {path}};
   p.app.workspace.getLeaf=()=>({openFile:async()=>{}});
   open("Topic.md","");p.basket.toggle(root);p.basket.toggle(target);
   const m=await show(p);
-  assert.match(m.textContent,/Code\/Caller - 流程总结.md/);
+  assert.match(m.textContent,/Flows\/linux\/流程总结.md/);
   m.querySelector('[aria-label="上移第 2 步"]').click();await wait();
-  assert.match(m.textContent,/Def - 流程总结.md/);
-  docs.set("Def - 流程总结.md","prior");
-  byText(m,"新建总结笔记").click();await wait();
-  assert.deepEqual(writes,[]);assert.match(m.textContent,/Def - 流程总结 2.md/);
-  byText(m,"新建总结笔记").click();await wait();
-  assert.deepEqual(writes,["Def - 流程总结 2.md"]);assert.equal(p.basket.size,2);
-  assert.equal(docs.get("Def - 流程总结.md"),"prior");
+  assert.match(m.textContent,/Flows\/linux\/流程总结.md/);
+  docs.set("Flows/linux/流程总结.md","prior");
+  byText(m,"新建流程笔记").click();await wait();
+  assert.deepEqual(writes,[]);assert.match(m.textContent,/Flows\/linux\/流程总结 2.md/);
+  byText(m,"新建流程笔记").click();await wait();
+  assert.deepEqual(writes,["Flows/linux/流程总结 2.md"]);assert.equal(p.basket.size,2);
+  assert.equal(docs.get("Flows/linux/流程总结.md"),"prior");
 });
 
 test("edits during an asynchronous source check and stale basket previews cannot write",async t=>{
@@ -377,7 +377,7 @@ test("real Markdown block collisions block all exports, including a duplicate ad
   const blocked=()=>{
     assert.match(m.querySelector(".co-excerpt-row").textContent,/块 ID 重复/);
     assert.doesNotMatch(m.querySelectorAll(".co-excerpt-row")[1].textContent,/重复/);
-    for(const action of ["插入当前笔记","复制摘录","新建总结笔记","生成白板流程图"])
+    for(const action of ["插入当前笔记","复制摘录","新建流程笔记","生成白板流程图"])
       assert.ok(byText(m,action).disabled,action);
   };
   blocked();

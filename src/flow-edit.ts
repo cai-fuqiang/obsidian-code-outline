@@ -1,3 +1,6 @@
+import {IndexModal} from "./index-modal";
+import {matchLife,readLife} from "./lifecycle";
+import type {IndexedNode} from "./vault-index";
 import {CodeOutlineModal} from "./modal-base";
 import {App,Notice} from "obsidian";
 import type {EditorView} from "@codemirror/view";
@@ -6,11 +9,11 @@ import {filePath} from "./definitions";
 import type {ExcerptBasket} from "./excerpt-basket";
 import {verifyOutlines} from "./reference-boundary";
 import {ReferenceCatalog} from "./reference-catalog";
-import {parseReferences,referenceLink,type ReferenceBlock} from "./reference-format";
+import {parseReferences,stepLine,referenceLink,type ReferenceBlock} from "./reference-format";
 import type {VaultIndex} from "./vault-index";
 
 type Step={
-  depth:number; raw:string; title:string; note?:string; life?:string;
+  id:string; link:string; source?:IndexedNode;depth:number; raw:string; title:string; note?:string; life?:string;
   added?:{index:number;revision:number;signature:string};
 };
 
@@ -19,13 +22,14 @@ type Step={
 export class FlowDraft {
   rows:Step[];
   constructor(private text:string,private block:ReferenceBlock,catalog:ReferenceCatalog,path:string){
+    if(block.conflict)throw Error(block.conflict);
     if(block.kind!=="flow"||!block.links.length)throw Error("无法定位流程。");
     this.rows=block.links.map(l=>{
       const indent="  ".repeat(l.depth);
-      const raw=text.slice(l.from-indent.length-2,l.context?.to??l.to)
+      const raw=text.slice(l.from-indent.length-2,l.context?.to??l.lineTo)
         .split("\n").map(line=>line.slice(indent.length)).join("\n");
       const node=catalog.lookup(l.link,path);
-      return {raw,depth:l.depth,title:node?.entry.title||l.alias.slice(1)||l.link,life:l.context?.life?.raw,note:l.context?.markdown};
+      return {raw,source:node,id:l.id!,link:text.slice(l.from,l.to),depth:l.depth,title:node?.entry.title||l.alias.slice(1)||l.link,life:l.context?.life?.raw,note:l.context?.markdown};
     });
   }
   end(i:number){
@@ -53,18 +57,46 @@ export class FlowDraft {
     if(!group)for(let j=i+1;j<end;j++)this.rows[j].depth--;
     this.rows.splice(i,group?end-i:1);
   }
+  indent(i:number,by:1|-1){
+    const depth=this.rows[i].depth+by;
+    if(!i||depth<0||depth>this.rows[i-1].depth+1)throw Error("首步须为顶层，不能跳级。");
+    const end=this.end(i);
+    // Outdent a group after its former parent's other children.
+    const group=this.rows.splice(i,end-i);
+    if(by<0)while(i<this.rows.length&&this.rows[i].depth>depth)i++;
+    for(const row of group)row.depth+=by;
+    this.rows.splice(i,0,...group);
+    return i;
+  }
+  insert(i:number,where:"before"|"after"|"child",link:string,title:string,source?:IndexedNode){
+    const at=where==="before"?i:this.end(i),id="step-"+crypto.randomUUID();
+    const depth=this.rows[i].depth+Number(where==="child");
+    this.rows.splice(at,0,{id,link,title,source,depth,raw:stepLine(link,id)});
+    return at;
+  }
+  repeat(i:number){
+    const r=this.rows[i];
+    return this.insert(i,"after",r.link,r.title,r.source);
+  }
+  replace(i:number,node:IndexedNode,target:string){
+    const r=this.rows[i],link=referenceLink(node,target);
+    r.raw=stepLine(link,r.id)+r.raw.slice(r.raw.split(/\r?\n/,1)[0].length);
+    r.source=node;r.title=node.entry.title;r.link=link;r.added=undefined;
+  }
   change(){
+    if(this.rows.some((r,i)=>r.depth<0||r.depth>(this.rows[i-1]?.depth??-1)+1))
+      throw Error("首步须为顶层，不能跳级。");
     const {text,rows,block}=this,first=block.links[0],last=block.links.at(-1)!;
-    const from=first.from-2,to=last.context?.to??last.to;
+    const from=first.from-2,to=last.context?.to??last.lineTo!;
     const eol=text.slice(from-2,from)==="\r\n"?"\r\n":"\n";
     const insert=rows.map(r=>r.raw.split("\n").map(s=>"  ".repeat(r.depth)+s).join("\n")).join(eol);
     const next=text.slice(0,from)+insert+text.slice(to);
     const before=parseReferences(text),after=parseReferences(next);
     const updated=after.find(r=>r.from===block.from);
-    if(!updated||updated.kind!=="flow"||updated.to!==block.to+insert.length-(to-from)||
+    if(!updated||updated.conflict||updated.id!==block.id||updated.kind!=="flow"||updated.to!==block.to+insert.length-(to-from)||
        updated.context?.markdown!==block.context?.markdown||updated.links.length!==rows.length||
-       updated.links.some((l,i)=>l.context?.life?.raw!==rows[i].life||l.depth!==rows[i].depth||l.context?.markdown!==rows[i].note||
-         "- "+next.slice(l.from,l.to)!==rows[i].raw.split(/\r?\n/,1)[0])||
+       updated.links.some((l,i)=>l.id!==rows[i].id||l.context?.life?.raw!==rows[i].life||l.depth!==rows[i].depth||l.context?.markdown!==rows[i].note||
+         "- "+next.slice(l.from,l.lineTo)!==rows[i].raw.split(/\r?\n/,1)[0])||
        before.length!==after.length||before.some((r,i)=>r.from!==block.from&&
          text.slice(r.from,r.to)!==next.slice(after[i].from,after[i].to)))
       throw Error("步骤或注解结构不完整，未写入。");
@@ -80,8 +112,8 @@ export class FlowEditModal extends CodeOutlineModal {
   private draft:FlowDraft;
   private originalDoc;
   private path;
-  constructor(private host:App,private view:EditorView,block:ReferenceBlock,catalog:ReferenceCatalog,
-    private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void){
+  constructor(private host:App,private view:EditorView,block:ReferenceBlock,private catalog:ReferenceCatalog,
+    private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void,private archive?:(done:(node:IndexedNode)=>void)=>void){
     super(host);
     this.shouldRestoreSelection=false;
     this.originalDoc=view.state.doc;this.path=filePath(view);
@@ -102,6 +134,13 @@ export class FlowEditModal extends CodeOutlineModal {
       const isInsert=anchor!==undefined;
       const snap=await index.refresh(view);
       if(snap.failed.includes(path))throw Error("窗口内容不一致，已保留草稿。");
+      const fresh=new ReferenceCatalog(this.host,snap.nodes,snap.failed,snap.conflicts);
+      for(const row of draft.rows)if(row.source){
+        const node=fresh.current(row.source);
+        const dest=row.link.slice(2,-2).split("|")[0];
+        if(node.entry.ref.url!==row.source.entry.ref.url||fresh.lookup(dest,path)!==node)
+          throw Error("来源已变化，请重新选择。");
+      }
       if(isInsert||draft.rows.some(r=>r.added)){
         if(!this.live)return;
         if(basket.revision!==version||notes!==this.revision())throw Error("摘录篮或笔记已变化，请重新核对。");
@@ -112,9 +151,9 @@ export class FlowEditModal extends CodeOutlineModal {
           if(!node)throw Error("摘录篮第 "+(i+1)+" 步失效 · "+(row?.error||"选择已变化"));
           const target=index.target(node,path);
           if(!target)throw Error("无法确认引用位置 · "+node.path);
-          const raw="- "+referenceLink(node,target);
-          const signature=JSON.stringify([raw,row.depth,row.label,row.context,node.entry.title,node.entry.note]);
-          return {raw,title:node.entry.title,depth:row.depth,added:{index:i,revision:version,signature}};
+          const id="step-"+crypto.randomUUID(),link=referenceLink(node,target),raw=stepLine(link,id);
+          const signature=JSON.stringify([target,row.depth,row.label,row.context,node.entry.title,node.entry.note]);
+          return {raw,id,link,source:node,title:node.entry.title,depth:row.depth,added:{index:i,revision:version,signature}};
         };
         for(const {added} of draft.rows)if(added&&(version!==added.revision||make(added.index).added.signature!==added.signature))
           throw Error("摘录篮或来源已变化，请移除新增项后重新插入。");
@@ -160,6 +199,26 @@ export class FlowEditModal extends CodeOutlineModal {
       for(const dir of [-1,1] as const)add(tools,dir<0?"上移":"下移",()=>{
         this.dirty=true;this.render(draft.move(i,dir));
       },draft.sibling(i,dir)<0);
+      const changed=(at:number)=>{this.dirty=true;this.render(at);};
+      add(tools,"缩进",()=>changed(draft.indent(i,1)),!i||r.depth>rows[i-1].depth);
+      add(tools,"提升",()=>changed(draft.indent(i,-1)),!r.depth);
+      add(tools,"重复步骤",()=>changed(draft.repeat(i)));
+      const pick=(where:"before"|"after"|"child"|"replace",archive=false)=>{
+        const use=(node:IndexedNode)=>{
+          if(!this.live||rows[i]!==r)return;
+          const target=this.index.target(node,this.path);
+          if(node.shared||!target)throw Error("无法确认来源，请选择原分析。");
+          if(where==="replace"){draft.replace(i,node,target);changed(i);}
+          else changed(draft.insert(i,where,referenceLink(node,target),node.entry.title,node));
+        };
+        if(archive)this.archive?.(node=>{try{use(node);}catch(e){new Notice(String(e));}});
+        else new IndexModal(this.host,"搜索添加源码",()=>this.index.refresh(this.view),use).open();
+      };
+      for(const [name,where] of [["前插","before"],["后插","after"],["子步骤","child"],["替换目标","replace"]] as const)
+        add(tools,name,()=>pick(where));
+      if(this.archive)add(tools,"归档源码并后插",()=>pick("after",true));
+      if(r.life&&r.source&&readLife(r.life).records.some(l=>!matchLife(l,this.catalog.accesses(r.source!))))
+        row.createDiv({text:"字段访问与新来源不符 · 待核对",cls:"is-error"});
       if(basket.size)add(tools,"从篮中插入",()=>void this.apply(i));
       add(tools,"移除",()=>{
         root.querySelector(".co-basket-confirm")?.remove();

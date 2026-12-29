@@ -139,3 +139,10 @@
 .co-life-event + .co-life-event {margin-top:.6em}
 .co-life-list .co-life-event {margin-top:.6em;padding:.7em;border-radius:6px;background:var(--background-secondary)}
 .co-life-list .co-life-event div {margin-top:.25em}
+
+.co-flow-output { display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:8px; margin-block:10px; }
+.co-flow-output label { display:grid; gap:4px; font-size: var(--font-ui-small); }
+.co-flow-output :is(input,select,textarea) { width:100%; min-width:0; }
+.co-flow-output textarea { min-height:4em; resize:vertical; }
+.co-excerpt-again { padding:0 4px; font-size:var(--font-ui-smaller); }
+.co-excerpt-row[hidden] { display:none; }
