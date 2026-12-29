@@ -1239,9 +1239,12 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-reader :is(.co-reader-detail,.co-reader-note) :is(p,ul,ol,pre,blockquote) {margin-block:.25em}
 .co-reader .co-reader-bar button:disabled {opacity:.35;cursor:default}
 .co-reader .co-reader-item-tools {flex-wrap:wrap;max-width:4.5em}
-.co-reader .co-crumbs {display:flex;gap:.42em;align-items:center;min-width:0;overflow-x:auto;color:var(--co-soft);scrollbar-width:thin}
+.co-reader .co-crumbs {position:relative;display:flex;gap:.42em;align-items:center;min-width:0;overflow-x:auto;color:var(--co-soft);scrollbar-width:thin}
 .co-reader .co-crumbs .co-crumb {white-space:nowrap;color:var(--co-purple);padding:.2em;flex:none}
-.co-reader .co-crumbs strong {color:var(--co-fg);min-width:6em}
+.co-reader .co-crumbs [aria-current] {color:var(--co-fg);font-weight:600;white-space:nowrap;flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.co-reader .co-crumbs .co-crumb ~ [aria-current] {max-width:min(75%,22em)}
+.co-reader .co-crumbs strong {display:block;font-weight:inherit}
+.co-reader .co-crumbs .co-crumb strong {max-width:18em}
 .co-reader .co-reader-bar .co-reader-control {flex:none}
 .co-entry button.co-call-target {padding:.15em .42em;white-space:nowrap;font-size:.8em;color:var(--co-green);background:color-mix(in srgb,var(--co-green) 9%,transparent)}
 .co-entry .co-selection button.co-flow {color:var(--co-fg);background:color-mix(in srgb,#ed9033 17%,transparent)}
@@ -1443,9 +1446,10 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 :is(.co-entry,.co-reader) button.co-link-type:hover {text-decoration:underline}
 .co-entry .co-left[data-kind=field] {flex-wrap:wrap}
 
-.co-reader .co-reader-route {padding:.5em 1em; background:var(--co-sub); max-height:28%; overflow:auto; overflow-wrap:anywhere; font-size:.88em;}
+.co-reader .co-reader-route {display:flex; flex-direction:column; padding:.5em 1em; background:var(--co-sub); max-height:28%; overflow:auto; overflow-wrap:anywhere; font-size:.88em;}
 .co-reader .co-reader-route[hidden] {display:none;}
-.co-reader .co-reader-route > button {color:var(--co-purple); margin-left:.5em;}
+.co-reader .co-reader-route > div:first-child > button {color:var(--co-purple); margin-left:.5em;}
+.co-reader .co-entry-route {position:relative; overflow:auto; padding:2px; margin-inline:-2px;}
 .co-reader .co-entry-route [aria-current] {outline:1px solid var(--co-purple); background:var(--co-tint);}
 .co-reader .co-reader-bar [aria-pressed=true] {color:var(--co-purple); background:var(--co-tint);}
 @container (max-width:780px) {
