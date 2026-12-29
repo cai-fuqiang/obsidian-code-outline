@@ -412,6 +412,7 @@ export function outlineExtension(
             symbol:relations?(e,s)=>relations(e,view,s):undefined,
             access:access?(e,selection)=>access(e,view,selection):undefined,
             follow:definition?child=>definition(entry,view,child,false):undefined,
+            relink:definition?child=>definition(entry,view,child,true):undefined,
             locate:child=>{
               view.dispatch({effects:[revealParents.of([child.id,...this.children.find(e=>e.id===child.id)?.ancestors || [entry.id]]),
                 EditorView.scrollIntoView(child.from,{y:"center"})]});

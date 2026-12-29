@@ -340,6 +340,12 @@
   margin-top:.65rem;padding-top:.55rem;border-top:1px solid var(--co-line);
 }
 .co-preview .co-annotation-name {font:500 .94em/1.5 var(--co-mono);margin-top:.25em}
+.co-preview .co-annotation-definition > :is(.co-annotation-meta,.co-annotation-name,.co-annotation-path,.co-annotation-link) {cursor:pointer}
+.co-preview .co-annotation-definition > :is(.co-annotation-name,.co-annotation-path,.co-annotation-link):hover {text-decoration:underline}
+.co-preview .co-annotation-meta button.co-annotation-action {
+  padding:.15em .4em;white-space:nowrap;color:var(--co-purple);background:var(--co-tint);
+}
+.co-preview .co-annotation-meta button.co-annotation-action:hover {text-decoration:underline}
 .co-preview .co-annotation-card {
   position:absolute;inset:auto;z-index:10;box-sizing:border-box;
   width:min(28rem,calc(100% - 16px));max-width:calc(100vw - 16px);

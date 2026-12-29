@@ -480,6 +480,8 @@ export class FunctionReader extends CodeOutlineModal {
     try {
       const dest=call.kind==="call" ? await resolveTarget(this.hostApp,this.view,call.target!) : {view:this.view,entry:call};
       if(!this.live || token!==this.navigationId || this.view.state.doc.toString()!==snapshot)return;
+      if(call.kind==="call" && dest.view===this.view && dest.entry.id===this.root.id)
+        new Notice("已定位到当前定义 "+dest.entry.title+"。如需修改，请在调用点选择「更改定义关联」。");
       this.openDestination(dest,call.kind==="call"?{
         call:{path:this.file,entry:call},definition:{path:filePath(dest.view),entry:dest.entry}
       }:undefined);
@@ -1017,6 +1019,7 @@ export class FunctionReader extends CodeOutlineModal {
         symbol:this.actions.relations?(e,s)=>this.actions.relations!(e,undefined,s):undefined,
         access:this.actions.access,
         locate:show,edit:this.actions.edit,status:this.actions.status,follow:e=>void this.follow(e),
+        relink:this.actions.link,
         apply:(draft,more,position)=>{
           this.state=position;
           return fresh() && this.actions.apply(root,draft,more);

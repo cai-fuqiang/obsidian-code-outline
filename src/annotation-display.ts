@@ -176,6 +176,32 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
         meta.createSpan({text:"第 "+linked.ancestors.length+" 层"});
         if(linked.ancestors.length>1)part.createDiv({cls:"co-annotation-path",text:linked.rangePath});
       }
+      if(item!==entry && linked && tools.follow){
+        // Follow the call so the reader verifies the target and records the return path.
+        const isCurrent=item.id===tools.entry.id && content?.sourcePath===render?.sourcePath;
+        const actionButton=(text:string,run:(call:Entry)=>void)=>{
+          const button=meta.createEl("button",{type:"button",cls:"co-annotation-action",text});
+          const activate=(event:MouseEvent)=>{
+            event.stopPropagation();
+            if(card!==panel)return;
+            close();
+            run(linked);
+          };
+          button.onclick=activate;
+          return activate;
+        };
+        const follow=actionButton(isCurrent?"定位当前定义":"进入定义",tools.follow);
+        if(isCurrent && tools.relink)actionButton("更改定义关联",tools.relink);
+        part.addClass("co-annotation-definition");
+        part.onclick=event=>{
+          const el=event.target as Element;
+          if(el.closest("button,a") || event.defaultPrevented)return;
+          if(el!==part && !el.closest(".co-annotation-meta,.co-annotation-name,.co-annotation-path,.co-annotation-link"))return;
+          const selection=doc.getSelection();
+          if(selection && !selection.isCollapsed && part.contains(selection.anchorNode))return;
+          follow(event);
+        };
+      }
       if(content?.app){
         const open=annotationButton(meta,content.app,content.sourcePath,item,current,()=>{
           if(card===panel)close();

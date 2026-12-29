@@ -21,6 +21,27 @@ async function walk(p,a){
   assert.equal(r.root.id,"co-end");
   return r;
 }
+test("the hover button follows an external definition even when the caller has the same block ID",async t=>{
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(40)});
+  const {p,open}=setup(t);
+  const text=source.replace("^co-move","^co-def");
+  const a=open("Code/Caller.md",text),b=open("Def.md",def.replace(" <!-- co-type function"," 说明 <!-- co-type function"));
+  const r=p.read(a,api.parseEntries(text)[0]);await wait();
+  document.querySelector(".co-reader .co-embedded-title").focus();await wait();
+  const card=document.querySelector(".co-reader .co-annotation-definition");
+  const go=card.querySelector(".co-annotation-action");
+  assert.equal(go.textContent,"进入定义");
+  const brief=card.querySelector(".co-annotation-brief");
+  brief.click();
+  assert(card.isConnected);
+  assert.ok(r.view===a);
+  go.click();await wait();
+  assert.ok(r.view===b);
+  assert.equal(r.trail.length,1);
+  click('.co-reader [title="后退"]');await wait();
+  assert.ok(r.view===a);
+  assert.equal(a.state.doc.toString(),text);
+});
 test("breadcrumbs retain every forward hop, local history and a new branch discard old futures",async t=>{
   const {p,a,b,c}=notes(t);
   const r=await walk(p,a);

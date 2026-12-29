@@ -91,6 +91,47 @@ test("existing definition in another outline is referenced once, custom styles a
   reader('[title="后退"]');await tick();reader('[title="更改定义关联 d_revalidate()"]');
   click(".co-unlink");await tick();assert(!tree().nodes[1].entry.target);assert.equal(tree().nodes[2].entry.id,"co-shared");
 });
+test("a hover card targeting the current function can locate it, rebind the call and follow the new definition",async t=>{
+  const text=[root,call.replace(" ^co-site"," [[#^co-root|函数定义]] ^co-site"),"",target].join("\n");
+  const {tree,plugin}=setup(t,text);
+  click(".co-read");await tick();
+  const show=()=>{
+    const toggle=q(".co-reader .co-embedded-title");
+    toggle.blur();toggle.focus();
+    return q(".co-reader .co-annotation-definition");
+  };
+  const card=show();
+  assert.equal(q("button",card).textContent,"定位当前定义");
+  q(".co-annotation-name",card).click();await tick();
+  assert(!card.isConnected);
+  assert.equal(plugin.reader.trail.length,0);
+  assert.match(warnings.at(-1),/当前定义 lookup_fast/);
+  assert.equal(tree().text,text);
+  const relink=q(".co-annotation-action + .co-annotation-action",show());
+  assert.equal(relink.textContent,"更改定义关联");
+  relink.click();
+  assert.match(q(".co-definition-modal h2").textContent,/d_revalidate/);
+  change(".co-existing-definition","co-shared");click(".co-definition-modal .mod-cta");await tick();
+  assert.equal(tree().nodes[1].entry.target,"#^co-shared");
+  const updated=show();
+  assert.equal(q("button",updated).textContent,"进入定义");
+  q(".co-annotation-link",updated).click();await tick();
+  assert.equal(plugin.reader.root.id,"co-shared");
+  assert.equal(plugin.reader.trail.length,1);
+  reader('[title="后退"]');await tick();
+  assert.equal(plugin.reader.root.id,"co-root");
+  assert.equal(q(".co-reader .co-embedded-title").getAttribute("aria-expanded"),"true");
+});
+test("the inline preview follows the hover definition heading without editing the note",async t=>{
+  const text=[root,call.replace(" ^co-site"," [[#^co-shared|函数定义]] ^co-site"),"",target].join("\n");
+  const {tree,plugin}=setup(t,text);
+  click(".co-title");await tick();
+  q(".co-embedded-title").focus();
+  click(".co-annotation-definition .co-annotation-meta span");await tick();
+  assert.equal(plugin.reader.root.id,"co-shared");
+  assert(!document.querySelector(".co-annotation-card"));
+  assert.equal(tree().text,text);
+});
 test("stale and missing definitions never redirect to matching names",async t=>{
   const text=root+"\n"+call.replace(" ^co-site"," [[#^co-missing|函数定义]] ^co-site");
   const {tree}=setup(t,text);

@@ -20,6 +20,7 @@ export type RangeActions = {
   locate: (entry: Entry) => void;
   externalDefinition?:(target:string)=>Promise<{entry:Entry;sourcePath:string}|undefined>;
   follow?: (entry:Entry)=>void;
+  relink?: (entry:Entry)=>void;
   addField?:(line:number)=>void;
   symbol?:(entry:Entry,selection?:SymbolSelection|string)=>void;
   access?:(entry:Entry,selection:AccessSelection)=>void;
