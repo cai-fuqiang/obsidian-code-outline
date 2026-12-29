@@ -95,9 +95,32 @@ test("an unlinked call needs a single distinct body from the same revision",t=>{
     assert(ids().includes("site")&&ids().includes("body"),text);
   }
 });
+test("a merged call stays beside the preceding guard in both outlines",async t=>{
+  const text=[
+    node(0,"root","template_path","70-L84"),
+    node(1,"guard","let Some(pool) else","72-L74","block"),
+    node(1,"site","vm_config_value","80","call","body"),
+    node(2,"body","vm_config_value","92-L106"),
+    node(3,"child","serialize","96","block"),
+    node(1,"sort","sort_all_objects","81","block")
+  ].join("\n");
+  const {q,click,ids,view}=setup(t,text);
+  const expected=[["root",0],["guard",1],["body",1],["child",2],["sort",1]];
+  assert.deepEqual(ids().map(id=>[id,Number(q(row(id)).style.getPropertyValue("--co-depth"))]),expected);
+  click(row("root")+".co-read");await tick();
+  const levels=()=>[...document.querySelectorAll(".co-reader-item")].map(el=>
+    [el.dataset.node.slice(3),Number(el.style.getPropertyValue("--level"))]);
+  assert.deepEqual(levels(),expected);
+  assert(document.querySelector('.co-reader-item[data-node="co-guard"] > .co-reader-dot'));
+  document.querySelector('.co-reader-item[data-node="co-body"] [title="收起分支"]').click();
+  assert.deepEqual(levels(),expected.filter(([id])=>id!=="child"));
+  document.querySelector('[title="退出阅读"]').click();
+  assert.equal(view.state.doc.toString(),text);
+});
 test("live outline merges sibling and nested definitions, with independent call and definition navigation",async t=>{
   const {q,click,ids,view}=setup(t);
   assert.deepEqual(ids(),merged);
+  assert.equal(q(row("size")).style.getPropertyValue("--co-depth"),"1");
   assert.equal(q(row("new")).style.getPropertyValue("--co-depth"),"2");
   assert.equal(q(row("init")+".co-ref").textContent,"L123–133");
   assert.equal(q(row("init")+".co-site-location").textContent,"L33");

@@ -87,8 +87,9 @@ export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(e
   const result:DisplayRow[]=[];
   const stack:{depth:number;display:DisplayRow}[]=[];
   for(const row of scope){
-    if(hidden.has(row.entry.id))continue;
+    // Even a hidden call closes the preceding sibling's subtree.
     while(stack.length&&stack.at(-1)!.depth>=row.depth)stack.pop();
+    if(hidden.has(row.entry.id))continue;
     const parent=stack.at(-1);
     if(parent)parent.display.hasChildren=true;
     const display={...(merged.get(row.entry.id)??row),depth:scope[0].depth+stack.length,hasChildren:false};
