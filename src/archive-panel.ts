@@ -117,6 +117,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
     form.inert=true;
     try{
       const other=choice("other");
+      if(other&&value.classMembers?.length)throw Error("仅复用不会写入拆分的成员。请改选继续归档。");
       if(other && (value.note||value.detail||value.lineNotes.size||value.fields?.length))
         throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,

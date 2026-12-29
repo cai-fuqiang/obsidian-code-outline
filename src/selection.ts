@@ -68,6 +68,13 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const area=relation(source.ref,selection);
     if(area==="overlap") {new Notice("请先选择归属，再选择节点类型。");return;}
     const mode=area==="inside"?"child":"sibling";
+    if(kind==="class"&&mode==="child"){
+      const parentId=parentChoices(source,tools.children,selection).id;
+      if(parentId){
+        if(tools.apply({mode,ref:selection,kind,parentId,title:label(selection),note:""},true))reset();
+        return;
+      }
+    }
     if(kind==="flow" && selection.start===selection.end && supportsStructure(selection.path)) {
       const {start}=selection;
       const flow=flowAt(lines,start,selection.path);
@@ -120,6 +127,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       parent.value = id;
     }
     const type=split ? undefined : kindSelector(panel,initial,"co-quick-kind");
+    if(type&&!/\.rs$/i.test(ref.path))type.querySelector('option[value="class"]')?.remove();
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
     const updateTitle=()=>{
@@ -244,7 +252,8 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
       button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
       const definitions=group("定义","co-define");
-      for(const id of ["function","struct","macro","global"] as const){
+      for(const id of ["function","class","struct","macro","global"] as const){
+        if(id==="class"&&!/\.rs$/i.test(ref.path))continue;
         button(definitions,kinds[id].label,()=>typed(id),"co-"+id).dataset.color=kinds[id].color;
       }
     } else {

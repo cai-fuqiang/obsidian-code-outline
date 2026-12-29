@@ -35,7 +35,7 @@
 | 节点标题和源码 | 列表项开头的 Markdown 链接，目标是包含完整 40 位提交 SHA 和单行或区间锚点的 GitHub 或内部 Git 永久链接 |
 | 简注 | 链接之后、元数据之前的单行 Markdown |
 | 样式 | 可选的 `<!-- co-style red star -->`，颜色和图标以空格分开 |
-| 类型 | 可选的 `<!-- co-type function -->`，可用值为 `function`、`struct`、`macro`、`global`、`block`、`flow`、`call` |
+| 类型 | 可选的 `<!-- co-type function -->`，可用值为 `function`、`class`、`struct`、`macro`、`global`、`block`、`flow`、`call` |
 | 分析状态 | 可选的 `<!-- co-status question -->`，v0.5 起支持 `todo`（待分析）、`doing`（分析中）、`question`（有疑问）、`done`（已理解）。v0.6.9 增加 `review`（待复审）。v1.2.25 增加 `draft`（待整理）、`supplement`（待补充）、`verify`（待验证）、`organized`（已整理）。无字段表示未标记 |
 | 调用目标 | 紧随 `co-type call` 的原生双链，如 `[[#^co-lookup\|函数定义]]`，可包含笔记路径 |
 | 块 ID | 节点首行末尾的 `^co-…`，后缀使用字母、数字和连字符。整篇笔记中唯一，移动或改名时保持稳定 |
@@ -87,6 +87,8 @@ Format 1 的函数根可附加多个扩展标记，每个目标提交最多一�
 批量复制时，文本变化的节点写入 `<!-- co-status review -->`，可以通过状态菜单完成复审。老插件可能将无法识别的状态视为只读，请使用 v0.6.9 及以上版本编辑这些节点。版本视角使用本机存储，按笔记库区分，不写入正文。
 
 ## 结构体与字段（v0.6.10）
+
+1.4.6 起，Rust class 使用 `<!-- co-type class -->`，保留父节点的整段永久链接。拆分结果按列表缩进保存，结构体和字段沿用已有声明标记，方法体用 `function`，关联常量用 `global`，关联类型、无函数体的 trait 方法和枚举变体用 `block`。按源码独立归档时沿用 `<!-- co-archive symbol -->`。旧设备写入前请先升级。
 
 1.2.10 起，数据结构节点使用 `co-type struct` 和 `co-decl struct`，可以嵌在其他节点下。旧版的 `co-type block` 结构体仍按声明识别。字段沿用 `co-type block` 和 `co-field`。以下为同一组节点元数据的示例，数字为从 1 开始的闭区间。
 

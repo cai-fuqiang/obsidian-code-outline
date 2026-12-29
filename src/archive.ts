@@ -136,6 +136,8 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       names.add(field.field);
     }
   }
+  if(existing&&value.kind==="class"&&(value.classMembers?.length||existing.kind!=="class"))
+    throw Error("该范围已有记录。请另存为独立节点，或在原节点中编辑拆分。");
   if(existing) {
     if(value.note||value.detail||value.lineNotes.size||value.status||value.fields?.length) {
       const n=tree.byId.get(id)!;
@@ -174,8 +176,9 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
-  } else if(!choice.inbox && !fn && !parents.length && (value.kind==="macro"||value.kind==="global")){
+  } else if(!choice.inbox && (value.kind==="class"||!fn&&!parents.length&&(value.kind==="macro"||value.kind==="global"))){
     if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
+    expected="";
     const title=value.title||a.title;
     const content=nodeText({...value,title},id,"").replace(" ^"+id," <!-- co-archive symbol --> ^"+id);
     const {change}=tree.insertSubtree(content,"",title+" · "+(choice.alias?.trim()||ref.sha.slice(0,8)));
@@ -218,6 +221,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   if(tree.text.includes("\r\n"))changes=changes.map(c=>({...c,insert:c.insert.replace(/\r?\n/g,"\r\n")}));
   const text=applyText(tree.text,changes), next=new OutlineTree(text), result=next.byId.get(id);
   tree.verifyProtected(next);
+  const members=tree.verifyClassMembers(next,id,value);
   if(!result||result.entry.unsafeMetadata||!identicalRange(result.entry.ref,ref)||
      (d&&declaration(result.entry)?.qualified!==(d.field?d.name+"."+d.field:d.name))||
      (!existing && (result.parent?.entry.id||"")!==expected)||
@@ -225,7 +229,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
        const child=next.byId.get(f.id);
        return child?.parent?.entry.id!==id||child.entry.unsafeMetadata||declaration(child.entry)?.field!==f.field;
      })||
-     next.nodes.length!==tree.nodes.length+added+(value.fields?.length||0) || tree.nodes.some(n=>{
+     next.nodes.length!==tree.nodes.length+added+members.size+(value.fields?.length||0) || tree.nodes.some(n=>{
        const retained=next.byId.get(n.entry.id);
        return !retained||retained.parent?.entry.id!==n.parent?.entry.id||retained.entry.ref.url!==n.entry.ref.url;
      }))throw Error("保存结果无法安全解析，请检查标题、注释和列表缩进。");

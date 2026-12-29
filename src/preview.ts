@@ -59,12 +59,12 @@ type LineEditor = {
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
 
-export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string, selected:string[]) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
+export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string, selected:string[], lines:string[]) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
   const root = host.createDiv("co-preview");
   let alive = true;
   let lines: string[] = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
-  const suggest=()=>onTitle?.(suggestTitle(lines,ref),snippet(lines,ref));
+  const suggest=()=>onTitle?.(suggestTitle(lines,ref),snippet(lines,ref),lines);
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
   const symbols=ranges?.symbol?lineSymbols(ranges.entry,ranges.children):undefined;

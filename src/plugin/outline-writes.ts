@@ -63,6 +63,7 @@ export function createOutlineWrites(ctx: Context) {
           throw Error("字段无法安全写入，请检查字段名和说明。");
         expected.set(field.id,id);
       }
+      tree.verifyClassMembers(next,id,form).forEach((parent,child)=>expected.set(child,parent));
       reassigned?.forEach((parent,child) => expected.set(child,parent));
       // Validate the resulting Markdown before touching the editor. In a mixed
       // list, changing one indent must never silently adopt unrelated siblings.

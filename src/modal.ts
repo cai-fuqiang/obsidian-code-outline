@@ -7,6 +7,8 @@ import {detailEditor} from "./detail-editor";
 import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
+import {classEditor} from "./class-editor";
+import type {ClassDraft} from "./rust-class";
 import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
 import type {Declaration} from "./declarations";
@@ -22,7 +24,7 @@ import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
 export type FieldDraft = {id:string; field:string; fieldType:string; note:string; ref:Ref};
-export type FormValue = Semantics & { existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { classMembers?:ClassDraft[]; existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends CodeOutlineModal {
@@ -55,7 +57,7 @@ export class OutlineModal extends CodeOutlineModal {
   constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
-    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string}[] = [], private defining?:{ref:Ref;title:string},
+    private remove?: () => void, private newBlock = false, private descendants: {ref:Ref;title:string;kind?:Kind}[] = [], private defining?:{ref:Ref;title:string},
     private findDuplicates?:(ref:Ref)=>Promise<{path:string;title:string}[]>,private archive?:ArchiveContext, private split?:SplitContext) {
     super(app);
   }
@@ -128,6 +130,13 @@ export class OutlineModal extends CodeOutlineModal {
       typeRow.textContent=(d.field?"字段 · "+d.name+"."+d.field:"数据结构 · "+d.name)+" · 声明范围固定";
     }
     const structure=structureEditor(fields,this.initial);
+    const rust=classEditor(fields,this.editing&&kind==="class"?title.value:undefined,this.descendants,()=>refreshTitle());
+    let sourceLines:string[]|undefined;
+    const updateClass=()=>{
+      const ref=parseRef(url.value.trim());
+      type.querySelector<HTMLOptionElement>('option[value="class"]')!.disabled=!!ref&&!/\.rs$/i.test(ref.path);
+      rust.update(kind==="class",ref,ref?.url===this.previewUrl?sourceLines:undefined);
+    };
     let archiveDeclaration:Declaration|undefined;
     const updateStructure=()=>structure.update(archiveDeclaration?!archiveDeclaration.field:kind==="struct"||!!this.initial.declaration,archiveDeclaration);
     const linked=typeRow.createSpan({cls:"co-link-status"});
@@ -150,6 +159,7 @@ export class OutlineModal extends CodeOutlineModal {
       if(style.color===old.color)style.color=fresh.color;
       if(style.icon===old.icon)style.icon=fresh.icon;
       kind=next;type.value=kind||"";
+      updateClass();
       updateStructure();
       for(const button of controls.querySelectorAll<HTMLElement>("button[data-choice]"))
         button.setAttribute("aria-pressed",String(button.dataset.choice===style[button.dataset.group as keyof Style]));
@@ -249,7 +259,7 @@ export class OutlineModal extends CodeOutlineModal {
       updatePlacement();
       placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
     }
-    fields.append(typeRow,structure.panel,controls);
+    fields.append(typeRow,structure.panel,rust.panel,controls);
     const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
     fillStatusSelect(analysis,this.initial.status);
     if (this.editing) fields.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -278,7 +288,7 @@ export class OutlineModal extends CodeOutlineModal {
     const refreshTitle=()=>{
       if(this.manualTitle)return;
       const name=kind&&definitionName(kind,selectedLines);
-      title.value=declarationTitle||name||sourceTitle;
+      title.value=declarationTitle||rust.title()||name||sourceTitle;
     };
     if(this.archive) {
       const local=[...form.querySelectorAll<HTMLElement>(".co-parent-path,.co-duplicate-hint")];
@@ -299,7 +309,8 @@ export class OutlineModal extends CodeOutlineModal {
       checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
-      sourceTitle="";selectedLines=[];
+      sourceTitle="";selectedLines=[];sourceLines=undefined;
+      updateClass();
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = undefined;
@@ -312,8 +323,10 @@ export class OutlineModal extends CodeOutlineModal {
         return;
       }
       let current = ref.url;
-      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion,selected) => {
-        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) {
+      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion,selected,lines) => {
+        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current) {
+          sourceLines=lines;
+          updateClass();
           sourceTitle=suggestion;
           selectedLines=selected;
           refreshTitle();
@@ -384,7 +397,7 @@ export class OutlineModal extends CodeOutlineModal {
       if(recursion&&!recursion(ref,"","",true))return;
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");confirmBox.focus();return; }
       let structureValue:Partial<FormValue>;
-      try{structureValue=structure.read(ref,title.value.trim());}
+      try{structureValue={...structure.read(ref,title.value.trim()),classMembers:rust.read(ref)};}
       catch(e){new Notice(e instanceof Error?e.message:String(e));return;}
       if(!title.value.trim()&&structureValue.declaration)title.value=structureValue.declaration.name;
       if (!this.routing?.active() && !title.value.trim()) { new Notice("请填写标题"); title.focus(); return; }

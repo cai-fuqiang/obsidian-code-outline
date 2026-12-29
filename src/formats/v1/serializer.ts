@@ -6,10 +6,18 @@ import { writeHeader } from "./header";
 
 export function nodeText(value: FormValue, id: string, indent: string, original?: string, current?: Entry, fieldIndent?:string): string {
   const text=singleNode(value,id,indent,original,current);
+  if(!value.classMembers?.length&&!value.fields?.length)return text;
+  const nested=fieldIndent??indent+(indent.includes("\t")?"\t":"  ");
+  if(value.classMembers?.length){
+    if(value.kind!=="class"||value.fields?.length)throw Error("请将成员添加到 Rust class 节点。");
+    const children=value.classMembers.map(member=>nodeText({
+      ...member,note:"",detail:"",lineNotes:new Map(),parentId:id
+    },member.id,nested));
+    return [text,...children].join("\n");
+  }
   if(!value.fields?.length)return text;
   const owner=current&&declaration(current)||value.declaration;
   if(!owner||owner.field)throw Error("请选择数据结构作为字段的父节点。");
-  const nested=fieldIndent??indent+(indent.includes("\t")?"\t":"  ");
   const children=value.fields.map(({id:childId,field,fieldType,note,ref})=>singleNode({
     title:field,kind:"block",fieldType,note,ref,detail:"",lineNotes:new Map(),parentId:id,
     declaration:{name:owner.name,root:value.ref,field,ref}

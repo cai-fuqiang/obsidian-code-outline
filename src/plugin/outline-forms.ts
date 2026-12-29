@@ -5,7 +5,7 @@ import { filePath } from "../definitions";
 import { proseEditor } from "../field-access";
 import { DeleteModal, OutlineModal, OutlineTitleModal, StatusModal, type FormValue } from "../modal";
 import { type Entry, literalLines } from "../outline";
-import { contains, expanded, type RangeDraft, sameFile } from "../ranges";
+import { contains, expanded, label, type RangeDraft, sameFile } from "../ranges";
 import { parseRef } from "../source";
 import type { Placement } from "../tree";
 import type CodeOutlinePlugin from "../main";
@@ -70,7 +70,8 @@ export function createOutlineForms(ctx: Context) {
       }
       return saved;
     };
-    if (!more&&draft.kind!=="struct") return save(initial,false);
+    if (!more&&draft.kind!=="struct"&&draft.kind!=="class") return save(initial,false);
+    if(draft.kind==="class"&&initial.title===label(draft.ref))initial.title="";
     new OutlineModal(ctx.app,ctx.store,initial,false,tree.parents(undefined,n.block),save).openFor(view);
     return true;
   }

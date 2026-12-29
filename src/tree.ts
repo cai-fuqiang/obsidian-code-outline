@@ -125,6 +125,33 @@ export class OutlineTree {
       throw Error("操作会影响未知格式的大纲，已取消。");
   }
 
+  verifyClassMembers(next:OutlineTree,id:string,value?:FormValue){
+    const added=new Map<string,string>();
+    if(!value?.classMembers?.length)return added;
+    const root=next.byId.get(id)?.entry;
+    if(!root||root.kind!=="class"||root.ref.url!==value.ref.url||root.unsafeMetadata||!/\.rs$/i.test(root.ref.path))
+      throw Error("请重新核对 Rust class 的源码范围。");
+    const check=(childId:string,parentId:string,ref:Entry["ref"])=>{
+      const child=next.byId.get(childId);
+      if(this.byId.has(childId)||added.has(childId)||child?.parent?.entry.id!==parentId||
+         child.entry.unsafeMetadata||child.entry.ref.url!==ref.url||!contains(child.parent.entry.ref,ref))
+        throw Error("成员的源码范围或归属有误，已取消拆分。");
+      added.set(childId,parentId);
+      return child.entry;
+    };
+    for(const member of value.classMembers){
+      const entry=check(member.id,id,member.ref);
+      if(entry.kind!==member.kind||entry.title!==member.title||declaration(entry)?.name!==member.declaration?.name)
+        throw Error("成员无法安全写入，请核对拆分预览。");
+      for(const field of member.fields||[]){
+        const child=check(field.id,member.id,field.ref);
+        if(declaration(child)?.field!==field.field||child.fieldType!==(field.fieldType||undefined))
+          throw Error("字段无法安全写入，请核对拆分预览。");
+      }
+    }
+    return added;
+  }
+
   parents(exclude?: Node, block = exclude?.block): ParentOption[] {
     const names: string[] = [];
     const result: ParentOption[] = [];
