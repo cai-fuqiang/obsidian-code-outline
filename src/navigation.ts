@@ -6,6 +6,7 @@ export type Navigation = {
   jump:(line:number,end?:number,record?:boolean)=>void;
   highlight:(line:number,end:number)=>void;
   line:()=>number;
+  restoreFocus:(line:number)=>void;
   restore:()=>void;
   folds:()=>string[];
 };
@@ -183,5 +184,12 @@ export function navigation({rows,ref,lines,code,actions,folded,refresh,select,se
     }
     select(block.start,block.close.line);
   });
-  return {jump,highlight,line:()=>focus,restore:close,folds:()=>[...folded]};
+  function restoreFocus(line:number){
+    const row=rows.get(line);
+    if(!row||line===focus)return;
+    focus=line;
+    // An active field or block can already highlight a multi-line range.
+    if(!row.classList.contains("co-target"))highlight(line,line);
+  }
+  return {jump,highlight,line:()=>focus,restoreFocus,restore:close,folds:()=>[...folded]};
 }

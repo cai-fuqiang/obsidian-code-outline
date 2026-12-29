@@ -1,3 +1,7 @@
+import {drawRoute,type EntryService} from "./entry-paths";
+import {identity} from "./knowledge-search";
+import type {Route} from "./reading-entries";
+import type {IndexedNode} from "./vault-index";
 import {fieldHover} from "./field-hover";
 import {annotationButton} from "./annotation-window";
 import {CodeOutlineModal} from "./modal-base";
@@ -27,6 +31,7 @@ import { SourceStore } from "./source";
 
 type Stop=Bookmark & {panel?:PanelKey;position?:PreviewPosition};
 type Frame=Destination & {
+  focusLine?:number;
   via?:Arrival;
   restoreList?:()=>void;
   grouped:boolean;closedGroups:Set<string>;
@@ -35,6 +40,7 @@ type Frame=Destination & {
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
+  entries?:EntryService;
   excerpts?:BasketControls;
   orders:OrderControls;
   group?:(entries:Entry[],name:string)=>boolean;
@@ -84,11 +90,17 @@ export class FunctionReader extends CodeOutlineModal {
   private trail:Frame[]=[];
   private ahead:Frame[]=[];
   private crumbs!:HTMLElement;
+  private route?:Route;
+  private routeTarget?:IndexedNode;
+  private routeBox?:HTMLElement;
+  private routeToggle?:HTMLButtonElement;
+  private traceButton?:HTMLButtonElement;
   private origin:EditorView;
   private file:string;
   private navigationId=0;
   private storage:ReturnType<typeof readingState>;
   private resume?:Bookmark;
+  private resumeFocus?:number;
   // The left outline stays anchored to root. Only the right pane follows
   // an out-of-range branch to its containing definition.
   private panel?:PanelKey;
@@ -190,6 +202,15 @@ export class FunctionReader extends CodeOutlineModal {
     if(this.actions.version)control(tools,"git-compare","对比源码版本",()=>this.actions.version?.(this.byId.get(this.panel?.id||this.active)||this.root));
     control(tools,"undo-2","撤销笔记修改",()=>undo(this.view));
     control(tools,"redo-2","重做笔记修改",()=>redo(this.view));
+    const service=this.actions.entries;
+    if(service){
+      const trace=this.traceButton=control(bar,"route","追溯入口",()=>service.show(this.currentNode(),trace));
+      const toggle=this.routeToggle=control(bar,"waypoints","入口路径",()=>{
+        box.hidden=!box.hidden;this.drawEntryRoute();
+      });
+      const box=this.routeBox=host.createDiv("co-reader-route");box.hidden=true;
+      service.listeners.add(this.drawEntryRoute);
+    }
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
     if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
     control(bar,"x","退出阅读",()=>this.close());
@@ -235,6 +256,37 @@ export class FunctionReader extends CodeOutlineModal {
     };
     this.refresh();
   }
+
+  private currentNode(){return {path:this.file,entry:this.currentEntry()};}
+  selectRoute(route?:Route,target?:IndexedNode,line?:number,jump=true){
+    // An entry can have several routes. Opening that entry alone selects none.
+    this.route=target?undefined:route;
+    this.routeTarget=target??route?.edges.at(-1)?.to??route?.root;
+    if(this.routeBox)this.routeBox.hidden=!this.routeTarget;
+    if(jump){this.accessLine=line;this.locate(this.root,undefined,false);}
+    this.drawEntryRoute();
+  }
+  private drawEntryRoute=()=>{
+    const service=this.actions.entries,box=this.routeBox,toggle=this.routeToggle;
+    if(!service||!box||!toggle)return;
+    const current=this.currentNode(),mark=service.marks.get(identity(current));
+    this.traceButton!.title="追溯入口"+(mark===undefined?"":" · 手动入口 "+mark);
+    this.traceButton!.setAttribute("aria-description",this.traceButton!.title);
+    toggle.setAttribute("aria-pressed",String(!box.hidden));
+    box.empty();if(box.hidden)return;
+    const route=this.route;
+    const name=route&&service.marks.get(identity(route.root));
+    box.createEl("strong",{text:route?"入口路径 · 已选路线"+(name?" · "+name:""):"入口路径 · 尚未选择路线"});
+    const choose=box.createEl("button",{text:route?"选择其他路径":"选择路径",type:"button"});
+    choose.onclick=()=>service.show(this.routeTarget??current,choose);
+    if(route){
+      drawRoute(box.createDiv(),route,(n,line)=>{
+        const token=++this.navigationId,guard=service.guard();
+        void service.visit(n,route,line,()=>this.live&&this.navigationId===token&&guard()).catch(e=>new Notice(String(e)+" 请重新选择路径。"));
+      },current);
+      if(!box.querySelector("[aria-current]"))box.createSpan({text:"当前位置 · "+current.entry.title});
+    }
+  };
 
   // Without a manual preference, let the responsive layout decide outside selection.
   private showTree(visible:boolean|undefined){
@@ -291,7 +343,7 @@ export class FunctionReader extends CodeOutlineModal {
   }
 
   private frame():Frame {
-    return {view:this.view,file:this.file,entry:this.root,via:this.via,active:this.active,panel:this.panel,
+    return {view:this.view,file:this.file,entry:this.root,via:this.via,focusLine:this.nav?.line()??this.resumeFocus,active:this.active,panel:this.panel,
       grouped:this.grouped,closedGroups:this.closedGroups,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
@@ -319,6 +371,7 @@ export class FunctionReader extends CodeOutlineModal {
     this.pendingJump=false;this.accessLine=undefined;
     this.state=prior ? prior.position : saved?.position;
     this.resume=prior ? prior.mark : saved;
+    this.resumeFocus=prior?.focusLine;
     this.grouped=prior?.grouped??!!saved?.grouped;
     this.closedGroups=prior?.closedGroups??new Set(saved?.closedGroups);
     this.restoreListTop=prior?.listTop??saved?.listTop??0;
@@ -394,15 +447,15 @@ export class FunctionReader extends CodeOutlineModal {
   }
 
   /** Reverse references enter the selected call site, not the function it calls. */
-  openDestination(dest:Destination,via?:Arrival) {
+  openDestination(dest:Destination,via?:Arrival,keepHistory=false) {
     if(!this.live)return;
     ++this.navigationId;
     this.ahead=[];
-    if(dest.view===this.view && dest.entry.id===this.root.id){
+    if(!keepHistory&&dest.view===this.view && dest.entry.id===this.root.id){
       this.via=via;this.renderTree();this.locate(this.root);return;
     }
     const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
-    if(index>=0){this.returnTo(index,{via});return;}
+    if(!keepHistory&&index>=0){this.returnTo(index,{via});return;}
     this.trail.push(this.frame());
     this.switchRoot(dest,undefined,via);
   }
@@ -517,7 +570,7 @@ export class FunctionReader extends CodeOutlineModal {
     const switchPane=next?.id!==this.panel?.id;
     const returning=target && target.panel?.id===next?.id && target.panel?.url===next?.url ? target : undefined;
     const old=this.active;
-    this.active=entry.id;
+    this.active=entry.id;this.resumeFocus=undefined;this.drawEntryRoute();
     this.sourceHidden=false;
     const wasClosed=this.collapsed.delete(owner.id);
     if(this.grouped)for(let e:Entry|undefined=entry;e;e=this.byId.get(this.parents.get(e.id)||"")){
@@ -585,6 +638,7 @@ export class FunctionReader extends CodeOutlineModal {
     this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
     const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id),localTitles(rows,()=>this.snapshot));
     const childrenById=new Set(children.map(e=>e.id));
+    this.drawEntryRoute();
     this.crumbs.replaceChildren();
     this.trail.forEach((frame,i)=>{
       const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:frame.entry.title});
@@ -968,7 +1022,10 @@ export class FunctionReader extends CodeOutlineModal {
         if(this.pendingJump || this.resume) {
           const jumping=this.pendingJump;
           this.pendingJump=false;
+          // The top visible row and the selected source line are independent.
+          if(this.resume&&!jumping&&this.resumeFocus!==undefined)nav.restoreFocus(this.resumeFocus);
           if(this.resume)restorePosition(code,this.resume);
+          this.resumeFocus=undefined;
           if(jumping)this.list.querySelector<HTMLElement>(".is-active")?.scrollIntoView?.({block:"nearest"});
           this.resume=undefined;
         }
@@ -980,6 +1037,7 @@ export class FunctionReader extends CodeOutlineModal {
 
   onClose() {
     this.live=false;
+    this.actions.entries?.listeners.delete(this.drawEntryRoute);
     this.unsubscribe?.();this.checkUpdates=[];
     this.closeComparison();
     this.persist();

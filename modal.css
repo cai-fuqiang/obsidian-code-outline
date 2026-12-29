@@ -249,3 +249,17 @@
 .co-relations .co-relation-footer {display:flex;align-items:center;justify-content:space-between;gap:1em;position:sticky;bottom:0;background:var(--co-bg);padding:.4em 0;border-top:1px solid var(--co-line)}
 .co-relations .co-relation-footer button {flex:none}
 .co-relations button.co-relation-more {background:transparent;color:var(--co-purple);box-shadow:none;border:0;cursor:pointer}
+
+.co-entry-paths {overflow-wrap:anywhere;}
+.co-entry-paths .co-entry-group {margin:.7em 0; padding:.85em; border:1px solid var(--co-line); border-radius:8px; background:var(--co-sub);}
+.co-entry-paths .co-entry-actions, .co-entry-route {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.4em; margin-top:.6em;
+}
+.co-entry-paths button, .co-reader .co-reader-route button {max-width:100%; height:auto; white-space:normal; overflow-wrap:anywhere; padding:.35em .55em;}
+.co-entry-paths .co-entry-route button, .co-reader .co-entry-route button {
+  background:var(--co-bg); color:var(--co-purple); box-shadow:none; font:500 .92em/1.45 var(--co-mono);
+}
+.co-entry-paths .co-entry-route .co-entry-line, .co-reader .co-entry-route .co-entry-line {color:var(--co-soft); text-decoration:underline;}
+.co-entry-route details {max-width:100%; font-size:.9em;}
+.co-entry-route summary {cursor:pointer;}
+.co-entry-paths .co-entry-actions {padding-top:.6em; border-top:1px solid var(--co-line);}

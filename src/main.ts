@@ -1,3 +1,5 @@
+import {TreeState} from "./call-tree";
+import type {EntryVisit} from "./entry-paths";
 import {ANNOTATION_VIEW,annotationView} from "./annotation-window";
 import {CandidateReview} from "./candidate-review";
 import {hasDispatch} from "./relations";
@@ -99,7 +101,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
     this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
     this.transfers=new TransferService(this.app);
-    this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node),this.favorites);
+    this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node),this.favorites,visit=>this.visitEntry(visit));
     this.registerView?.(ANNOTATION_VIEW,annotationView);
     this.registerView?.(KNOWLEDGE_VIEW,leaf=>this.library.create(leaf));
     const showLibrary=()=>void this.library.show().catch(e=>new Notice(String(e)));
@@ -357,6 +359,23 @@ export default class CodeOutlinePlugin extends Plugin {
     }).open();
   }
 
+  private async visitEntry({node,route,line,action,valid,target}:EntryVisit){
+    const reader=this.reader;
+    const dest=await resolveIndexedNode(this.app,node.path,node.entry.id,reader?.view);
+    if(!valid())return;
+    if(this.reader!==reader||dest.entry.ref.url!==node.entry.ref.url||dest.entry.kind!==node.entry.kind)
+      throw Error("阅读窗口或节点已变化，请刷新。");
+    if(action==="tree"){
+      const state=new TreeState();state.center=node;state.dir="in";
+      return this.overview(dest.view,dest.entry,state);
+    }
+    if(action==="link")return this.linkDefinition(dest.view,dest.entry);
+    const active=reader??this.read(dest.view,dest.entry);
+    const same=reader&&reader.view===dest.view&&reader.currentEntry().id===dest.entry.id&&line===undefined;
+    if(reader&&!same)reader.openDestination(dest,undefined,true);
+    active.selectRoute(route,target,line,!same);
+  }
+
   private async openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {
     const destination=await resolveIndexedNode(this.app,node.path,node.entry.id,source);
     if(node.shared)return this.shared(destination.view,node.entry.id,node.entry.ref.sha,node.entry.ref.url);
@@ -465,7 +484,7 @@ export default class CodeOutlinePlugin extends Plugin {
     }
     this.reader?.close();
     const reader:FunctionReader=new FunctionReader(this.app,view,this.store,owner,{
-      orders:this.orders,excerpts:{basket:this.basket,open:this.openBasket},
+      entries:this.library.entries,orders:this.orders,excerpts:{basket:this.basket,open:this.openBasket},
       group:(fields,name)=>{
         const view=reader.view,tree=this.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;

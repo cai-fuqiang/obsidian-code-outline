@@ -8,35 +8,42 @@ export function caller(c:ReferenceCatalog,site:IndexedNode){
   const owner=c.owner(site);
   return owner&&contains(owner.entry.ref,site.entry.ref)?owner:site;
 }
-type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode;record?:Relation};
-export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
+export type Edge={from:IndexedNode;site:IndexedNode;to:IndexedNode;record?:Relation};
+export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot,issue?:(site:IndexedNode,message:string,to?:IndexedNode)=>void){
   const problems=new Set<string>();
   const incoming=new Map<IndexedNode,Edge[]>(),outgoing=new Map<IndexedNode,Edge[]>();
   const add=(map:Map<IndexedNode,Edge[]>,node:IndexedNode,edge:Edge)=>{
     const list=map.get(node)??[];list.push(edge);map.set(node,list);
   };
+  const invalid=(site:IndexedNode,from:IndexedNode,to?:IndexedNode)=>{
+    const reason=from.duplicateId?"块 ID 重复":"元数据损坏";
+    problems.add(nodeKey(from)+" "+reason);issue?.(site,reason,to);
+  };
   for(const site of snapshot.nodes){
     if(site.shared||site.entry.kind!=="call")continue;
-    if(site.duplicateId||site.entry.unsafeMetadata){problems.add(nodeKey(site)+(site.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
+    if(site.duplicateId||site.entry.unsafeMetadata){invalid(site,site,catalog.definition(site));continue;}
     const to=catalog.definition(site);
     if(site.linkError||!to||to.entry.unsafeMetadata){
       const link=site.entry.target;
-      if(link)problems.add(nodeKey(site)+" 的目标 · "+(!catalog.lookup(link,site.path)?catalog.missing(link,site.path):
-        site.linkError||(to?"元数据损坏":"不是函数定义")));
+      if(link){
+        const reason="目标 · "+(!catalog.lookup(link,site.path)?catalog.missing(link,site.path):
+          site.linkError||(to?"元数据损坏":"不是函数定义"));
+        problems.add(nodeKey(site)+" 的"+reason);issue?.(site,reason,to);
+      }
       continue;
     }
     // A free-standing call has no known caller. Show the actual site.
     const from=caller(catalog,site);
-    if(from.duplicateId||from.entry.unsafeMetadata){problems.add(nodeKey(from)+(from.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
+    if(from.duplicateId||from.entry.unsafeMetadata){invalid(site,from,to);continue;}
     const edge={from,site,to};
     add(incoming,to,edge);add(outgoing,from,edge);
   }
   const candidates:Edge[]=[];
   for(const {source:site,target:to,record,error} of relationIndex(snapshot.nodes,catalog)){
     if(site.entry.kind!=="call"||!["待确认","条件实现"].includes(record.kind))continue;
-    if(error||!to){problems.add(nodeKey(site)+" · "+(error??"目标缺失"));continue;}
+    if(error||!to){issue?.(site,error??"目标缺失",to);problems.add(nodeKey(site)+" · "+(error??"目标缺失"));continue;}
     const from=caller(catalog,site);
-    if(from.duplicateId||from.entry.unsafeMetadata){problems.add(nodeKey(from)+(from.duplicateId?" 块 ID 重复":" 元数据损坏"));continue;}
+    if(from.duplicateId||from.entry.unsafeMetadata){invalid(site,from,to);continue;}
     const edge={from,site,to,record};
     if(record.kind==="待确认"){candidates.push(edge);continue;}
     add(incoming,to,edge);add(outgoing,from,edge);
@@ -45,15 +52,15 @@ export function callEdges(catalog:ReferenceCatalog,snapshot:IndexSnapshot){
 }
 
 type Direction="in"|"out";
-type Branch={node:IndexedNode;dir:Direction;key:string;parent?:Branch};
+export type Branch={node:IndexedNode;dir:Direction;key:string;parent?:Branch};
 type Child=Branch&{edge:Edge;pending:boolean;back?:string};
 const identity=(n:IndexedNode)=>[nodeKey(n),n.entry.ref.url];
 
 export class CallTree {
   private edges:ReturnType<typeof callEdges>;
   private pending={in:new Map<IndexedNode,Edge[]>(),out:new Map<IndexedNode,Edge[]>()};
-  constructor(catalog:ReferenceCatalog,snap:IndexSnapshot){
-    this.edges=callEdges(catalog,snap);
+  constructor(catalog:ReferenceCatalog,snap:IndexSnapshot,edges=callEdges(catalog,snap)){
+    this.edges=edges;
     for(const e of this.edges.candidates){
       for(const dir of ["in","out"] as const){
         const map=this.pending[dir],key=dir==="in"?e.to:e.from;
@@ -86,17 +93,19 @@ export function verifyBranch(c:ReferenceCatalog,branch:Branch){
     const fresh=c.current(p.node);
     if(fresh.entry.kind!==p.node.entry.kind||fresh.entry.unsafeMetadata)throw Error("节点角色或元数据已变化，请重新选择。");
     if(!p.parent)continue;
-    const {site,from,to,record}=(p as Child).edge;
-    const current=c.current(site),target=c.current(to);
-    if(current.entry.kind!=="call"||current.entry.unsafeMetadata||target.entry.unsafeMetadata||
-      target.entry.kind!==to.entry.kind||caller(c,current)!==c.current(from))throw Error("调用角色或归属已变化，请刷新并重选。");
-    if(record){
-      const matches=relations(current.entry.detail).filter(r=>r.raw===record.raw);
-      if(matches.length>1)throw Error("关系记录重复，证据不唯一。");
-      if(!matches.length||c.lookup(record.link,current.path)!==target)throw Error("调用关系或证据已变化，请刷新并重选。");
-    }else if(current.entry.target!==site.entry.target||c.definition(current)!==target)
-      throw Error("调用关系已变化，请刷新并重选。");
+    verifyEdge(c,(p as Child).edge);
   }
+}
+export function verifyEdge(c:ReferenceCatalog,{site,from,to,record}:Edge){
+  const current=c.current(site),target=c.current(to),owner=c.current(from);
+  if(current.entry.kind!=="call"||current.entry.unsafeMetadata||target.entry.unsafeMetadata||
+    target.entry.kind!==to.entry.kind||owner.entry.unsafeMetadata||caller(c,current)!==owner)throw Error("调用角色或归属已变化，请刷新并重选。");
+  if(record){
+    const matches=relations(current.entry.detail).filter(r=>r.raw===record.raw);
+    if(matches.length>1)throw Error("关系记录重复，证据不唯一。");
+    if(!matches.length||c.lookup(record.link,current.path)!==target)throw Error("调用关系或证据已变化，请刷新并重选。");
+  }else if(current.linkError||current.entry.target!==site.entry.target||c.definition(current)!==target)
+    throw Error("调用关系已变化，请刷新并重选。");
 }
 export class TreeState {
   center?:IndexedNode;

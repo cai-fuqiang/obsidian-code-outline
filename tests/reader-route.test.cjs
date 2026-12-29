@@ -103,3 +103,34 @@ test("forward stops when the caller was rebound during reading",async t=>{
   await wait();next();await wait();
   assert.ok(r.view===b);assert.match(warnings.at(-1),/调用点已变化/);
 });
+
+test("tracing in reader keeps real history, jumps to a verified site and returns to the initial scroll position",async t=>{
+  const {p,a,b,c}=notes(t);
+  const r=await walk(p,a),prior=r.trail.length;
+  const code=()=>document.querySelector(".co-reader .co-preview-code");
+  r.nav.jump(42,42,false);code().scrollTop=87;
+  click('.co-reader [aria-label="追溯入口"]');await wait();
+  assert.equal(r.trail.length,prior);
+  click(".co-entry-group .mod-cta");await wait();
+  assert.equal(r.root.id,"co-move");assert.equal(r.trail.length,prior+1);
+  assert.equal(document.querySelectorAll(".co-crumb").length,prior+1);
+  assert.match(document.querySelector(".co-reader-route [aria-current]").textContent,/d_move/);
+  click('.co-reader [title="后退"]');await wait();
+  assert.equal(r.root.id,"co-end");assert.equal(code().scrollTop,87);assert.equal(r.nav.line(),42);
+  click(".co-reader-route .co-entry-line");await wait();
+  assert.equal(r.root.id,"co-call");
+  click('.co-reader [title="后退"]');await wait();assert.equal(r.root.id,"co-end");
+  const changed=a.state.doc.toString().replace("Def#^co-def","Def#^co-other");
+  a.dispatch({changes:{from:0,to:a.state.doc.length,insert:changed}});
+  click(".co-reader-route .co-entry-function");await wait();
+  assert.equal(r.root.id,"co-end");assert.match(warnings.at(-1),/变化/);
+});
+test("sidebar tree starts at the selected definition, independent of active note",async t=>{
+  const {p}=notes(t);
+  const g=await p.library.entries.fresh(),node=g.catalog.locate("Def.md","co-def");
+  await p.library.entries.visit(node,undefined,undefined,undefined,"tree");await wait();
+  const tree=document.querySelector(".co-reading-map");
+  assert.match(tree.querySelector(".co-map-node").textContent,/__d_move/);
+  assert.equal(tree.querySelector('[aria-label="展开方向"]').value,"in");
+  assert.match(tree.querySelector(".co-call-row").textContent,/L3/);
+});

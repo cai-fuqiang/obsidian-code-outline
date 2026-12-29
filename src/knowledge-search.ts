@@ -28,7 +28,7 @@ export function fileLabels(nodes:IndexedNode[]){
   return new Map([...files].map(([key,labels])=>[key,labels.find(s=>counts.get(s)===1)||key]));
 }
 
-export function searchRecord(node:IndexedNode){
+export function searchRecord(node:IndexedNode,business?:string){
   const title=node.entry.title;
   const lower=title.toLowerCase();
   const offset=/^(?:(?:pub|async|unsafe|struct|fn|enum|class|union|function)\s+)+/i.exec(title)?.[0].length||0;
@@ -37,7 +37,7 @@ export function searchRecord(node:IndexedNode){
     if(/[\p{L}\p{N}]/u.test(title[i])&&(i===offset||/[\s_:./-]/.test(title[i-1])||
       (/[a-z]/.test(title[i-1])&&/[A-Z]/.test(title[i]))))initials.push(i);
   }
-  return {node,id:identity(node),kind:nodeKind(node),revision:revision(node),file:fileKey(node),
+  return {node,business:business?.toLowerCase(),id:identity(node),kind:nodeKind(node),revision:revision(node),file:fileKey(node),
     lower,offset,name:lower.slice(offset).replace(/\(\)$/,""),initials,
     short:initials.map(i=>lower[i]).join(""),
     path:(fileKey(node)+"\n"+node.path).toLowerCase(),
@@ -61,6 +61,9 @@ function rank(record:RecordData,terms:string[],priority:number):Hit|undefined{
       score=Math.max(score,term===name||term===lower?0:index===offset||index===0?1:2);
       for(let i=0;i<term.length;i++)positions.push(index+i);
       continue;
+    }
+    if(record.business?.includes(term)){
+      score=Math.max(score,record.business===term?0.5:2);continue;
     }
     const start=short.indexOf(term);
     if(start!==-1){

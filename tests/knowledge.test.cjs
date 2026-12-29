@@ -310,3 +310,104 @@ test("same file suffixes, status, type and multiple terms resolve to the correct
   assert.equal(q(".co-k-owner").textContent,"lookup_fast()");
   assert.equal(q(".co-k-text").textContent,"d_revalidate()");
 });
+
+const {byText,wait}=require("./reference-fixture.cjs");
+const sample=require("fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+async function entriesPanel(t){
+  const env=setup(t);
+  env.docs["Chain.md"]=sample;
+  await env.panel.reload();
+  const popup=()=>document.querySelector(".co-entry-paths");
+  const trace=async (query="lookup_fast")=>{
+    env.input(query);
+    const b=env.q('.co-k-row:has([data-kind="function"][title*="adc21867"]) .co-k-trace');
+    b.focus();b.click();await tick();return b;
+  };
+  t.after(()=>document.body.querySelectorAll(".co-dialog").forEach(d=>d.remove()));
+  return {...env,trace,popup};
+}
+test("trace uses hidden callers, restores keyboard focus and opens only the entry",async t=>{
+  const {q,popup,trace,opened,library,docs}=await entriesPanel(t);
+  const kind=q('[aria-label="节点类型"]');kind.value="function";kind.onchange();
+  const trigger=await trace();
+  assert.equal(opened.length,0);assert.deepEqual(library.recent,[]);
+  assert.deepEqual([...popup().querySelectorAll(".co-entry-line")].map(b=>b.textContent),["L2415","L2049","L2418","L2049"]);
+  popup().querySelector("button").dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  assert.equal(document.activeElement,trigger);assert.equal(q("input").value,"lookup_fast");
+  trigger.click();await tick();byText(popup(),"从入口阅读").click();await tick();
+  assert.equal(opened[0].entry.id,"co-path");assert.equal(library.recent.length,1);
+  assert.equal(docs["Chain.md"],sample);
+});
+test("manual business name, star and invalid bindings are independent, with explicit repair",async t=>{
+  const {docs,library,panel,q,input,popup,trace}=await entriesPanel(t);
+  await trace("walk_component");byText(popup(),"设为阅读入口").click();
+  popup().querySelector("input").value="路径分量查找";
+  byText(popup(),"保存").click();await wait();
+  input("路径分量查找");
+  assert.equal(q(".co-k-text").textContent,"walk_component()");
+  assert.equal(q(".co-k-type").textContent,"⚑");
+  q(".co-k-star").click();await tick();assert.equal(library.favorites.read().length,1);
+  await trace();assert.match(popup().textContent,/路径分量查找/);assert.doesNotMatch(popup().textContent,/2415/);
+  byText(popup(),"继续向上").click();assert.match(popup().textContent,/2418/);
+  popup().dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape"}));
+  input("");q('[data-layout="entries"]').click();q('[aria-label="展开下游 walk_component()"]').click();
+  assert.match(q(".co-k-downstream").textContent,/2049/);
+  docs["Moved.md"]=docs["Chain.md"];delete docs["Chain.md"];await panel.reload();
+  q('[aria-label="重新绑定入口"]').click();await tick();
+  const pick=[...document.querySelectorAll(".co-index-result")].find(b=>b.textContent.includes("walk_component()"));
+  pick.click();await wait();
+  assert.match([...library.entries.marks.keys()][0],/Moved/);
+  await trace("walk_component");byText(popup(),"取消阅读入口").click();await wait();
+  assert.equal(library.entries.marks.size,0);assert.equal(library.favorites.read().length,1);
+  assert.equal(docs["Moved.md"],sample);
+});
+test("stale paths and stale async query results cannot open a reader",async t=>{
+  const {trace,docs,popup,index,opened,input}=await entriesPanel(t);
+  await trace();docs["Chain.md"]=sample.replace("[[#^co-lookup|函数定义]]","");index.clear();
+  byText(popup(),"从入口阅读").click();await tick();
+  assert.equal(opened.length,0);assert.match(popup().textContent,/刷新/);
+  popup().dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape"}));
+  docs["Chain.md"]=sample;index.clear();await trace();
+  byText(popup(),"从入口阅读").click();input("walk");await tick();
+  assert.equal(opened.length,0);
+});
+test("an unlinked site stays unlinked and dispatch requires a target before showing paths",async t=>{
+  const {input,q,popup}=await entriesPanel(t);
+  input("co-slow-call");q(".co-k-trace").click();await tick();
+  assert(byText(popup(),"关联定义"));assert(!byText(popup(),"从入口阅读"));
+  popup().dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape"}));
+  input("co-dispatch");q(".co-k-trace").click();await tick();
+  assert.match(popup().textContent,/选择已确认目标/);assert(!byText(popup(),"从入口阅读"));
+  popup().querySelector("button").click();assert.match(popup().textContent,/条件实现.*依据/);
+});
+test("entry storage belongs to the vault, retains the source URL and never matches a rebound block",async t=>{
+  const storage=new Map(),old=Object.getOwnPropertyDescriptor(window,"localStorage");
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}});
+  t.after(()=>Object.defineProperty(window,"localStorage",old));
+  const {app,index,docs,library,panel,q,input}=await entriesPanel(t);
+  const g=await library.entries.fresh(),node=g.catalog.locate("Chain.md","co-walk");
+  await assert.rejects(library.entries.set(g.catalog.locate("Chain.md","co-fast-call"),"bad"),/函数定义/);
+  await library.entries.set(node,"lookup_fast");await tick();
+  input("lookup_fast");assert.equal(q(".co-k-text").textContent,"lookup_fast()");
+  const reopened=new api.KnowledgeLibrary(app,index,async()=>{});
+  assert.equal(reopened.entries.marks.size,1);
+  assert.equal([...reopened.entries.marks.keys()][0],JSON.stringify(["Chain.md","co-walk",node.entry.ref.url]));
+  app.vault.getName=()=>"OtherVault";
+  assert.equal(new api.KnowledgeLibrary(app,index,async()=>{}).entries.marks.size,0);
+  docs["Chain.md"]=sample.replace("2036-L2060","2035-L2060");index.clear();await panel.reload();
+  await assert.rejects(library.entries.set(node,"rename"),/更换源码/);
+  input("");q('[data-layout="entries"]').click();q('[aria-label="移除失效入口"]').click();
+  assert.equal(library.entries.marks.size,0);
+});
+test("entry view remembers downstream folds and independent scroll, menu works from keyboard",async t=>{
+  const {q,el,input,popup}=await entriesPanel(t);
+  const pane=q(".co-k-results");pane.scrollTop=49;
+  q('[data-layout="entries"]').click();
+  q('[aria-label="展开下游 link_path_walk()"]').click();pane.scrollTop=90;
+  q('[data-layout="list"]').click();assert.equal(pane.scrollTop,49);
+  q('[data-layout="entries"]').click();assert.equal(pane.scrollTop,90);
+  assert.equal(q('[aria-label="展开下游 link_path_walk()"]').getAttribute("aria-expanded"),"true");
+  assert.equal(el.querySelectorAll(".co-k-downstream .co-k-node").length,2);
+  input("walk_component");q(".co-k-node").dispatchEvent(new window.KeyboardEvent("keydown",{key:"F10",shiftKey:true}));await tick();
+  assert(byText(popup(),"追溯入口"));assert(byText(popup(),"设为阅读入口"));
+});
