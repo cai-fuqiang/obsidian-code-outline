@@ -1,3 +1,4 @@
+import {localTitle,sameFunctionTitle} from "./rust-titles";
 import {CodeOutlineModal} from "./modal-base";
 import {definitionPicker,definitionReview} from "./definition-picker";
 import {coversCall} from "./definition-search";
@@ -102,7 +103,7 @@ export class DefinitionModal extends CodeOutlineModal {
       review(chosen?.entry.ref,chosen?.entry.title,chosen?chosen.path+"#"+chosen.entry.id:"");
       suggestions.empty();
       const same=candidates.filter(n=>!coversCall(n.entry.ref,call.ref)&&(ref?identicalRange(n.entry.ref,ref):
-        n.entry.title===call.title&&n.entry.ref.repo.toLowerCase()===call.ref.repo.toLowerCase()&&n.entry.ref.sha===call.ref.sha));
+        sameFunctionTitle(call,n.entry)&&n.entry.ref.repo.toLowerCase()===call.ref.repo.toLowerCase()&&n.entry.ref.sha===call.ref.sha));
       if(same.length&&(!input.value||ref)&&this.index&&this.view){
         suggestions.createSpan({text:ref?"相同源码范围":"同版本同名候选"});
         for(const n of same.slice(0,6)){
@@ -151,7 +152,7 @@ export class DefinitionModal extends CodeOutlineModal {
           if(!target)throw Error("无法建立可靠的笔记块引用，请检查笔记路径");
           picked=current;select.value="";input.value="[["+target+"]]";update();
           info.textContent="已选择 "+node.path+" · "+node.entry.title+"，点击继续保存关联。";
-        },draft?.url||call.title,true).open();
+        },draft?.url||localTitle(call),true).open();
       };
     }
     if(this.navigate){
@@ -171,7 +172,7 @@ export class DefinitionModal extends CodeOutlineModal {
         lookup.disabled=true;
         const previous=input.value;
         try {
-          const name=/^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(call.title)?.[1];
+          const name=/^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(localTitle(call))?.[1];
           const lines=await this.store.get(call.ref);
           if(!this.live || input.value!==previous)return;
           const found=name?localFunctions(lines,name,call.ref.path):[];

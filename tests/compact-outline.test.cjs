@@ -248,3 +248,51 @@ test("preserves separately opened source panels, annotations, distinct sites, an
   view.dispatch({changes:{from:at,to:at+9,insert:"#^co-gone"}});
   assert(ids().includes("size-site"));assert(ids().includes("size"));
 });
+
+test("module names stay visible for ambiguous siblings and update after editing another row",t=>{
+  const text=[
+    node(0,"root","run","1-L30"),
+    node(1,"first","dragonball::vm::save","5","call"),
+    node(1,"second","other::vm::save","6","call"),
+    node(2,"child","device::save","8-L20"),
+    node(1,"block","device::save","21","block"),
+  ].join("\n");
+  const {q,view}=setup(t,text);
+  const caption=id=>q(row(id)+".co-title").textContent;
+  assert.equal(caption("first"),"dragonball::vm::save()");
+  assert.equal(caption("second"),"other::vm::save()");
+  assert.equal(caption("child"),"save()");
+  assert.equal(caption("block"),"device::save()");
+  const from=text.indexOf("other::vm::save");
+  view.dispatch({changes:{from,to:from+"other::vm::save".length,insert:"load"}});
+  assert.equal(caption("first"),"save()");
+});
+
+test("embedded siblings keep ambiguous prefixes including a collision with an old short title",async t=>{
+  const text=[
+    node(0,"root","run","1-L30"),
+    node(1,"first","vm::load","5","call"),
+    node(1,"second","load","6","call"),
+    node(1,"third","vm::save","7","call"),
+    node(1,"fourth","other::save","8","call"),
+    node(1,"last","vm::stop","9","call"),
+  ].join("\n");
+  const {view,click}=setup(t,text);
+  click(row("root")+".co-title");await tick();
+  assert.deepEqual([...view.dom.querySelectorAll(".co-embedded-label")].map(el=>el.textContent),
+    ["vm::load()","load()","vm::save()","other::save()","stop()"]);
+});
+
+test("a file-derived call still compacts with an older local definition but not another module",t=>{
+  const text=[
+    node(0,"root","run","1-L30"),
+    node(1,"site","dragonball::vm::load","5","call","body"),
+    node(2,"body","load","31-L40"),
+  ].join("\n").replaceAll("/factory.rs","/dragonball/src/vm.rs");
+  const {q,ids,view}=setup(t,text);
+  assert.deepEqual(ids(),["root","body"]);
+  assert.match(q(row("body")+".co-title").title,/dragonball::vm::load/);
+  const from=text.indexOf("[load()")+1;
+  view.dispatch({changes:{from,insert:"other::"}});
+  assert.deepEqual(ids(),["root","site","body"]);
+});

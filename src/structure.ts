@@ -1,3 +1,4 @@
+import {rustCallName} from "./rust-titles";
 import { scanRust, rustFlowAt } from "./rust-structure";
 // Lightweight C delimiter scan. Preserve UTF-16 column offsets for DOM highlighting.
 type Point = {line:number; column:number};
@@ -122,6 +123,7 @@ export function flowAt(lines:string[],line:number,path="") {
 
 export function callName(lines:string[],first:number,last:number,path="") {
   const text=scanSource(lines,path).clean.slice(first-1,last).join(" ");
+  if(/\.rs$/i.test(path))return rustCallName(text,path);
   const match=Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g))
     .find(m=>!/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
   return match?.[1];

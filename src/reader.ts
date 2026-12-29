@@ -1,3 +1,4 @@
+import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {drawRoute,type EntryService} from "./entry-paths";
 import {identity} from "./knowledge-search";
@@ -889,6 +890,8 @@ export class FunctionReader extends CodeOutlineModal {
         if(card)name.removeAttribute("title");
         else if(decl)name.title="struct "+decl.qualified+" · "+name.title;
         else if(kind)name.title=kinds[kind].label+" · "+name.title;
+        if(row.displayTitle && row.displayTitle!==entry.title)name.title=entry.title+"\n"+name.title;
+        if(site && site.title!==entry.title && shortRustTitle(site))name.title=site.title+"\n"+name.title;
         if(site)name.title+="\n调用点 · "+site.ref.path+" "+label(site.ref);
         name.onclick=()=>{
           if(entry.kind==="call"&&(layout||entry.target))void this.follow(entry);

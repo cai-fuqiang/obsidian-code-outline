@@ -1,3 +1,4 @@
+import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {noteRenderer} from "./note-renderer";
 export {noteRenderer} from "./note-renderer";
@@ -140,7 +141,7 @@ export function outlineExtension(
       }
       if(this.reading!==other.reading||this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
       return this.row.site===other.row.site && this.row.snippet===other.row.snippet &&
-        this.row.ordinal===other.row.ordinal &&
+        this.row.ordinal===other.row.ordinal && this.row.displayTitle===other.row.displayTitle &&
         this.row.parent===other.row.parent && this.row.block===other.row.block &&
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
@@ -305,6 +306,8 @@ export function outlineExtension(
         undefined,relations?field=>relations(field,view):undefined);
       title.setAttribute("aria-expanded", String(this.sourceOpen));
       title.title = entry.ref.repo + " · " + entry.ref.path + " · " + entry.ref.sha.slice(0, 8);
+      if(this.row.displayTitle && this.row.displayTitle!==entry.title)title.title=entry.title+"\n"+title.title;
+      if(site && site.title!==entry.title && shortRustTitle(site))title.title=site.title+"\n"+title.title;
       if(entry.status) {
         const badge= status ? button(left,"co-analysis-status","","修改分析状态 · "+statusLabel(entry.status),()=>status(entry,view)) : left.createSpan();
         styleStatus(badge,entry.status);
@@ -624,8 +627,8 @@ export function outlineExtension(
       const scope=rows.slice(start,end);
       const compact=raw||flow||groupClosed||numbered?scope:compactRows(scope,ids,e=>ui.source.has(e.id));
       const layout=compact===scope?"":ui.full.has(block)?"full":"compact";
-      const projected=layout==="compact"?new Map(compact.map(r=>[r.entry.id,r])):undefined;
-      const display=(i:number):DisplayRow|undefined=>projected?projected.get(rows[i].entry.id):rows[i];
+      const projected=layout==="compact"?new Map(compact.map(r=>[r.entry,r])):undefined;
+      const display=(i:number):DisplayRow|undefined=>projected?projected.get(rows[i].entry):rows[i];
       const toolbar=[source?"open":"",folded?"folded":"",restore?"restore":"",layout].join(",");
       const items: OutlineWidget[] = [];
       for (let i = start; i < end; i++) {

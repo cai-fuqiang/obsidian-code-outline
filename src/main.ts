@@ -1,3 +1,4 @@
+import {localTitle,sameFunctionTitle} from "./rust-titles";
 import {Sharing} from "./share-modal";
 import {flowOrigin} from "./share-selection";
 import type {SymbolSelection} from "./symbols";
@@ -785,13 +786,13 @@ export default class CodeOutlinePlugin extends Plugin {
 
   private async deep(view:EditorView,entry:Entry) {
     if(entry.target){await this.read(view,entry).follow(entry);return;}
-    const name=/^([a-zA-Z_]\w*)(?:\(\))?$/.exec(entry.title)?.[1];
+    const name=/^([a-zA-Z_]\w*)(?:\(\))?$/.exec(localTitle(entry))?.[1];
     const lines=await this.store.get(entry.ref).catch(()=>[]);
     const found=name?localFunctions(lines,name,entry.ref.path):[];
     const ref=found.length===1?fileRange(entry.ref,found[0].start,found[0].end):undefined;
     const snapshot=await this.index.refresh(view);
     const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function" && (ref?identicalRange(n.entry.ref,ref):
-      n.entry.ref.repo===entry.ref.repo&&n.entry.ref.sha===entry.ref.sha&&n.entry.title===entry.title));
+      n.entry.ref.repo===entry.ref.repo&&n.entry.ref.sha===entry.ref.sha&&sameFunctionTitle(entry,n.entry)));
     const connect=(node:IndexedNode)=>{
       const tree=this.tree(view),n=tree.byId.get(entry.id);
       const target=filePath(view)===node.path?"#^"+node.entry.id:this.index.target(node,filePath(view));

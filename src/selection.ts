@@ -1,3 +1,4 @@
+import {shortRustTitles} from "./rust-titles";
 import {definitionName,symbolName,type SymbolRelation} from "./symbols";
 import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
@@ -121,6 +122,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const type=split ? undefined : kindSelector(panel,initial,"co-quick-kind");
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
+    const updateTitle=()=>{
+      title.title=title.value;
+      title.classList.toggle("co-qualified",title.value.includes("::"));
+    };
+    title.oninput=updateTitle;
     if (split) title.value = source.title;
     if (type) {
       let previous="";
@@ -141,10 +147,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
           suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
         title.value=previous;
       };
-      type.onchange=suggest;suggest();
+      type.onchange=()=>{suggest();updateTitle();};suggest();
     }
     button(panel,"取首行",() => {
       title.value = lines[ref.start-1].trim().slice(0,120);
+      updateTitle();
       note.focus({preventScroll:true});
     });
     const note = panel.createEl("input",{type:"text",cls:"co-quick-note",attr:{"aria-label":"简注"}});
@@ -165,6 +172,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     if (!split && mode!=="expand") button(panel,"更多",()=>save(true),"co-quick-more");
     button(panel,"取消",reset);
     button(panel,split ? "确认拆分" : mode==="expand" ? "确认扩展并添加" : "保存",()=>save(false),"co-quick-save");
+    updateTitle();
     title.focus({preventScroll:true});
     title.select();
     showPanel();
@@ -331,6 +339,7 @@ export function annotationColumn(row:HTMLElement) {
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
   folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>,render?:ReturnType<typeof noteRenderer>) {
   if (!tools.children.length) return;
+  const labels=shortRustTitles(tools.children.map(entry=>({entry,parent:entry.ancestors.at(-1)??""})));
   const linked=new Map(tools.children.map(c=>[c.id,c]));
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
@@ -458,7 +467,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
         };
       }
     }else{
-      caption.textContent=child.title.trim() || label(ref);
+      caption.textContent=labels.get(child) || child.title.trim() || label(ref);
     }
     if(note || caption.textContent!==label(ref))summary.dataset.range=label(ref);
     if(tools.status){
@@ -499,7 +508,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       toggle.insertBefore(tag,summary);
       if(!hasBrief && title){
         // Simple mode retains the definition caption. Detailed mode can show both names.
-        caption.textContent=title;
+        caption.textContent=distinct?title:labels.get(child)||title;
         summary.dataset.range=label(ref);
         if(distinct)summary.createSpan({cls:"co-site-title",text:site});
       }

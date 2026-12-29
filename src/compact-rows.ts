@@ -1,7 +1,8 @@
+import {localTitle,shortRustTitles} from "./rust-titles";
 import type {Entry} from "./formats";
 import {kinds,targetParts} from "./kinds";
 import type {rowsFor} from "./outline";
-import {contains,relation} from "./ranges";
+import {contains,relation,sameFile} from "./ranges";
 import {definitionNode} from "./vault-index";
 
 type Row=ReturnType<typeof rowsFor>[number];
@@ -42,9 +43,13 @@ function plain(entry:Entry){
 function compactTitle(site:Entry,fn:Entry){
   if(site.title===fn.title)return fn.title;
   if(site.note)return;
+  const siteTitle=sameFile(site.ref,fn.ref)?localTitle(site):site.title;
+  if(siteTitle===fn.title)return fn.title;
   const method=/^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn.title);
   if(!method)return;
   if(site.title===method[1])return fn.title;
+  // A file hint can accompany a type in that file, never a different module.
+  if(siteTitle===method[1] && /^[A-Z]\w*::\w+\(\)$/.test(fn.title))return fn.title;
   const dispatch=/^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
   if(dispatch?.[2]===fn.title)return dispatch[1]+" → "+fn.title;
 }
@@ -52,6 +57,20 @@ function compactTitle(site:Entry,fn:Entry){
 // Project the outline for reading only. The original rows still own source
 // ranges, navigation, ordering, and all edits to the note.
 export function compactRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(entry:Entry)=>boolean):DisplayRow[]{
+  const rows=mergeRows(scope,getIds,keep);
+  if(!rows.some(r=>r.entry.title.includes("::")))return rows;
+  // Merging can change a row's visible parent. Compare siblings in the
+  // projected tree, including plain names that would collide with a short one.
+  const parents:number[]=[];
+  const labels=shortRustTitles(rows.map(({entry,depth,displayTitle},i)=>{
+    parents[depth]=i;
+    return {entry,parent:parents[depth-1]??-1,displayTitle};
+  }));
+  return labels.size?rows.map(row=>labels.has(row.entry)
+    ?{...row,displayTitle:labels.get(row.entry)}:row):rows;
+}
+
+function mergeRows(scope:Row[],getIds:()=>Map<string,number[]>,keep?:(entry:Entry)=>boolean):DisplayRow[]{
   if(!scope.some(r=>r.entry.kind==="block"||r.entry.kind==="call"))return scope;
   const ids=getIds();
   const children=new Map<string,Row[]>();

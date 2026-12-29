@@ -1,3 +1,4 @@
+import {shortRustTitle} from "./rust-titles";
 import {annotationButton,annotationContent} from "./annotation-window";
 import {withDefinition} from "./annotation-definitions";
 import {noteRenderer} from "./note-renderer";
@@ -208,7 +209,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
         });
         open.createSpan({text:"独立窗口"});
       }
-      if((item!==entry || item.target) && item.title.trim() && item.title!==label(item.ref))
+      if((item!==entry || item.target || shortRustTitle(item)) && item.title.trim() && item.title!==label(item.ref))
         part.createDiv({cls:"co-annotation-name",text:item.title});
       if(!sameFile(item.ref,entry.ref) && (item.note || item.detail || item.lineNotes.size))
         part.createDiv({cls:"co-annotation-path",text:item.ref.path});

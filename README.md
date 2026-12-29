@@ -1,4 +1,4 @@
-# Code Outline 1.4.1
+# Code Outline 1.4.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -94,7 +94,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.4.1 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.4.2 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -247,6 +247,10 @@ GitHub 链接必须包含 `github.com`、`/blob/`、**完整的 40 位提交 SHA
 | `.c`、`.h` | 常见函数定义、`if / else`、`for`、`while`、`switch / case`、括号和代码块，具名结构体及其成员 |
 | `.rs` | 普通函数、常见 `impl` 和 `trait` 方法、多行签名、`if / else`、`match`、`while`、`for`、`loop` 和带花括号的分支 |
 | 其他源码文件 | 用固定行号手动选段、写注释和组织层级。语法高亮取决于 Obsidian 提供的语言支持 |
+
+**Rust 节点标题**　快速添加「函数调用」或「函数定义」时，插件会根据常见的 `src` 目录结构，为 `self.method()`、`Self::method()` 和函数声明建议可编辑的模块前缀。例如，在 `src/dragonball/src/vm/mod.rs` 中选择 `self.vcpu_manager()?.save_state(msr_list)?`，默认保存 `dragonball::vm::vcpu_manager()`。前缀来自当前文件，实际定义可能在其他模块，请按需修改。
+
+大纲、函数阅读器和源码旁的节点默认显示 `vcpu_manager()`。悬停可看完整标题，选择「显示完整大纲」可在大纲中查看原始标题。同级有不同来源的同名函数时保留模块前缀。`Vm::save_microvm()` 这类带类型名的标题和分发关系会完整显示。
 
 自动识别依据源码文本。宏展开、条件编译、复杂泛型、同名方法、一行多次调用等情况需要核对。建议边界不合适时点「调整选区」，或手动拖选起止行。
 

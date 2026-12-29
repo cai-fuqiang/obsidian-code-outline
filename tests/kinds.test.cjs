@@ -188,3 +188,53 @@ test("VFS sample reuses the same definition and jumps three levels in one reader
   reader(".co-crumb");await tick();assert(q(".co-reader "+num(2418)));
   assert.equal(requests,1);assert.equal(tree().text,doc);
 });
+
+const vmPath="src/dragonball/src/vm/mod.rs";
+const vmCall="let vcpu_states = self.vcpu_manager()?.save_state(msr_list)?;";
+test("Rust quick titles distinguish self calls, explicit paths and unrelated receivers",()=>{
+  const name=(line,path=vmPath)=>api.callName([line],1,1,path);
+  assert.equal(name("pub fn fetch<T>(&self) { self.get() }"),"dragonball::vm::fetch");
+  assert.equal(name(vmCall),"dragonball::vm::vcpu_manager");
+  assert.equal(name("pub(crate) fn vcpu_manager(&self) {","crates/dragon-ball/src/vm.rs"),"dragon_ball::vm::vcpu_manager");
+  assert.equal(name('/* self.skip() */ Self::new()', "dragonball/src/lib.rs"),"dragonball::new");
+  assert.equal(name("other :: vm::load()"),"other::vm::load");
+  assert.equal(name("self.device.save_state()"),"save_state");
+  assert.equal(name("save_state()"),"save_state");
+  assert.equal(name(vmCall,"custom.rs"),"vcpu_manager");
+  assert.equal(name("if (ready) run();","src/vm.c"),"run");
+});
+test("Rust quick entry keeps the full editable title, displays its leaf and finds a same-file definition",async t=>{
+  const base=url.replace("fs/namei.c",vmPath);
+  const full="dragonball::vm::vcpu_manager()";
+  const {tree,view}=setup(t,root.replace(url,base).replace("1-L9","1-L3"));
+  host.requestUrl=async()=>({status:200,text:["fn save_microvm_paused(&self) {",vmCall,"}",
+    "fn vcpu_manager(&self) {","  work();","}"].join("\n")});
+  click(".co-title");await tick();
+  click(num(2));click(".co-call");
+  const title=q(".co-quick-title");
+  assert.equal(title.value,full);
+  title.value="保存 vCPU 状态";
+  change(".co-quick-kind","block");
+  assert.equal(title.value,"保存 vCPU 状态");
+  key(".co-quick-title","Escape");
+  click(num(2));key(".co-selection","c");click(".co-quick-save");await tick();
+  assert.equal(tree().nodes[1].entry.title,full);
+  assert.equal(q(".co-embedded-label").textContent,"vcpu_manager()");
+  q(".co-embedded-title").focus();
+  assert.equal(q(".co-annotation-card .co-annotation-name").textContent,full);
+  click(".co-title");await tick();
+  const button=view.dom.querySelectorAll(".co-title")[1];
+  assert.equal(button.textContent,"vcpu_manager()");
+  assert(button.title.includes(full));
+  button.closest(".co-entry").querySelector(".co-call-target").click();
+  assert.equal(q(".co-repo-name").value,"vcpu_manager");
+  click(".co-local-definition");await tick();
+  assert.equal(q(".co-definition-input").value,base+"4-L6");
+  click(".co-later");
+  click(".co-read");await tick();
+  const item=q('.co-reader [data-node="'+tree().nodes[1].entry.id+'"] .co-reader-name');
+  assert.equal(item.textContent,"vcpu_manager()");
+  assert(item.title.includes(full));
+  reader('[title="显示完整大纲"]');
+  assert.equal(q('.co-reader [data-node="'+tree().nodes[1].entry.id+'"] .co-reader-name').textContent,full);
+});
