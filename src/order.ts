@@ -9,7 +9,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"};
+export type OrderRequest=Move|{type:"share"|"shareTree"|"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -104,6 +104,8 @@ export class OrderControls {
         copy.addItem(i=>i.setTitle("可展开卡片").onClick(()=>run({type:"copyCard"})));
         copy.showAtMouseEvent(event);
       });
+      item("只分享此节点",()=>run({type:"share"}));
+      item("分享子树",()=>run({type:"shareTree"}));
       item("谁引用了它",()=>run({type:"incoming"}));
       const decl=declaration(entry);
       if(!decl||decl.field)item(decl?"已记录访问":"关联字段",()=>run({type:"access"}));

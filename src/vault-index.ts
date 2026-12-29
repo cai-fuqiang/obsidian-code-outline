@@ -30,7 +30,7 @@ export function indexedEntries(path:string,text:string):IndexedNode[]{
     return node;
   });
 }
-export type IndexSnapshot = { nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
+export type IndexSnapshot = { requestedText?:string; nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
 type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
@@ -65,15 +65,16 @@ export class VaultIndex {
   constructor(private app:App){}
   invalidate(path:string) {this.cache.delete(path);this.generation++;}
   clear(){this.cache.clear();this.generation++;}
-  refresh(current?:EditorView):Promise<IndexSnapshot> {
-    const task=this.tail.then(()=>this.read(current));
+  refresh(current?:EditorView,requestedPath?:string):Promise<IndexSnapshot> {
+    const task=this.tail.then(()=>this.read(current,requestedPath));
     this.tail=task.catch(()=>{});
     return task;
   }
-  private async read(current?:EditorView):Promise<IndexSnapshot> {
+  private async read(current?:EditorView,requestedPath?:string):Promise<IndexSnapshot> {
     const links:LinkRecord[]=[];
     const result:IndexSnapshot={nodes:[],failed:[],links};
     const scan=(path:string,text:string,stamp=""):CachedNote=>{
+      if(path===requestedPath)result.requestedText=text;
       const entries=indexedEntries(path,text);
       return {stamp,entries,links:scanLinks(text,path,entries.map(n=>n.entry))};
     };
@@ -106,7 +107,7 @@ export class VaultIndex {
       if(live.has(path)){append(scan(path,live.get(path)!));live.delete(path);continue;}
       const stamp=`${file.stat.mtime}:${file.stat.size}`;
       const cached=this.cache.get(path);
-      if(cached?.stamp===stamp){append(cached);continue;}
+      if(path!==requestedPath&&cached?.stamp===stamp){append(cached);continue;}
       const generation=this.generation;
       try {
         const entries=scan(path,await this.app.vault.cachedRead(file),stamp);

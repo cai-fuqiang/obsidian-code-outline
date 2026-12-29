@@ -11,7 +11,7 @@ import type {VaultIndex} from "./vault-index";
 import {IndexModal} from "./index-modal";
 import {parseRef} from "./source";
 
-type Options={index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
+type Options={share?:(items:Choice[])=>void;index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
 type Format="copy"|"insert"|"canvas"|"summary"|"append";
 
 function outputPath(app:App,source:string,format:"canvas"|"summary"){
@@ -258,6 +258,11 @@ export class ExcerptModal extends CodeOutlineModal {
     else add("生成白板流程图","canvas",true);
     add("复制摘录","copy",!!options&&!options.target.insert);
     if(basket){
+      if(options?.share){
+        const share=actions.createEl("button",{text:"导出分享页"});
+        share.disabled=!rows.length;
+        share.onclick=()=>{if(valid())options.share!(rows.map(r=>r.item));};
+      }
       add("新建总结笔记","summary");
       add("生成白板流程图","canvas");
       if(rows.some(r=>r.error))actions.createEl("button",{text:"重新校验"}).onclick=()=>{if(valid())void this.render();};

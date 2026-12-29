@@ -50,7 +50,7 @@ export class ReferenceView {
   private editor?:FlowEditModal;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
     private basket:()=>ExcerptBasket,private revision:()=>number,
-    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>){}
+    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>,private share?:(path:string,b:ReferenceBlock,v?:EditorView)=>void){}
   extension(){
     const cache=new WeakMap<EditorState["doc"],ReferenceBlock[]>();
     const render=(state:EditorState)=>{
@@ -273,6 +273,7 @@ export class ReferenceView {
       this.editor.open();
     },"co-ref-edit");
     if(writable)button(tools,block.context?"编辑引言":"＋ 引言",()=>edit(null),"co-ref-intro-edit");
+    if(this.share)button(tools,"分享此流程",()=>this.share!(m.path,block,view));
     button(tools,"白板流程图",()=>void previewReferences(this.app,m.path,block.links.map(l=>l.link),async()=>{
       const snapshot=await this.index.refresh(m.view);
       if(!this.mounts.has(el))throw Error("摘录已变化，请重新打开。");

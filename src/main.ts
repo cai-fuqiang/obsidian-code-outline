@@ -1,3 +1,5 @@
+import {Sharing} from "./share-modal";
+import {flowOrigin} from "./share-selection";
 import type {SymbolSelection} from "./symbols";
 import {TreeState} from "./call-tree";
 import type {EntryVisit} from "./entry-paths";
@@ -70,6 +72,7 @@ export default class CodeOutlinePlugin extends Plugin {
   private refs!:ReferenceView;
   private reader?:FunctionReader;
   private basket!:ExcerptBasket;
+  private sharing!:Sharing;
   private basketModal?:ExcerptModal;
   private noteRevision=0;
   private openBasket=(focus?:Choice)=>{
@@ -84,7 +87,7 @@ export default class CodeOutlinePlugin extends Plugin {
       return new ReferenceCatalog(this.app,snapshot.nodes,snapshot.failed);
     };
     this.basketModal=new ExcerptModal(this.app,this.basket,load,()=>{this.basketModal=undefined;},
-      {index:this.index,target,focus,finishReader:()=>reader?.shutdown()});
+      {index:this.index,target,focus,share:choices=>this.sharing.open({type:'basket',choices},reader?.view??target.view),finishReader:()=>reader?.shutdown()});
     this.basketModal.open();
   };
   private orders!:OrderControls;
@@ -98,10 +101,13 @@ export default class CodeOutlinePlugin extends Plugin {
 
   onload(): void {
     this.index=new VaultIndex(this.app);
+    this.sharing=new Sharing(this.app,this.index,this.store,()=>this.noteRevision);
+    this.addCommand({id:"manage-shares",name:"管理与更新分享",callback:()=>this.sharing.manage()});
     this.favorites=new Favorites(this.app);
     this.basket=new ExcerptBasket(this.app);
     this.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>this.openBasket()});
-    this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view));
+    this.refs=new ReferenceView(this.app,this.index,this.store,()=>this.basket,()=>this.noteRevision,(node,view)=>this.openIndexed(node,view),
+      (path,b,v)=>this.sharing.open(flowOrigin(path,b),v));
     this.transfers=new TransferService(this.app);
     this.library=new KnowledgeLibrary(this.app,this.index,node=>this.openIndexed(node),this.favorites,visit=>this.visitEntry(visit));
     this.registerView?.(EDITOR_VIEW,editorView);
@@ -116,7 +122,7 @@ export default class CodeOutlinePlugin extends Plugin {
       this.registerEvent(this.app.vault.on("modify",file=>invalidate(file.path)));
       this.registerEvent(this.app.vault.on("create",file=>invalidate(file.path)));
       this.registerEvent(this.app.vault.on("delete",file=>invalidate(file.path)));
-      this.registerEvent(this.app.vault.on("rename",(file,old)=>{invalidate(old);invalidate(file.path);}));
+      this.registerEvent(this.app.vault.on("rename",(file,old)=>{invalidate(old);invalidate(file.path);this.sharing.rename(old,file.path);}));
     }
     this.orders=new OrderControls(this.app,(view,entry,request,root)=>this.order(view,entry,request,root));
     this.archives=new ArchiveService(this.app,this.store,this.index,path=>this.orders.settings(noteScope(this.app,path)).manual);
@@ -961,6 +967,7 @@ export default class CodeOutlinePlugin extends Plugin {
     }
     try {
       switch(request.type) {
+        case "share":case "shareTree":return this.sharing.open({type:request.type==="share"?"single":"tree",path:filePath(view),id:entry.id},view);
         case "edit":return this.edit(view,entry);
         case "transfer":return this.transfer(view,entry);
         case "splitOutline":{
