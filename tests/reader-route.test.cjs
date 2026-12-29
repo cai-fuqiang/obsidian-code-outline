@@ -202,3 +202,113 @@ test("route lines keep caller context and merge nested call sites with their def
   assert.equal(r.root.id,"co-value");
   assert.equal(view.state.doc.toString(),note);
 });
+
+test("the selected route continues through the actual caller and the nested outline without adding history",async t=>{
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(130)});
+  const {p,open}=setup(t);
+  const start=[
+    "- [new_factory()]("+ref("1-L8")+") <!-- co-type function --> ^co-factory",
+    "  - [vm::save()]("+ref(3)+") <!-- co-type call --> [[#^co-save|函数定义]] ^co-save-site",
+    "    - [vm::save()]("+ref("10-L20")+") <!-- co-type function --> ^co-save",
+    "      - [save_vm()]("+ref(15)+") <!-- co-type call --> [[VM#^co-vm|函数定义]] ^co-vm-site"
+  ].join("\n");
+  const vm=[
+    "- [save_vm()]("+ref("21-L30")+") <!-- co-type function --> ^co-vm",
+    "  - [Hypervisor::save_vm()]("+ref("31-L40")+") <!-- co-type function --> ^co-hyper",
+    "    - [save_microvm()]("+ref(35)+") <!-- co-type call --> [[#^co-micro|函数定义]] ^co-micro-site",
+    "      - [Vm::save_microvm()]("+ref("41-L60")+") <!-- co-type function --> ^co-micro",
+    "        - [save_microvm_paused()]("+ref("61-L90")+") <!-- co-type function --> ^co-paused",
+    "          - [save_to_file()]("+ref(75)+") <!-- co-type block --> ^co-write",
+    "    - [resume()]("+ref("91-L98")+") <!-- co-type function --> ^co-resume"
+  ].join("\n");
+  open("Factory.md",start);const v=open("VM.md",vm);
+  const graph=await p.library.entries.fresh(),save=graph.catalog.locate("Factory.md","co-save");
+  const route=graph.trace(save).next().groups[0].routes[0];
+  await p.library.entries.visit(save,route);await wait();
+  const r=p.reader,select=id=>click('[data-node="co-'+id+'"] .co-reader-name');
+  const crumbs=()=>Array.from(document.querySelectorAll(".co-crumb"),b=>b.textContent);
+  const chain=()=>Array.from(document.querySelectorAll(".co-reader-route .co-entry-function"),b=>b.textContent);
+  select("vm-site");await wait();select("paused");await wait();
+  const parents=["vm::save()","save_vm()","Hypervisor::save_vm()","Vm::save_microvm()"];
+  assert.deepEqual(crumbs(),parents);
+  assert.deepEqual(chain(),["new_factory()",...parents,"当前 · save_microvm_paused()"]);
+  assert.equal(r.trail.length,1);assert.equal(r.past.length,1);
+  assert.equal(route.edges.length,1);
+  document.querySelectorAll(".co-crumb")[2].click();await wait();
+  assert.equal(r.active,"co-hyper");assert.deepEqual(crumbs(),[...parents.slice(0,2),parents[3],"save_microvm_paused()"]);
+  assert.deepEqual(chain().slice(-3),["当前 · Hypervisor::save_vm()",parents[3],"save_microvm_paused()"]);
+  click('.co-reader [title="后退"]');await wait();
+  assert.equal(r.active,"co-paused");
+  select("write");await wait();
+  assert.equal(chain().at(-1),"当前 · save_to_file()");
+  document.querySelectorAll(".co-reader-route .co-entry-function")[3].click();await wait();
+  assert.equal(r.active,"co-hyper");assert.ok(r.view===v);
+  click(".co-crumb");await wait();assert.equal(r.root.id,"co-save");
+  assert.equal(chain().at(-1),"save_to_file()");
+  next();await wait();assert.equal(chain()[3],"当前 · Hypervisor::save_vm()");
+  assert.equal(chain().at(-1),"save_to_file()");
+  click(".co-crumb");await wait();select("vm-site");await wait();
+  assert.equal(chain().at(-1),"save_to_file()");
+  select("vm");await wait();
+  assert.equal(chain().at(-1),"save_to_file()");
+  assert(document.querySelector('.co-reader-item[data-node="co-write"]'));
+  click('.co-crumbs .co-crumb:last-child');await wait();assert.equal(r.active,"co-write");
+  select("hyper");await wait();
+  select("resume");await wait();
+  assert.deepEqual(chain().slice(2),["save_vm()","Hypervisor::save_vm()","当前 · resume()"]);
+  assert(!document.querySelector(".co-crumbs").textContent.includes("paused"));
+  click(".co-reader-route .co-entry-function");await wait();
+  assert.equal(chain().at(-1),"resume()");
+  document.querySelectorAll(".co-reader-route .co-entry-function")[1].click();await wait();
+  assert.equal(chain().at(-1),"resume()");
+  click(".co-reader-route .co-entry-function:last-child");await wait();
+  assert.equal(r.active,"co-resume");
+  assert.equal(v.state.doc.toString(),vm);
+});
+
+test("the long-route toggle survives picker, definition, line, back and panel navigation",async t=>{
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(120)});
+  const {p,open}=setup(t);
+  const note=Array.from({length:6},(_,i)=>[
+    "- [f"+i+"()]("+ref((10*i+1)+"-L"+(10*i+9))+") <!-- co-type function --> ^co-f"+i,
+    i<5?"  - [f"+(i+1)+"()]("+ref(10*i+3)+") <!-- co-type call --> [[#^co-f"+(i+1)+"|函数定义]] ^co-s"+i:""
+  ].join("\n")).join("\n");
+  const v=open("Long.md",note),nodes=api.parseEntries(note);
+  const r=p.read(v,nodes.at(-1));await wait();
+  click('.co-reader [aria-label="追溯入口"]');await wait();
+  click(".co-entry-group .co-route-toggle");
+  const buttons=()=>Array.from(document.querySelectorAll(".co-reader-route .co-entry-function"));
+  const check=(expanded,count)=>{
+    const b=document.querySelector(".co-reader-route .co-route-toggle");
+    assert.equal(b.getAttribute("aria-expanded"),String(expanded));
+    assert.match(b.textContent,expanded?/收起中间/:/展开中间/);
+    assert.equal(buttons().length,count);
+    assert.equal(document.querySelectorAll(".co-reader-route [aria-current]").length,1);
+  };
+  document.querySelectorAll(".co-entry-group .co-entry-function")[1].click();await wait();
+  check(true,6);assert.equal(r.active,"co-f1");
+  buttons()[2].click();await wait();check(true,6);
+  click(".co-reader-route .co-entry-line");await wait();check(true,6);
+  click('.co-reader [title="后退"]');await wait();check(true,6);
+  click('.co-reader [title="入口路径"]');click('.co-reader [title="入口路径"]');check(true,6);
+  click(".co-reader-route .co-route-toggle");check(false,4);
+  assert.equal(document.querySelector(".co-reader-route [aria-current]").textContent,"当前 · f2()");
+  buttons().at(-1).click();await wait();check(false,3);
+  click(".co-reader-route .co-route-toggle");check(true,6);
+  assert.equal(v.state.doc.toString(),note);
+});
+
+test("unrelated jumps do not extend a route, and changing branches clears a retained cross-note child",async t=>{
+  const {p,c}=notes(t);
+  const g=await p.library.entries.fresh(),node=g.catalog.locate("Def.md","co-def");
+  await p.library.entries.visit(node,g.trace(node).next().groups[0].routes[0]);await wait();
+  const r=p.reader;
+  await r.follow(api.parseEntries(extra)[0]);await wait();
+  click(".co-crumb");await wait();
+  assert.match(document.querySelector(".co-reader-route").textContent,/finish/);
+  click('[data-node="co-lock"] .co-reader-name');await wait();
+  assert.doesNotMatch(document.querySelector(".co-reader-route").textContent,/finish/);
+  r.openDestination({view:c,entry:api.parseEntries(end)[0]});await wait();
+  assert.doesNotMatch(document.querySelector(".co-reader-route .co-entry-route").textContent,/finish/);
+  assert.match(document.querySelector(".co-reader-route").textContent,/当前位置 · finish/);
+});

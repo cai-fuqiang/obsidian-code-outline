@@ -1,3 +1,4 @@
+import {breadcrumbs,continuation} from "./reader-path";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {drawRoute,type EntryService} from "./entry-paths";
@@ -36,6 +37,8 @@ type Frame=Destination & {
   focusLine?:number;
   routeSite?:string;
   via?:Arrival;
+  branch:Entry[];
+  route?:Route;
   restoreList?:()=>void;
   grouped:boolean;closedGroups:Set<string>;
   panel?:PanelKey;
@@ -97,6 +100,7 @@ export class FunctionReader extends CodeOutlineModal {
   private routeSite?:string;
   private routeTarget?:IndexedNode;
   private routeBox?:HTMLElement;
+  private pathObserver?:ResizeObserver;
   private routeToggle?:HTMLButtonElement;
   private traceButton?:HTMLButtonElement;
   private origin:EditorView;
@@ -118,7 +122,8 @@ export class FunctionReader extends CodeOutlineModal {
   private dispose?:()=>void;
   private list!:HTMLElement;
   private source!:HTMLElement;
-  private title!:HTMLElement;
+  private branch:Entry[]=[];
+  private pathRows=new Map<string,DisplayRow>();
   private shell!:HTMLElement;
   private nav?:Navigation;
   private code?:HTMLElement;
@@ -173,7 +178,6 @@ export class FunctionReader extends CodeOutlineModal {
       this.showTree(this.treePreference);
     });
     bar.prepend(toggle);
-    bar.createSpan({cls:"co-spacer"});
     const back=control(bar,"arrow-left","后退",()=>this.past.length ? this.travel(this.past,this.future) : this.returnTo(this.trail.length-1));
     const forward=control(bar,"arrow-right","前进",()=>this.future.length ? this.travel(this.future,this.past) : this.forwardRoot());
     this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length && !this.ahead.length;};
@@ -214,6 +218,15 @@ export class FunctionReader extends CodeOutlineModal {
       });
       const box=this.routeBox=host.createDiv("co-reader-route");box.hidden=true;
       service.listeners.add(this.drawEntryRoute);
+    }
+    const Observer=host.ownerDocument.defaultView?.ResizeObserver;
+    if(Observer){
+      this.pathObserver=new Observer(()=>{
+        this.revealCrumb();
+        this.revealRouteStep();
+      });
+      this.pathObserver.observe(this.crumbs);
+      if(this.routeBox)this.pathObserver.observe(this.routeBox);
     }
     const shell=this.shell=host.createDiv({cls:"co-reader-shell"});
     if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
@@ -274,6 +287,93 @@ export class FunctionReader extends CodeOutlineModal {
     }
     this.drawEntryRoute();
   }
+  // Use the same projection as the compact outline, keeping a selected
+  // call site addressable even when it shares a row with its definition.
+  private outlinePath(end:Entry){
+    const path:Entry[]=[];
+    const seen=new Set<string>();
+    for(let e:Entry|undefined=end;e&&!seen.has(e.id);e=this.byId.get(this.parents.get(e.id)??"")){
+      seen.add(e.id);
+      const row=this.pathRows.get(e.id);
+      if(e===end||e===this.root||row){
+        const title=row?.site&&row.displayTitle;
+        path.push(title&&title!==e.title?{...e,title}:e);
+      }
+      if(e===this.root)break;
+    }
+    return path.reverse();
+  }
+
+  // The bookmark selects one node. Keep the rest of the branch until the
+  // selection diverges, and recheck the saved leaf after edits to the note.
+  private drawPaths(){
+    // A field selection stays within its structure's single source panel.
+    const active=declaration(this.root)?.field===""?this.root:this.currentEntry();
+    const leaf=this.branch.at(-1);
+    const saved=leaf&&this.byId.get(leaf.id);
+    const path=saved&&saved.ref.url===leaf.ref.url?this.outlinePath(saved):[];
+    this.branch=path.some(e=>e.id===active.id)?path:this.outlinePath(active);
+    this.drawEntryRoute();
+    this.crumbs.replaceChildren();
+    const panel=this.panel?.id??this.root.id;
+    for(const {path,entry,index} of breadcrumbs(this.pathFrames(),this.trail.length)){
+      if(this.crumbs.childElementCount)this.crumbs.createSpan({text:"›"});
+      const local=index===this.trail.length;
+      const text=entry.title+" · "+entry.ref.path+" "+label(entry.ref);
+      const current=local&&entry.id===active.id;
+      const crumb=current?this.crumbs.createSpan():this.crumbs.createEl("button",{type:"button",cls:"co-crumb"});
+      if(local&&entry.id===panel)crumb.createEl("strong",{text});
+      else crumb.textContent=entry.title;
+      crumb.title=path+" · "+text;
+      if(current)crumb.setAttribute("aria-current","location");
+      else crumb.onclick=()=>this.visitStep(index,entry);
+    }
+    this.crumbs.setAttribute("aria-label","阅读路径");
+    this.revealCrumb();
+  }
+
+  private revealCrumb(){
+    const active=this.crumbs.querySelector<HTMLElement>("[aria-current]");
+    if(active)this.crumbs.scrollLeft=active.offsetLeft-(this.crumbs.clientWidth-active.offsetWidth)/2;
+  }
+
+  private pathFrames(){
+    const current={file:this.file,entry:this.root,via:this.via,branch:this.branch,route:this.route};
+    return [...this.trail,current,...this.ahead.slice().reverse()];
+  }
+
+  private visitStep(index:number,entry:Entry){
+    if(index<this.trail.length){
+      // A structure breadcrumb restores its selected field.
+      this.returnTo(index,undefined,declaration(entry)?.field===""?undefined:entry);
+      return;
+    }
+    if(index>this.trail.length){
+      while(index>this.trail.length)if(!this.forwardRoot())return;
+      if(this.active!==entry.id)this.focusStep(entry);
+      return;
+    }
+    if(entry.id===this.root.id&&this.panel){
+      const prior=[...this.past].reverse().find(p=>!p.panel&&p.active===entry.id);
+      if(prior){this.record(entry);this.locate(this.root,prior);return;}
+    }
+    const node=this.byId.get(entry.id);
+    if(node&&node.id!==this.active)this.locate(node);
+  }
+
+  private focusStep(entry:Entry){
+    const node=this.byId.get(entry.id);
+    if(node?.ref.url===entry.ref.url)this.locate(node,undefined,false);
+    else new Notice("阅读节点已移除或源码已变化，请重新打开。");
+  }
+
+  private revealRouteStep(){
+    const list=this.routeBox?.querySelector<HTMLElement>(".co-entry-route");
+    const active=list?.querySelector<HTMLElement>("[aria-current]");
+    if(list&&active&&list.scrollHeight>list.clientHeight)
+      list.scrollTop=active.offsetTop-(list.clientHeight-active.offsetHeight)/2;
+  }
+
   private drawEntryRoute=()=>{
     const service=this.actions.entries,box=this.routeBox,toggle=this.routeToggle;
     if(!service||!box||!toggle)return;
@@ -284,15 +384,18 @@ export class FunctionReader extends CodeOutlineModal {
     box.empty();if(box.hidden)return;
     const route=this.route;
     const name=route&&service.marks.get(identity(route.root));
-    box.createEl("strong",{text:route?"入口路径 · 已选路线"+(name?" · "+name:""):"入口路径 · 尚未选择路线"});
-    const choose=box.createEl("button",{text:route?"选择其他路径":"选择路径",type:"button"});
+    const header=box.createDiv();
+    header.createEl("strong",{text:route?"入口路径 · 已选路线"+(name?" · "+name:""):"入口路径 · 尚未选择路线"});
+    const choose=header.createEl("button",{text:route?"选择其他路径":"选择路径",type:"button"});
     choose.onclick=()=>service.show(this.routeTarget??current,choose);
     if(route){
+      const tail=continuation(this.pathFrames(),this.trail.length,route,current);
       drawRoute(box.createDiv(),route,(n,line)=>{
         const token=++this.navigationId,guard=service.guard();
         void service.visit(n,route,line,()=>this.live&&this.navigationId===token&&guard()).catch(e=>new Notice(String(e)+" 请重新选择路径。"));
-      },current);
-      if(!box.querySelector("[aria-current]"))box.createSpan({text:"当前位置 · "+current.entry.title});
+      },current,tail.map(n=>({...n,visit:()=>this.visitStep(n.index,n.entry)})));
+      if(!box.querySelector("[aria-current]"))box.createDiv({text:"当前位置 · "+current.entry.title});
+      this.revealRouteStep();
     }
   };
 
@@ -350,8 +453,11 @@ export class FunctionReader extends CodeOutlineModal {
     this.comparison?.changed(view);
   }
 
-  private frame():Frame {
-    return {view:this.view,file:this.file,entry:this.root,via:this.via,routeSite:this.routeSite,focusLine:this.nav?.line()??this.resumeFocus,active:this.active,panel:this.panel,
+  private frame(via?:Arrival):Frame {
+    const site=via?.call.path===this.file&&this.byId.get(via.call.entry.id);
+    const branch=site&&site!==this.root?this.outlinePath(site).slice(0,-1)
+      .filter(e=>e.id===this.root.id||e.kind!=="flow"&&e.kind!=="block"):this.branch;
+    return {branch,route:this.route,view:this.view,file:this.file,entry:this.root,via:this.via,routeSite:this.routeSite,focusLine:this.nav?.line()??this.resumeFocus,active:this.active,panel:this.panel,
       grouped:this.grouped,closedGroups:this.closedGroups,
       mark:this.code?bookmark(this.code,this.active):this.resume,position:this.position?.()||this.state,
       collapsed:this.collapsed,sourceHidden:this.sourceHidden,details:this.details,past:this.past,future:this.future,listTop:this.list.scrollTop};
@@ -376,6 +482,7 @@ export class FunctionReader extends CodeOutlineModal {
     const saved=this.storage.load(entry,()=>parseEntries(view.state.doc.toString()));
     if(prior?.entry.ref.url!==entry.ref.url)prior=undefined;
     this.routeSite=prior?.routeSite;
+    this.branch=prior?.branch??[];
     this.panel=prior ? prior.panel : saved?.panel;
     this.pendingJump=false;this.accessLine=undefined;
     this.state=prior ? prior.position : saved?.position;
@@ -394,22 +501,28 @@ export class FunctionReader extends CodeOutlineModal {
 
   }
 
-  private checked(frame:Frame) {
+  private checked(frame:Frame,focus?:Entry) {
     const {view,file}=frame;
     if(!view.dom.isConnected||filePath(view)!==file)throw Error("原笔记已关闭或移动，请重新打开。");
     const text=view.state.doc.toString();
     checkBlockId(text,file,frame.entry.id);
-    const entry=parseEntries(text).find(n=>n.id===frame.entry.id);
+    const entries=parseEntries(text);
+    const entry=entries.find(n=>n.id===frame.entry.id);
     if(!entry||entry.ref.url!==frame.entry.ref.url)throw Error("阅读节点已移除或源码已变化，请重新打开。");
+    if(focus&&focus.id!==entry.id){
+      checkBlockId(text,file,focus.id);
+      if(entries.find(n=>n.id===focus.id)?.ref.url!==focus.ref.url)
+        throw Error("阅读节点已移除或源码已变化，请重新打开。");
+    }
     return {view,entry};
   }
 
-  private returnTo(index:number,arrival?:Pick<Frame,"via">) {
+  private returnTo(index:number,arrival?:Pick<Frame,"via">,focus?:Entry) {
     ++this.navigationId;
     const prior=this.trail[index];
     if(!prior)return;
     let dest:Destination;
-    try{dest=this.checked(prior);}
+    try{dest=this.checked(prior,focus);}
     catch(e){new Notice(String(e));return;}
     // A breadcrumb can skip several functions. Keep all intervening frames
     // so a forward click advances exactly one function at a time.
@@ -420,6 +533,7 @@ export class FunctionReader extends CodeOutlineModal {
     }
     this.trail.length=index;
     this.switchRoot(dest,prior,(arrival??prior).via);
+    if(focus&&focus.id!==prior.active)this.focusStep(focus);
     prior.restoreList?.();
   }
 
@@ -437,10 +551,11 @@ export class FunctionReader extends CodeOutlineModal {
           throw Error("原调用点已变化，请重新进入定义。");
       }
       this.ahead.pop();
-      this.trail.push(this.frame());
+      this.trail.push(this.frame(next.via));
       this.switchRoot(dest,next,next.via);
+      return true;
     }catch(e){
-      this.ahead=[];this.updateButtons();new Notice(String(e));
+      this.ahead=[];this.updateButtons();this.drawPaths();new Notice(String(e));
     }
   }
 
@@ -459,13 +574,18 @@ export class FunctionReader extends CodeOutlineModal {
   openDestination(dest:Destination,via?:Arrival,keepHistory=false) {
     if(!this.live)return;
     ++this.navigationId;
+    const next=this.ahead.at(-1);
+    if(via&&next?.via&&dest.view===next.view&&identity(via.call)===identity(next.via.call)&&
+       identity(via.definition)===identity(next.via.definition)){
+      this.forwardRoot();return;
+    }
     this.ahead=[];
     if(!keepHistory&&dest.view===this.view && dest.entry.id===this.root.id){
       this.via=via;this.renderTree();this.locate(this.root);return;
     }
     const index=this.trail.findIndex(frame=>frame.view===dest.view && frame.entry.id===dest.entry.id);
     if(!keepHistory&&index>=0){this.returnTo(index,{via});return;}
-    this.trail.push(this.frame());
+    this.trail.push(this.frame(via));
     this.switchRoot(dest,undefined,via);
   }
 
@@ -530,10 +650,11 @@ export class FunctionReader extends CodeOutlineModal {
       position:this.position?.() || this.state};
   }
 
-  private record() {
+  private record(entry?:Entry) {
     this.past.push(this.stop());
     if(this.past.length>100)this.past.shift();
-    this.future=[];this.ahead=[];
+    this.future=[];
+    if(!entry||!this.ahead.at(-1)?.via||!this.branch.some(e=>e.id===entry.id))this.ahead=[];
     this.updateButtons();
   }
 
@@ -575,13 +696,13 @@ export class FunctionReader extends CodeOutlineModal {
     if(!this.byId.has(entry.id))return;
     ++this.navigationId;
     if(record)this.accessLine=undefined;
-    if(!target&&record)this.record();
+    if(!target&&record)this.record(entry);
     const owner=this.panelFor(entry);
     const next=owner.id===this.root.id ? undefined : {id:owner.id,url:owner.ref.url};
     const switchPane=next?.id!==this.panel?.id;
     const returning=target && target.panel?.id===next?.id && target.panel?.url===next?.url ? target : undefined;
     const old=this.active;
-    this.active=entry.id;this.resumeFocus=undefined;this.drawEntryRoute();
+    this.active=entry.id;this.resumeFocus=undefined;
     this.sourceHidden=false;
     const wasClosed=this.collapsed.delete(owner.id);
     if(this.grouped)for(let e:Entry|undefined=entry;e;e=this.byId.get(this.parents.get(e.id)||"")){
@@ -598,9 +719,10 @@ export class FunctionReader extends CodeOutlineModal {
       this.resume=returning;
       this.pendingJump=!returning || entry.id!==owner.id;
       if(switchPane || !this.source.querySelector(".co-preview"))this.refresh();
-      else this.renderTree();
+      else {this.drawPaths();this.renderTree();}
       return;
     }
+    this.drawPaths();
     if(wasClosed||this.routeSite===old||this.routeSite===entry.id||!this.itemById.has(entry.id)) this.renderTree();
     else {
       this.itemById.get(old)?.classList.remove("is-active");
@@ -649,40 +771,16 @@ export class FunctionReader extends CodeOutlineModal {
     this.dispose?.();this.dispose=undefined;this.nav=undefined;this.position=undefined;this.code=undefined;
     const children=descendants(scope,scope.findIndex(r=>r.entry.id===root.id),localDefinitions(rows,()=>this.snapshot));
     const childrenById=new Set(children.map(e=>e.id));
-    this.drawEntryRoute();
-    this.crumbs.replaceChildren();
-    this.trail.forEach((frame,i)=>{
-      const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:frame.entry.title});
-      crumb.title=frame.file+" · "+label(frame.entry.ref);
-      crumb.onclick=()=>this.returnTo(i);
-      this.crumbs.createSpan({text:"›"});
-    });
-    if(this.panel) {
-      const crumb=this.crumbs.createEl("button",{type:"button",cls:"co-crumb",text:outline.title});
-      crumb.title="返回 "+outline.title+" · "+label(outline.ref);
-      crumb.onclick=()=>{
-        // Restore the caller at the original scroll position, even after
-        // several jumps between adjacent branches in the other function.
-        const prior=[...this.past].reverse().find(p=>!p.panel && this.byId.has(p.active));
-        if(!prior){this.locate(outline);return;}
-        this.record();
-        this.locate(this.byId.get(prior.active)!,prior);
-      };
-      this.crumbs.createSpan({text:"›"});
-    }
-    this.title=this.crumbs.createEl("strong");
-    this.title.textContent=root.title+" · "+root.ref.path+" "+label(root.ref);
-    this.title.title=this.file+" · "+this.title.textContent;
-    this.crumbs.setAttribute("aria-label","阅读路径");
-    this.crumbs.scrollLeft=this.crumbs.scrollWidth;
+    const layout=declaration(outline)?.field===""?fieldLayout(scope):undefined;
+    const compactRows=layout?scope:projectRows(scope,()=>blockIdLines(this.snapshot));
+    this.pathRows=new Map(compactRows.map(row=>[row.entry.id,row]));
+    this.drawPaths();
     const branches=new Set(scope.filter(r=>r.hasChildren).map(r=>r.entry.id));
     for (const id of this.collapsed) if (!branches.has(id)) this.collapsed.delete(id);
     const ancestry:string[]=[];
     for(let id:string|undefined=root.id;id;id=this.parents.get(id))ancestry.push(id);
     const rootClosed=()=>this.sourceHidden || ancestry.some(id=>this.collapsed.has(id));
     const initiallyClosed=rootClosed();
-    const layout=declaration(outline)?.field===""?fieldLayout(scope):undefined;
-    const compactRows=layout?scope:projectRows(scope,()=>blockIdLines(this.snapshot));
     let sourceLines:string[]=[];
     let expandAll:(()=>void)|undefined;
     const changeGroup=(fields:Entry[],rename=false)=>{
@@ -1056,6 +1154,7 @@ export class FunctionReader extends CodeOutlineModal {
 
   onClose() {
     this.live=false;
+    this.pathObserver?.disconnect();
     this.actions.entries?.listeners.delete(this.drawEntryRoute);
     this.unsubscribe?.();this.checkUpdates=[];
     this.closeComparison();

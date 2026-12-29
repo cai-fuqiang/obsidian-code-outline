@@ -90,23 +90,39 @@ export class EntryService {
   }
 }
 
-export function drawRoute(box:HTMLElement,route:Route,visit:(n:IndexedNode,line?:number)=>void,current?:IndexedNode){
+// The picker and the reader share the selected edge array even when the
+// picker attaches a call site. A new trace gets its own disclosure state.
+const expandedRoutes=new WeakSet<Route["edges"]>();
+
+export function drawRoute(box:HTMLElement,route:Route,visit:(n:IndexedNode,line?:number)=>void,current?:IndexedNode,
+  continuation:(IndexedNode&{visit:()=>void})[]=[]){
   const {root,edges}=route;
-  const draw=(expanded=false)=>{
+  const active=current&&identity(current);
+  const selected=active?edges.findIndex(e=>identity(e.site)===active||identity(e.to)===active):-1;
+  const draw=()=>{
+    const expanded=expandedRoutes.has(edges);
     box.empty();box.addClass("co-entry-route");
-    const link=(n:IndexedNode,text:string,line?:number)=>{
-      const b=button(box,text,()=>visit(n,line),line?"co-entry-line":"co-entry-function");
+    const link=(n:IndexedNode,text:string,line?:number,open=()=>visit(n,line))=>{
+      const b=button(box,text,open,line?"co-entry-line":"co-entry-function");
       b.title=location(n)+"\n"+n.entry.ref.url;
-      if(current&&identity(current)===identity(n)){
+      if(active&&active===identity(n)){
         b.setAttribute("aria-current","location");b.prepend("当前 · ");
       }
     };
     link(root,root.entry.title);
+    const middle=edges.length>3?edges.length-2:0;
+    if(middle){
+      const count=middle-Number(selected>=0&&selected<middle);
+      const toggle=button(box,(expanded?"收起":"展开")+"中间 "+count+" 级",()=>{
+        if(expanded)expandedRoutes.delete(edges);
+        else expandedRoutes.add(edges);
+        draw();
+        box.querySelector<HTMLButtonElement>(".co-route-toggle")?.focus();
+      },"co-route-toggle");
+      toggle.setAttribute("aria-expanded",String(expanded));
+    }
     for(const [i,e] of edges.entries()){
-      if(!expanded&&edges.length>3&&i<edges.length-2){
-        if(!i)button(box,"展开中间 "+(edges.length-2)+" 级",()=>draw(true));
-        continue;
-      }
+      if(!expanded&&i<middle&&i!==selected)continue;
       const {site,to,record}=e;
       box.createSpan({text:"→"});
       link(site,"L"+lineOf(e),lineOf(e));
@@ -117,6 +133,10 @@ export function drawRoute(box:HTMLElement,route:Route,visit:(n:IndexedNode,line?
         detail.createEl("a",{text:"赋值依据 · "+proof.path+" L"+proof.start,attr:{href:proof.url,title:proof.url}});
       }
       link(to,to.entry.title);
+    }
+    for(const step of continuation){
+      box.createSpan({text:"›",attr:{title:"后续阅读路径"}});
+      link(step,step.entry.title,undefined,step.visit);
     }
   };
   draw();

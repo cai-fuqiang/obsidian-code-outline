@@ -1,4 +1,4 @@
-# Code Outline 1.4.3
+# Code Outline 1.4.4
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -94,7 +94,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.4.3 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.4.4 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -435,7 +435,7 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 
 **用业务名标记入口。** 右键函数或聚焦后按 Shift+F10，选择「设为阅读入口」，例如为 `walk_component()` 填写「路径分量查找」。可以搜索业务名、修改名称或取消标记。追溯会先停在手动入口，点「继续向上」可再看它的调用者。入口标记和收藏各自保存在本机，按笔记库隔离。移动笔记、重复块 ID 或改绑源码后，在「调用入口」中重新绑定或移除失效项。
 
-**按入口浏览。** 「调用入口」按手动入口 ⚑、推测入口 ⚐、待核对或循环、未建立关系分区。展开函数查看下游，同级函数名对齐，当前节点整行高亮。箭头旁的数字按不同函数统计，点击右侧行号可跳到调用现场。阅读器顶部的「追溯入口」可从当前位置追溯，「入口路径」切换已选路线。顶部阅读历史只记录实际访问过的节点。选择调用点时，多个已确认实现需要先选目标，未关联可点「关联定义」。
+**按入口浏览。** 「调用入口」按手动入口 ⚑、推测入口 ⚐、待核对或循环、未建立关系分区。展开函数查看下游，同级函数名对齐，当前节点整行高亮。箭头旁的数字按不同函数统计，点击右侧行号可跳到调用现场。阅读器顶部的「追溯入口」可从当前位置追溯，「入口路径」切换已选路线。沿调用继续阅读时，已选路线后用 `›` 接上后续阅读路径，高亮当前位置。顶部面包屑也显示大纲中间层级。点击父节点会保留已读的子路径，点击子节点可直接返回，选择另一分支才会替换分叉后的路径。长路线可用「展开中间 N 级」和「收起中间 N 级」切换，同一条路线内跳转保留展开状态。收起时仍显示当前位置。选择调用点时，多个已确认实现需要先选目标，未关联可点「关联定义」。
 
 推测只采用笔记里同仓库、同完整提交的直接调用和已确认条件实现。记录可能不完整，不能据此证明程序的真实执行入口。部分路径可分批加载，遇到循环可手动标记入口。共享版本请回到原分析追溯。[查看追溯截图](docs/images/reading-entry-trace.png) · [查看入口视图](docs/images/reading-entry-view.png) · [查看阅读器路径](docs/images/reading-entry-reader.png)
 
