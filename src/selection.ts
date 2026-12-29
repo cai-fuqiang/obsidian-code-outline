@@ -334,7 +334,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   const linked=new Map(tools.children.map(c=>[c.id,c]));
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
-  const marked = new Set<number>();
+  const marked = new Map<number,string>();
   const closedByTree = (id:string) => !!tools.tree?.closed.has(id);
   const fold = (change:()=>void, expand:string[]=[]) => {
     if (busy()) {new Notice("请先完成正在编辑的内容。");return;}
@@ -396,7 +396,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       // Overlapping intervals share the narrow gutter. Keep every header
       // interactive, but prefer the more specific range for the line marker.
       if (marked.has(n)) continue;
-      marked.add(n);
+      marked.set(n,style.color);
       const gutter = rows.get(n)?.querySelector<HTMLElement>(".co-line-gutter");
       if (!gutter) continue;
       const mark = button(gutter,"",()=>{
@@ -460,6 +460,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     }else{
       caption.textContent=child.title.trim() || label(ref);
     }
+    if(note || caption.textContent!==label(ref))summary.dataset.range=label(ref);
     if(tools.status){
       const badge=button(chip,"",()=>tools.status?.(child),"co-embedded-status");
       badge.title=child.status?"修改分析状态 · "+statusLabel(child.status):"设置分析状态";
@@ -499,6 +500,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       if(!hasBrief && title){
         // Simple mode retains the definition caption. Detailed mode can show both names.
         caption.textContent=title;
+        summary.dataset.range=label(ref);
         if(distinct)summary.createSpan({cls:"co-site-title",text:site});
       }
       const row=chip.createSpan({cls:"co-definition-row"});
@@ -526,5 +528,5 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   const tree=annotationTree(code,tools.children,headers);
   refresh();
   tools.controls?.(refresh,toggleRange,()=>fold(()=>folded.clear(),tools.children.filter(c=>closedByTree(c.id)).map(c=>c.id)));
-  return {refresh,tree};
+  return {refresh,tree,marked};
 }

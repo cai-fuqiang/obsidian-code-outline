@@ -40,6 +40,64 @@ export function modeSwitch(actions:HTMLElement,code:HTMLElement,mode:AnnotationM
   return group;
 }
 
+export function initialRanges(host:HTMLElement){
+  try{return readState(host.ownerDocument.defaultView?.localStorage,"show-ranges")==="true";}
+  catch{return false;}
+}
+
+// Three independent brackets fit beside the line number without moving the code.
+// The range label remains visible even when more intervals share a line.
+function drawBrackets(children:RangeActions["children"],rows:ReadonlyMap<number,HTMLElement>){
+  const ends=[0,0,0];
+  const ordered=[...children].sort((a,b)=>a.ref.start-b.ref.start || b.ref.end-a.ref.end);
+  for(const {ref,style} of ordered){
+    const lane=ends.findIndex(end=>end<ref.start);
+    if(lane<0)continue;
+    ends[lane]=ref.end;
+    for(let n=ref.start;n<=ref.end;n++){
+      const number=rows.get(n)?.querySelector<HTMLElement>(".co-preview-number");
+      if(!number)continue;
+      const rail=number.createSpan({cls:"co-range-bracket",attr:{"aria-hidden":"true"}});
+      rail.dataset.color=style.color;
+      rail.style.setProperty("--co-lane",String(lane));
+      if(n===ref.start)rail.addClass("co-range-start");
+      if(n===ref.end)rail.addClass("co-range-end");
+    }
+  }
+}
+
+export function rangeSwitch(actions:HTMLElement,code:HTMLElement,children:RangeActions["children"],
+  rows:ReadonlyMap<number,HTMLElement>,marked:ReadonlyMap<number,string>,enabled:boolean,onChange:(next:boolean)=>void){
+  const button=actions.createEl("button",{type:"button",cls:"co-toggle-ranges",text:"代码范围"});
+  button.title="常显所有节点的代码范围";
+  let drawn=false;
+  const update=()=>{
+    button.setAttribute("aria-pressed",String(enabled));
+    code.classList.toggle("co-show-ranges",enabled);
+    if(!enabled&&!drawn)return;
+    if(!drawn){
+      drawBrackets(children,rows);
+      drawn=true;
+    }
+    // Match the gutter's shortest interval, including its tie-breaking order.
+    for(const [line,color] of marked){
+      const row=rows.get(line);
+      if(!row)continue;
+      if(enabled)row.dataset.color=color;
+      else delete row.dataset.color;
+    }
+  };
+  button.onclick=event=>{
+    event.stopPropagation();
+    const mark=bookmark(code,"");
+    enabled=!enabled;
+    update();onChange(enabled);
+    restorePosition(code,mark);
+    try{writeState(code.ownerDocument.defaultView?.localStorage,"show-ranges",String(enabled));}catch{/* Private storage. */}
+  };
+  update();
+}
+
 // One card per preview. The top layer avoids being clipped by the code scroller.
 export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeActions,rows:ReadonlyMap<number,HTMLElement>,
   tree:AnnotationTree,renderer?:AnnotationRenderer){
@@ -54,7 +112,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
   let timer:number|undefined;
   let release:(()=>void)|undefined,observer:ResizeObserver|undefined;
   // Keep this transient layer independent of search, navigation and line selection.
-  const highlighted:HTMLElement[]=[];
+  const highlighted:{row:HTMLElement;color?:string}[]=[];
   const previewFold=(target:HTMLElement,entry:Entry)=>{
     const toggle=target.querySelector(".co-embedded-title");
     if(!toggle)return;
@@ -64,21 +122,22 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     for(let n=start;n<=last;n++){
       const row=rows.get(n);
       if(!row||row.hidden)continue;
+      highlighted.push({row,color:row.dataset.color});
       row.dataset.color=entry.style.color;
       row.classList.add("co-fold-preview");
-      highlighted.push(row);
     }
-    highlighted[0]?.classList.add("co-fold-start");
-    highlighted[highlighted.length-1]?.classList.add("co-fold-end");
+    highlighted[0]?.row.classList.add("co-fold-start");
+    highlighted[highlighted.length-1]?.row.classList.add("co-fold-end");
     target.classList.add("co-fold-anchor");
     tree?.highlight(entry.id);
     return expanded?"点击折叠":"点击展开";
   };
   const close=()=>{
     window.clearTimeout(timer);
-    for(const row of highlighted){
+    for(const {row,color} of highlighted){
       row.classList.remove("co-fold-preview","co-fold-start","co-fold-end");
-      delete row.dataset.color;
+      if(color===undefined)delete row.dataset.color;
+      else row.dataset.color=color;
     }
     highlighted.length=0;
     anchor?.classList.remove("co-fold-anchor");

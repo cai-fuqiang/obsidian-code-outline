@@ -60,6 +60,21 @@ test("search reveals folded matches temporarily; identifier, line, brace and gro
   click('[title="选择代码块，再点扩大"]');assert.equal(q(".co-range-label").textContent,"L1–9");
   assert.equal(v.state.doc.toString(),doc);
 });
+test("reader range display respects temporary search reveals without changing folds",async t=>{
+  const {v}=setup(t);
+  click(".co-read");await tick();
+  const root=q(".co-reader");
+  const act=s=>click(s,root);
+  const row=q('.co-preview-row[data-line="6"]',root);
+  act(".co-compact");assert(row.hidden);
+  act(".co-toggle-ranges");assert(row.hidden);
+  act('[title="函数内搜索"]');type(q(".co-find",root),":6");
+  assert(!row.hidden);assert(row.classList.contains("co-target"));
+  assert(row.querySelector(".co-range-bracket"));
+  act(".co-toggle-ranges");assert(row.classList.contains("co-target"));
+  act('[title="关闭搜索"]');assert(row.hidden);
+  assert.equal(v.state.doc.toString(),doc);
+});
 test("reader fold preview leaves the current navigation highlight intact",async t=>{
   setup(t,doc+"\n"+item("nested",5,6,2).replace(" ^co-"," <!-- co-style green star --> ^co-"));
   click(".co-read");await tick();

@@ -1,6 +1,6 @@
 import {lineSymbols} from "./relations";
 import {lineAccesses} from "./field-access";
-import { annotationHover, initialMode, modeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
+import { annotationHover, initialMode, initialRanges, modeSwitch, rangeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
 import { bookmark, restorePosition } from "./reading-state";
 import { navigation, Navigation } from "./navigation";
 import { declaration } from "./declarations";
@@ -96,6 +96,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
   let hideAnnotations=false;
+  let showRanges=initialRanges(root);
   let mode:AnnotationMode=initialMode(root);
   let disposeHover:(()=>void)|undefined;
   const notes = new Map(annotations?.notes);
@@ -620,6 +621,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     if (tools && picker) {
       const active=picker;
       const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows,annotations?.annotationRenderer?.());
+      if(embedded)rangeSwitch(actions,code,tools.children,rows,embedded.marked,showRanges,next=>{showRanges=next;});
       if(embedded || notes.size)disposeHover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
       const nav=navigation({code,rows,actions,lines,ref,folded,refresh:embedded?.refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});

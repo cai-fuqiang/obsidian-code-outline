@@ -587,6 +587,68 @@ test("line notes sharing a row show their owners and editing stays outside the a
   assert.equal(tree().byId.get("co-lookup").entry.lineNotes.get(15),"note 15");
 });
 
+test("persistent ranges share the gutter priority and survive hover, folding and mode changes",async t=>{
+  const child=(id,a,b,level,color)=>item(id,a,b,level).replace(" ^co-"," <!-- co-style "+color+" star --> ^co-");
+  const text=[parent,child("outer",14,18,1,"orange"),child("inner",14,16,2,"blue"),
+    child("single",15,15,3,"green"),child("next",19,21,1,"orange")].join("\n");
+  const {root,el,click,tree,number,choose}=await open(t,text);
+  const row=n=>number(n).parentElement;
+  const code=el(".co-preview-code");
+  const toggle=el(".co-toggle-ranges");
+  assert.equal(toggle.getAttribute("aria-pressed"),"false");
+  assert(!code.querySelector(".co-range-bracket,.co-preview-row[data-color]"));
+  code.scrollTop=68;
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-pressed"),"true");
+  assert.equal(code.scrollTop,68);
+  assert.deepEqual([13,14,15,16,17,18,19,20,21,22].map(n=>row(n).dataset.color),
+    [undefined,"blue","green","blue","orange","orange","orange","orange","orange",undefined]);
+  assert.equal(number(14).querySelectorAll(".co-range-start").length,2);
+  assert.equal(number(15).querySelectorAll(".co-range-bracket").length,3);
+  assert.equal(q(number(15),".co-range-start.co-range-end").dataset.color,"green");
+  assert(q(number(18),".co-range-end"));assert(q(number(19),".co-range-start"));
+  const outer=el('[data-node="co-outer"] .co-embedded-title');
+  assert.equal(q(outer,".co-embedded-summary").dataset.range,"L14–18");
+  assert(!root().querySelector(".co-annotation-card"));
+  outer.focus();
+  assert.equal(row(15).dataset.color,"orange");
+  assert(row(15).classList.contains("co-fold-preview"));
+  key(outer,"Escape");
+  assert.equal(row(15).dataset.color,"green");
+  assert(!code.querySelector(".co-fold-preview"));
+  outer.click();assert(row(15).hidden);
+  click(".co-annotation-mode button:first-child");click(".co-toggle-annotations");
+  assert(code.classList.contains("co-show-ranges"));
+  assert(row(15).hidden);
+  click(".co-toggle-annotations");outer.click();assert(!row(15).hidden);
+  choose(14,16);
+  toggle.click();
+  assert(!code.classList.contains("co-show-ranges"));
+  assert(!code.querySelector(".co-preview-row[data-color]"));
+  assert.equal(code.querySelectorAll(".co-picked").length,3);
+  toggle.click();
+  assert.equal(number(15).querySelectorAll(".co-range-bracket").length,3);
+  assert.equal(tree().text,text);
+});
+
+test("range display persists locally and deep overlaps retain every range label",async t=>{
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage");
+  const store=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{
+    getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value)
+  }});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  const text=[parent,...[19,18,17,16].map((end,i)=>item("layer"+i,14,end,i+1))].join("\n");
+  const {click,el,number,root}=await open(t,text);
+  click(".co-toggle-ranges");click(".co-title");click(".co-title");await tick();
+  assert.equal(el(".co-toggle-ranges").getAttribute("aria-pressed"),"true");
+  assert.equal(number(14).querySelectorAll(".co-range-bracket").length,3);
+  assert.deepEqual(Array.from(root().querySelectorAll(".co-embedded-summary"),s=>s.dataset.range),
+    ["L14–19","L14–18","L14–17","L14–16"]);
+  click(".co-toggle-ranges");click(".co-title");click(".co-title");await tick();
+  assert.equal(el(".co-toggle-ranges").getAttribute("aria-pressed"),"false");
+});
+
 test("hover previews the exact fold before the card opens, including nested and same-start ranges",async t=>{
   const text=[parent,lineNote(19),item("outer",14,18,1).replace(" ^co-"," <!-- co-style orange star --> ^co-"),
     item("inner",14,16,2),item("single",15,15,3)].join("\n");
@@ -753,6 +815,7 @@ test("detailed mode is the default and switching persists locally across reopen 
   const {el,click,tree}=await open(t,text);
   const mode=()=>el(".co-preview-code").dataset.annotationMode;
   assert.equal(mode(),"detailed");
+  assert(!el(".co-preview-actions").querySelector(".co-toggle-ranges"));
   assert.equal(el('.co-annotation-mode [aria-pressed="true"]').textContent,"详细");
   click(".co-annotation-mode button:first-child");
   assert.equal(mode(),"simple");
