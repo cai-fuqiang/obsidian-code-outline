@@ -4957,8 +4957,8 @@ function compactRows(scope, getIds, keep) {
   const result = [];
   const stack = [];
   for (const row of scope) {
-    if (hidden.has(row.entry.id)) continue;
     while (stack.length && stack.at(-1).depth >= row.depth) stack.pop();
+    if (hidden.has(row.entry.id)) continue;
     const parent = stack.at(-1);
     if (parent) parent.display.hasChildren = true;
     const display = { ...merged.get(row.entry.id) ?? row, depth: scope[0].depth + stack.length, hasChildren: false };
