@@ -52,6 +52,107 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 
+// src/symbols.ts
+var symbolRelations = {
+  宏引用: "macro",
+  变量读取: "global",
+  变量写入: "global",
+  变量读写: "global",
+  变量初始化: "global"
+};
+function symbolTarget(kind) {
+  return Object.hasOwn(symbolRelations, kind) ? symbolRelations[kind] : void 0;
+}
+function definitionName(kind, lines) {
+  const first = lines[0]?.trim() || "";
+  if (kind === "macro") return /^(?:#\s*define\s+|macro_rules!\s*)([A-Za-z_]\w*)\b/.exec(first)?.[1];
+  if (kind !== "global") return;
+  const rust = /^(?:pub(?:\([^)]*\))?\s+)?(?:static\s+(?:mut\s+)?|const\s+)([A-Za-z_]\w*)\s*:/.exec(first);
+  if (rust) return rust[1];
+  const text = lines.slice(0, 12).map((s) => s.replace(/\/\/.*/, "")).join(" ").replace(/\/\*.*?\*\//g, " ").trim();
+  if (/^(?:typedef|return|if|else|for|while|switch|extern)\b/.test(text)) return;
+  const head = text.split(/[=;{]/, 1)[0].trim();
+  if (!head || /[,()]/.test(head) || /;\s*\S/.test(text.split("=")[0])) return;
+  if (/^[^=;{}]*=[^;{}]*,\s*[A-Za-z_]\w*\s*(?:[=;]|$)/.test(text)) return;
+  const match = /^([A-Za-z_][\w:\s*]*[\s*])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*$/.exec(head);
+  if (!match || /^(?:struct|enum|union|class|static|const|volatile)$/.test(match[1].trim())) return;
+  return match[2];
+}
+function symbolName(expression, line) {
+  if (expression && /^[A-Za-z_]\w*$/.test(expression)) return expression;
+  const plain3 = line.replace(/\/\/.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
+  const names = Array.from(new Set(plain3.match(/\b[A-Za-z_]\w*/g))).filter((n) => !/^(?:return|if|else|while|for|sizeof|case|switch|static|const|int|void|NULL|true|false)$/.test(n));
+  return names.length === 1 ? names[0] : "";
+}
+
+// src/ranges.ts
+function fileRange(ref, start2, end2) {
+  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || start2 < 1 || end2 < start2) throw Error("源码行号无效。");
+  const url = ref.url.split("#")[0] + "#L" + start2 + (start2 === end2 ? "" : "-L" + end2);
+  return { ...ref, start: start2, end: end2, url };
+}
+function editorRange(entry) {
+  const { ref } = entry;
+  if (entry.kind === "call") return fileRange(ref, ref.start, ref.start);
+  const selection = entry.unknownMetadata.find((t) => t.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
+  if (selection) {
+    const start2 = Number(selection[1]), end2 = Number(selection[2]);
+    if (start2 >= ref.start && end2 <= ref.end && start2 <= end2) return fileRange(ref, start2, end2);
+  }
+  return ref;
+}
+function sameFile(a3, b) {
+  return a3.url.split("#")[0] === b.url.split("#")[0];
+}
+function contains(outer, inner) {
+  return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
+}
+function relation(source, selected) {
+  if (contains(source, selected)) return "inside";
+  return selected.end < source.start || selected.start > source.end || !sameFile(source, selected) ? "outside" : "overlap";
+}
+function expanded(source, selected) {
+  if (!sameFile(source, selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
+  const start2 = Math.min(source.start, selected.start), end2 = Math.max(source.end, selected.end);
+  return fileRange(source, start2, end2);
+}
+function label(ref) {
+  return "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
+}
+function sections(original, selection) {
+  if (!contains(original, selection) || original.url === selection.url)
+    throw Error("请选择原区间的一部分再拆分。");
+  const result = [selection];
+  if (selection.start > original.start) result.unshift(fileRange(original, original.start, selection.start - 1));
+  if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
+  return result;
+}
+function descendants(rows, at2, localDefinition) {
+  const root = rows[at2];
+  const path = [root.entry];
+  const found = [];
+  for (let i = at2 + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.block !== root.block || row.depth <= root.depth) break;
+    path.length = row.depth - root.depth;
+    if (contains(root.entry.ref, row.entry.ref)) {
+      const chain = [...path, row.entry];
+      const rangePath = chain.slice(1).map(({ ref }) => sameFile(root.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
+      const definition2 = row.entry.target ? localDefinition?.(row.entry.target) : void 0;
+      found.push({ ...row.entry, definition: definition2, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
+    }
+    path.push(row.entry);
+  }
+  return found;
+}
+function parentChoices(root, children, selection) {
+  const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
+  const sorted = matches.sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
+  const first = sorted[0];
+  const id = !first ? root.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
+  return { matches: sorted, id };
+}
+
 // src/text-validation.ts
 function hasControlCharacter(text) {
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 32) return true;
@@ -544,9 +645,13 @@ var colors = {
   blue: "蓝色",
   green: "绿色",
   orange: "橙色",
-  red: "红色"
+  red: "红色",
+  pink: "玫红",
+  cyan: "青色"
 };
 var icons = {
+  hash: "宏符号",
+  variable: "变量符号",
   boxes: "数据结构图标",
   "square-function": "函数符号",
   layers: "层叠",
@@ -575,6 +680,8 @@ function parseStyle(body) {
 var kinds = {
   function: { label: "函数定义", color: "purple", icon: "square-function" },
   struct: { label: "数据结构", color: "blue", icon: "boxes" },
+  macro: { label: "宏定义", color: "pink", icon: "hash" },
+  global: { label: "全局变量", color: "cyan", icon: "variable" },
   block: { label: "逻辑块", color: "blue", icon: "layers" },
   flow: { label: "控制流", color: "orange", icon: "git-branch" },
   call: { label: "函数调用", color: "green", icon: "arrow-up-right" }
@@ -780,74 +887,6 @@ function styleStatus(el, status) {
   el.classList.add("co-analysis-status");
   el.dataset.status = status;
   el.textContent = statusLabel(status);
-}
-
-// src/ranges.ts
-function fileRange(ref, start2, end2) {
-  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || start2 < 1 || end2 < start2) throw Error("源码行号无效。");
-  const url = ref.url.split("#")[0] + "#L" + start2 + (start2 === end2 ? "" : "-L" + end2);
-  return { ...ref, start: start2, end: end2, url };
-}
-function editorRange(entry) {
-  const { ref } = entry;
-  if (entry.kind === "call") return fileRange(ref, ref.start, ref.start);
-  const selection = entry.unknownMetadata.find((t) => t.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
-  if (selection) {
-    const start2 = Number(selection[1]), end2 = Number(selection[2]);
-    if (start2 >= ref.start && end2 <= ref.end && start2 <= end2) return fileRange(ref, start2, end2);
-  }
-  return ref;
-}
-function sameFile(a3, b) {
-  return a3.url.split("#")[0] === b.url.split("#")[0];
-}
-function contains(outer, inner) {
-  return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
-}
-function relation(source, selected) {
-  if (contains(source, selected)) return "inside";
-  return selected.end < source.start || selected.start > source.end || !sameFile(source, selected) ? "outside" : "overlap";
-}
-function expanded(source, selected) {
-  if (!sameFile(source, selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
-  const start2 = Math.min(source.start, selected.start), end2 = Math.max(source.end, selected.end);
-  return fileRange(source, start2, end2);
-}
-function label(ref) {
-  return "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
-}
-function sections(original, selection) {
-  if (!contains(original, selection) || original.url === selection.url)
-    throw Error("请选择原区间的一部分再拆分。");
-  const result = [selection];
-  if (selection.start > original.start) result.unshift(fileRange(original, original.start, selection.start - 1));
-  if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
-  return result;
-}
-function descendants(rows, at2, localDefinition) {
-  const root = rows[at2];
-  const path = [root.entry];
-  const found = [];
-  for (let i = at2 + 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (row.block !== root.block || row.depth <= root.depth) break;
-    path.length = row.depth - root.depth;
-    if (contains(root.entry.ref, row.entry.ref)) {
-      const chain = [...path, row.entry];
-      const rangePath = chain.slice(1).map(({ ref }) => sameFile(root.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
-      const definition2 = row.entry.target ? localDefinition?.(row.entry.target) : void 0;
-      found.push({ ...row.entry, definition: definition2, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
-    }
-    path.push(row.entry);
-  }
-  return found;
-}
-function parentChoices(root, children, selection) {
-  const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
-  const sorted = matches.sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
-  const first = sorted[0];
-  const id = !first ? root.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
-  return { matches: sorted, id };
 }
 
 // src/rust-structure.ts
@@ -2214,7 +2253,7 @@ function groupId(e) {
   return e.unknownMetadata.map((s) => /^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
 var pending = (e) => e.unknownMetadata.includes("<!-- co-inbox pending -->");
-var managed = (e) => !!groupId(e) || pending(e) || hasDeclaration(e);
+var managed = (e) => !!groupId(e) || pending(e) || hasDeclaration(e) || e.unknownMetadata.includes("<!-- co-archive symbol -->");
 function enclosing(lines, ref, parsed) {
   if (!supportsStructure(ref.path)) return;
   const scan = parsed || scanSource(lines, ref.path);
@@ -2372,6 +2411,14 @@ function archiveEdit(a3, value, choice2) {
       if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
+  } else if (!choice2.inbox && !fn2 && !parents.length && (value.kind === "macro" || value.kind === "global")) {
+    if (exact.length && choice2.duplicate !== "new") throw Error("请选择复用的记录或另存节点。");
+    const title = value.title || a3.title;
+    const content = nodeText({ ...value, title }, id, "").replace(" ^" + id, " <!-- co-archive symbol --> ^" + id);
+    const { change } = tree.insertSubtree(content, "", title + " · " + (choice2.alias?.trim() || ref.sha.slice(0, 8)));
+    if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
+    changes = [change];
+    added = 1;
   } else {
     if (exact.length && choice2.duplicate !== "new") throw Error("请选择复用的记录或另存节点。");
     const whole = !choice2.inbox && (value.kind === "function" || !!fn2 && identicalRange(fn2.ref, ref));
@@ -3088,7 +3135,7 @@ function renderFlow(body, view, actions) {
     }
     const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
     if (entry.kind && entry.kind !== "block") {
-      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "flow" ? "控制流" : entry.kind === "call" ? "调用" : entry.kind === "struct" ? "数据结构" : "定义" });
+      main.createSpan({ cls: "co-flow-kind", text: entry.kind === "call" ? "调用" : entry.kind === "function" ? "定义" : kinds[entry.kind].label });
     }
     if (entry.note) actions.markdown(main.createDiv({ cls: "co-flow-summary" }), entry.note);
     code(entry.note ? row : main, entry);
@@ -5858,12 +5905,17 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
       let previous = "";
       const suggest = () => {
         if (title.value && title.value !== previous) return;
+        if (type.value === "macro" || type.value === "global") {
+          previous = definitionName(type.value, lines.slice(ref.start - 1, ref.end)) || "";
+          title.value = previous;
+          return;
+        }
         if (type.value === "struct") {
           previous = /\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start - 1])?.[1] || "";
           title.value = previous;
           return;
         }
-        const name2 = type.value === "call" && callName(lines, ref.start, ref.end, ref.path);
+        const name2 = (type.value === "call" || type.value === "function") && callName(lines, ref.start, ref.end, ref.path);
         previous = name2 ? name2 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
         title.value = previous;
       };
@@ -5903,6 +5955,22 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     title.select();
     showPanel();
   }
+  function group(title, cls) {
+    const toggle2 = button(panel, title + " ▾", () => {
+      const opening2 = choices.hidden;
+      for (const other of panel.querySelectorAll(".co-group-button[aria-expanded=true]")) {
+        other.setAttribute("aria-expanded", "false");
+        other.nextElementSibling.hidden = true;
+      }
+      choices.hidden = !opening2;
+      toggle2.setAttribute("aria-expanded", String(opening2));
+      showPanel();
+    }, "co-group-button " + cls);
+    toggle2.setAttribute("aria-expanded", "false");
+    const choices = panel.createDiv({ cls: "co-tool-choices", attr: { role: "group", "aria-label": title } });
+    choices.hidden = true;
+    return choices;
+  }
   function select(a3, b, expression) {
     if (editing) {
       new import_obsidian13.Notice("请先保存或取消正在编辑的节点。");
@@ -5918,42 +5986,60 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     panel.createSpan({ cls: "co-range-label", text: label(ref) });
     for (const existing of tools.children.filter((child) => child.ref.url === ref.url)) button(panel, "已有子节点 · " + existing.title, () => tools.locate(existing), "co-existing");
     if (kind === "inside") {
-      if (tools.access && !hasDeclaration(source)) {
-        const matches = tools.children.filter((c) => !hasDeclaration(c) && c.ref.start <= ref.start && c.ref.end >= ref.end).sort((a4, b2) => a4.ref.end - a4.ref.start - (b2.ref.end - b2.ref.start));
+      if (tools.symbol || tools.access && !hasDeclaration(source)) {
+        const matches = tools.children.filter((c) => !hasDeclaration(c) && contains(c.ref, ref)).sort((a4, b2) => a4.ref.end - a4.ref.start - (b2.ref.end - b2.ref.start));
         const target = matches[0] || source;
         let owner;
         if (matches.slice(1).some((e) => !contains(e.ref, target.ref) || e.ref.url === target.ref.url)) {
-          owner = panel.createEl("select", { attr: { "aria-label": "字段访问归属" } });
+          owner = panel.createEl("select", { attr: { "aria-label": "字段或符号访问归属" } });
           owner.createEl("option", { text: "请选择访问归属" }).value = "";
           for (const e of [...matches, source]) owner.createEl("option", { text: e.title + " · " + label(e.ref) }).value = e.id;
         }
-        const link = button(panel, "关联字段", () => {
+        const selectedOwner = () => {
           const entry = owner ? [...matches, source].find((e) => e.id === owner.value) : target;
-          if (!entry) {
-            new import_obsidian13.Notice("选区对应多个节点，请先选择访问归属。");
-            return;
-          }
-          tools.access(entry, { line: ref.start, text: expression || lines.slice(ref.start - 1, ref.end).join("\n") });
-        }, "co-link-field");
-        link.title = "L · " + (owner ? "选择访问归属后关联" : "记录到 " + target.title + " · L" + ref.start);
+          if (!entry) new import_obsidian13.Notice("选区对应多个节点，请先选择访问归属。");
+          return entry;
+        };
+        if (tools.access && !hasDeclaration(source)) {
+          const link = button(panel, "关联字段", () => {
+            const entry = selectedOwner();
+            if (entry) tools.access(entry, { line: ref.start, text: expression || lines.slice(ref.start - 1, ref.end).join("\n") });
+          }, "co-link-field");
+          link.title = "L · " + (owner ? "选择访问归属后关联" : "记录到 " + target.title + " · L" + ref.start);
+        }
+        if (tools.symbol) {
+          const choices = group("关联符号", "co-link-symbol");
+          const name2 = symbolName(expression, lines[ref.start - 1]);
+          const link = (kind2) => {
+            const entry = selectedOwner();
+            if (entry) tools.symbol(entry, { line: ref.start, name: name2, kind: kind2 });
+          };
+          button(choices, "宏引用", () => link("宏引用"), "co-link-macro");
+          button(choices, "变量访问", () => link("变量读取"), "co-link-global");
+          choices.createSpan({ text: (owner ? "请选择归属" : target.title) + " · L" + ref.start + (name2 ? " · " + name2 : "") });
+        }
       }
       button(panel, "＋ 逻辑块", () => typed("block"), "co-extract").title = "B / Enter · 新建子节点";
       button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
       button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
-      button(panel, "数据结构", () => typed("struct"), "co-struct").title = "定义结构和字段";
+      const definitions3 = group("定义", "co-define");
+      for (const id of ["function", "struct", "macro", "global"]) {
+        button(definitions3, kinds[id].label, () => typed(id), "co-" + id).dataset.color = kinds[id].color;
+      }
     } else {
       panel.createSpan({ cls: "co-context-hint", text: kind === "outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属" });
     }
-    button(panel, "＋ 同级节点", () => startQuick("sibling"), "co-peer").title = "Shift + Enter";
+    if (kind === "inside") button(panel, ref.start === ref.end ? "批注" : "首行批注", annotate, "co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    const more = kind === "inside" ? group("更多", "co-selection-more") : panel;
+    button(more, "＋ 同级节点", () => startQuick("sibling"), "co-peer").title = "Shift + Enter";
     if (kind !== "inside") button(panel, "扩展父节点并添加子节点", () => startQuick("expand"), "co-expand-child");
-    button(panel, "指定父节点", () => startQuick("choose"), "co-choose-parent").title = "在当前大纲中选择，不改变原范围";
+    button(more, "指定父节点", () => startQuick("choose"), "co-choose-parent").title = "在当前大纲中选择，不改变原范围";
     if (kind === "inside") {
-      const split = button(panel, "拆分", () => startQuick("split"), "co-split");
+      const split = button(more, "拆分", () => startQuick("split"), "co-split");
       split.disabled = ref.url === source.ref.url;
       split.title = "S · 将原区间分成连续的同级节点";
-      button(panel, ref.start === ref.end ? "批注" : "首行批注", annotate, "co-annotate").title = "N · 在 L" + ref.start + " 批注";
     }
-    button(panel, "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian13.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian13.Notice("无法访问剪贴板")), "co-copy-link");
+    button(more, "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian13.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian13.Notice("无法访问剪贴板")), "co-copy-link");
     button(panel, "取消", reset).title = "Esc";
     const end2 = rows.get(ref.end);
     if (end2) {
@@ -5981,7 +6067,11 @@ function selectionPanel(root, code, lines, tools, beginNote, rows) {
     if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      reset();
+      const open = panel.querySelector(".co-group-button[aria-expanded=true]");
+      if (open) {
+        open.click();
+        open.focus();
+      } else reset();
       return;
     }
     if (e.target instanceof code.ownerDocument.defaultView.Element && e.target.closest("button,select")) return;
@@ -6269,8 +6359,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   let alive = true;
   let lines = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
+  const suggest = () => onTitle?.(suggestTitle(lines, ref), snippet(lines, ref));
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
+  const symbols = ranges?.symbol ? lineSymbols(ranges.entry, ranges.children) : void 0;
   const accessLines = ranges ? lineAccesses(ranges.entry, ranges.children) : annotations?.fieldEntry && lineAccesses(annotations.fieldEntry, []);
   const folded = new Set(annotations?.position?.folded?.filter((id) => ranges?.children.some((c) => c.id === id)));
   let submitting = false;
@@ -6518,7 +6610,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     after = Math.max(0, after + ref.end - hi);
     ref = next;
     anchor = start2;
-    onTitle?.(suggestTitle(lines, ref));
+    suggest();
     render();
   }
   function render() {
@@ -6571,6 +6663,9 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       obsidian.setIcon(el, icon);
       return el;
     };
+    if (ranges?.symbol && (ranges.entry.kind === "macro" || ranges.entry.kind === "global")) {
+      button5(actions, "查看引用", () => ranges.symbol(ranges.entry)).classList.add("co-symbol-references");
+    }
     if (onEdit) iconButton2("pencil", "编辑注释", onEdit);
     iconButton2("copy", "复制原始源码", () => {
       const text = snippet(lines, ref).join("\n");
@@ -6656,7 +6751,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }))
     };
     const rows = /* @__PURE__ */ new Map();
-    if (tools && (tools.children.length || notes2.size || accessLines?.size)) {
+    if (tools && (tools.children.length || notes2.size || symbols?.size || accessLines?.size)) {
       const modes = modeSwitch(actions, code, mode, (next) => {
         mode = next;
       });
@@ -6762,12 +6857,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       code.onpointerup = (event) => {
         const span = drag;
         drag = void 0;
-        if (!span && picker && tools?.access && !editing && !picker.busy()) {
+        if (!span && picker && (tools?.access || tools?.symbol) && !editing && !picker.busy()) {
           const sel = code.ownerDocument.getSelection();
           const node = sel?.anchorNode;
           const cell = node?.parentElement?.closest(".co-preview-text");
           const word = sel?.toString().trim();
-          if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && /(?:->|\.)\s*\w/.test(word)) {
+          if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code.contains(cell) && word && (/(?:->|\.)\s*\w/.test(word) || tools.symbol && /^[A-Za-z_]\w*$/.test(word))) {
             const line = Number(cell.closest(".co-preview-row")?.dataset.line);
             picker.select(line, line, word);
           }
@@ -6861,8 +6956,9 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       row.appendChild(number);
       const memberLine = fieldLines?.[n - ref.start]?.trim();
       const hasNote = notes2.has(n);
+      let cell;
       if (fieldLines && selected && !editing && (hasNote || memberLine && /\w/.test(memberLine) && !/[{}]/.test(memberLine) && (!recorded.has(n) || /[,;].*\w/.test(memberLine)))) {
-        const cell = row.createSpan({ cls: "co-field-source" });
+        cell = row.createSpan({ cls: "co-field-source" });
         cell.appendChild(text);
         const add2 = button5(cell, hasNote ? "转为字段" : "＋ 字段", () => {
           if (!alive || editing || picker?.busy()) {
@@ -6875,11 +6971,15 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         add2.classList.toggle("has-note", hasNote);
         add2.title = hasNote ? "将第 " + n + " 行批注转为字段简注" : "将第 " + n + " 行声明记录为字段";
         add2.setAttribute("aria-label", add2.title);
-      } else if (selected && accessLines?.has(n)) {
-        const cell = row.createSpan({ cls: "co-access-source" });
-        cell.appendChild(text);
+      }
+      if (selected && (accessLines?.has(n) || symbols?.has(n))) {
+        if (!cell) {
+          cell = row.createSpan();
+          cell.appendChild(text);
+        }
+        cell.addClass("co-access-source");
         const tags = cell.createSpan({ cls: "co-line-fields" });
-        for (const { entry, access: a3 } of accessLines.get(n)) {
+        for (const { entry, access: a3 } of accessLines?.get(n) ?? []) {
           const hint = ["L" + n + " · " + a3.operation + " " + a3.qualified, a3.object && "对象 " + a3.object, a3.note, entry.title].filter(Boolean).join("\n");
           const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
           tag2.dataset.operation = a3.operation;
@@ -6896,7 +6996,22 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
             tools?.access?.(entry, { line: n, text: lines[n - 1], record: a3.raw });
           };
         }
-      } else row.appendChild(text);
+        for (const { entry, record, title } of symbols?.get(n) ?? []) {
+          const hint = "进入定义 · " + title + "\n" + record.condition;
+          const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
+          tag2.dataset.color = record.kind.startsWith("宏") ? "pink" : "cyan";
+          tag2.createSpan({ text: record.kind === "宏定义" ? "宏引用" : record.kind });
+          tag2.createSpan({ text: title });
+          tag2.onclick = (event) => {
+            event.stopPropagation();
+            if (editing || picker?.busy()) {
+              new obsidian.Notice("请先完成当前编辑。");
+              return;
+            }
+            if (alive) tools?.symbol?.(entry, record.raw);
+          };
+        }
+      } else if (!cell) row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
         renderNote(code, row, n);
@@ -6953,7 +7068,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       if (!alive || revision2 !== current) return;
       if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
       lines = result;
-      onTitle?.(suggestTitle(lines, ref));
+      suggest();
       await Promise.resolve();
       if (!alive || revision2 !== current) return;
       const plain3 = !prism;
@@ -7464,6 +7579,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
             edit: (child) => edit(child, view),
             status: status ? (child) => status(child, view) : void 0,
             addField: orders ? (line) => orders.addField(view, entry, line) : void 0,
+            symbol: relations2 ? (e, s) => relations2(e, view, s) : void 0,
             access: access ? (e, selection) => access(e, view, selection) : void 0,
             follow: definition2 ? (child) => definition2(entry, view, child, false) : void 0,
             locate: (child) => {
@@ -8518,7 +8634,7 @@ async function executeTransfer(plan, io) {
 }
 
 // src/relations.ts
-var relationKinds = ["条件实现", "待确认", "宏定义", "内嵌", "指针", "保护", "依赖"];
+var relationKinds = ["条件实现", "待确认", "宏定义", "内嵌", "指针", "保护", "依赖", ...Object.keys(symbolRelations)];
 var encode2 = (ref) => encodeURIComponent(ref.url).replaceAll("-", "%2D");
 function relations(detail) {
   const rows = [];
@@ -8558,8 +8674,25 @@ function problem(source, r, target, catalog) {
   if (target.duplicateId) return "目标块 ID 重复";
   if (target.shared || target.entry.unsafeMetadata) return "目标元数据无效或非原始节点";
   if (encode2(target.entry.ref) !== r.destination) return "目标" + changed(r.destination, target.entry.ref);
+  const required = symbolTarget(r.kind);
+  if (required && target.entry.kind !== required) return required === "macro" ? "宏引用需要指向宏定义" : "变量访问需要指向全局变量";
   if (r.kind === "条件实现" && (!r.evidence || target.entry.kind !== "function" || e.kind !== "call")) return "条件实现需要调用点、函数定义和赋值依据";
   if (r.evidence && (r.evidence.repo.toLowerCase() !== e.ref.repo.toLowerCase() || r.evidence.sha !== e.ref.sha)) return "依据须与来源同仓库同提交";
+}
+function lineSymbols(root, children) {
+  const lines = /* @__PURE__ */ new Map();
+  for (const entry of [root, ...children]) {
+    if (entry.unsafeMetadata || !contains(root.ref, entry.ref)) continue;
+    for (const record of relations(entry.detail)) {
+      if (!symbolTarget(record.kind) && record.kind !== "宏定义") continue;
+      if (record.origin !== encode2(entry.ref) || record.line < entry.ref.start || record.line > entry.ref.end) continue;
+      const list = lines.get(record.line) ?? [];
+      const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record.raw)?.[1] || record.link;
+      list.push({ entry, record, title });
+      lines.set(record.line, list);
+    }
+  }
+  return lines;
 }
 function hasDispatch(detail) {
   return relations(detail).some((r) => r.kind === "条件实现" || r.kind === "待确认");
@@ -8588,6 +8721,8 @@ function editRelation(source, prior, next) {
   if (!r || r.raw !== raw || r.link !== link) throw Error("关系格式或详情中的 Markdown 未闭合。");
   const error = problem(source, r, target);
   if (error) throw Error(error);
+  if (symbolTarget(kind) && records.some((x) => x.row !== row && x.kind === kind && x.line === line && x.link === link))
+    throw Error("此行已记录该符号的相同操作，请编辑已有关系。");
   if (records.some((x) => x.row !== row && x.raw === raw)) throw Error("已有相同关系。");
   return result;
 }
@@ -10355,11 +10490,11 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
   const isType = () => !!field && (kind.value === "内嵌" || kind.value === "指针");
   const pageSize = 5;
   let all = false, limit = pageSize, choice2;
-  const sourceLabel = (n) => n.entry.ref.path + " · " + label(n.entry.ref) + " · " + n.entry.ref.sha.slice(0, 8);
+  const sourceLabel = (n) => n.entry.ref.repo + " · " + n.entry.ref.path + " · " + label(n.entry.ref) + " · " + n.entry.ref.sha.slice(0, 8);
   function render() {
-    const narrow = isType() && !all, q2 = input.value.trim().toLowerCase();
+    const symbol = symbolTarget(kind.value), narrow = isType() && !all, q2 = input.value.trim().toLowerCase();
     const terms = q2.split(/\s+/);
-    const pool = narrow ? definitions3 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
+    const pool = symbol ? available.filter((n) => n.entry.kind === symbol && (all || sameRevision(n.entry.ref, e.ref))) : narrow ? definitions3 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
     const matches = narrow ? pool.filter((n) => {
       const text = [declaration(n.entry)?.name, n.entry.title, sourceLabel(n), n.entry.id].join(" ").toLowerCase();
       return terms.every((t) => text.includes(t));
@@ -10373,12 +10508,12 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
     }).sort((a3, b) => Number(b.n === choice2) - Number(a3.n === choice2) || b.rank - a3.rank);
     const preferred = !q2 && limit === pageSize ? ranked2.filter((r) => r.exact) : [];
     const shown = (preferred.length ? preferred : ranked2).slice(0, limit);
-    const range = narrow ? "同仓库、同提交的类型定义" : "可选目标";
+    const range = symbol ? (all ? "所有版本的" : "同仓库、同提交的") + kinds[symbol].label : narrow ? "同仓库、同提交的类型定义" : "可选目标";
     count.textContent = range + " · " + (preferred.length ? "同名 " + preferred.length + " 项" : matches.length + " 项");
-    scope.hidden = !isType();
-    scope.textContent = narrow ? "搜索全部节点" : "只看同版本类型定义";
+    scope.hidden = !isType() && !symbol;
+    scope.textContent = symbol ? all ? "只看同仓库、同提交" : "包含其他仓库和提交" : narrow ? "搜索全部节点" : "只看同版本类型定义";
     list.empty();
-    if (!shown.length) list.createDiv({ cls: "co-parent-help", text: narrow ? "没有匹配的类型定义。请检查名称，或先将定义保存为同一提交的「数据结构」。" : "没有匹配的目标，请更换搜索词。" });
+    if (!shown.length) list.createDiv({ cls: "co-parent-help", text: symbol ? "没有匹配的" + kinds[symbol].label + "。请更换搜索词，或先将定义保存为「" + kinds[symbol].label + "」。" : narrow ? "没有匹配的类型定义。请检查名称，或先将定义保存为同一提交的「数据结构」。" : "没有匹配的目标，请更换搜索词。" });
     for (const { n, d, exact, same } of shown) {
       const row = list.createEl("button", { type: "button", cls: "co-quick-pick", attr: { "aria-pressed": String(n === choice2) } });
       const tag2 = d?.field ? "字段" : d ? "类型定义" : n.entry.kind ? kinds[n.entry.kind].label : "普通节点";
@@ -10402,10 +10537,11 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
     }
     changed2(choice2);
   }
-  function reset(target) {
-    choice2 = target && available.includes(target) ? target : void 0;
-    all = !!choice2 && !definitions3.includes(choice2);
-    input.value = choice2 ? declaration(choice2.entry)?.qualified || choice2.entry.title : "";
+  function reset(target, query = "") {
+    const required = symbolTarget(kind.value);
+    choice2 = target && available.includes(target) && (!required || target.entry.kind === required) ? target : void 0;
+    all = !!choice2 && (required ? !sameRevision(choice2.entry.ref, e.ref) : !definitions3.includes(choice2));
+    input.value = choice2 ? declaration(choice2.entry)?.qualified || choice2.entry.title : query;
     limit = pageSize;
     list.scrollTop = 0;
     render();
@@ -10429,12 +10565,12 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
     input.focus();
   };
   reset();
-  return { reset, isType, focus: () => input.focus(), target: () => choice2 };
+  return { reset, isType, query: () => input.value, focus: () => input.focus(), target: () => choice2 };
 }
 
 // src/relation-modal.ts
 var RelationModal = class extends CodeOutlineModal {
-  constructor(host, view, index, store, node, commit, visit, inferred) {
+  constructor(host, view, index, store, node, commit, visit, inferred, symbolSelection) {
     super(host);
     this.host = host;
     this.view = view;
@@ -10444,6 +10580,7 @@ var RelationModal = class extends CodeOutlineModal {
     this.commit = commit;
     this.visit = visit;
     this.inferred = inferred;
+    this.symbolSelection = symbolSelection;
     this.live = false;
   }
   onClose() {
@@ -10470,7 +10607,7 @@ var RelationModal = class extends CodeOutlineModal {
     if (!this.live) return;
     const root = this.contentEl, e = source.entry;
     const decl = declaration(e), field = decl?.field;
-    root.createEl("h2", { text: field ? "字段关系 · " + decl.qualified : "源码关系 · " + e.title });
+    root.createEl("h2", { text: this.symbolSelection ? "关联符号 · " + e.title : field ? "字段关系 · " + decl.qualified : "源码关系 · " + e.title });
     root.createDiv({ cls: "co-parent-help", text: "来源 · " + e.ref.path + " · " + label(e.ref) + " · " + e.ref.sha.slice(0, 8) });
     if (failed.length) root.createDiv({ text: catalog.warning });
     const graphView = async () => {
@@ -10491,9 +10628,13 @@ var RelationModal = class extends CodeOutlineModal {
     form.createEl("summary", { text: "添加或修改关系" });
     const bar = form.createDiv("co-access-bar");
     const kind = bar.createEl("label", { text: "关系" }).createEl("select", { cls: "co-relation-kind" });
-    for (const text of relationKinds) kind.createEl("option", { text }).value = text;
-    kind.value = e.kind === "call" ? "条件实现" : field ? /\*/.test(e.fieldType || this.inferred || "") ? "指针" : "内嵌" : "依赖";
-    const line = bar.createEl("label", { text: "来源行" }).createEl("input", { type: "number", value: String(e.ref.start) });
+    for (const text of relationKinds) {
+      const option2 = kind.createEl("option", { text: text === "宏定义" ? "宏定义（兼容旧节点）" : text });
+      option2.value = text;
+      if (this.symbolSelection && !symbolTarget(text)) option2.hidden = true;
+    }
+    kind.value = this.symbolSelection?.kind || (e.kind === "call" ? "条件实现" : field ? /\*/.test(e.fieldType || this.inferred || "") ? "指针" : "内嵌" : "依赖");
+    const line = bar.createEl("label", { text: "来源行" }).createEl("input", { type: "number", value: String(this.symbolSelection?.line ?? e.ref.start) });
     const help = form.createDiv("co-parent-help");
     const results = form.createDiv();
     const extra = form.createEl("details");
@@ -10503,22 +10644,27 @@ var RelationModal = class extends CodeOutlineModal {
     let saving = false;
     const picker = relationPicker(results, source, nodes, kind, (target) => {
       save.disabled = saving || !target;
-      selected.textContent = target ? "已选 " + target.entry.title + " · " + label(target.entry.ref) : "点选一项目标后保存";
+      selected.textContent = target ? "已选 " + target.entry.title + " · " + target.entry.ref.path + " · " + label(target.entry.ref) : "点选一项目标后保存";
     }, this.inferred);
     const caption = extra.createEl("summary");
     const condition = extra.createEl("label", { text: "适用条件或疑问" }).createEl("input", { type: "text" });
     const proof = extra.createEl("label", { text: "依据永久链接（条件实现须填实际赋值位置）" }).createEl("input", { type: "text" });
     let prior;
     const configure = () => {
-      const simple = picker.isType();
-      help.hidden = !simple;
+      const simple = picker.isType() || !!symbolTarget(kind.value);
+      help.hidden = !picker.isType();
       help.textContent = "字段直接保存该类型的值时选「内嵌」，保存指针时选「指针」。";
       caption.textContent = simple ? "补充说明和依据（选填）" : "适用条件与依据";
       extra.open = !simple || !!prior;
     };
     configure();
+    if (this.symbolSelection) {
+      form.open = true;
+      picker.reset(void 0, this.symbolSelection.name);
+    }
     kind.onchange = () => {
-      picker.reset();
+      const target = picker.target(), required = symbolTarget(kind.value);
+      if (!required || target?.entry.kind !== required) picker.reset(void 0, required ? picker.query() : "");
       configure();
     };
     const preview = root.createDiv("co-relation-preview");
@@ -10540,13 +10686,15 @@ var RelationModal = class extends CodeOutlineModal {
       try {
         const evidence = parseRef(proof.value.trim()) || void 0;
         if (proof.value.trim() && !evidence) throw Error("依据链接无效。");
-        const note2 = condition.value.trim() || (picker.isType() ? field + " 的类型定义" : "");
+        const note2 = condition.value.trim() || (picker.isType() ? field + " 的类型定义" : symbolTarget(kind.value) ? kind.value + " " + target.entry.title : "");
         const input = { kind: kind.value, line: Number(line.value), condition: note2, evidence };
         if (evidence) await this.store.get(evidence).then((lines) => {
           if (lines.length < evidence.end) throw Error("依据超出源码范围。");
         });
         const latest = await this.snapshot(), current = latest.catalog.current(target);
         if (!this.live || picker.target() !== target) return;
+        if (symbolTarget(input.kind) && (current.entry.kind !== target.entry.kind || current.entry.title !== target.entry.title))
+          throw Error("符号定义已变化，请重新选择。");
         if (declaration(current.entry)?.qualified !== declaration(target.entry)?.qualified)
           throw Error("目标声明已变化，请重新选择。");
         const link = this.index.target(current, source.path);
@@ -10575,17 +10723,20 @@ var RelationModal = class extends CodeOutlineModal {
       const item = (own ? outgoing : incoming).createDiv(confirmed ? "co-map-edge" : "co-unconfirmed");
       const b = item.createEl("button", { cls: "co-map-node", text: r.kind + " · " + (dest?.entry.title || r.link) });
       b.disabled = !!error;
-      b.onclick = () => void this.visit(dest).then(() => this.close(), (e2) => new import_obsidian22.Notice(String(e2)));
+      const symbol = !!symbolTarget(r.kind) || r.kind === "宏定义";
+      b.onclick = () => void this.visit(dest, !own && symbol ? r.line : void 0).then(() => this.close(), (e2) => new import_obsidian22.Notice(String(e2)));
       item.createDiv({ text: error || r.condition + (!sameRevision(from.entry.ref, target.entry.ref) ? " · 跨版本" : "") });
+      if (!own && symbol) item.createDiv({ text: from.entry.ref.repo + " · " + from.entry.ref.path + " · " + from.entry.ref.sha.slice(0, 8) });
       if (!error) item.createEl("button", { text: "来源 L" + r.line }).onclick = () => show(fileRange(from.entry.ref, r.line, r.line));
       if (r.evidence) item.createEl("button", { text: "依据 " + label(r.evidence) }).onclick = () => show(r.evidence);
       if (!own) continue;
       item.createEl("button", { text: error ? "修复" : "编辑" }).onclick = () => {
+        for (const option2 of kind.options) option2.hidden = false;
         prior = r;
         form.open = true;
         line.value = String(r.line);
         kind.value = r.kind;
-        condition.value = r.condition;
+        condition.value = symbolTarget(r.kind) && r.condition === r.kind + " " + target?.entry.title ? "" : r.condition;
         proof.value = r.evidence?.url || "";
         picker.reset(target);
         configure();
@@ -10599,6 +10750,12 @@ var RelationModal = class extends CodeOutlineModal {
     }
     const empty2 = !incoming.querySelector("button") && !outgoing.querySelector("button");
     graph.hidden = empty2;
+    if (e.kind === "macro" || e.kind === "global") {
+      const count = incoming.querySelectorAll(".co-map-node").length;
+      incoming.querySelector("h3").textContent = "引用位置 · " + count;
+      if (!count) root.createDiv({ cls: "co-parent-help", text: "尚未记录引用。选中使用处的标识符，点「关联符号」。" });
+    }
+    if (this.symbolSelection) picker.focus();
     if (empty2 || field && !rows.some((r) => r.source === source && (r.record.kind === "指针" || r.record.kind === "内嵌"))) {
       form.open = true;
       if (field) picker.focus();
@@ -17606,6 +17763,7 @@ var FunctionReader = class extends CodeOutlineModal {
         addField: (line) => {
           if (fresh()) this.actions.orders.addField(this.view, root, line);
         },
+        symbol: this.actions.relations ? (e, s) => this.actions.relations(e, void 0, s) : void 0,
         access: this.actions.access,
         locate: show,
         edit: this.actions.edit,
@@ -18095,7 +18253,10 @@ var OutlineModal = class extends CodeOutlineModal {
       linked.textContent = this.initial.target ? kind === "call" ? "已关联 " + this.initial.target : "保存后将解除关联，定义节点保留" : kind === "call" ? "保存调用点后可关联定义" : "";
       checkDuplicates();
     };
-    type.onchange = () => updateKind(type.value || void 0);
+    type.onchange = () => {
+      updateKind(type.value || void 0);
+      refreshTitle();
+    };
     const controls = fields.createDiv({ cls: "co-style-controls" });
     for (const kind2 of ["color", "icon"]) {
       const group = controls.createDiv({ cls: "co-choice" });
@@ -18208,7 +18369,12 @@ var OutlineModal = class extends CodeOutlineModal {
     const notes2 = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref) => [...notes2.keys()].every((line) => canAttach(ref, line, noteSource));
-    let declarationTitle, sourceTitle = "";
+    let declarationTitle, sourceTitle = "", selectedLines = [];
+    const refreshTitle = () => {
+      if (this.manualTitle) return;
+      const name2 = kind && definitionName(kind, selectedLines);
+      title.value = declarationTitle || name2 || sourceTitle;
+    };
     if (this.archive) {
       const local = [...form.querySelectorAll(".co-parent-path,.co-duplicate-hint")];
       for (const input of [outlineTitle, search, parentSelect, ...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
@@ -18219,7 +18385,7 @@ var OutlineModal = class extends CodeOutlineModal {
         archiveDeclaration = selected;
         updateStructure();
         declarationTitle = name2;
-        if (!this.manualTitle) title.value = name2 || sourceTitle;
+        refreshTitle();
       });
     }
     const updatePreview = () => {
@@ -18229,6 +18395,7 @@ var OutlineModal = class extends CodeOutlineModal {
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
       sourceTitle = "";
+      selectedLines = [];
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = void 0;
@@ -18241,10 +18408,11 @@ var OutlineModal = class extends CodeOutlineModal {
         return;
       }
       let current = ref.url;
-      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion) => {
+      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion, selected) => {
         if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) {
           sourceTitle = suggestion;
-          title.value = declarationTitle || sourceTitle;
+          selectedLines = selected;
+          refreshTitle();
         }
       }, void 0, {
         notes: notes2,
@@ -18681,7 +18849,7 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
         (entry, view, sha) => this.shared(view, entry.id, sha),
         (entry, view, selection) => this.fieldAccess(view, entry, selection),
         { basket: this.basket, open: this.openBasket },
-        (entry, view) => this.relations(view, entry),
+        (entry, view, selection) => this.relations(view, entry, void 0, selection),
         (entry, view) => void this.favorite(view, entry),
         (entry, view) => void this.jumpToType(view, entry)
       ),
@@ -19084,7 +19252,7 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
         }), fields[0].id, parentId, void 0, true);
       },
       favorite: (entry2) => void this.favorite(reader.view, entry2),
-      relations: (entry2, inferred) => this.relations(reader.view, entry2, inferred),
+      relations: (entry2, inferred, selection) => this.relations(reader.view, entry2, inferred, selection),
       access: (entry2, selection) => this.fieldAccess(reader.view, entry2, selection),
       typeJump: (entry2, type) => void this.jumpToType(reader.view, entry2, reader, type),
       visited: (view2, entry2) => this.library.remember({ path: filePath(view2), entry: entry2 }),
@@ -19409,13 +19577,29 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
     const parentId = node.parent?.entry.id ?? "";
     return this.commit(view, tree, () => tree.edit(node, { ...node.entry, detail, parentId }), e.id, parentId, void 0, true);
   }
-  relations(view, entry, inferred) {
+  relations(view, entry, inferred, selection) {
     const path = filePath(view), tree = this.tree(view), node = tree.byId.get(entry.id);
     if (!path || !node || entry.ref.url !== node.entry.ref.url || node.entry.detail !== entry.detail) {
       new import_obsidian44.Notice("请重新选择来源。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
+    if (typeof selection === "string") {
+      const reader = this.reader;
+      void this.index.refresh(view).then(async ({ nodes, failed, conflicts }) => {
+        if (!this.unchanged(view, tree.text) || filePath(view) !== path || reader !== this.reader) return;
+        const catalog = new ReferenceCatalog(this.app, nodes, failed, conflicts);
+        const current = catalog.current({ path, entry });
+        const row = relationIndex([current], catalog).find((r) => r.record.raw === selection);
+        if (!row?.target || row.error) {
+          new import_obsidian44.Notice(row?.error || "引用已变化，请重新选择。");
+          this.relations(view, entry);
+          return;
+        }
+        await this.openIndexed(row.target, view, reader);
+      }).catch((e) => new import_obsidian44.Notice(String(e)));
+      return;
+    }
     new RelationModal(
       this.app,
       view,
@@ -19423,8 +19607,9 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
       this.store,
       { path, entry },
       (detail) => filePath(view) === path && this.commit(view, tree, () => tree.edit(node, { ...node.entry, detail, parentId }), entry.id, parentId, void 0, true),
-      (target) => this.openIndexed(target, view, this.reader),
-      inferred
+      (target, line) => line === void 0 ? this.openIndexed(target, view, this.reader) : this.visitAccess(view, entry, target, line),
+      inferred,
+      selection
     ).open();
   }
   async jumpToType(view, entry, reader, inferred) {
@@ -19463,6 +19648,21 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
       if (current()) new import_obsidian44.Notice(error instanceof Error ? error.message : "无法打开类型定义。");
     }
   }
+  async visitAccess(view, current, target, line, back) {
+    const dest = await resolveIndexedNode(this.app, target.path, target.entry.id, view);
+    if (target.entry.ref.url !== dest.entry.ref.url || target.entry.detail !== dest.entry.detail || declaration(target.entry)?.qualified !== declaration(dest.entry)?.qualified)
+      throw Error("目标已变化，请重新查询。");
+    const node = this.tree(dest.view).byId.get(dest.entry.id);
+    let owner = dest.entry;
+    for (let p = node.parent; p; p = p.parent) {
+      if (contains(p.entry.ref, dest.entry.ref) && (p.entry.kind === "function" || declaration(p.entry)?.field === "")) {
+        owner = p.entry;
+        break;
+      }
+    }
+    const reader = this.reader?.view === view ? this.reader : this.read(view, current);
+    reader.openAccess({ view: dest.view, entry: owner }, dest.entry, line, back);
+  }
   fieldAccess(view, entry, selection) {
     const path = filePath(view);
     if (!path) {
@@ -19490,21 +19690,7 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
         const parentId = node.parent?.entry.id || "";
         return this.commit(view, tree, () => tree.edit(node, { ...node.entry, detail, parentId }), entry.id, parentId, void 0, true);
       },
-      visit: async (target, line, back) => {
-        const dest = await resolveIndexedNode(this.app, target.path, target.entry.id, view);
-        if (target.entry.ref.url !== dest.entry.ref.url || target.entry.detail !== dest.entry.detail || declaration(target.entry)?.qualified !== declaration(dest.entry)?.qualified)
-          throw Error("目标已变化，请重新查询。");
-        const node = this.tree(dest.view).byId.get(dest.entry.id);
-        let owner = dest.entry;
-        for (let p = node.parent; p; p = p.parent) {
-          if (contains(p.entry.ref, dest.entry.ref) && (p.entry.kind === "function" || declaration(p.entry)?.field === "")) {
-            owner = p.entry;
-            break;
-          }
-        }
-        const reader = this.reader?.view === view ? this.reader : this.read(view, current);
-        reader.openAccess({ view: dest.view, entry: owner }, dest.entry, line, back);
-      }
+      visit: (target, line, back) => this.visitAccess(view, current, target, line, back)
     }, selection).open();
   }
   async promoteField(view, tree, entry, line, note2) {
