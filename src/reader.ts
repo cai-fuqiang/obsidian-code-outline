@@ -1,3 +1,4 @@
+import type {SymbolSelection} from "./symbols";
 import {drawRoute,type EntryService} from "./entry-paths";
 import {identity} from "./knowledge-search";
 import type {Route} from "./reading-entries";
@@ -48,7 +49,7 @@ type Actions = {
   typeJump?:TypeJump;
   visited?:(view:EditorView,entry:Entry)=>void;
   favorite?:(entry:Entry)=>void;
-  relations?:TypeJump;
+  relations?:(entry:Entry,inferred?:string,selection?:SymbolSelection|string)=>void;
   access?:(entry:Entry,selection?:AccessSelection)=>void;
   link:(entry:Entry)=>void;
   references?:(entry:Entry)=>void;
@@ -442,7 +443,7 @@ export class FunctionReader extends CodeOutlineModal {
     }
   }
 
-  openAccess(dest:Destination,focus:Entry,line:number|undefined,restoreList:()=>void) {
+  openAccess(dest:Destination,focus:Entry,line:number|undefined,restoreList?:()=>void) {
     if(!this.live)throw Error("原阅读窗口已关闭。");
     ++this.navigationId;
     this.ahead=[];
@@ -1013,6 +1014,7 @@ export class FunctionReader extends CodeOutlineModal {
         controls:(refresh,toggle,expand)=>{refreshRanges=refresh;toggleRange=toggle;expandAll=expand;},
         onFold:()=>{this.renderTree();this.persist();},
         addField:line=>{if(fresh())this.actions.orders.addField(this.view,root,line);},
+        symbol:this.actions.relations?(e,s)=>this.actions.relations!(e,undefined,s):undefined,
         access:this.actions.access,
         locate:show,edit:this.actions.edit,status:this.actions.status,follow:e=>void this.follow(e),
         apply:(draft,more,position)=>{

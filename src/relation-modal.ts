@@ -1,3 +1,4 @@
+import {symbolTarget,type SymbolSelection} from "./symbols";
 import {CodeOutlineModal} from "./modal-base";
 import {StructureGraphView} from "./structure-graph-view";
 import {StructureGraph} from "./structure-graph";
@@ -17,8 +18,8 @@ export class RelationModal extends CodeOutlineModal{
   private live=false;
   private dispose?:()=>void;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,private store:SourceStore,
-    private node:IndexedNode,private commit:(detail:string)=>boolean,private visit:(node:IndexedNode)=>Promise<void>,
-    private inferred?:string){super(host);}
+    private node:IndexedNode,private commit:(detail:string)=>boolean,private visit:(node:IndexedNode,line?:number)=>Promise<void>,
+    private inferred?:string,private symbolSelection?:SymbolSelection){super(host);}
   onClose(){this.live=false;this.dispose?.();this.contentEl.empty();}
   onOpen(){
     this.live=true;
@@ -39,7 +40,7 @@ export class RelationModal extends CodeOutlineModal{
     if(!this.live)return;
     const root=this.contentEl,e=source.entry;
     const decl=declaration(e),field=decl?.field;
-    root.createEl("h2",{text:field?"字段关系 · "+decl.qualified:"源码关系 · "+e.title});
+    root.createEl("h2",{text:this.symbolSelection?"关联符号 · "+e.title:field?"字段关系 · "+decl.qualified:"源码关系 · "+e.title});
     root.createDiv({cls:"co-parent-help",text:"来源 · "+e.ref.path+" · "+label(e.ref)+" · "+e.ref.sha.slice(0,8)});
     if(failed.length)root.createDiv({text:catalog.warning});
     const graphView=async()=>{
@@ -54,9 +55,13 @@ export class RelationModal extends CodeOutlineModal{
     form.createEl("summary",{text:"添加或修改关系"});
     const bar=form.createDiv("co-access-bar");
     const kind=bar.createEl("label",{text:"关系"}).createEl("select",{cls:"co-relation-kind"});
-    for(const text of relationKinds)kind.createEl("option",{text}).value=text;
-    kind.value=e.kind==="call"?"条件实现":field?(/\*/.test(e.fieldType||this.inferred||"")?"指针":"内嵌"):"依赖";
-    const line=bar.createEl("label",{text:"来源行"}).createEl("input",{type:"number",value:String(e.ref.start)});
+    for(const text of relationKinds){
+      const option=kind.createEl("option",{text:text==="宏定义"?"宏定义（兼容旧节点）":text});
+      option.value=text;
+      if(this.symbolSelection&&!symbolTarget(text))option.hidden=true;
+    }
+    kind.value=this.symbolSelection?.kind||(e.kind==="call"?"条件实现":field?(/\*/.test(e.fieldType||this.inferred||"")?"指针":"内嵌"):"依赖");
+    const line=bar.createEl("label",{text:"来源行"}).createEl("input",{type:"number",value:String(this.symbolSelection?.line??e.ref.start)});
     const help=form.createDiv("co-parent-help");
     const results=form.createDiv();
     const extra=form.createEl("details");
@@ -66,21 +71,26 @@ export class RelationModal extends CodeOutlineModal{
     let saving=false;
     const picker=relationPicker(results,source,nodes,kind,target=>{
       save.disabled=saving||!target;
-      selected.textContent=target?"已选 "+target.entry.title+" · "+label(target.entry.ref):"点选一项目标后保存";
+      selected.textContent=target?"已选 "+target.entry.title+" · "+target.entry.ref.path+" · "+label(target.entry.ref):"点选一项目标后保存";
     },this.inferred);
     const caption=extra.createEl("summary");
     const condition=extra.createEl("label",{text:"适用条件或疑问"}).createEl("input",{type:"text"});
     const proof=extra.createEl("label",{text:"依据永久链接（条件实现须填实际赋值位置）"}).createEl("input",{type:"text"});
     let prior:Relation|undefined;
     const configure=()=>{
-      const simple=picker.isType();
-      help.hidden=!simple;
+      const simple=picker.isType()||!!symbolTarget(kind.value);
+      help.hidden=!picker.isType();
       help.textContent="字段直接保存该类型的值时选「内嵌」，保存指针时选「指针」。";
       caption.textContent=simple?"补充说明和依据（选填）":"适用条件与依据";
       extra.open=!simple||!!prior;
     };
     configure();
-    kind.onchange=()=>{picker.reset();configure();};
+    if(this.symbolSelection){form.open=true;picker.reset(undefined,this.symbolSelection.name);}
+    kind.onchange=()=>{
+      const target=picker.target(),required=symbolTarget(kind.value);
+      if(!required||target?.entry.kind!==required)picker.reset(undefined,required?picker.query():"");
+      configure();
+    };
     const preview=root.createDiv("co-relation-preview");
     const show=(ref:typeof e.ref)=>{this.dispose?.();preview.empty();this.dispose=renderPreview(preview,ref,this.store);};
     extra.createEl("button",{text:"预览依据"}).onclick=()=>{
@@ -93,11 +103,14 @@ export class RelationModal extends CodeOutlineModal{
       try{
         const evidence=parseRef(proof.value.trim())||undefined;
         if(proof.value.trim()&&!evidence)throw Error("依据链接无效。");
-        const note=condition.value.trim()||(picker.isType()?field+" 的类型定义":"");
+        const note=condition.value.trim()||(picker.isType()?field+" 的类型定义":
+          symbolTarget(kind.value)?kind.value+" "+target.entry.title:"");
         const input={kind:kind.value as Relation["kind"],line:Number(line.value),condition:note,evidence};
         if(evidence)await this.store.get(evidence).then(lines=>{if(lines.length<evidence.end)throw Error("依据超出源码范围。");});
         const latest=await this.snapshot(),current=latest.catalog.current(target);
         if(!this.live||picker.target()!==target)return;
+        if(symbolTarget(input.kind)&&(current.entry.kind!==target.entry.kind||current.entry.title!==target.entry.title))
+          throw Error("符号定义已变化，请重新选择。");
         if(declaration(current.entry)?.qualified!==declaration(target.entry)?.qualified)
           throw Error("目标声明已变化，请重新选择。");
         const link=this.index.target(current,source.path);
@@ -120,13 +133,17 @@ export class RelationModal extends CodeOutlineModal{
       const item=(own?outgoing:incoming).createDiv(confirmed?"co-map-edge":"co-unconfirmed");
       const b=item.createEl("button",{cls:"co-map-node",text:r.kind+" · "+(dest?.entry.title||r.link)});
       b.disabled=!!error;
-      b.onclick=()=>void this.visit(dest!).then(()=>this.close(),e=>new Notice(String(e)));
+      const symbol=!!symbolTarget(r.kind)||r.kind==="宏定义";
+      b.onclick=()=>void this.visit(dest!,!own&&symbol?r.line:undefined).then(()=>this.close(),e=>new Notice(String(e)));
       item.createDiv({text:error||r.condition+(!sameRevision(from.entry.ref,target!.entry.ref)?" · 跨版本":"")});
+      if(!own&&symbol)item.createDiv({text:from.entry.ref.repo+" · "+from.entry.ref.path+" · "+from.entry.ref.sha.slice(0,8)});
       if(!error)item.createEl("button",{text:"来源 L"+r.line}).onclick=()=>show(fileRange(from.entry.ref,r.line,r.line));
       if(r.evidence)item.createEl("button",{text:"依据 "+label(r.evidence)}).onclick=()=>show(r.evidence!);
       if(!own)continue;
       item.createEl("button",{text:error?"修复":"编辑"}).onclick=()=>{
-        prior=r;form.open=true;line.value=String(r.line);kind.value=r.kind;condition.value=r.condition;
+        for(const option of kind.options)option.hidden=false;
+        prior=r;form.open=true;line.value=String(r.line);kind.value=r.kind;
+        condition.value=symbolTarget(r.kind)&&r.condition===r.kind+" "+target?.entry.title?"":r.condition;
         proof.value=r.evidence?.url||"";picker.reset(target);configure();picker.focus();
       };
       item.createEl("button",{text:"解除",cls:"co-relation-remove"}).onclick=()=>{
@@ -137,6 +154,12 @@ export class RelationModal extends CodeOutlineModal{
     }
     const empty=!incoming.querySelector("button")&&!outgoing.querySelector("button");
     graph.hidden=empty;
+    if(e.kind==="macro"||e.kind==="global"){
+      const count=incoming.querySelectorAll(".co-map-node").length;
+      incoming.querySelector("h3")!.textContent="引用位置 · "+count;
+      if(!count)root.createDiv({cls:"co-parent-help",text:"尚未记录引用。选中使用处的标识符，点「关联符号」。"});
+    }
+    if(this.symbolSelection)picker.focus();
     if(empty||field&&!rows.some(r=>r.source===source&&(r.record.kind==="指针"||r.record.kind==="内嵌"))){
       form.open=true;
       if(field)picker.focus();

@@ -1,3 +1,4 @@
+import {definitionName} from "./symbols";
 import type {EditorView} from "@codemirror/view";
 import type {WorkspaceLeaf} from "obsidian";
 import {filePath} from "./definitions";
@@ -155,7 +156,10 @@ export class OutlineModal extends CodeOutlineModal {
         kind==="call"?"保存调用点后可关联定义":"";
       checkDuplicates();
     };
-    type.onchange=()=>updateKind(type.value as Kind || undefined);
+    type.onchange=()=>{
+      updateKind(type.value as Kind || undefined);
+      refreshTitle();
+    };
     const controls = fields.createDiv({cls:"co-style-controls"});
     for (const kind of ["color","icon"] as const) {
       const group = controls.createDiv({cls:"co-choice"});
@@ -267,7 +271,12 @@ export class OutlineModal extends CodeOutlineModal {
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
-    let declarationTitle:string|undefined,sourceTitle="";
+    let declarationTitle:string|undefined,sourceTitle="",selectedLines:string[]=[];
+    const refreshTitle=()=>{
+      if(this.manualTitle)return;
+      const name=kind&&definitionName(kind,selectedLines);
+      title.value=declarationTitle||name||sourceTitle;
+    };
     if(this.archive) {
       const local=[...form.querySelectorAll<HTMLElement>(".co-parent-path,.co-duplicate-hint")];
       for(const input of [outlineTitle,search,parentSelect,...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
@@ -278,7 +287,7 @@ export class OutlineModal extends CodeOutlineModal {
         archiveDeclaration=selected;
         updateStructure();
         declarationTitle=name;
-        if(!this.manualTitle)title.value=name||sourceTitle;
+        refreshTitle();
       });
     }
     const updatePreview = () => {
@@ -287,7 +296,7 @@ export class OutlineModal extends CodeOutlineModal {
       checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
-      sourceTitle="";
+      sourceTitle="";selectedLines=[];
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = undefined;
@@ -300,10 +309,11 @@ export class OutlineModal extends CodeOutlineModal {
         return;
       }
       let current = ref.url;
-      this.disposePreview = renderPreview(preview, ref, this.store, suggestion => {
+      this.disposePreview = renderPreview(preview, ref, this.store, (suggestion,selected) => {
         if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current && !this.manualTitle) {
           sourceTitle=suggestion;
-          title.value=declarationTitle||sourceTitle;
+          selectedLines=selected;
+          refreshTitle();
         }
       }, undefined, {
         notes,

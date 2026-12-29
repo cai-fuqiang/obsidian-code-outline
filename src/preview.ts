@@ -1,3 +1,4 @@
+import {lineSymbols} from "./relations";
 import {lineAccesses} from "./field-access";
 import { annotationHover, initialMode, modeSwitch, type AnnotationRenderer, type AnnotationMode } from "./annotation-display";
 import { bookmark, restorePosition } from "./reading-state";
@@ -58,13 +59,15 @@ type LineEditor = {
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
 
-export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
+export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, onTitle?: (title: string, selected:string[]) => void, onEdit?: () => void, annotations?: LineEditor): () => void {
   const root = host.createDiv("co-preview");
   let alive = true;
   let lines: string[] = [];
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
+  const suggest=()=>onTitle?.(suggestTitle(lines,ref),snippet(lines,ref));
   const choose = annotations?.selectRange;
   const ranges = annotations?.ranges;
+  const symbols=ranges?.symbol?lineSymbols(ranges.entry,ranges.children):undefined;
   const accessLines=ranges?lineAccesses(ranges.entry,ranges.children):annotations?.fieldEntry&&lineAccesses(annotations.fieldEntry,[]);
   const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
   let submitting=false;
@@ -267,7 +270,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     after = Math.max(0,after + ref.end - hi);
     ref = next;
     anchor = start;
-    onTitle?.(suggestTitle(lines, ref));
+    suggest();
     render();
   }
 
@@ -314,6 +317,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       obsidian.setIcon(el, icon);
       return el;
     };
+    if(ranges?.symbol&&(ranges.entry.kind==="macro"||ranges.entry.kind==="global")){
+      button(actions,"查看引用",()=>ranges.symbol!(ranges.entry)).classList.add("co-symbol-references");
+    }
     if (onEdit) iconButton("pencil", "编辑注释", onEdit);
     iconButton("copy", "复制原始源码", () => {
       const text = snippet(lines, ref).join("\n");
@@ -365,7 +371,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       })),
     };
     const rows=new Map<number,HTMLElement>();
-    if(tools && (tools.children.length || notes.size || accessLines?.size)) {
+    if(tools && (tools.children.length || notes.size || symbols?.size || accessLines?.size)) {
       const modes=modeSwitch(actions,code,mode,next=>{mode=next;});
       const toggle=iconButton("message-square","隐藏注释",()=>{
         const mark=bookmark(code,"");
@@ -457,14 +463,14 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       code.onpointerup = event => {
         const span = drag;
         drag = undefined;
-        if(!span&&picker&&tools?.access&&!editing&&!picker.busy()){
+        if(!span&&picker&&(tools?.access||tools?.symbol)&&!editing&&!picker.busy()){
           const sel=code.ownerDocument.getSelection();
           const node=sel?.anchorNode;
           const cell=node?.parentElement?.closest<HTMLElement>(".co-preview-text");
           const word=sel?.toString().trim();
           // A retained source selection must not rebuild the toolbar between pointerup and click.
           if(cell&&cell.contains(event.target as Node)&&sel?.focusNode&&cell.contains(sel.focusNode)&&
-            code.contains(cell)&&word&&/(?:->|\.)\s*\w/.test(word)){
+            code.contains(cell)&&word&&(/(?:->|\.)\s*\w/.test(word)||tools.symbol&&/^[A-Za-z_]\w*$/.test(word))){
             const line=Number(cell.closest<HTMLElement>(".co-preview-row")?.dataset.line);
             picker.select(line,line,word);
           }
@@ -554,9 +560,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const memberLine=fieldLines?.[n-ref.start]?.trim();
       const hasNote=notes.has(n);
       // Keep controls outside <code> so selection, search and source offsets stay exact.
+      let cell:HTMLElement|undefined;
       if(fieldLines&&selected&&!editing&&(hasNote||memberLine&&/\w/.test(memberLine)&&
         !/[{}]/.test(memberLine)&&(!recorded.has(n)||/[,;].*\w/.test(memberLine)))){
-        const cell=row.createSpan({cls:"co-field-source"});
+        cell=row.createSpan({cls:"co-field-source"});
         cell.appendChild(text);
         const add=button(cell,hasNote?"转为字段":"＋ 字段",()=>{
           if(!alive||editing||picker?.busy()){new obsidian.Notice("请先完成当前编辑。");return;}
@@ -566,11 +573,15 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         add.classList.toggle("has-note",hasNote);
         add.title=hasNote?"将第 "+n+" 行批注转为字段简注":"将第 "+n+" 行声明记录为字段";
         add.setAttribute("aria-label",add.title);
-      }else if(selected&&accessLines?.has(n)){
-        const cell=row.createSpan({cls:"co-access-source"});
-        cell.appendChild(text);
+      }
+      if(selected&&(accessLines?.has(n)||symbols?.has(n))){
+        if(!cell){
+          cell=row.createSpan();
+          cell.appendChild(text);
+        }
+        cell.addClass("co-access-source");
         const tags=cell.createSpan({cls:"co-line-fields"});
-        for(const {entry,access:a} of accessLines.get(n)!){
+        for(const {entry,access:a} of accessLines?.get(n)??[]){
           const hint=["L"+n+" · "+a.operation+" "+a.qualified,a.object&&"对象 "+a.object,a.note,entry.title].filter(Boolean).join("\n");
           const tag=tags.createEl("button",{type:"button",cls:"co-line-field",attr:{title:hint,"aria-label":hint}});
           tag.dataset.operation=a.operation;
@@ -584,7 +595,19 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
             tools?.access?.(entry,{line:n,text:lines[n-1],record:a.raw});
           };
         }
-      }else row.appendChild(text);
+        for(const {entry,record,title} of symbols?.get(n)??[]){
+          const hint="进入定义 · "+title+"\n"+record.condition;
+          const tag=tags.createEl("button",{type:"button",cls:"co-line-field co-line-symbol",attr:{title:hint,"aria-label":hint}});
+          tag.dataset.color=record.kind.startsWith("宏")?"pink":"cyan";
+          tag.createSpan({text:record.kind==="宏定义"?"宏引用":record.kind});
+          tag.createSpan({text:title});
+          tag.onclick=event=>{
+            event.stopPropagation();
+            if(editing||picker?.busy()){new obsidian.Notice("请先完成当前编辑。");return;}
+            if(alive)tools?.symbol?.(entry,record.raw);
+          };
+        }
+      }else if(!cell)row.appendChild(text);
       code.appendChild(row);
       if (selected && annotations) {
         renderNote(code,row,n);
@@ -626,7 +649,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (!alive || revision !== current) return;
       if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
       lines = result;
-      onTitle?.(suggestTitle(lines, ref));
+      suggest();
       // Cached Prism should not cause a second full DOM build.
       await Promise.resolve();
       if (!alive || revision !== current) return;

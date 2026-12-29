@@ -1,10 +1,13 @@
+import {symbolRelations,symbolTarget,type SymbolRelation} from "./symbols";
+import type {Entry} from "./formats";
+import {contains} from "./ranges";
 import {parseRef,type Ref} from "./source";
 import {targetParts} from "./kinds";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 import type {ReferenceCatalog} from "./reference-catalog";
 
-export const relationKinds=["条件实现","待确认","宏定义","内嵌","指针","保护","依赖"] as const;
+export const relationKinds=["条件实现","待确认","宏定义","内嵌","指针","保护","依赖",...Object.keys(symbolRelations) as SymbolRelation[]] as const;
 type Kind=typeof relationKinds[number];
 export type RelationInput={kind:Kind;line:number;condition:string;evidence?:Ref};
 export type Relation=RelationInput&{row:number;raw:string;origin:string;destination:string;link:string};
@@ -47,8 +50,27 @@ function problem(source:IndexedNode,r:Relation,target?:IndexedNode,catalog?:Refe
   if(target.duplicateId)return "目标块 ID 重复";
   if(target.shared||target.entry.unsafeMetadata)return "目标元数据无效或非原始节点";
   if(encode(target.entry.ref)!==r.destination)return "目标"+changed(r.destination,target.entry.ref);
+  const required=symbolTarget(r.kind);
+  if(required&&target.entry.kind!==required)return required==="macro"?"宏引用需要指向宏定义":"变量访问需要指向全局变量";
   if(r.kind==="条件实现"&&(!r.evidence||target.entry.kind!=="function"||e.kind!=="call"))return "条件实现需要调用点、函数定义和赋值依据";
   if(r.evidence&&(r.evidence.repo.toLowerCase()!==e.ref.repo.toLowerCase()||r.evidence.sha!==e.ref.sha))return "依据须与来源同仓库同提交";
+}
+
+// Skip stale line markers. The catalog rechecks the destination on navigation.
+export function lineSymbols(root:Entry,children:Entry[]){
+  const lines=new Map<number,{entry:Entry;record:Relation;title:string}[]>();
+  for(const entry of [root,...children]){
+    if(entry.unsafeMetadata||!contains(root.ref,entry.ref))continue;
+    for(const record of relations(entry.detail)){
+      if(!symbolTarget(record.kind)&&record.kind!=="宏定义")continue;
+      if(record.origin!==encode(entry.ref)||record.line<entry.ref.start||record.line>entry.ref.end)continue;
+      const list=lines.get(record.line)??[];
+      const title=/\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record.raw)?.[1]||record.link;
+      list.push({entry,record,title});
+      lines.set(record.line,list);
+    }
+  }
+  return lines;
 }
 
 export function hasDispatch(detail:string){
@@ -81,6 +103,8 @@ export function editRelation(source:IndexedNode,prior?:Relation,next?:{input:Rel
   if(!r||r.raw!==raw||r.link!==link)throw Error("关系格式或详情中的 Markdown 未闭合。");
   const error=problem(source,r,target);
   if(error)throw Error(error);
+  if(symbolTarget(kind)&&records.some(x=>x.row!==row&&x.kind===kind&&x.line===line&&x.link===link))
+    throw Error("此行已记录该符号的相同操作，请编辑已有关系。");
   if(records.some(x=>x.row!==row&&x.raw===raw))throw Error("已有相同关系。");
   return result;
 }

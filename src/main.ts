@@ -1,9 +1,10 @@
+import type {SymbolSelection} from "./symbols";
 import {TreeState} from "./call-tree";
 import type {EntryVisit} from "./entry-paths";
 import {EDITOR_VIEW,editorView} from "./editor-window";
 import {ANNOTATION_VIEW,annotationView} from "./annotation-window";
 import {CandidateReview} from "./candidate-review";
-import {hasDispatch} from "./relations";
+import {hasDispatch,relationIndex} from "./relations";
 import {BatchModal,Favorites,FavoritesModal} from "./organize";
 import {RelationModal} from "./relation-modal";
 import {LocalGit,GitSettings} from "./local-git";
@@ -173,7 +174,7 @@ export default class CodeOutlinePlugin extends Plugin {
         (entry,view)=>this.references(view,entry),(entry,view)=>this.changeStatus(view,entry),(entry,view)=>this.version(view,entry),
         ()=>this.library.version,(entry,view,sha)=>this.shared(view,entry.id,sha),
         (entry,view,selection)=>this.fieldAccess(view,entry,selection),
-        {basket:this.basket,open:this.openBasket},(entry,view)=>this.relations(view,entry),
+        {basket:this.basket,open:this.openBasket},(entry,view,selection)=>this.relations(view,entry,undefined,selection),
         (entry,view)=>void this.favorite(view,entry),
         (entry,view)=>void this.jumpToType(view,entry)),
       EditorView.updateListener.of(update=>{
@@ -513,7 +514,7 @@ export default class CodeOutlinePlugin extends Plugin {
         }),fields[0].id,parentId,undefined,true);
       },
       favorite:entry=>void this.favorite(reader.view,entry),
-      relations:(entry,inferred)=>this.relations(reader.view,entry,inferred),
+      relations:(entry,inferred,selection)=>this.relations(reader.view,entry,inferred,selection),
       access:(entry,selection)=>this.fieldAccess(reader.view,entry,selection),
       typeJump:(entry,type)=>void this.jumpToType(reader.view,entry,reader,type),
       visited:(view,entry)=>this.library.remember({path:filePath(view),entry}),
@@ -821,13 +822,30 @@ export default class CodeOutlinePlugin extends Plugin {
     return this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),e.id,parentId,undefined,true);
   }
 
-  private relations(view:EditorView,entry:Entry,inferred?:string){
+  private relations(view:EditorView,entry:Entry,inferred?:string,selection?:SymbolSelection|string){
     const path=filePath(view),tree=this.tree(view),node=tree.byId.get(entry.id);
     if(!path||!node||entry.ref.url!==node.entry.ref.url||node.entry.detail!==entry.detail){new Notice("请重新选择来源。");return;}
     const parentId=node.parent?.entry.id||"";
+    if(typeof selection==="string"){
+      const reader=this.reader;
+      void this.index.refresh(view).then(async ({nodes,failed,conflicts})=>{
+        if(!this.unchanged(view,tree.text)||filePath(view)!==path||reader!==this.reader)return;
+        const catalog=new ReferenceCatalog(this.app,nodes,failed,conflicts);
+        const current=catalog.current({path,entry});
+        const row=relationIndex([current],catalog).find(r=>r.record.raw===selection);
+        if(!row?.target||row.error){
+          new Notice(row?.error||"引用已变化，请重新选择。");
+          this.relations(view,entry);
+          return;
+        }
+        await this.openIndexed(row.target,view,reader);
+      }).catch(e=>new Notice(String(e)));
+      return;
+    }
     new RelationModal(this.app,view,this.index,this.store,{path,entry},detail=>
       filePath(view)===path&&this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true),
-      target=>this.openIndexed(target,view,this.reader),inferred).open();
+      (target,line)=>line===undefined?this.openIndexed(target,view,this.reader):this.visitAccess(view,entry,target,line),
+      inferred,selection).open();
   }
 
   private typeJumpId=0;
@@ -870,6 +888,22 @@ export default class CodeOutlinePlugin extends Plugin {
     }catch(error){if(current())new Notice(error instanceof Error?error.message:"无法打开类型定义。");}
   }
 
+  private async visitAccess(view:EditorView,current:Entry,target:IndexedNode,line?:number,back?:()=>void){
+    const dest=await resolveIndexedNode(this.app,target.path,target.entry.id,view);
+    if(target.entry.ref.url!==dest.entry.ref.url||target.entry.detail!==dest.entry.detail||
+       declaration(target.entry)?.qualified!==declaration(dest.entry)?.qualified)
+      throw Error("目标已变化，请重新查询。");
+    const node=this.tree(dest.view).byId.get(dest.entry.id)!;
+    let owner=dest.entry;
+    for(let p=node.parent;p;p=p.parent){
+      if(contains(p.entry.ref,dest.entry.ref)&&(p.entry.kind==="function"||declaration(p.entry)?.field==="")){
+        owner=p.entry;break;
+      }
+    }
+    const reader=this.reader?.view===view?this.reader:this.read(view,current);
+    reader.openAccess({view:dest.view,entry:owner},dest.entry,line,back);
+  }
+
   private fieldAccess(view:EditorView,entry:Entry,selection?:AccessSelection) {
     const path=filePath(view);
     if(!path){new Notice("请先保存来源笔记。");return;}
@@ -890,21 +924,7 @@ export default class CodeOutlinePlugin extends Plugin {
         const parentId=node.parent?.entry.id||"";
         return this.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true);
       },
-      visit:async(target,line,back)=>{
-        const dest=await resolveIndexedNode(this.app,target.path,target.entry.id,view);
-        if(target.entry.ref.url!==dest.entry.ref.url||target.entry.detail!==dest.entry.detail||
-           declaration(target.entry)?.qualified!==declaration(dest.entry)?.qualified)
-          throw Error("目标已变化，请重新查询。");
-        const node=this.tree(dest.view).byId.get(dest.entry.id)!;
-        let owner=dest.entry;
-        for(let p=node.parent;p;p=p.parent){
-          if(contains(p.entry.ref,dest.entry.ref)&&(p.entry.kind==="function"||declaration(p.entry)?.field==="")){
-            owner=p.entry;break;
-          }
-        }
-        const reader=this.reader?.view===view?this.reader:this.read(view,current);
-        reader.openAccess({view:dest.view,entry:owner},dest.entry,line,back);
-      }
+      visit:(target,line,back)=>this.visitAccess(view,current,target,line,back)
     },selection).open();
   }
 

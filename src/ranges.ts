@@ -1,3 +1,4 @@
+import type {SymbolSelection} from "./symbols";
 import type {AccessSelection} from "./field-access";
 import type { Kind } from "./kinds";
 import { Ref } from "./source";
@@ -20,6 +21,7 @@ export type RangeActions = {
   externalDefinition?:(target:string)=>Promise<{entry:Entry;sourcePath:string}|undefined>;
   follow?: (entry:Entry)=>void;
   addField?:(line:number)=>void;
+  symbol?:(entry:Entry,selection?:SymbolSelection|string)=>void;
   access?:(entry:Entry,selection:AccessSelection)=>void;
   apply: (draft: RangeDraft, more: boolean) => boolean;
 };

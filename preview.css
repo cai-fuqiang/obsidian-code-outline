@@ -92,6 +92,14 @@
   padding:.55em .7em;background:var(--co-bg);border-top:1px solid var(--co-line);font-size:.9em;
 }
 .co-preview .co-selection:empty {display:none}
+.co-selection .co-group-button[aria-expanded=true] {background:var(--co-tint);color:var(--co-purple)}
+.co-selection .co-tool-choices:not([hidden]) {
+  display:flex;align-items:center;gap:.45em;flex-wrap:wrap;order:1;flex-basis:100%;
+  padding-top:.4em;border-top:1px solid var(--co-line);color:var(--co-soft);overflow-wrap:anywhere;
+}
+.co-selection .co-tool-choices[hidden] {display:none}
+.co-selection .co-tool-choices button[data-color] {color:var(--co-accent)}
+.co-preview .co-access-source button.co-line-symbol[data-color] {--field-color:var(--co-accent)}
 .co-selection .co-range-label {font-family:var(--co-mono);font-weight:600;color:var(--co-purple);margin-right:.3em}
 .co-preview .co-selection input {
   min-width:7em;width:auto;flex:1 1 10em;background:var(--co-sub);color:var(--co-fg);

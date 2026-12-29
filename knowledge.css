@@ -65,6 +65,8 @@
 .co-knowledge .co-k-type {display:flex; flex:none; color:var(--text-faint);}
 .co-knowledge .co-k-type svg, .co-knowledge .co-k-star svg {width:14px; height:14px;}
 .co-knowledge [data-kind="function"] .co-k-type {color:var(--color-purple);}
+.co-knowledge [data-kind="macro"] .co-k-type {color:var(--color-pink);}
+.co-knowledge [data-kind="global"] .co-k-type {color:var(--color-cyan);}
 .co-knowledge [data-kind="struct"] .co-k-type {color:var(--color-blue);}
 .co-knowledge [data-kind="field"] .co-k-type {color:var(--color-cyan);}
 .co-knowledge [data-kind="call"] .co-k-type {color:var(--color-orange);}

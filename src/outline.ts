@@ -1,3 +1,4 @@
+import type {SymbolSelection} from "./symbols";
 import {noteRenderer} from "./note-renderer";
 export {noteRenderer} from "./note-renderer";
 import {externalDefinitions,localDefinitions,sameDefinition} from "./annotation-definitions";
@@ -94,7 +95,7 @@ export function outlineExtension(
   shared?:(entry:Entry,view:EditorView,sha:string)=>void,
   access?:(entry:Entry,view:EditorView,selection?:AccessSelection)=>void,
   excerpts?:BasketControls,
-  relations?:(entry:Entry,view:EditorView)=>void,
+  relations?:(entry:Entry,view:EditorView,selection?:SymbolSelection|string)=>void,
   favorite?:(entry:Entry,view:EditorView)=>void,
   typeJump?:(entry:Entry,view:EditorView)=>void,
 ): Extension {
@@ -408,6 +409,7 @@ export function outlineExtension(
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
             edit:child=>edit(child,view),status:status?child=>status(child,view):undefined,
             addField:orders?line=>orders.addField(view,entry,line):undefined,
+            symbol:relations?(e,s)=>relations(e,view,s):undefined,
             access:access?(e,selection)=>access(e,view,selection):undefined,
             follow:definition?child=>definition(entry,view,child,false):undefined,
             locate:child=>{

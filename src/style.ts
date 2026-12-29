@@ -1,8 +1,8 @@
 export const colors = {
-  default: "默认", purple: "紫色", blue: "蓝色", green: "绿色", orange: "橙色", red: "红色"
+  default: "默认", purple: "紫色", blue: "蓝色", green: "绿色", orange: "橙色", red: "红色", pink:"玫红", cyan:"青色"
 };
 export const icons = {
-  boxes:"数据结构图标","square-function":"函数符号",layers:"层叠","arrow-up-right":"调用箭头",
+  hash:"宏符号",variable:"变量符号",boxes:"数据结构图标","square-function":"函数符号",layers:"层叠","arrow-up-right":"调用箭头",
   none: "无图标", star: "重点", "git-branch": "分支", "circle-help": "疑问",
   "triangle-alert": "注意", lightbulb: "想法", bookmark: "书签", "check-circle": "已确认"
 };

@@ -139,6 +139,10 @@
 :is(.co-entry,.co-modal) [data-color=green] {--co-accent:var(--co-green)}
 :is(.co-entry,.co-modal) [data-color=blue] {--co-accent:var(--co-blue)}
 :is(.co-entry,.co-modal) [data-color=orange] {--co-accent:#ad5600}
+:is(.co-entry,.co-modal) [data-color=pink] {--co-accent:#ae3574}
+:is(.co-entry,.co-modal) [data-color=cyan] {--co-accent:#00758c}
+.theme-dark :is(.co-entry,.co-modal) [data-color=pink] {--co-accent:#ff98c7}
+.theme-dark :is(.co-entry,.co-modal) [data-color=cyan] {--co-accent:#65d4ee}
 :is(.co-entry,.co-modal) [data-color=red] {--co-accent:#bf3048}
 .theme-dark :is(.co-entry,.co-modal) [data-color=orange] {--co-accent:#ffb965}
 .theme-dark :is(.co-entry,.co-modal) [data-color=red] {--co-accent:#ff8b9d}

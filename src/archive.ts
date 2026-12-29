@@ -26,7 +26,7 @@ export function groupId(e:Entry) {
   return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
 export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
-export const managed=(e:Entry)=>!!groupId(e)||pending(e)||hasDeclaration(e);
+export const managed=(e:Entry)=>!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
 export type Definition={ref:Ref;title:string;unique:boolean};
 export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>):Definition|undefined {
   if(!supportsStructure(ref.path))return;
@@ -174,6 +174,13 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
+  } else if(!choice.inbox && !fn && !parents.length && (value.kind==="macro"||value.kind==="global")){
+    if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
+    const title=value.title||a.title;
+    const content=nodeText({...value,title},id,"").replace(" ^"+id," <!-- co-archive symbol --> ^"+id);
+    const {change}=tree.insertSubtree(content,"",title+" · "+(choice.alias?.trim()||ref.sha.slice(0,8)));
+    if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
+    changes=[change];added=1;
   } else {
     if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
     const whole=!choice.inbox&&(value.kind==="function" || !!fn&&identicalRange(fn.ref,ref));

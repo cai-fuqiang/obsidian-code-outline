@@ -1,3 +1,4 @@
+import {definitionName,symbolName,type SymbolRelation} from "./symbols";
 import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
@@ -6,7 +7,7 @@ import { annotationTree } from "./annotation-tree";
 import {noteRenderer} from "./note-renderer";
 import {withDefinition} from "./annotation-definitions";
 import { inlineNote } from "./inline-note";
-import { Kind, kindSelector, kindStyle } from "./kinds";
+import { Kind, kinds, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
 import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
@@ -125,12 +126,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       let previous="";
       const suggest=()=>{
         if(title.value && title.value!==previous)return;
+        if(type.value==="macro"||type.value==="global"){
+          previous=definitionName(type.value,lines.slice(ref.start-1,ref.end))||"";
+          title.value=previous;
+          return;
+        }
         if(type.value==="struct"){
           previous=/\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start-1])?.[1]||"";
           title.value=previous;
           return;
         }
-        const name=type.value==="call" && callName(lines,ref.start,ref.end,ref.path);
+        const name=(type.value==="call"||type.value==="function") && callName(lines,ref.start,ref.end,ref.path);
         previous=name ? name+"()" : type.value==="flow" ?
           suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
         title.value=previous;
@@ -163,6 +169,23 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     title.select();
     showPanel();
   }
+  // Expand in the scroll container so a menu on the last line cannot be clipped.
+  function group(title:string,cls:string){
+    const toggle=button(panel,title+" ▾",()=>{
+      const opening=choices.hidden;
+      for(const other of panel.querySelectorAll<HTMLButtonElement>(".co-group-button[aria-expanded=true]")){
+        other.setAttribute("aria-expanded","false");
+        (other.nextElementSibling as HTMLElement).hidden=true;
+      }
+      choices.hidden=!opening;
+      toggle.setAttribute("aria-expanded",String(opening));
+      showPanel();
+    },"co-group-button "+cls);
+    toggle.setAttribute("aria-expanded","false");
+    const choices=panel.createDiv({cls:"co-tool-choices",attr:{role:"group","aria-label":title}});
+    choices.hidden=true;
+    return choices;
+  }
   function select(a:number,b:number,expression?:string) {
     if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
     if (!rows.has(a) || !rows.has(b)) return;
@@ -175,40 +198,61 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     panel.createSpan({cls:"co-range-label",text:label(ref)});
     for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
     if (kind==="inside") {
-      if(tools.access&&!hasDeclaration(source)){
-        const matches=tools.children.filter(c=>!hasDeclaration(c)&&c.ref.start<=ref.start&&c.ref.end>=ref.end)
+      if(tools.symbol||(tools.access&&!hasDeclaration(source))){
+        const matches=tools.children.filter(c=>!hasDeclaration(c)&&contains(c.ref,ref))
           .sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
         const target=matches[0]||source;
         let owner:HTMLSelectElement|undefined;
         if(matches.slice(1).some(e=>!contains(e.ref,target.ref)||e.ref.url===target.ref.url)){
-          owner=panel.createEl("select",{attr:{"aria-label":"字段访问归属"}});
+          owner=panel.createEl("select",{attr:{"aria-label":"字段或符号访问归属"}});
           owner.createEl("option",{text:"请选择访问归属"}).value="";
           for(const e of [...matches,source])owner.createEl("option",{text:e.title+" · "+label(e.ref)}).value=e.id;
         }
-        const link=button(panel,"关联字段",()=>{
+        const selectedOwner=()=>{
           const entry=owner?[...matches,source].find(e=>e.id===owner.value):target;
-          if(!entry){new Notice("选区对应多个节点，请先选择访问归属。");return;}
-          tools.access!(entry,{line:ref.start,text:expression||lines.slice(ref.start-1,ref.end).join("\n")});
-        },"co-link-field");
-        link.title="L · "+(owner?"选择访问归属后关联":"记录到 "+target.title+" · L"+ref.start);
+          if(!entry)new Notice("选区对应多个节点，请先选择访问归属。");
+          return entry;
+        };
+        if(tools.access&&!hasDeclaration(source)){
+          const link=button(panel,"关联字段",()=>{
+            const entry=selectedOwner();
+            if(entry)tools.access!(entry,{line:ref.start,text:expression||lines.slice(ref.start-1,ref.end).join("\n")});
+          },"co-link-field");
+          link.title="L · "+(owner?"选择访问归属后关联":"记录到 "+target.title+" · L"+ref.start);
+        }
+        if(tools.symbol){
+          const choices=group("关联符号","co-link-symbol");
+          const name=symbolName(expression,lines[ref.start-1]);
+          const link=(kind:SymbolRelation)=>{
+            const entry=selectedOwner();
+            if(entry)tools.symbol!(entry,{line:ref.start,name,kind});
+          };
+          button(choices,"宏引用",()=>link("宏引用"),"co-link-macro");
+          button(choices,"变量访问",()=>link("变量读取"),"co-link-global");
+          choices.createSpan({text:(owner?"请选择归属":target.title)+" · L"+ref.start+(name?" · "+name:"")});
+        }
       }
       button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
       button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
       button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
-      button(panel,"数据结构",()=>typed("struct"),"co-struct").title="定义结构和字段";
+      const definitions=group("定义","co-define");
+      for(const id of ["function","struct","macro","global"] as const){
+        button(definitions,kinds[id].label,()=>typed(id),"co-"+id).dataset.color=kinds[id].color;
+      }
     } else {
       panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属"});
     }
-    button(panel,"＋ 同级节点",()=>startQuick("sibling"),"co-peer").title = "Shift + Enter";
+    if(kind==="inside")button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
+    const more=kind==="inside"?group("更多","co-selection-more"):panel;
+    button(more,"＋ 同级节点",()=>startQuick("sibling"),"co-peer").title = "Shift + Enter";
     if (kind!=="inside") button(panel,"扩展父节点并添加子节点",()=>startQuick("expand"),"co-expand-child");
-    button(panel,"指定父节点",()=>startQuick("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
+    button(more,"指定父节点",()=>startQuick("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
     if (kind==="inside") {
-      const split = button(panel,"拆分",()=>startQuick("split"),"co-split");
+      const split = button(more,"拆分",()=>startQuick("split"),"co-split");
       split.disabled = ref.url === source.ref.url;
       split.title = "S · 将原区间分成连续的同级节点";
-      button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
     }
-    button(panel,"复制链接",()=>void navigator.clipboard.writeText(ref.url)
+    button(more,"复制链接",()=>void navigator.clipboard.writeText(ref.url)
       .then(()=>new Notice("已复制 " + label(ref) + " 的永久链接"),()=>new Notice("无法访问剪贴板")),"co-copy-link");
     button(panel,"取消",reset).title = "Esc";
     const end = rows.get(ref.end);
@@ -234,7 +278,12 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   panel.onkeydown = e => {
     e.stopPropagation();
     if (e.isComposing || e.key === "Process" || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape") {e.preventDefault();reset();return;}
+    if (e.key === "Escape") {
+      e.preventDefault();
+      const open=panel.querySelector<HTMLButtonElement>(".co-group-button[aria-expanded=true]");
+      if(open){open.click();open.focus();}else reset();
+      return;
+    }
     if (e.target instanceof code.ownerDocument.defaultView!.Element && e.target.closest("button,select")) return;
     if(!editing&&e.key.toLowerCase()==="l"){
       e.preventDefault();panel.querySelector<HTMLButtonElement>(".co-link-field")?.click();return;
