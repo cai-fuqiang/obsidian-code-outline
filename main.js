@@ -10,8 +10,8 @@ var __typeError = (msg) => {
 };
 var __defNormalProp = (obj, key3, value) => key3 in obj ? __defProp(obj, key3, { enumerable: true, configurable: true, writable: true, value }) : obj[key3] = value;
 var __export = (target, all) => {
-  for (var name2 in all)
-    __defProp(target, name2, { get: all[name2], enumerable: true });
+  for (var name3 in all)
+    __defProp(target, name3, { get: all[name3], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -124,9 +124,9 @@ var github = {
 function validate(c) {
   if (!/^[a-z0-9-]+\/[\w.-]+$/i.test(c.repo) || /\/\.{1,2}$/.test(c.repo) || !/^[\w-][\w./-]*$/.test(c.branch) || /\.\.|\/\/|[./]$/.test(c.branch) || !["/", "/docs"].includes(c.folder))
     throw Error("请核对个人仓库、分支和发布目录。");
-  const [owner, name2] = c.repo.split("/");
+  const [owner, name3] = c.repo.split("/");
   const site = owner.toLowerCase() + ".github.io";
-  const expected = "https://" + site + "/" + (name2.toLowerCase() === site ? "" : name2 + "/");
+  const expected = "https://" + site + "/" + (name3.toLowerCase() === site ? "" : name3 + "/");
   if (c.base !== expected) throw Error("请使用项目的默认 Pages 基址 " + expected);
 }
 function destination(c, id) {
@@ -136,9 +136,9 @@ function destination(c, id) {
   return { path: (c.folder === "/docs" ? "docs/" : "") + article + "index.html", url: c.base + article };
 }
 var root = (c) => "/repos/" + c.repo;
-async function file(t, c, path) {
+async function file(t2, c, path) {
   try {
-    const result = await t.api(root(c) + "/contents/" + path + "?ref=" + encodeURIComponent(c.branch));
+    const result = await t2.api(root(c) + "/contents/" + path + "?ref=" + encodeURIComponent(c.branch));
     if (result?.type !== "file" || !oid.test(result.sha) || result.path !== path) throw Error("目标不是预期的普通文件。");
     return result.sha;
   } catch (e) {
@@ -146,24 +146,24 @@ async function file(t, c, path) {
     throw e;
   }
 }
-async function verifyPages(t, c) {
+async function verifyPages(t2, c) {
   validate(c);
-  const user = await t.api("/user");
+  const user = await t2.api("/user");
   if (c.repo.split("/")[0].toLowerCase() !== user.login.toLowerCase()) throw Error("只支持当前 gh 账号自己的分享仓库。");
-  const repo = await t.api(root(c));
+  const repo = await t2.api(root(c));
   if (repo.full_name !== c.repo || repo.private || repo.archived || !repo.permissions?.push)
     throw Error("请使用可写的独立公开仓库，名称大小写需准确。");
-  const site = await t.api(root(c) + "/pages");
+  const site = await t2.api(root(c) + "/pages");
   if (site.build_type !== "legacy" || site.public === false || site.source?.branch !== c.branch || site.source.path !== c.folder || site.html_url.replace(/\/?$/, "/") !== c.base) throw Error("Pages 来源或网址不匹配，请在 Settings → Pages 配置分支发布。");
-  if (!await file(t, c, (c.folder === "/docs" ? "docs/" : "") + ".nojekyll")) throw Error("请先在发布目录放置 .nojekyll 文件。");
+  if (!await file(t2, c, (c.folder === "/docs" ? "docs/" : "") + ".nojekyll")) throw Error("请先在发布目录放置 .nojekyll 文件。");
 }
 function initialPublication(config) {
   return { config, state: "待核对" };
 }
 var conflict = "远端已改动、删除或存在同名文件，已停止覆盖。请核对仓库历史。";
-async function inspect(t, id, p, save) {
+async function inspect(t2, id, p, save) {
   const c = p.config, { path } = destination(c, id);
-  const sha = await file(t, c, path);
+  const sha = await file(t2, c, path);
   if (p.pending && sha === p.pending.sha) {
     p = { ...p, remote: p.pending, pending: void 0, state: "已上传" };
     save(p);
@@ -171,11 +171,11 @@ async function inspect(t, id, p, save) {
   if (sha !== p.remote?.sha) throw Error(conflict);
   return p;
 }
-async function upload(t, id, html, p, save, valid2) {
+async function upload(t2, id, html, p, save, valid2) {
   const c = p.config, { path } = destination(c, id), next = version(html);
   if (size(html) > 24 * 1024 * 1024) throw Error("页面超过 24 MiB，请缩小范围或仅保存 HTML。");
-  await verifyPages(t, c);
-  p = await inspect(t, id, p, save);
+  await verifyPages(t2, c);
+  p = await inspect(t2, id, p, save);
   if (p.remote?.sha === next.sha) {
     if (p.pending) {
       p = { ...p, pending: void 0, state: "已上传" };
@@ -188,31 +188,31 @@ async function upload(t, id, html, p, save, valid2) {
   if (p.remote) body.sha = p.remote.sha;
   const pending2 = { ...p, pending: next, state: "待核对" };
   save(pending2);
-  const result = await t.api(root(c) + "/contents/" + path, body);
+  const result = await t2.api(root(c) + "/contents/" + path, body);
   if (result?.content?.path !== path || result.content.sha !== next.sha) throw Error("上传结果需核对，请继续检查。");
   const uploaded = { ...p, remote: next, pending: void 0, state: "已上传" };
   save(uploaded);
   return uploaded;
 }
-async function checkDeployment(t, id, p, save) {
+async function checkDeployment(t2, id, p, save) {
   const c = p.config, { url } = destination(c, id);
-  p = await inspect(t, id, p, save);
+  p = await inspect(t2, id, p, save);
   if (p.pending || !p.remote) throw Error("尚未发现这次上传，请核对网络并重试。");
-  const page = await t.page(url + "?v=" + p.remote.release).catch(() => "");
+  const page = await t2.page(url + "?v=" + p.remote.release).catch(() => "");
   if (page && page.includes('<meta name="code-outline-release" content="' + p.remote.release + '">') && blob(page) === p.remote.sha) {
     p = { ...p, state: "已上线", previous: p.live?.sha === p.remote.sha ? p.previous : p.live, live: p.remote };
   } else {
-    const site = await t.api(root(c) + "/pages");
+    const site = await t2.api(root(c) + "/pages");
     p = { ...p, state: site.status === "errored" ? "部署失败" : "部署中" };
   }
   save(p);
   return p;
 }
-async function restoreVersion(t, id, p) {
+async function restoreVersion(t2, id, p) {
   const v = p.live?.sha === p.remote?.sha ? p.previous : p.live;
   if (!v || !oid.test(v.sha)) throw Error("暂无上一个已上线版本。");
   destination(p.config, id);
-  const info = await t.api(root(p.config) + "/git/blobs/" + v.sha);
+  const info = await t2.api(root(p.config) + "/git/blobs/" + v.sha);
   if (info.encoding !== "base64") throw Error("无法读取历史版本。");
   const html = Buffer.from(info.content, "base64").toString("utf8");
   if (blob(html) !== v.sha || version(html).release !== v.release) throw Error("历史版本校验失败。");
@@ -257,8 +257,8 @@ var PagesModal = class extends CodeOutlineModal {
     window.clearTimeout(this.timer);
     this.contentEl.empty();
   }
-  action(el, name2, run) {
-    const button5 = el.createEl("button", { text: name2 });
+  action(el, name3, run) {
+    const button5 = el.createEl("button", { text: name3 });
     button5.onclick = async () => {
       if (this.busy) return;
       window.clearTimeout(this.timer);
@@ -293,9 +293,9 @@ var PagesModal = class extends CodeOutlineModal {
     folder.value = c?.folder ?? "/";
     const base = field("Pages 基址", c?.base ?? "");
     repo.oninput = () => {
-      const [owner, name2] = repo.value.trim().split("/");
+      const [owner, name3] = repo.value.trim().split("/");
       const host = owner.toLowerCase() + ".github.io";
-      base.value = name2 ? "https://" + host + "/" + (name2.toLowerCase() === host ? "" : name2 + "/") : "";
+      base.value = name3 ? "https://" + host + "/" + (name3.toLowerCase() === host ? "" : name3 + "/") : "";
     };
     this.action(p, "校验配置", async () => {
       const config = {
@@ -446,15 +446,15 @@ function fileRange(ref, start2, end2) {
 function editorRange(entry) {
   const { ref } = entry;
   if (entry.kind === "call") return fileRange(ref, ref.start, ref.start);
-  const selection = entry.unknownMetadata.find((t) => t.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
+  const selection = entry.unknownMetadata.find((t2) => t2.startsWith("<!-- co-selected "))?.match(/^<!-- co-selected (\d+) (\d+) -->$/);
   if (selection) {
     const start2 = Number(selection[1]), end2 = Number(selection[2]);
     if (start2 >= ref.start && end2 <= ref.end && start2 <= end2) return fileRange(ref, start2, end2);
   }
   return ref;
 }
-function sameFile(a3, b) {
-  return a3.url.split("#")[0] === b.url.split("#")[0];
+function sameFile(a4, b) {
+  return a4.url.split("#")[0] === b.url.split("#")[0];
 }
 function contains(outer, inner) {
   return sameFile(outer, inner) && outer.start <= inner.start && outer.end >= inner.end;
@@ -499,7 +499,7 @@ function descendants(rows, at2, localDefinition) {
 }
 function parentChoices(root2, children, selection) {
   const matches = children.filter((e) => e.ref.url !== selection.url && contains(e.ref, selection));
-  const sorted = matches.sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
+  const sorted = matches.sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
   const first = sorted[0];
   const id = !first ? root2.id : sorted.slice(1).every((e) => e.ref.url !== first.ref.url && contains(e.ref, first.ref)) ? first.id : "";
   return { matches: sorted, id };
@@ -510,7 +510,7 @@ var closes = { ")": "(", "]": "[", "}": "{" };
 function scanRust(lines) {
   const clean = [], pairs = [];
   const stack = [];
-  let comment = 0, quote = "", rawEnd = "", epoch = 0;
+  let comment2 = 0, quote = "", rawEnd = "", epoch = 0;
   for (const raw of lines) {
     let text = "";
     const line = clean.length + 1;
@@ -522,13 +522,13 @@ function scanRust(lines) {
           i += rawEnd.length - 1;
           rawEnd = "";
         } else text += " ";
-      } else if (comment) {
+      } else if (comment2) {
         if (c === "/" && next === "*") {
-          comment++;
+          comment2++;
           text += "  ";
           i++;
         } else if (c === "*" && next === "/") {
-          comment--;
+          comment2--;
           text += "  ";
           i++;
         } else text += " ";
@@ -542,7 +542,7 @@ function scanRust(lines) {
         text += " ".repeat(raw.length - i);
         break;
       } else if (c === "/" && next === "*") {
-        comment++;
+        comment2++;
         text += "  ";
         i++;
       } else {
@@ -555,10 +555,10 @@ function scanRust(lines) {
           quote = c;
           text += " ";
         } else if (c === "'") {
-          const literal = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'/u.exec(raw.slice(i));
-          if (literal) {
-            text += " ".repeat(literal[0].length);
-            i += literal[0].length - 1;
+          const literal2 = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'/u.exec(raw.slice(i));
+          if (literal2) {
+            text += " ".repeat(literal2[0].length);
+            i += literal2[0].length - 1;
           } else text += c;
         } else text += c;
       }
@@ -578,7 +578,7 @@ function scanRust(lines) {
         continue;
       }
       const open = top.at;
-      let start2 = open.line, name2, flow2;
+      let start2 = open.line, name3, flow2;
       let uncertain2 = top.epoch !== epoch || top.opaque;
       if (top.token === "{") {
         let first = open.line, head = clean[first - 1].slice(0, open.column);
@@ -592,7 +592,7 @@ function scanRust(lines) {
         const fn2 = /(?:^|\n)\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*?>\s*)?\(/.exec(lead);
         const closedParams = fn2 && prefix3.includes(")") && !/=>|!\s*\(|=\s*$/.test(prefix3);
         if (fn2 && closedParams) {
-          name2 = fn2[1];
+          name3 = fn2[1];
           start2 = first + head.slice(0, boundary + 1 + fn2.index).split("\n").length - 1 + (fn2[0].startsWith("\n") ? 1 : 0);
         } else {
           const branch2 = /^(?:\s*}\s*)?(else\s+if|if|else|match|while|for|loop)\b/.exec(prefix3);
@@ -606,7 +606,7 @@ function scanRust(lines) {
         }
         if (stack.some((p) => p.token !== "{") || /\b\w+!\s*$/.test(prefix3)) uncertain2 = true;
       }
-      pairs.push({ open, close: { line, column }, start: start2, functionBody: !!name2, uncertain: uncertain2, name: name2, flow: flow2 });
+      pairs.push({ open, close: { line, column }, start: start2, functionBody: !!name3, uncertain: uncertain2, name: name3, flow: flow2 });
     }
   }
   return {
@@ -631,15 +631,15 @@ function scanC(lines) {
   const clean = [], pairs = [];
   const stack = [];
   const closing = { ")": "(", "]": "[", "}": "{" };
-  let comment = false, quote = "", continuation = false, epoch = 0;
+  let comment2 = false, quote = "", continuation = false, epoch = 0;
   for (const raw of lines) {
     const line = clean.length + 1;
     let text = "";
     for (let i = 0; i < raw.length; i++) {
       const c = raw[i], next = raw[i + 1];
-      if (comment) {
+      if (comment2) {
         if (c === "*" && next === "/") {
-          comment = false;
+          comment2 = false;
           text += "  ";
           i++;
         } else text += " ";
@@ -652,7 +652,7 @@ function scanC(lines) {
       } else if (c === "/" && next === "/") {
         break;
       } else if (c === "/" && next === "*") {
-        comment = true;
+        comment2 = true;
         text += "  ";
         i++;
       } else if (c === "'" || c === '"') {
@@ -712,13 +712,13 @@ function flowAt(lines, line, path = "") {
   const text = clean[line - 1] || "";
   const start2 = /^\s*(?:}\s*)?(else\s+if|if|else|switch|while|for|case|default)\b/.exec(text);
   if (!start2) return;
-  const keyword = start2[1];
+  const keyword2 = start2[1];
   const directive = (n2) => /^\s*#/.test(lines[n2 - 1]) || /\\$/.test(lines[n2 - 1]);
   const finish = (end2, title2) => {
     for (let n2 = line; n2 <= end2; n2++) if (directive(n2)) return;
     return { end: end2, title: title2.trim().replace(/\s+/g, " ").slice(0, 150) };
   };
-  if (keyword === "case" || keyword === "default") {
+  if (keyword2 === "case" || keyword2 === "default") {
     const outer = pairs.find((p) => !p.uncertain && p.open.line < line && p.close.line > line && clean[p.open.line - 1][p.open.column] === "{");
     if (!outer || !text.includes(":")) return;
     let last = line;
@@ -733,7 +733,7 @@ function flowAt(lines, line, path = "") {
     return finish(last, text.split(":")[0]);
   }
   let n = line, col = start2[0].length;
-  if (keyword !== "else") {
+  if (keyword2 !== "else") {
     const open = text.indexOf("(", col);
     if (open < 0 || text.slice(col, open).trim()) return;
     const condition = pairs.find((p) => !p.uncertain && p.open.line === line && p.open.column === open);
@@ -768,14 +768,14 @@ function callName(lines, first, last, path = "") {
   const match = Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)).find((m) => !/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
   return match?.[1];
 }
-function localFunctions(lines, name2, path = "") {
-  if (/\.rs$/i.test(path)) return scanRust(lines).pairs.filter((p) => p.functionBody && !p.uncertain && p.name === name2).map((p) => ({ start: p.start, end: p.close.line }));
-  if (!/^[a-zA-Z_]\w*$/.test(name2)) return [];
+function localFunctions(lines, name3, path = "") {
+  if (/\.rs$/i.test(path)) return scanRust(lines).pairs.filter((p) => p.functionBody && !p.uncertain && p.name === name3).map((p) => ({ start: p.start, end: p.close.line }));
+  if (!/^[a-zA-Z_]\w*$/.test(name3)) return [];
   const { clean, pairs } = scanC(lines);
   return pairs.filter((p) => {
     if (!p.functionBody || p.uncertain) return false;
-    const header = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
-    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1] === name2;
+    const header2 = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
+    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header2)?.[1] === name3;
   }).map((p) => ({ start: p.start, end: p.close.line }));
 }
 function supportsStructure(path) {
@@ -800,16 +800,16 @@ function declarationMarker(d, selection) {
   return " <!-- co-" + identity3 + " " + d.ref.start + " " + d.ref.end + " -->" + (selection.url === d.ref.url ? "" : " <!-- co-selected " + selection.start + " " + selection.end + " -->");
 }
 function declaration(e) {
-  const tokens = e.unknownMetadata.filter((t) => /^<!--\s*co-(decl|field)\b/.test(t));
+  const tokens = e.unknownMetadata.filter((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
   if (tokens.length !== 1) return;
   const m = /^<!-- co-(decl struct|field) ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*) (\d+) (\d+) -->$/.exec(tokens[0]);
   if (!m || Number(m[3]) !== e.ref.start || Number(m[4]) !== e.ref.end) return;
-  const [name2, ...path] = m[2].split(".");
+  const [name3, ...path] = m[2].split(".");
   if (m[1] === "field" !== !!path.length) return;
-  return { name: name2, field: path.join("."), qualified: m[2] };
+  return { name: name3, field: path.join("."), qualified: m[2] };
 }
 function hasDeclaration(e) {
-  return e.unknownMetadata.some((t) => /^<!--\s*co-(decl|field)\b/.test(t));
+  return e.unknownMetadata.some((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
 }
 function members(statement) {
   if (/[(){}:=#\\]/.test(statement)) return [];
@@ -831,23 +831,23 @@ function scanDeclarations(lines, ref, scan = scanC(lines)) {
   const empty2 = { declarations: [] };
   const { clean, pairs } = scan;
   const enclosing2 = pairs.filter((p) => p.start <= ref.start && p.close.line >= ref.end && clean[p.open.line - 1][p.open.column] === "{");
-  const pair = enclosing2.at(-1);
-  if (pair && enclosing2.some((p) => p.open.line === pair.open.line && p.open.column < pair.open.column)) return empty2;
-  if (!pair || pair.functionBody) return empty2;
-  const { open, close } = pair;
-  const prefix3 = clean.slice(pair.start - 1, open.line - 1).concat(clean[open.line - 1].slice(0, open.column)).join("\n");
-  const header = /(?:^|[;}])\s*((?:typedef\s+)?struct\s+([a-zA-Z_]\w*)\s*)$/.exec(prefix3);
-  if (!header) return empty2;
-  const name2 = header[2], first = open.line - header[1].split("\n").length + 1;
-  const root2 = fileRange(ref, first, close.line), structure = { name: name2, root: root2 };
+  const pair2 = enclosing2.at(-1);
+  if (pair2 && enclosing2.some((p) => p.open.line === pair2.open.line && p.open.column < pair2.open.column)) return empty2;
+  if (!pair2 || pair2.functionBody) return empty2;
+  const { open, close } = pair2;
+  const prefix3 = clean.slice(pair2.start - 1, open.line - 1).concat(clean[open.line - 1].slice(0, open.column)).join("\n");
+  const header2 = /(?:^|[;}])\s*((?:typedef\s+)?struct\s+([a-zA-Z_]\w*)\s*)$/.exec(prefix3);
+  if (!header2) return empty2;
+  const name3 = header2[2], first = open.line - header2[1].split("\n").length + 1;
+  const root2 = fileRange(ref, first, close.line), structure = { name: name3, root: root2 };
   if (!contains(root2, ref)) return empty2;
   const declarations = [];
   if (ref.start === first && ref.end === close.line || ref.end <= open.line)
-    declarations.push({ name: name2, root: root2, ref: root2 });
+    declarations.push({ name: name3, root: root2, ref: root2 });
   if (ref.start < open.line || ref.end > close.line) return { structure, declarations };
   const anonymous = /* @__PURE__ */ new Map();
   for (const p of enclosing2) {
-    if (p === pair || p.uncertain || p.open.line >= p.close.line) continue;
+    if (p === pair2 || p.uncertain || p.open.line >= p.close.line) continue;
     if (/^\s*union\s*\{\s*$/.test(clean[p.open.line - 1]) && /^\s*};\s*$/.test(clean[p.close.line - 1]))
       anonymous.set(p.open.line, p.close.line);
   }
@@ -882,7 +882,7 @@ function scanDeclarations(lines, ref, scan = scanC(lines)) {
         continue;
       }
       if (!uncertain2 && start2 <= ref.start && line >= ref.end) {
-        for (const field of members(statement)) declarations.push({ name: name2, root: root2, field, ref: fileRange(ref, start2, line) });
+        for (const field of members(statement)) declarations.push({ name: name3, root: root2, field, ref: fileRange(ref, start2, line) });
       }
       start2 = 0;
       statement = "";
@@ -1117,11 +1117,12 @@ function restorePosition(code, mark) {
 }
 
 // src/local-git.ts
-function git(root2, args, reason) {
+function git(root2, args, reason, allowNoMatch = false) {
   const env = { ...process.env, LC_ALL: "C", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_ALLOW_PROTOCOL: "" };
-  for (const name2 of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) delete env[name2];
+  for (const name3 of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) delete env[name3];
   return new Promise((resolve2, reject) => {
     require("child_process").execFile("git", ["-C", root2, ...args], { env, encoding: "buffer", timeout: 12e3, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, data) => {
+      if (error && allowNoMatch && error.code === 1) return resolve2("");
       if (error) return reject(Error(reason + "（请检查 Git 安装、权限和本地对象）"));
       try {
         resolve2(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data));
@@ -1145,17 +1146,29 @@ async function verifyRepo(repo, root2) {
     const remotes = await git(root2, ["remote", "-v"], "无法检查 GitHub 远端");
     const match = remotes.split("\n").some((line) => {
       const url = line.match(/^\S+\s+(\S+) \(fetch\)(?: \[.*\])?$/)?.[1];
-      const name2 = url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
-      return name2?.replace(/\.git$/i, "").toLowerCase() === repo.toLowerCase();
+      const name3 = url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
+      return name3?.replace(/\.git$/i, "").toLowerCase() === repo.toLowerCase();
     });
     if (!match) throw Error("GitHub 远端与 " + repo + " 不匹配。");
   }
   return real;
 }
-async function gitSource(ref, map) {
+async function verifiedCommit(ref, map) {
   const root2 = await verifyRepo(ref.repo, map.root);
   if (!/^[a-f0-9]{40}$/.test(ref.sha) || ref.path.split("/").some((p) => !p || p === "." || p === ".." || hasControlCharacter(p) || /[\\]/.test(p))) throw Error("提交或源码路径无效。");
   if ((await git(root2, ["cat-file", "-t", ref.sha], "本地缺少提交 " + ref.sha)).trim() !== "commit") throw Error("指定对象不是提交。");
+  return root2;
+}
+async function gitDefinitionFiles(ref, map, name3) {
+  if (!/^[A-Za-z_]\w*$/.test(name3)) throw Error("函数名无效。");
+  const root2 = await verifiedCommit(ref, map);
+  const rust = /\.rs$/i.test(ref.path);
+  const pattern = rust ? "fn[[:space:]]+(r#)?" + name3 + "([^[:alnum:]_]|$)" : "(^|[^[:alnum:]_])" + name3 + "[[:space:]]*(\\(|$)";
+  const matches = await git(root2, ["grep", "-I", "-z", "-l", "-E", "-e", pattern, ref.sha, "--", ...rust ? ["*.rs"] : ["*.c", "*.h"]], "无法搜索本地提交", true);
+  return matches.split("\0").filter((s) => s.startsWith(ref.sha + ":")).map((s) => s.slice(ref.sha.length + 1));
+}
+async function gitSource(ref, map) {
+  const root2 = await verifiedCommit(ref, map);
   const data = await git(root2, ["cat-file", "blob", ref.sha + ":" + ref.path], "该提交缺少文件或对象过大：" + ref.path);
   if (data.includes("\0")) throw Error("不支持二进制源码。");
   return { root: root2, data };
@@ -1226,28 +1239,28 @@ var GitSettings = class extends CodeOutlineModal {
     });
     const repo = input("仓库", "torvalds/linux 或 local:team/project");
     const dir = input("工作树根目录", "绝对路径");
-    const fallback = el.createEl("label", { text: "仅公开仓库允许回退到 GitHub（可能上传路径和提交号）" }).createEl("input", { type: "checkbox" });
+    const fallback2 = el.createEl("label", { text: "仅公开仓库允许回退到 GitHub（可能上传路径和提交号）" }).createEl("input", { type: "checkbox" });
     action(el, "验证并绑定", async () => {
-      const name2 = repo.value.trim().toLowerCase(), allow = fallback.checked && !name2.startsWith("local:");
-      const root2 = await verifyRepo(name2, dir.value.trim());
-      config.repos[name2] = { root: root2, fallback: allow };
+      const name3 = repo.value.trim().toLowerCase(), allow = fallback2.checked && !name3.startsWith("local:");
+      const root2 = await verifyRepo(name3, dir.value.trim());
+      config.repos[name3] = { root: root2, fallback: allow };
       this.local.save(config);
       this.onOpen();
     });
-    for (const [name2, map] of Object.entries(config.repos)) {
+    for (const [name3, map] of Object.entries(config.repos)) {
       const row = el.createDiv("co-git-row");
-      row.createDiv({ text: name2 + " · " + (map.fallback ? "允许 GitHub 回退" : "仅本地") + " · " + map.root });
+      row.createDiv({ text: name3 + " · " + (map.fallback ? "允许 GitHub 回退" : "仅本地") + " · " + map.root });
       action(row, "检查映射", async () => {
-        await verifyRepo(name2, map.root);
-        new import_obsidian4.Notice(name2 + " 映射有效");
+        await verifyRepo(name3, map.root);
+        new import_obsidian4.Notice(name3 + " 映射有效");
       });
       action(row, "编辑", async () => {
-        repo.value = name2;
+        repo.value = name3;
         dir.value = map.root;
-        fallback.checked = map.fallback;
+        fallback2.checked = map.fallback;
       });
       action(row, "解除绑定", async () => {
-        delete config.repos[name2];
+        delete config.repos[name3];
         this.local.save(config);
         this.onOpen();
       });
@@ -1260,8 +1273,8 @@ var import_obsidian5 = require("obsidian");
 function parseRef(url) {
   const match = /^(?:https:\/\/github\.com\/|co-git:\/\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
   if (!match) return null;
-  const [, owner, name2, hash2, encoded, first, last] = match;
-  if ([owner, name2].some((s) => s === "." || s === "..")) return null;
+  const [, owner, name3, hash2, encoded, first, last] = match;
+  if ([owner, name3].some((s) => s === "." || s === "..")) return null;
   let parts2;
   try {
     parts2 = encoded.split("/").map((s) => decodeURIComponent(s));
@@ -1272,9 +1285,9 @@ function parseRef(url) {
   const start2 = Number(first), end2 = Number(last || first);
   if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || end2 < start2) return null;
   const internal = url.startsWith("co-git://");
-  const repo = (internal ? "local:" : "") + owner + "/" + name2, sha = hash2.toLowerCase(), path = parts2.join("/");
+  const repo = (internal ? "local:" : "") + owner + "/" + name3, sha = hash2.toLowerCase(), path = parts2.join("/");
   if (parts2.some((s) => /[\ud800-\udfff]/u.test(s))) return null;
-  const canonical = (internal ? "co-git://" : "https://github.com/") + owner + "/" + name2 + "/blob/" + sha + "/" + parts2.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start2 + (end2 === start2 ? "" : "-L" + end2);
+  const canonical = (internal ? "co-git://" : "https://github.com/") + owner + "/" + name3 + "/blob/" + sha + "/" + parts2.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start2 + (end2 === start2 ? "" : "-L" + end2);
   return { repo, sha, path, start: start2, end: end2, url: canonical };
 }
 function snippet(lines, ref) {
@@ -1372,16 +1385,16 @@ var SourceStore = class {
       }
     });
   }
-  async save(key3, content) {
+  async save(key3, content2) {
     const db = await this.open();
-    if (!db || content.length > MAX_CHARS) return;
+    if (!db || content2.length > MAX_CHARS) return;
     await new Promise((resolve2) => {
       try {
         const tx = db.transaction("files", "readwrite"), store = tx.objectStore("files");
-        store.put({ key: key3, content, used: Date.now() });
+        store.put({ key: key3, content: content2, used: Date.now() });
         const req = store.getAll();
         req.onsuccess = () => {
-          const entries = req.result.sort((a3, b) => b.used - a3.used);
+          const entries = req.result.sort((a4, b) => b.used - a4.used);
           let chars = 0;
           entries.forEach((entry, i) => {
             chars += entry.content.length;
@@ -1420,14 +1433,14 @@ var SourceStore = class {
     if (!job) {
       const generation = this.generation;
       job = (async () => {
-        let content = await this.read(key3);
-        if (content === void 0) {
-          content = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
-          if (generation === this.generation) await this.save(key3, content);
+        let content2 = await this.read(key3);
+        if (content2 === void 0) {
+          content2 = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
+          if (generation === this.generation) await this.save(key3, content2);
         }
-        if (generation === this.generation && content.length <= MAX_CHARS) {
+        if (generation === this.generation && content2.length <= MAX_CHARS) {
           this.memory.delete(key3);
-          this.memory.set(key3, content);
+          this.memory.set(key3, content2);
           let total = Array.from(this.memory.values()).reduce((n, v) => n + v.length, 0);
           while (this.memory.size > MAX_ENTRIES || total > MAX_CHARS) {
             const oldest = this.memory.keys().next().value;
@@ -1435,7 +1448,7 @@ var SourceStore = class {
             this.memory.delete(oldest);
           }
         }
-        return splitSource(content);
+        return splitSource(content2);
       })();
       this.pending.set(key3, job);
       const current = job;
@@ -1598,9 +1611,9 @@ function encodeAnnotation(ref, line, text) {
   if (!Number.isSafeInteger(line) || !canAttach(ref, line, ref.url) || !text.trim() || /[\r\n]/.test(text) || /\^[\w-]+\s*$/.test(text)) throw Error("行批注应为单行，末尾不能包含块 ID。");
   return "[L" + line + "](" + ref.url.split("#")[0] + "#L" + line + ") 💬 " + text.trim();
 }
-function sameNotes(a3, b) {
-  if (a3.size !== b.size) return false;
-  for (const [line, text] of a3) if (b.get(line) !== text) return false;
+function sameNotes(a4, b) {
+  if (a4.size !== b.size) return false;
+  for (const [line, text] of a4) if (b.get(line) !== text) return false;
   return true;
 }
 
@@ -1618,9 +1631,9 @@ function parts(body) {
   const tokens = Array.from(body.matchAll(metadata));
   let start2 = body.length, first = tokens.length;
   while (first > 0) {
-    const t = tokens[first - 1];
-    if (t.index + t[0].length !== start2) break;
-    start2 = t.index;
+    const t2 = tokens[first - 1];
+    if (t2.index + t2[0].length !== start2) break;
+    start2 = t2.index;
     first--;
   }
   return { rawNote: body.slice(0, start2), tokens: tokens.slice(first) };
@@ -1641,10 +1654,10 @@ function parseMetadata(body) {
       }
     } else if (key3 === "fieldset" || key3 === "datatype") {
       try {
-        const name2 = decodeURIComponent(value);
-        if ((key3 === "fieldset" ? fieldGroup : fieldType) || link || !name2.trim() || /[\r\n]/.test(name2) || name2.includes("\0")) unsafeMetadata = true;
-        else if (key3 === "fieldset") fieldGroup = name2;
-        else fieldType = name2;
+        const name3 = decodeURIComponent(value);
+        if ((key3 === "fieldset" ? fieldGroup : fieldType) || link || !name3.trim() || /[\r\n]/.test(name3) || name3.includes("\0")) unsafeMetadata = true;
+        else if (key3 === "fieldset") fieldGroup = name3;
+        else fieldType = name3;
       } catch {
         unsafeMetadata = true;
       }
@@ -1693,7 +1706,7 @@ function writeHeader(value, id, indent, original, current) {
   const keepStatus = value.status === current.status;
   const keepStyle = value.kind === current.kind && styleMarker(style) === styleMarker(current.style);
   let body = value.note === current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0] || " ") + value.note : "";
-  if (!keepStyle && !tokens.some((t) => t[1] === "style")) body += custom;
+  if (!keepStyle && !tokens.some((t2) => t2[1] === "style")) body += custom;
   for (const [raw, key3] of tokens) {
     if (key3 === "type" && !keepType) body += type;
     else if (key3 === "style" && !keepStyle) body += custom;
@@ -1704,8 +1717,8 @@ function writeHeader(value, id, indent, original, current) {
   }
   if (changeType && !current.fieldType) body += datatype;
   if (changeGroup && !current.fieldGroup) body += marker;
-  if (!keepType && !tokens.some((t) => t[1] === "type")) body += type;
-  if (!keepStatus && !tokens.some((t) => t[1] === "status")) body += status;
+  if (!keepType && !tokens.some((t2) => t2[1] === "type")) body += type;
+  if (!keepStatus && !tokens.some((t2) => t2[1] === "status")) body += status;
   if (value.kind === "struct" && value.declaration && !hasDeclaration(current))
     body += declarationMarker(value.declaration, value.ref);
   const url = current.ref.url === value.ref.url ? old.url : value.ref.url;
@@ -1795,10 +1808,10 @@ function nodeText(value, id, indent, original, current, fieldIndent) {
 }
 function singleNode(value, id, indent, original, current) {
   const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const header = writeHeader(value, id, indent, oldHeader, current);
+  const header2 = writeHeader(value, id, indent, oldHeader, current);
   const notes2 = value.lineNotes;
   if (current && current.detail === value.detail && sameNotes(notes2, current.lineNotes))
-    return [header, ...oldDetails].join("\n");
+    return [header2, ...oldDetails].join("\n");
   const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
   const prefix3 = childIndent + "- ";
   const remaining = new Map(notes2);
@@ -1825,9 +1838,9 @@ function singleNode(value, id, indent, original, current) {
     for (const line of ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"])
       details.push(line ? childIndent + line : "");
   }
-  for (const [line, text] of [...remaining].sort(([a3], [b]) => a3 - b))
+  for (const [line, text] of [...remaining].sort(([a4], [b]) => a4 - b))
     annotations.push(prefix3 + encodeAnnotation(value.ref, line, text));
-  return [header, ...details, ...annotations].join("\n");
+  return [header2, ...details, ...annotations].join("\n");
 }
 
 // src/formats/index.ts
@@ -1926,14 +1939,14 @@ function withDefinition(child, tools, show) {
   }, () => {
   });
 }
-function sameDefinition(a3, b) {
-  return a3 === b || !!a3 && !!b && a3.id === b.id && a3.ref.url === b.ref.url && a3.title === b.title && a3.style.color === b.style.color && a3.status === b.status && a3.note === b.note && a3.detail === b.detail && sameNotes(a3.lineNotes, b.lineNotes);
+function sameDefinition(a4, b) {
+  return a4 === b || !!a4 && !!b && a4.id === b.id && a4.ref.url === b.ref.url && a4.title === b.title && a4.style.color === b.style.color && a4.status === b.status && a4.note === b.note && a4.detail === b.detail && sameNotes(a4.lineNotes, b.lineNotes);
 }
 
 // src/field-access.ts
 var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
 var key = (path, id) => JSON.stringify([path, id]);
-var sameRevision = (a3, b) => a3.repo.toLowerCase() === b.repo.toLowerCase() && a3.sha === b.sha;
+var sameRevision = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha;
 var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
 function expressions(text) {
   const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
@@ -1983,11 +1996,11 @@ function lineAccesses(root2, children) {
 function accessDetail(detail) {
   if (!detail.includes("<!-- co-")) return detail;
   const lines = detail.split("\n");
-  for (const a3 of [...accesses(detail), ...relations(detail)]) lines[a3.row] = a3.raw.slice(a3.raw.indexOf("--> ") + 4);
+  for (const a4 of [...accesses(detail), ...relations(detail)]) lines[a4.row] = a4.raw.slice(a4.raw.indexOf("--> ") + 4);
   return lines.join("\n");
 }
 function proseEditor(detail) {
-  const records = [...accesses(detail), ...relations(detail)].sort((a3, b) => a3.row - b.row);
+  const records = [...accesses(detail), ...relations(detail)].sort((a4, b) => a4.row - b.row);
   const rows = new Set(records.map((r) => r.row));
   const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
   return { prose, merge: (value) => {
@@ -2019,7 +2032,7 @@ function fieldChoices(nodes, source, query, resolve2, recent = []) {
   };
   const order = new Map(recent.map((key3, i) => [key3, i]));
   const recency = (n) => order.get(fieldKey(n)) ?? recent.length;
-  return results.sort((a3, b) => rank2(a3) - rank2(b) || recency(a3) - recency(b));
+  return results.sort((a4, b) => rank2(a4) - rank2(b) || recency(a4) - recency(b));
 }
 function accessIndex(nodes, resolve2) {
   const actual = nodes.filter((n) => !n.shared);
@@ -2080,7 +2093,7 @@ function editAccess(source, rows, prior, next) {
   const row = prior?.row ?? duplicate?.access.row ?? lines.length;
   lines[row] = raw;
   const result = lines.join("\n");
-  if (!accesses(result).some((a3) => a3.row === row && a3.raw === raw && a3.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
+  if (!accesses(result).some((a4) => a4.row === row && a4.raw === raw && a4.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
   return result;
 }
 
@@ -2092,7 +2105,7 @@ function fieldLayout(scope) {
     if (row.depth === scope[0].depth + 1) sections2.push([]);
     sections2.at(-1).push(row);
   }
-  const fields = sections2.filter(([r]) => declaration(r.entry)?.field).sort(([a3], [b]) => a3.entry.ref.start - b.entry.ref.start);
+  const fields = sections2.filter(([r]) => declaration(r.entry)?.field).sort(([a4], [b]) => a4.entry.ref.start - b.entry.ref.start);
   const other = sections2.filter(([r]) => !declaration(r.entry)?.field).flat();
   const groups = /* @__PURE__ */ new Map();
   for (const section of fields) {
@@ -2100,7 +2113,7 @@ function fieldLayout(scope) {
     if (!groups.has(key3)) groups.set(key3, []);
     groups.get(key3).push(section);
   }
-  const ordered = [...groups].sort(([a3], [b]) => Number(!a3) - Number(!b));
+  const ordered = [...groups].sort(([a4], [b]) => Number(!a4) - Number(!b));
   return { fields: fields.map(([r]) => r.entry), groups: ordered, other, flat: [scope[0], ...fields.flat(), ...other] };
 }
 function fieldDescription(entry, lines) {
@@ -2170,9 +2183,9 @@ var FieldGroupModal = class extends CodeOutlineModal {
     const names = new Set(this.all.map((e) => e.fieldGroup).filter(Boolean));
     if (!this.rename) {
       const choices = form.createDiv({ cls: "co-group-options" });
-      for (const name2 of [...names, ""]) if (name2 !== void 0 && name2 !== previous) {
-        choices.createEl("button", { type: "button", text: name2 || "移出分组" }).onclick = () => {
-          input.value = name2;
+      for (const name3 of [...names, ""]) if (name3 !== void 0 && name3 !== previous) {
+        choices.createEl("button", { type: "button", text: name3 || "移出分组" }).onclick = () => {
+          input.value = name3;
           input.focus();
         };
       }
@@ -2215,7 +2228,7 @@ function bindings(e) {
     } catch {
     }
   }
-  return result.filter((b) => result.filter((t) => t.ref.sha === b.ref.sha).length === 1);
+  return result.filter((b) => result.filter((t2) => t2.ref.sha === b.ref.sha).length === 1);
 }
 function offsetEntry(e, source, target) {
   const delta = target.start - source.start;
@@ -2272,15 +2285,15 @@ function enclosing(lines, ref, parsed) {
   function nameOf(p) {
     if (!p) return;
     if ("name" in p && typeof p.name === "string") return p.name;
-    const header = scan.clean.slice(p.start - 1, p.open.line - 1).concat(scan.clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
-    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1];
+    const header2 = scan.clean.slice(p.start - 1, p.open.line - 1).concat(scan.clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
+    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header2)?.[1];
   }
-  const name2 = nameOf(fn2);
-  if (!name2) return;
+  const name3 = nameOf(fn2);
+  if (!name3) return;
   return {
     ref: fileRange(ref, fn2.start, fn2.close.line),
-    title: name2 + "()",
-    unique: scan.pairs.filter((p) => p.functionBody && nameOf(p) === name2).length === 1
+    title: name3 + "()",
+    unique: scan.pairs.filter((p) => p.functionBody && nameOf(p) === name3).length === 1
   };
 }
 function inspectArchive(text, ref, lines, manual, ownerId) {
@@ -2292,8 +2305,8 @@ function inspectArchive(text, ref, lines, manual, ownerId) {
   if (tree.markers.some((m) => !m.supported) || tree.nodes.some((n) => n.entry.unsafeMetadata) || tree.nodes.length !== tree.byId.size)
     throw Error("目标含受保护格式、重复 ID 或异常元数据。");
   const roots = tree.nodes.filter((n) => !n.parent).map((n) => n.entry);
-  const content = text.trimEnd();
-  if (!ownerId && content && content !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
+  const content2 = text.trimEnd();
+  if (!ownerId && content2 && content2 !== archiveHeading(ref) && !roots.some((e) => e.ref.repo.toLowerCase() === ref.repo.toLowerCase() && e.ref.path === ref.path))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan = lines && /\.(c|h)$/i.test(ref.path) ? scanC(lines) : void 0;
   const fn2 = lines && enclosing(lines, ref, scan);
@@ -2316,7 +2329,7 @@ function inspectArchive(text, ref, lines, manual, ownerId) {
     if (!contains(n.entry.ref, ref) || identicalRange(n.entry.ref, ref)) return false;
     const root2 = tree.byId.get(n.block).entry;
     return root2.kind === "function" && contains(root2.ref, ref) && (!fn2 || identicalRange(root2.ref, fn2.ref));
-  }).map((n) => n.entry).sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
+  }).map((n) => n.entry).sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
   const candidates = roots.filter((e) => e.kind === "function" && e.ref.repo === ref.repo && e.ref.path === ref.path && e.ref.sha !== ref.sha && !!groupId(e));
   const groups = Array.from(new Map(candidates.map((e) => [groupId(e), e])).values());
   const matching = groups.filter((e) => e.title === fn2?.title && !roots.some((r) => r.ref.sha === ref.sha && groupId(r) === groupId(e)));
@@ -2327,25 +2340,25 @@ function inspectArchive(text, ref, lines, manual, ownerId) {
   const kind = fn2 && fn2.ref.start === ref.start ? "block" : /^(if|else|match|for|while|switch|case)\b/.test(title) ? "flow" : /^[a-zA-Z_]\w*\(\)$/.test(title) ? "call" : "block";
   return { tree, ref, ownerId, fn: fn2, parents, ambiguous, exact, groups, group, inbox, title, kind, ...result, stored, lines };
 }
-function matchDeclaration(a3, d) {
-  validateDeclaration(d, a3.ref, a3.lines?.length);
-  const roots = a3.tree.nodes.filter((n) => (a3.ownerId ? n.entry.id === a3.ownerId : !n.parent) && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
+function matchDeclaration(a4, d) {
+  validateDeclaration(d, a4.ref, a4.lines?.length);
+  const roots = a4.tree.nodes.filter((n) => (a4.ownerId ? n.entry.id === a4.ownerId : !n.parent) && identicalRange(n.entry.ref, d.root) && declaration(n.entry)?.qualified === d.name);
   if (roots.length > 1) throw Error("存在多个相同的结构体定义，请先整理重复记录。");
   const root2 = roots[0];
   if (!d.field || !root2) return { root: root2, existing: d.field ? void 0 : root2?.entry };
-  const fields = a3.tree.nodes.filter((n) => n.parent === root2 && declaration(n.entry)?.qualified === d.name + "." + d.field);
+  const fields = a4.tree.nodes.filter((n) => n.parent === root2 && declaration(n.entry)?.qualified === d.name + "." + d.field);
   if (fields.length > 1 || fields.some((n) => !identicalRange(n.entry.ref, d.ref)))
     throw Error("同名字段已存在且范围不唯一，请核对字段路径和声明范围。");
   return { root: root2, existing: fields[0]?.entry };
 }
-function archiveEdit(a3, value, choice2) {
-  const { tree, fn: fn2, parents, exact, inbox, declarations } = a3;
-  if (a3.ref.url !== value.ref.url) throw Error("选区已变化，请重新预览。");
+function archiveEdit(a4, value, choice2) {
+  const { tree, fn: fn2, parents, exact, inbox, declarations } = a4;
+  if (a4.ref.url !== value.ref.url) throw Error("选区已变化，请重新预览。");
   if (choice2.inbox && value.declaration) throw Error("请切换归档对象，待归类节点不能保存数据结构。");
   const d = choice2.inbox ? void 0 : choice2.manual ?? value.declaration ?? (choice2.member !== void 0 ? declarations.find((c) => (c.field || "") === choice2.member) : declarations.length === 1 ? declarations[0] : void 0);
   if (!choice2.inbox && declarations.length && !d) throw Error("请先选择要记录的成员。");
-  const match = d && matchDeclaration(a3, d);
-  const ref = d?.ref || a3.ref;
+  const match = d && matchDeclaration(a4, d);
+  const ref = d?.ref || a4.ref;
   const existing = match ? match.existing : exact.find((e) => e.id === choice2.duplicate);
   const ids2 = new Set(Array.from(tree.text.matchAll(/\^(co-[\w-]+)\s*$/gm), (m) => m[1]));
   const fresh = () => {
@@ -2382,7 +2395,7 @@ function archiveEdit(a3, value, choice2) {
       kind: d.field ? "block" : "struct",
       target: void 0,
       ref,
-      selection: a3.ref,
+      selection: a4.ref,
       declaration: d,
       style: !d.field && !value.kind && value.style?.icon === "none" && value.style.color === "default" ? kindStyle("struct") : value.style,
       title: value.title || d.field || title,
@@ -2411,21 +2424,21 @@ function archiveEdit(a3, value, choice2) {
         parentId: "",
         declaration: { root: d.root, name: d.name, ref: d.root }
       } : selected;
-      let content = nodeText(root2, rootId, "");
+      let content2 = nodeText(root2, rootId, "");
       if (d.field) {
         expected = rootId;
         added++;
-        content += "\n" + nodeText(selected, id, "  ");
+        content2 += "\n" + nodeText(selected, id, "  ");
       }
-      const { change } = tree.insertSubtree(content, "", title + " · " + version2);
+      const { change } = tree.insertSubtree(content2, "", title + " · " + version2);
       if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
   } else if (!choice2.inbox && !fn2 && !parents.length && (value.kind === "macro" || value.kind === "global")) {
     if (exact.length && choice2.duplicate !== "new") throw Error("请选择复用的记录或另存节点。");
-    const title = value.title || a3.title;
-    const content = nodeText({ ...value, title }, id, "").replace(" ^" + id, " <!-- co-archive symbol --> ^" + id);
-    const { change } = tree.insertSubtree(content, "", title + " · " + (choice2.alias?.trim() || ref.sha.slice(0, 8)));
+    const title = value.title || a4.title;
+    const content2 = nodeText({ ...value, title }, id, "").replace(" ^" + id, " <!-- co-archive symbol --> ^" + id);
+    const { change } = tree.insertSubtree(content2, "", title + " · " + (choice2.alias?.trim() || ref.sha.slice(0, 8)));
     if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
     changes = [change];
     added = 1;
@@ -2434,7 +2447,7 @@ function archiveEdit(a3, value, choice2) {
     const whole = !choice2.inbox && (value.kind === "function" || !!fn2 && identicalRange(fn2.ref, ref));
     if (value.kind === "function" && fn2 && !identicalRange(fn2.ref, ref))
       throw Error("选区只覆盖函数的一部分。请点击「选择当前函数」，或改用调用点、逻辑块类型。");
-    const child = { ...value, title: value.title || a3.title, placement: void 0, parentId: expected, kind: choice2.inbox ? "block" : value.kind || a3.kind };
+    const child = { ...value, title: value.title || a4.title, placement: void 0, parentId: expected, kind: choice2.inbox ? "block" : value.kind || a4.kind };
     if (!value.kind) child.style = kindStyle(child.kind);
     added = 1;
     if (!whole && parent) {
@@ -2447,20 +2460,20 @@ function archiveEdit(a3, value, choice2) {
       expected = "";
       const rootId = whole || !fn2 ? id : fresh();
       const isFunction = whole || !!fn2;
-      const title = whole ? value.title || fn2?.title || a3.title : fn2?.title || "待归类";
+      const title = whole ? value.title || fn2?.title || a4.title : fn2?.title || "待归类";
       const group = choice2.group || fresh();
-      if (choice2.group && (!a3.groups.some((e) => groupId(e) === group) || tree.nodes.some((n) => n.entry.ref.sha === ref.sha && groupId(n.entry) === group)))
+      if (choice2.group && (!a4.groups.some((e) => groupId(e) === group) || tree.nodes.some((n) => n.entry.ref.sha === ref.sha && groupId(n.entry) === group)))
         throw Error("该版本组无效或已有当前提交，请选择独立函数组。");
       const root2 = whole ? { ...value, title, kind: "function", style: value.kind === "function" ? value.style : kindStyle("function") } : fn2 ? { title, ref: fn2.ref, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" } : child;
       const marker = isFunction ? "group " + group : "inbox pending";
-      let content = nodeText(root2, rootId, "").replace(" ^" + rootId, " <!-- co-" + marker + " --> ^" + rootId);
+      let content2 = nodeText(root2, rootId, "").replace(" ^" + rootId, " <!-- co-" + marker + " --> ^" + rootId);
       if (rootId !== id) {
         expected = rootId;
         added++;
-        content += "\n" + nodeText(child, id, "  ");
+        content2 += "\n" + nodeText(child, id, "  ");
       }
       const version2 = choice2.alias?.trim() || ref.sha.slice(0, 8);
-      const { change } = tree.insertSubtree(content, "", title + " · " + version2);
+      const { change } = tree.insertSubtree(content2, "", title + " · " + version2);
       if (!tree.text) change.insert = archiveHeading(ref) + "\n\n" + change.insert;
       changes = [change];
     }
@@ -2543,18 +2556,18 @@ var OrderControls = class {
     handle.title = projected ? "节点操作" : fixed ? "子节点排序" : "拖动排序 · Shift 跨层级 · 右键更多操作";
     handle.setAttribute("aria-label", (projected ? "节点操作 " : "调整顺序 ") + entry.title);
     (0, import_obsidian8.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
-    let number;
+    let number2;
     const showNumber = (on2) => {
       if (!on2) {
-        number?.remove();
-        number = void 0;
+        number2?.remove();
+        number2 = void 0;
         return;
       }
-      if (number) return;
-      number = slot.createSpan({ cls: "co-ordinal", text: ordinal.split(".").at(-1) });
-      handle.after(number);
-      number.title = ordinal;
-      number.setAttribute("aria-label", "编号 " + ordinal);
+      if (number2) return;
+      number2 = slot.createSpan({ cls: "co-ordinal", text: ordinal.split(".").at(-1) });
+      handle.after(number2);
+      number2.title = ordinal;
+      number2.setAttribute("aria-label", "编号 " + ordinal);
     };
     showNumber(numbered);
     const run = (request) => this.run(view, entry, request, root2);
@@ -3066,7 +3079,7 @@ function level({ rows, state }) {
   for (let id = focus; id; id = index.get(id).parent ?? "") path.push(index.get(id).entry);
   const steps = children.get(focus);
   const sortable = steps.length > 1 && steps.every((e) => sameFile(e.ref, steps[0].ref));
-  if (sortable && state.byLine) steps.sort((a3, b) => a3.ref.start - b.ref.start);
+  if (sortable && state.byLine) steps.sort((a4, b) => a4.ref.start - b.ref.start);
   return { path: path.reverse(), steps, children, sortable };
 }
 function renderFlow(body, view, actions) {
@@ -3108,22 +3121,22 @@ function renderFlow(body, view, actions) {
   if (focus && selecting) checkbox(trail, focus);
   if (focus) code(trail, focus).setAttribute("aria-current", "location");
   else trail.createSpan({ text: "顶层" });
-  const meta = head.createDiv({ cls: "co-flow-meta" });
-  meta.createSpan({ text: steps.length + " 项" });
+  const meta2 = head.createDiv({ cls: "co-flow-meta" });
+  meta2.createSpan({ text: steps.length + " 项" });
   const byLine = sortable && !!view.state.byLine;
   if (sortable) {
     const order = control2(
-      meta,
+      meta2,
       "co-flow-order",
       byLine ? "源码行号" : "笔记顺序",
       byLine ? "恢复笔记顺序" : "临时按源码行号排列",
       () => actions.navigate({ ...view.state, focus: focus?.id ?? "", byLine: !byLine })
     );
     (0, import_obsidian10.setIcon)(order.createSpan(), "arrow-up-down");
-  } else meta.createSpan({ text: "笔记顺序" });
+  } else meta2.createSpan({ text: "笔记顺序" });
   if (actions.excerpt) {
     const toggle2 = control2(
-      meta,
+      meta2,
       "co-flow-select",
       selecting ? "收起选择" : "选择步骤",
       selecting ? "收起并保留选择" : "将节点加入摘录篮",
@@ -3136,14 +3149,14 @@ function renderFlow(body, view, actions) {
   for (const [i, entry] of steps.entries()) {
     const row = list.createEl("li", { cls: "co-flow-step" });
     row.dataset.step = entry.id;
-    const number = row.createSpan({ cls: "co-flow-number", text: selecting ? "" : String(i + 1) });
+    const number2 = row.createSpan({ cls: "co-flow-number", text: selecting ? "" : String(i + 1) });
     if (selecting) {
-      number.addClass("co-selecting");
-      checkbox(number, entry);
-    } else number.setAttribute("aria-hidden", "true");
+      number2.addClass("co-selecting");
+      checkbox(number2, entry);
+    } else number2.setAttribute("aria-hidden", "true");
     if (entry.kind) {
       row.dataset.kind = entry.kind;
-      number.title = kinds[entry.kind].label;
+      number2.title = kinds[entry.kind].label;
     }
     const main = row.createDiv({ cls: entry.note ? "co-flow-main" : "co-flow-main co-flow-title-only" });
     if (entry.kind && entry.kind !== "block") {
@@ -3191,7 +3204,7 @@ function annotationContent(panel, entry, render, line) {
   if (entry.detail) section("co-annotation-detail", accessDetail(entry.detail));
   if (entry.lineNotes.size) {
     const list = panel.createDiv({ cls: "co-annotation-lines" });
-    for (const [n, note2] of [...entry.lineNotes].sort(([a3], [b]) => a3 - b)) {
+    for (const [n, note2] of [...entry.lineNotes].sort(([a4], [b]) => a4 - b)) {
       const row = list.createDiv();
       if (n === line) row.classList.add("is-current");
       row.createSpan({ text: "L" + n });
@@ -3326,16 +3339,16 @@ function initialRanges(host) {
 function drawBrackets(children, rows) {
   const ends = [0, 0, 0];
   const lastLines = new Set(children.map((child) => child.ref.end));
-  const ordered = [...children].sort((a3, b) => a3.ref.start - b.ref.start || b.ref.end - a3.ref.end);
+  const ordered = [...children].sort((a4, b) => a4.ref.start - b.ref.start || b.ref.end - a4.ref.end);
   for (const { ref, style } of ordered) {
     if (lastLines.has(ref.start - 1)) rows.get(ref.start)?.classList.add("co-range-boundary");
     const lane = ends.findIndex((end2) => end2 < ref.start);
     if (lane < 0) continue;
     ends[lane] = ref.end;
     for (let n = ref.start; n <= ref.end; n++) {
-      const number = rows.get(n)?.querySelector(".co-preview-number");
-      if (!number) continue;
-      const rail = number.createSpan({ cls: "co-range-bracket", attr: { "aria-hidden": "true" } });
+      const number2 = rows.get(n)?.querySelector(".co-preview-number");
+      if (!number2) continue;
+      const rail = number2.createSpan({ cls: "co-range-bracket", attr: { "aria-hidden": "true" } });
       rail.dataset.color = style.color;
       rail.style.setProperty("--co-lane", String(lane));
       if (n === ref.start) rail.addClass("co-range-start");
@@ -3446,22 +3459,22 @@ function annotationHover(root2, code, tools, rows, tree, renderer) {
     release = render?.unload;
     const line = Number(target.closest("[data-line]")?.dataset.line) || void 0;
     const linked = entries.get(entry.id);
-    const section = (item, content, current) => {
+    const section = (item, content2, current) => {
       const part = panel.createDiv({ cls: "co-annotation-section" });
       part.dataset.color = item.style.color;
-      const meta = part.createDiv({ cls: "co-annotation-meta" });
-      meta.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
-      meta.createSpan({ text: label(item.ref) });
-      if (item === entry && action) meta.createSpan({ text: action });
-      if (item.status) styleStatus(meta.createSpan(), item.status);
+      const meta2 = part.createDiv({ cls: "co-annotation-meta" });
+      meta2.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
+      meta2.createSpan({ text: label(item.ref) });
+      if (item === entry && action) meta2.createSpan({ text: action });
+      if (item.status) styleStatus(meta2.createSpan(), item.status);
       if (item === entry && tree && linked) {
-        meta.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
+        meta2.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
         if (linked.ancestors.length > 1) part.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
       }
       if (item !== entry && linked && tools.follow) {
-        const isCurrent = item.id === tools.entry.id && content?.sourcePath === render?.sourcePath;
+        const isCurrent = item.id === tools.entry.id && content2?.sourcePath === render?.sourcePath;
         const actionButton = (text, run) => {
-          const button5 = meta.createEl("button", { type: "button", cls: "co-annotation-action", text });
+          const button5 = meta2.createEl("button", { type: "button", cls: "co-annotation-action", text });
           const activate = (event) => {
             event.stopPropagation();
             if (card !== panel) return;
@@ -3483,8 +3496,8 @@ function annotationHover(root2, code, tools, rows, tree, renderer) {
           follow(event);
         };
       }
-      if (content?.app) {
-        const open = annotationButton(meta, content.app, content.sourcePath, item, current, () => {
+      if (content2?.app) {
+        const open = annotationButton(meta2, content2.app, content2.sourcePath, item, current, () => {
           if (card === panel) close();
         });
         open.createSpan({ text: "独立窗口" });
@@ -3493,18 +3506,18 @@ function annotationHover(root2, code, tools, rows, tree, renderer) {
         part.createDiv({ cls: "co-annotation-name", text: item.title });
       if (!sameFile(item.ref, entry.ref) && (item.note || item.detail || item.lineNotes.size))
         part.createDiv({ cls: "co-annotation-path", text: item.ref.path });
-      return annotationContent(part, item, content, current);
+      return annotationContent(part, item, content2, current);
     };
     const link = section(entry, render, line);
     if (linked) withDefinition(linked, tools, (definition2, sourcePath) => {
       if (card !== panel) return;
       link?.remove();
-      const content = sourcePath ? noteRenderer(render?.app, sourcePath) : render;
-      if (content !== render) release = () => {
+      const content2 = sourcePath ? noteRenderer(render?.app, sourcePath) : render;
+      if (content2 !== render) release = () => {
         render?.unload();
-        content?.unload();
+        content2?.unload();
       };
-      section(definition2, content);
+      section(definition2, content2);
     });
     panel.onmouseenter = () => window.clearTimeout(timer);
     panel.onmouseleave = leave;
@@ -3596,9 +3609,9 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
   tools.className = "co-search";
   tools.hidden = true;
   code.before(tools);
-  const icon = (parent, name2, title, act) => {
+  const icon = (parent, name3, title, act) => {
     const button5 = parent.createEl("button", { type: "button", cls: "co-preview-icon", attr: { title, "aria-label": title } });
-    (0, import_obsidian12.setIcon)(button5, name2);
+    (0, import_obsidian12.setIcon)(button5, name3);
     button5.onclick = act;
     return button5;
   };
@@ -3632,13 +3645,13 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
         const fragment = createFragment();
         let last = 0;
         for (const { hit, i } of group) {
-          const a3 = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
-          if (b <= a3) continue;
-          fragment.append(text.slice(last, a3));
+          const a4 = Math.max(0, hit.col - offset), b = Math.min(text.length, hit.col + hit.size - offset);
+          if (b <= a4) continue;
+          fragment.append(text.slice(last, a4));
           const mark = createEl("mark");
           mark.className = "co-match";
           mark.dataset.match = String(i);
-          mark.textContent = text.slice(a3, b);
+          mark.textContent = text.slice(a4, b);
           fragment.append(mark);
           last = b;
         }
@@ -3777,11 +3790,11 @@ function navigation({ rows, ref, lines, code, actions, folded, refresh, select, 
     if (!at2) return;
     focus = at2.line;
     if (!isC) return;
-    const pair = scan().pairAt(focus, at2.col) || scan().pairAt(focus, at2.col - 1);
-    if (pair) {
+    const pair2 = scan().pairAt(focus, at2.col) || scan().pairAt(focus, at2.col - 1);
+    if (pair2) {
       close();
-      paint([pair.open, pair.close].map((p) => ({ line: p.line, col: p.column, size: 1 })));
-      count.textContent = "L" + pair.open.line + " ↔ L" + pair.close.line;
+      paint([pair2.open, pair2.close].map((p) => ({ line: p.line, col: p.column, size: 1 })));
+      count.textContent = "L" + pair2.open.line + " ↔ L" + pair2.close.line;
       tools.hidden = false;
     }
   };
@@ -3890,28 +3903,28 @@ function fe() {
   return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
 }
 var j = fe();
-function Ue(a3) {
-  j = a3;
+function Ue(a4) {
+  j = a4;
 }
 var ge = { exec: () => null };
-function le(a3) {
+function le(a4) {
   let e = [];
   return (n) => {
-    let t = Math.max(0, Math.min(3, n - 1)), s = e[t];
-    return s || (s = a3(t), e[t] = s), s;
+    let t2 = Math.max(0, Math.min(3, n - 1)), s = e[t2];
+    return s || (s = a4(t2), e[t2] = s), s;
   };
 }
 var Ot = /(^|[^\[])\^/g;
-function g(a3, e = "") {
-  let n = typeof a3 == "string" ? a3 : a3.source, t = { replace: (s, r) => {
+function g(a4, e = "") {
+  let n = typeof a4 == "string" ? a4 : a4.source, t2 = { replace: (s, r) => {
     let i = typeof r == "string" ? r : r.source;
-    return i = i.replace(Ot, "$1"), n = n.replace(s, i), t;
+    return i = i.replace(Ot, "$1"), n = n.replace(s, i), t2;
   }, getRegex: () => new RegExp(n, e) };
-  return t;
+  return t2;
 }
-var Ke = ((a3 = "") => {
+var Ke = ((a4 = "") => {
   try {
-    return !!new RegExp("(?<=1)(?<!1)" + a3);
+    return !!new RegExp("(?<=1)(?<!1)" + a4);
   } catch {
     return false;
   }
@@ -3919,7 +3932,7 @@ var Ke = ((a3 = "") => {
 var Tt = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
 var wt = g(/^ *([^\n ].*)\n {0,3}(delimiter)/).replace("delimiter", Tt).getRegex();
 var Qe = /\[[\t\fxX\p{Z}]\]/u;
-var Pt = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: g(/^marker[ \t]+\S/, "u").replace("marker", Qe).getRegex(), listReplaceTask: g(/^marker[ \t]+/, "u").replace("marker", Qe).getRegex(), listTaskCheckbox: Qe, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: g(/^header(?:\n|$)/).replace("header", wt).getRegex(), tableDelimiter: /[:|]/, tableDelimiterRow: g(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace("delimiter", Tt).getRegex(), tableContent: /[^ \t\r\n]/, tableRowBlankLine: /\n[ \t]*$/, tableAlignChars: /^\||\|[ \t]*$/g, tableAlignRight: /^[ \t]*-+:[ \t]*$/, tableAlignCenter: /^[ \t]*:-+:[ \t]*$/, tableAlignLeft: /^[ \t]*:-+[ \t]*$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: Ot, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a3) => new RegExp(`^( {0,3}${a3})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: le((a3) => new RegExp(`^ {0,${a3}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}#`)), htmlBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}(?:</?(?:${Ve})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: le((a3) => new RegExp(`^ {0,${a3}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
+var Pt = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: g(/^marker[ \t]+\S/, "u").replace("marker", Qe).getRegex(), listReplaceTask: g(/^marker[ \t]+/, "u").replace("marker", Qe).getRegex(), listTaskCheckbox: Qe, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: g(/^header(?:\n|$)/).replace("header", wt).getRegex(), tableDelimiter: /[:|]/, tableDelimiterRow: g(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace("delimiter", Tt).getRegex(), tableContent: /[^ \t\r\n]/, tableRowBlankLine: /\n[ \t]*$/, tableAlignChars: /^\||\|[ \t]*$/g, tableAlignRight: /^[ \t]*-+:[ \t]*$/, tableAlignCenter: /^[ \t]*:-+:[ \t]*$/, tableAlignLeft: /^[ \t]*:-+[ \t]*$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: Ot, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a4) => new RegExp(`^( {0,3}${a4})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: le((a4) => new RegExp(`^ {0,${a4}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}#`)), htmlBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}(?:</?(?:${Ve})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: le((a4) => new RegExp(`^ {0,${a4}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
 var on = /^(?:[ \t]*(?:\n|$))+/;
 var an = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
 var ln = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
@@ -3930,7 +3943,7 @@ var yt = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 var Ve = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 var Je = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", Ve).getRegex();
 var St = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-var Re = (a3, e, n = Pt.listInterruptsParagraph) => g(a3).replace("listInterrupt", n).replace(/bull/g, yt).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, e).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/html/g, Je).getRegex();
+var Re = (a4, e, n = Pt.listInterruptsParagraph) => g(a4).replace("listInterrupt", n).replace(/bull/g, yt).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, e).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/html/g, Je).getRegex();
 var xt = Re(St, ue);
 var cn = /^(?:bull |blockCode)/;
 var pn = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
@@ -3943,16 +3956,16 @@ var fn = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>
 var gn = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, yt).getRegex();
 var et = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 var kn = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", et).replace("tag", Ve).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
-var Ee = (a3, e = ue, n = false) => g(Ct).replace("hr", Le).replace("heading", e).replace("|lheading", "").replace(n ? "table" : "|table", n ? O.tableHeader : "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a3).replace("html", Je).getRegex();
+var Ee = (a4, e = ue, n = false) => g(Ct).replace("hr", Le).replace("heading", e).replace("|lheading", "").replace(n ? "table" : "|table", n ? O.tableHeader : "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a4).replace("html", Je).getRegex();
 var It = Ee(O.listInterruptsParagraph);
 var _t = Ee(O.listInterruptsParagraph, ue, true);
-function Lt(a3) {
-  return a3 === _t ? It : a3;
+function Lt(a4) {
+  return a4 === _t ? It : a4;
 }
 var tt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 var mn = Ee(tt);
 var bt = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
-var Et = (a3) => g(/^(first)(?:next)*/).replace("first", g(bt).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(bt).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a3).getRegex();
+var Et = (a4) => g(/^(first)(?:next)*/).replace("first", g(bt).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(bt).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a4).getRegex();
 var xn = Et(mn);
 var nt = { blockquote: xn, code: an, def: fn, fences: ln, heading: un, hr: Le, html: kn, lheading: xt, lheadingAfterDef: g(xt).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: gn, newline: on, paragraph: It, table: ge, text: dn };
 var bn = g(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/).replace("header", wt).replace("hr", Le).replace("heading", ue).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", tt).replace("html", Je).getRegex();
@@ -4014,227 +4027,227 @@ var Ht = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", qt).getRegex();
 var ir = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, Ht).getRegex();
 var st = { anyPunctuation: Gn, anyPunctuationOutsideCode: Wn, autolink: Un, blockSkip: Ln, br: $t, code: Pn, del: ge, delLDelim: ge, delRDelim: ge, emStrongLDelim: En, emStrongRDelimAst: Mn, emStrongRDelimUnd: Hn, escape: wn, link: er, nolink: nr, punctuation: Sn, reflink: tr, reflinkSearch: sr, tag: Kn, text: yn, url: ge };
 var or = { ...st, emStrongLDelim: zn, emStrongRDelimAst: qn, emStrongRDelimUnd: Fn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", _e).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", _e).getRegex() };
-function jt(a3) {
-  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a3 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a3 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a3 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", Ke ? "(?<![a-zA-Z])" : "").replace("protocol", rt).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", Ke ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
+function jt(a4) {
+  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a4 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a4 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a4 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", Ke ? "(?<![a-zA-Z])" : "").replace("protocol", rt).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", Ke ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
 }
-function Ft(a3) {
-  return g(a3).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
+function Ft(a4) {
+  return g(a4).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
 }
 var Oe = { ...st, emStrongRDelimAst: Bn, emStrongLDelim: An, delLDelim: Nn, delRDelim: Zn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", ir).replace("protocol", rt).replace("email", g(Ht).replace("@", "(@)").getRegex()).getRegex(), del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: jt(true) };
 var Nt = { ...Oe, br: g($t).replace("{2,}", "*").getRegex(), text: Ft(Oe.text) };
 var Xe = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", qt).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", rt).getRegex(), text: jt(false) };
 var ar = { ...Xe, text: Ft(Xe.text) };
-function vt(a3) {
-  if (a3.url === Oe.url) {
-    if (a3.text === Oe.text) return Xe;
-    if (a3.text === Nt.text) return ar;
+function vt(a4) {
+  if (a4.url === Oe.url) {
+    if (a4.text === Oe.text) return Xe;
+    if (a4.text === Nt.text) return ar;
   }
 }
 var Te = { normal: nt, gfm: Rn, pedantic: Tn };
 var J = { normal: st, gfm: Oe, breaks: Nt, pedantic: or };
 var lr = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-var Zt = (a3) => lr[a3];
-function D(a3, e) {
+var Zt = (a4) => lr[a4];
+function D(a4, e) {
   if (e) {
-    if (O.escapeTest.test(a3)) return a3.replace(O.escapeReplace, Zt);
-  } else if (O.escapeTestNoEncode.test(a3)) return a3.replace(O.escapeReplaceNoEncode, Zt);
-  return a3;
+    if (O.escapeTest.test(a4)) return a4.replace(O.escapeReplace, Zt);
+  } else if (O.escapeTestNoEncode.test(a4)) return a4.replace(O.escapeReplaceNoEncode, Zt);
+  return a4;
 }
-function Wt(a3) {
-  return O.numericCharacterReference.test(a3) ? a3.replace(O.numericCharacterReferenceOrAmpersand, (e, n, t) => {
-    if (n === void 0 && t === void 0) return "&amp;";
-    let s = n === void 0 ? Number.parseInt(t, 16) : Number.parseInt(n, 10);
+function Wt(a4) {
+  return O.numericCharacterReference.test(a4) ? a4.replace(O.numericCharacterReferenceOrAmpersand, (e, n, t2) => {
+    if (n === void 0 && t2 === void 0) return "&amp;";
+    let s = n === void 0 ? Number.parseInt(t2, 16) : Number.parseInt(n, 10);
     return s === 0 || s > 1114111 || s >= 55296 && s <= 57343 ? "�" : s === 38 ? "&amp;" : String.fromCodePoint(s);
-  }) : a3;
+  }) : a4;
 }
-function it(a3) {
+function it(a4) {
   try {
-    a3 = encodeURI(a3).replace(O.percentDecode, "%");
+    a4 = encodeURI(a4).replace(O.percentDecode, "%");
   } catch {
     return null;
   }
-  return a3;
+  return a4;
 }
-function $e(a3, e) {
-  let t = a3.replace(O.findPipe, (s, r, i) => {
+function $e(a4, e) {
+  let t2 = a4.replace(O.findPipe, (s, r, i) => {
     let o = r;
     for (; i[o - 1] === "\\"; ) o--;
     return (r - o) % 2 ? "|" : " |";
   }).split(O.splitPipe);
-  if (O.tableContent.test(t[0]) || t.shift(), t.length > 0 && !O.tableContent.test(t[t.length - 1]) && t.pop(), e) for (t.length > e && (t.length = e); t.length < e; ) t.push("");
-  for (let s = 0; s < t.length; s++) {
-    let r = t[s], i = r.search(O.tableContent);
+  if (O.tableContent.test(t2[0]) || t2.shift(), t2.length > 0 && !O.tableContent.test(t2[t2.length - 1]) && t2.pop(), e) for (t2.length > e && (t2.length = e); t2.length < e; ) t2.push("");
+  for (let s = 0; s < t2.length; s++) {
+    let r = t2[s], i = r.search(O.tableContent);
     if (i === -1) {
-      t[s] = "";
+      t2[s] = "";
       continue;
     }
     let o = r.length;
     for (; !O.tableContent.test(r[o - 1]); ) o--;
-    t[s] = r.slice(i, o).replace(O.slashPipe, "|");
+    t2[s] = r.slice(i, o).replace(O.slashPipe, "|");
   }
-  return t;
+  return t2;
 }
-function Q(a3, e) {
-  let n = a3.length;
-  for (; n > 0 && a3[n - 1] === e; ) n--;
-  return a3.slice(0, n);
+function Q(a4, e) {
+  let n = a4.length;
+  for (; n > 0 && a4[n - 1] === e; ) n--;
+  return a4.slice(0, n);
 }
-function ze(a3) {
-  let e = a3.length;
+function ze(a4) {
+  let e = a4.length;
   for (; e > 0; ) {
-    let n = a3.charCodeAt(e - 1);
+    let n = a4.charCodeAt(e - 1);
     if (n !== 32 && n !== 9 && n !== 10) break;
     e--;
   }
-  return a3.slice(0, e);
+  return a4.slice(0, e);
 }
-function ot(a3) {
-  let e = a3.split(`
+function ot(a4) {
+  let e = a4.split(`
 `), n = e.length - 1;
   for (; n >= 0 && O.blankLine.test(e[n]); ) n--;
-  return e.length - n <= 2 ? a3 : e.slice(0, n + 1).join(`
+  return e.length - n <= 2 ? a4 : e.slice(0, n + 1).join(`
 `);
 }
-function xe(a3, e = false) {
-  let n = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal, t = a3.trim().replace(n, " ").toLowerCase();
-  return t.includes("ı") ? t.split("ı").map((s) => s.toUpperCase().toLowerCase()).join("ı") : t.toUpperCase().toLowerCase();
+function xe(a4, e = false) {
+  let n = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal, t2 = a4.trim().replace(n, " ").toLowerCase();
+  return t2.includes("ı") ? t2.split("ı").map((s) => s.toUpperCase().toLowerCase()).join("ı") : t2.toUpperCase().toLowerCase();
 }
-function at(a3, e) {
-  if (a3.indexOf(e[0]) === -1 && a3.indexOf(e[1]) === -1) return -1;
+function at(a4, e) {
+  if (a4.indexOf(e[0]) === -1 && a4.indexOf(e[1]) === -1) return -1;
   let n = 0;
-  for (let t = 0; t < a3.length; t++) if (a3[t] === "\\") t++;
-  else if (a3[t] === e[0]) n++;
-  else if (a3[t] === e[1] && (n--, n < 0)) return t;
+  for (let t2 = 0; t2 < a4.length; t2++) if (a4[t2] === "\\") t2++;
+  else if (a4[t2] === e[0]) n++;
+  else if (a4[t2] === e[1] && (n--, n < 0)) return t2;
   return n > 0 ? -2 : -1;
 }
 var ur = `?!.,:*_'"~`;
-function cr(a3) {
-  return a3 >= 48 && a3 <= 57 || a3 >= 65 && a3 <= 90 || a3 >= 97 && a3 <= 122;
+function cr(a4) {
+  return a4 >= 48 && a4 <= 57 || a4 >= 65 && a4 <= 90 || a4 >= 97 && a4 <= 122;
 }
-function Ut(a3) {
-  let e = a3.length, n;
+function Ut(a4) {
+  let e = a4.length, n;
   for (; e > 0; ) {
-    let t = a3[e - 1];
-    if (t === ")") {
+    let t2 = a4[e - 1];
+    if (t2 === ")") {
       if (n === void 0) {
         n = 0;
-        for (let s = 0; s < e; s++) a3[s] === "(" ? n-- : a3[s] === ")" && n++;
+        for (let s = 0; s < e; s++) a4[s] === "(" ? n-- : a4[s] === ")" && n++;
       }
       if (n <= 0) break;
       n--, e--;
-    } else if (t === ";") {
+    } else if (t2 === ";") {
       let s = e - 2;
-      for (; s >= 0 && cr(a3.charCodeAt(s)); ) s--;
-      e = s >= 0 && s < e - 2 && a3[s] === "&" ? s : e - 1;
-    } else if (ur.includes(t)) e--;
+      for (; s >= 0 && cr(a4.charCodeAt(s)); ) s--;
+      e = s >= 0 && s < e - 2 && a4[s] === "&" ? s : e - 1;
+    } else if (ur.includes(t2)) e--;
     else break;
   }
   return e;
 }
 var te = /* @__PURE__ */ new WeakMap();
-function lt(a3) {
-  let e = { "*": -1, _: -1 }, n = -1, t = a3.length;
-  for (let s = 0; s < t; s++) {
-    let r = a3[s];
+function lt(a4) {
+  let e = { "*": -1, _: -1 }, n = -1, t2 = a4.length;
+  for (let s = 0; s < t2; s++) {
+    let r = a4[s];
     if (r !== "*" && r !== "_" && r !== "~") continue;
     let i = s === 0 ? `
-` : a3[s - 1], o = s + 1;
-    for (; o < t && a3[o] === r; ) o++;
+` : a4[s - 1], o = s + 1;
+    for (; o < t2 && a4[o] === r; ) o++;
     i !== " " && i !== "	" && i !== `
 ` && i !== "\r" && i !== "\f" && (r === "~" ? n = s : e[r] = s), s = o - 1;
   }
-  return { maskedSrc: a3, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: n };
+  return { maskedSrc: a4, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: n };
 }
-function Gt(a3) {
-  let e = { "*": [], _: [] }, n = { "*": [], _: [] }, t = a3.length;
-  for (let r = 0; r < t; r++) {
-    let i = a3[r];
+function Gt(a4) {
+  let e = { "*": [], _: [] }, n = { "*": [], _: [] }, t2 = a4.length;
+  for (let r = 0; r < t2; r++) {
+    let i = a4[r];
     if (i !== "*" && i !== "_") continue;
     let o = r === 0 ? `
-` : a3[r - 1], u = r + 1;
-    for (; u < t && a3[u] === i; ) u++;
+` : a4[r - 1], u2 = r + 1;
+    for (; u2 < t2 && a4[u2] === i; ) u2++;
     o !== " " && o !== "	" && o !== `
-` && o !== "\r" && o !== "\f" && (e[i].push(r), n[i].push(u - r)), r = u - 1;
+` && o !== "\r" && o !== "\f" && (e[i].push(r), n[i].push(u2 - r)), r = u2 - 1;
   }
   let s = { "*": [], _: [] };
   for (let r of ["*", "_"]) {
-    let i = n[r], o = new Array(i.length), u = 0;
-    for (let c = i.length - 1; c >= 0; c--) u += i[c], o[c] = u;
+    let i = n[r], o = new Array(i.length), u2 = 0;
+    for (let c = i.length - 1; c >= 0; c--) u2 += i[c], o[c] = u2;
     s[r] = o;
   }
   return { closerRunStarts: e, closerCharSuffix: s };
 }
-function Qt(a3, e, n) {
-  let t = e === void 0 ? {} : lt(e);
-  n && (t.tag = n);
-  let s = te.get(a3);
-  s ? s.push(t) : te.set(a3, [t]);
+function Qt(a4, e, n) {
+  let t2 = e === void 0 ? {} : lt(e);
+  n && (t2.tag = n);
+  let s = te.get(a4);
+  s ? s.push(t2) : te.set(a4, [t2]);
 }
-function Kt(a3) {
-  let e = te.get(a3);
-  e && (e.pop(), e.length === 0 && te.delete(a3));
+function Kt(a4) {
+  let e = te.get(a4);
+  e && (e.pop(), e.length === 0 && te.delete(a4));
 }
-function Me(a3, e, n) {
-  let t = te.get(a3)?.at(-1);
-  return t?.maskedSrc === e ? t.lastPossibleEmStrongCloserIndex[n] : lt(e).lastPossibleEmStrongCloserIndex[n];
+function Me(a4, e, n) {
+  let t2 = te.get(a4)?.at(-1);
+  return t2?.maskedSrc === e ? t2.lastPossibleEmStrongCloserIndex[n] : lt(e).lastPossibleEmStrongCloserIndex[n];
 }
-function Xt(a3, e, n, t) {
-  let s = te.get(a3)?.at(-1), r;
+function Xt(a4, e, n, t2) {
+  let s = te.get(a4)?.at(-1), r;
   s && s.maskedSrc === e ? (s.closerRunIndex || (s.closerRunIndex = Gt(e)), r = s.closerRunIndex) : r = Gt(e);
-  let i = r.closerRunStarts[n], o = 0, u = i.length;
-  for (; o < u; ) {
-    let c = o + u >>> 1;
-    i[c] < t ? o = c + 1 : u = c;
+  let i = r.closerRunStarts[n], o = 0, u2 = i.length;
+  for (; o < u2; ) {
+    let c = o + u2 >>> 1;
+    i[c] < t2 ? o = c + 1 : u2 = c;
   }
   return o < i.length ? r.closerCharSuffix[n][o] : 0;
 }
-function Be(a3, e) {
-  let n = te.get(a3)?.at(-1);
+function Be(a4, e) {
+  let n = te.get(a4)?.at(-1);
   return n?.maskedSrc === e ? n.lastPossibleDelCloserIndex : lt(e).lastPossibleDelCloserIndex;
 }
-function ut(a3, e) {
-  let n = te.get(a3)?.at(-1)?.tag;
+function ut(a4, e) {
+  let n = te.get(a4)?.at(-1)?.tag;
   return n && n.currentSrc === e ? n : void 0;
 }
-function we(a3, e) {
-  let n = a3.lastGt ?? (a3.lastGt = a3.src.lastIndexOf(">"));
+function we(a4, e) {
+  let n = a4.lastGt ?? (a4.lastGt = a4.src.lastIndexOf(">"));
   if (n <= e) return false;
-  let t = a3.src, s = t.charCodeAt(e + 1);
-  return s === 63 ? (a3.lastPiEnd ?? (a3.lastPiEnd = t.lastIndexOf("?>"))) >= e + 2 : s === 33 ? t.charCodeAt(e + 2) === 45 && t.charCodeAt(e + 3) === 45 ? (a3.lastCommentEnd ?? (a3.lastCommentEnd = t.lastIndexOf("-->"))) >= e + 2 : t.startsWith("<![CDATA[", e) ? (a3.lastCdataEnd ?? (a3.lastCdataEnd = t.lastIndexOf("]]>"))) >= e + 9 : n >= e + 3 : true;
+  let t2 = a4.src, s = t2.charCodeAt(e + 1);
+  return s === 63 ? (a4.lastPiEnd ?? (a4.lastPiEnd = t2.lastIndexOf("?>"))) >= e + 2 : s === 33 ? t2.charCodeAt(e + 2) === 45 && t2.charCodeAt(e + 3) === 45 ? (a4.lastCommentEnd ?? (a4.lastCommentEnd = t2.lastIndexOf("-->"))) >= e + 2 : t2.startsWith("<![CDATA[", e) ? (a4.lastCdataEnd ?? (a4.lastCdataEnd = t2.lastIndexOf("]]>"))) >= e + 9 : n >= e + 3 : true;
 }
-function De(a3, e = 0) {
-  let n = e, t = "";
-  for (let s of a3) if (s === "	") {
+function De(a4, e = 0) {
+  let n = e, t2 = "";
+  for (let s of a4) if (s === "	") {
     let r = 4 - n % 4;
-    t += " ".repeat(r), n += r;
-  } else t += s, n++;
-  return t;
+    t2 += " ".repeat(r), n += r;
+  } else t2 += s, n++;
+  return t2;
 }
-function ct(a3, e, n) {
-  let t = n.blockquoteFenceClose.exec(a3)?.[1];
-  return t && t[0] === e[0] && t.length >= e.length;
+function ct(a4, e, n) {
+  let t2 = n.blockquoteFenceClose.exec(a4)?.[1];
+  return t2 && t2[0] === e[0] && t2.length >= e.length;
 }
-function Vt(a3, e) {
-  let n = 0, t = 0;
-  for (; a3[t] === " " || a3[t] === "	"; ) {
-    let s = a3[t] === "	" ? 4 - n % 4 : 1;
-    if (n + s > e) return n < e ? " ".repeat(n + s - e) + a3.slice(t + 1) : a3.slice(t);
-    n += s, t++;
+function Vt(a4, e) {
+  let n = 0, t2 = 0;
+  for (; a4[t2] === " " || a4[t2] === "	"; ) {
+    let s = a4[t2] === "	" ? 4 - n % 4 : 1;
+    if (n + s > e) return n < e ? " ".repeat(n + s - e) + a4.slice(t2 + 1) : a4.slice(t2);
+    n += s, t2++;
   }
-  return a3.slice(t);
+  return a4.slice(t2);
 }
-function Jt(a3) {
+function Jt(a4) {
   let e = "", n = 0;
-  for (let t = 0; t < a3.length; t++) {
-    let s = a3[t], r = "", i = 0, o = 0, u = 0, c = 0, l = 0;
-    for (; l < s.length && u < c + 4; l++) if (s[l] === " " || s[l] === "	") u += s[l] === " " ? 1 : 4 - u % 4;
-    else if (s[l] === ">" && (!e || i < n)) r += " ".repeat(u - r.length) + ">", u++, i++, o = l + 1, c = u + +(s[o] === " " || s[o] === "	");
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    let s = a4[t2], r = "", i = 0, o = 0, u2 = 0, c = 0, l = 0;
+    for (; l < s.length && u2 < c + 4; l++) if (s[l] === " " || s[l] === "	") u2 += s[l] === " " ? 1 : 4 - u2 % 4;
+    else if (s[l] === ">" && (!e || i < n)) r += " ".repeat(u2 - r.length) + ">", u2++, i++, o = l + 1, c = u2 + +(s[o] === " " || s[o] === "	");
     else break;
     i !== n && (e = "");
-    let h = i ? r + " ".repeat(u - r.length) + s.slice(l) : s, p = h.slice(c);
+    let h = i ? r + " ".repeat(u2 - r.length) + s.slice(l) : s, p = h.slice(c);
     if (e) {
       if (!ct(p, e, O)) {
-        s[o] === "	" && r.length % 4 !== 3 && (r += " ".repeat(4 - r.length % 4), o++), a3[t] = r + s.slice(o);
+        s[o] === "	" && r.length % 4 !== 3 && (r += " ".repeat(4 - r.length % 4), o++), a4[t2] = r + s.slice(o);
         continue;
       }
       e = "";
@@ -4242,122 +4255,122 @@ function Jt(a3) {
       if (O.blockquoteListItemStart.test(p)) break;
       e = O.blockquoteFenceOpen.exec(p)?.[1] ?? "", n = i;
     }
-    a3[t] = h;
+    a4[t2] = h;
   }
 }
 var Ne = J.normal.tag;
 var ht = J.normal.autolink;
-function pr(a3, e) {
+function pr(a4, e) {
   let n = "";
-  for (let t = 0; t < a3.length; t++) {
-    if (a3[t] === "`") {
-      let s = e.inline.code.exec(a3.slice(t));
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    if (a4[t2] === "`") {
+      let s = e.inline.code.exec(a4.slice(t2));
       if (s) {
-        n += s[0], t += s[0].length - 1;
+        n += s[0], t2 += s[0].length - 1;
         continue;
       }
     }
-    if (a3[t] === "\\" && (a3[t + 1] === "[" || a3[t + 1] === "]")) {
-      n += a3[t + 1], t++;
+    if (a4[t2] === "\\" && (a4[t2 + 1] === "[" || a4[t2 + 1] === "]")) {
+      n += a4[t2 + 1], t2++;
       continue;
     }
-    n += a3[t];
+    n += a4[t2];
   }
   return n;
 }
-function Yt(a3, e, n, t, s) {
-  let r = e.href, i = e.title || null, o = pr(a3[1], s), u = a3[0].charAt(0) === "!", c = t.state.inLink, l = t.state.linkEmitted, h = t.state.inRawBlock;
-  t.state.inLink = true, t.state.linkEmitted = false;
-  let p = t.inlineTokens(a3[1]), f = t.state.linkEmitted;
-  if (t.state.linkEmitted = l, t.state.inLink = c, !u) {
+function Yt(a4, e, n, t2, s) {
+  let r = e.href, i = e.title || null, o = pr(a4[1], s), u2 = a4[0].charAt(0) === "!", c = t2.state.inLink, l = t2.state.linkEmitted, h = t2.state.inRawBlock;
+  t2.state.inLink = true, t2.state.linkEmitted = false;
+  let p = t2.inlineTokens(a4[1]), f = t2.state.linkEmitted;
+  if (t2.state.linkEmitted = l, t2.state.inLink = c, !u2) {
     if (f) {
-      t.state.inRawBlock = h;
+      t2.state.inRawBlock = h;
       return;
     }
-    t.state.linkEmitted = true;
+    t2.state.linkEmitted = true;
   }
-  return { type: u ? "image" : "link", raw: n, href: r, title: i, text: o, tokens: p };
+  return { type: u2 ? "image" : "link", raw: n, href: r, title: i, text: o, tokens: p };
 }
-function hr(a3, e, n, t) {
-  let s = n.other.indentCodeCompensation.exec(a3);
+function hr(a4, e, n, t2) {
+  let s = n.other.indentCodeCompensation.exec(a4);
   if (s === null) return e;
   let r = s[1].length;
   return e.split(`
 `).map((i) => {
     let o = n.other.beginningSpace.exec(i);
     if (o === null) return i;
-    let [u] = o, c = u.indexOf("	");
+    let [u2] = o, c = u2.indexOf("	");
     if (c !== -1 && c < r) {
-      if (t) return " ".repeat(4 - r) + i.slice(c + 1);
-      if (a3[r] === "~") return i;
+      if (t2) return " ".repeat(4 - r) + i.slice(c + 1);
+      if (a4[r] === "~") return i;
     }
-    return i.slice(Math.min(u.length, r));
+    return i.slice(Math.min(u2.length, r));
   }).join(`
 `);
 }
-function qe(a3, e, n) {
-  return a3.includes("	") ? a3.replace(n.leadingSpaceTab, (t) => De(t, e)) : a3;
+function qe(a4, e, n) {
+  return a4.includes("	") ? a4.replace(n.leadingSpaceTab, (t2) => De(t2, e)) : a4;
 }
-function He(a3) {
-  let e = a3.indexOf(`
+function He(a4) {
+  let e = a4.indexOf(`
 `);
-  return e < 0 ? a3 : a3.slice(0, e);
+  return e < 0 ? a4 : a4.slice(0, e);
 }
-function en(a3, e, n) {
-  let t = e.listTextInterrupt.exec(a3);
-  return !t || n && t[0] === "|";
+function en(a4, e, n) {
+  let t2 = e.listTextInterrupt.exec(a4);
+  return !t2 || n && t2[0] === "|";
 }
-function tn(a3, e, { other: n }) {
-  if (a3 === "?") return a3;
-  if (a3) return ct(e, a3, n) ? "" : a3;
-  let t = 0;
-  for (; t < 3 && e[t] === " "; ) t++;
-  return e[t] === "<" || e[t] === ">" || n.blockquoteListItemStart.test(e) ? "?" : e[t] !== "`" && e[t] !== "~" ? "" : n.blockquoteFenceOpen.exec(e)?.[1] ?? "";
+function tn(a4, e, { other: n }) {
+  if (a4 === "?") return a4;
+  if (a4) return ct(e, a4, n) ? "" : a4;
+  let t2 = 0;
+  for (; t2 < 3 && e[t2] === " "; ) t2++;
+  return e[t2] === "<" || e[t2] === ">" || n.blockquoteListItemStart.test(e) ? "?" : e[t2] !== "`" && e[t2] !== "~" ? "" : n.blockquoteFenceOpen.exec(e)?.[1] ?? "";
 }
-function dr(a3, e, n, t, s) {
+function dr(a4, e, n, t2, s) {
   let r = n.split(`
 `), i = 0, o = 0;
-  for (let u of a3) {
-    if (!e.startsWith(u.raw, i)) return;
-    let c = o, l = u.raw.split(`
+  for (let u2 of a4) {
+    if (!e.startsWith(u2.raw, i)) return;
+    let c = o, l = u2.raw.split(`
 `);
-    if (i += u.raw.length, o += l.length - 1, u.type !== "code" || u.codeBlockStyle === "indented") continue;
+    if (i += u2.raw.length, o += l.length - 1, u2.type !== "code" || u2.codeBlockStyle === "indented") continue;
     let h = l.at(-1) ? l : l.slice(0, -1), p = s.blockquoteFenceOpen.exec(h[0])?.[1], f = s.blockquoteFenceClose.exec(h.at(-1))?.[1];
     if (!p) continue;
-    let d = s.indentCodeCompensation.exec(u.raw)?.[1].length ?? 0, P = r.slice(c + 1, c + h.length - (f?.[0] === p[0] && f.length >= p.length ? 1 : 0));
-    if (!P.some((L) => L.includes("	"))) continue;
-    let x = P.map((L) => Vt(L, t + d)).join(`
+    let d = s.indentCodeCompensation.exec(u2.raw)?.[1].length ?? 0, P = r.slice(c + 1, c + h.length - (f?.[0] === p[0] && f.length >= p.length ? 1 : 0));
+    if (!P.some((L2) => L2.includes("	"))) continue;
+    let x = P.map((L2) => Vt(L2, t2 + d)).join(`
 `);
-    u.text = !x || x.endsWith(`
+    u2.text = !x || x.endsWith(`
 `) ? x + `
 ` : x;
   }
 }
-function nn(a3, e, n) {
-  let t = a3, s;
-  for (; !e.test(t) && (s = n.other.nestedBlockMarker.exec(t)); ) t = t.slice(s[0].length);
-  return t;
+function nn(a4, e, n) {
+  let t2 = a4, s;
+  for (; !e.test(t2) && (s = n.other.nestedBlockMarker.exec(t2)); ) t2 = t2.slice(s[0].length);
+  return t2;
 }
-function rn(a3, e, n, t, s) {
+function rn(a4, e, n, t2, s) {
   if (!e.includes("<")) return false;
-  let r = t.inline.tag === Ne, i = t.inline.autolink === ht, o = r || i ? ut(s, a3) ?? { src: a3, currentSrc: a3 } : void 0, u = o ? o.src.length - a3.length : 0, c = o ? o.lastGt ?? (o.lastGt = o.src.lastIndexOf(">")) : 0;
-  if (r && i && c <= u + n) return false;
+  let r = t2.inline.tag === Ne, i = t2.inline.autolink === ht, o = r || i ? ut(s, a4) ?? { src: a4, currentSrc: a4 } : void 0, u2 = o ? o.src.length - a4.length : 0, c = o ? o.lastGt ?? (o.lastGt = o.src.lastIndexOf(">")) : 0;
+  if (r && i && c <= u2 + n) return false;
   for (let l = 0; l < e.length; l++) {
     if (e[l] === "\\") {
       l++;
       continue;
     }
     if (e[l] === "`") {
-      let d = t.inline.code.exec(e.slice(l));
+      let d = t2.inline.code.exec(e.slice(l));
       if (d) {
         l += d[0].length - 1;
         continue;
       }
     }
     if (e[l] !== "<") continue;
-    let h = u + n + l;
+    let h = u2 + n + l;
     if (r && i && c <= h) return false;
-    let p = a3.slice(n + l), f = (!r || we(o, h) ? t.inline.tag.exec(p) : null) || (!i || c > h ? t.inline.autolink.exec(p) : null);
+    let p = a4.slice(n + l), f = (!r || we(o, h) ? t2.inline.tag.exec(p) : null) || (!i || c > h ? t2.inline.autolink.exec(p) : null);
     if (f) {
       if (f[0].length > e.length - l) return true;
       l += f[0].length - 1;
@@ -4365,26 +4378,26 @@ function rn(a3, e, n, t, s) {
   }
   return false;
 }
-function pt(a3) {
-  if (!a3) return false;
-  let e = a3.length - 1;
-  for (; e >= 0 && a3[e].type === "space"; ) {
-    if (a3[e].raw.includes(`
+function pt(a4) {
+  if (!a4) return false;
+  let e = a4.length - 1;
+  for (; e >= 0 && a4[e].type === "space"; ) {
+    if (a4[e].raw.includes(`
 `)) return false;
     e--;
   }
-  let n = a3[e];
+  let n = a4[e];
   return !n || n.raw.endsWith(`
 `) ? false : n.type === "paragraph" || n.type === "text" || n.type === "def" ? true : n.type === "list" ? pt(n.items.at(-1)?.tokens) : n.type === "blockquote" ? pt(n.tokens) : false;
 }
-function je(a3, e) {
-  return e?.lineColumn?.(a3.length - a3.indexOf(`
+function je(a4, e) {
+  return e?.lineColumn?.(a4.length - a4.indexOf(`
 `) - 1) === -1;
 }
-function Fe(a3, e) {
-  if (!a3 || !e.other.tableDelimiter.test(a3[2])) return;
-  let n = $e(a3[1]), t = $e(a3[2]);
-  if (n.length === t.length) return [n, t];
+function Fe(a4, e) {
+  if (!a4 || !e.other.tableDelimiter.test(a4[2])) return;
+  let n = $e(a4[1]), t2 = $e(a4[2]);
+  if (n.length === t2.length) return [n, t2];
 }
 var fr = /* @__PURE__ */ new Set(["code", "heading", "hr", "html", "table"]);
 var w = class a {
@@ -4401,16 +4414,16 @@ var w = class a {
   code(e) {
     let n = this.lexer?.state.lastToken?.type;
     if (!this.options.pedantic && (n === "def" || this.options.gfm && (n === "paragraph" || n === "text"))) return;
-    let t = this.rules.block.code.exec(e);
-    if (t) {
-      let s = this.options.pedantic ? t[0] : ot(t[0]), r = s.replace(this.rules.other.codeRemoveIndent, "");
+    let t2 = this.rules.block.code.exec(e);
+    if (t2) {
+      let s = this.options.pedantic ? t2[0] : ot(t2[0]), r = s.replace(this.rules.other.codeRemoveIndent, "");
       return { type: "code", raw: s, codeBlockStyle: "indented", text: r };
     }
   }
   fences(e) {
     let n = this.rules.block.fences.exec(e);
     if (n) {
-      let t = n[0], s = hr(t, n[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      let t2 = n[0], s = hr(t2, n[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
       n[3] !== void 0 && (s === "" || s.endsWith(`
 `)) && (s += `
 `);
@@ -4421,19 +4434,19 @@ var w = class a {
         for (; o > i && (r[o - 1] === " " || r[o - 1] === "	"); ) o--;
         r = r.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
       }
-      return { type: "code", raw: t, lang: r, text: s };
+      return { type: "code", raw: t2, lang: r, text: s };
     }
   }
   heading(e) {
     let n = this.rules.block.heading.exec(e);
     if (n) {
-      let t = n[2].trim();
-      if (this.rules.other.endingHash.test(t)) {
-        let s = Q(t, "#");
-        (this.options.pedantic || !s || this.rules.other.endingSpaceTabChar.test(s)) && (t = s.trim());
+      let t2 = n[2].trim();
+      if (this.rules.other.endingHash.test(t2)) {
+        let s = Q(t2, "#");
+        (this.options.pedantic || !s || this.rules.other.endingSpaceTabChar.test(s)) && (t2 = s.trim());
       }
       return { type: "heading", raw: Q(n[0], `
-`), depth: n[1].length, text: t, tokens: this.lexer.inline(t) };
+`), depth: n[1].length, text: t2, tokens: this.lexer.inline(t2) };
     }
   }
   hr(e) {
@@ -4444,36 +4457,36 @@ var w = class a {
   blockquote(e) {
     let n = this.rules.block.blockquote.exec(e);
     if (n) {
-      let t = Q(n[0], `
+      let t2 = Q(n[0], `
 `).split(`
-`), s = t.length, r = [], i = [], { pedantic: o, gfm: u } = this.options, c = u && !o, { state: l } = this.lexer, { other: h } = this.rules, { top: p, lineColumn: f, inBlockquote: d, lastToken: P } = l, x = n[0].includes("	"), L = f && x ? /* @__PURE__ */ new Map() : void 0, $ = 0, k = 0, E = 0, m, z = "";
-      l.inBlockquote = true, l.lineColumn = L && ((b) => L.get($ - 1 - b) ?? 0);
+`), s = t2.length, r = [], i = [], { pedantic: o, gfm: u2 } = this.options, c = u2 && !o, { state: l } = this.lexer, { other: h } = this.rules, { top: p, lineColumn: f, inBlockquote: d, lastToken: P } = l, x = n[0].includes("	"), L2 = f && x ? /* @__PURE__ */ new Map() : void 0, $ = 0, k = 0, E = 0, m, z2 = "";
+      l.inBlockquote = true, l.lineColumn = L2 && ((b) => L2.get($ - 1 - b) ?? 0);
       try {
         for (; k < s; ) {
           let b = m ? s : k;
-          for (; b < s && !h.blockquoteStart.test(t[b]) && !(b > k && c && h.tableDelimiterRow.test(t[b])); ) b++;
-          for (; b < s && h.blockquoteStart.test(t[b]); ) b++;
-          let R = t.slice(k, b);
-          x && !m && p && !d && Jt(R);
+          for (; b < s && !h.blockquoteStart.test(t2[b]) && !(b > k && c && h.tableDelimiterRow.test(t2[b])); ) b++;
+          for (; b < s && h.blockquoteStart.test(t2[b]); ) b++;
+          let R2 = t2.slice(k, b);
+          x && !m && p && !d && Jt(R2);
           let S = E;
-          for (let I = 0; I < R.length; I++) {
-            let y = R[I];
+          for (let I = 0; I < R2.length; I++) {
+            let y = R2[I];
             if (y[0] === ">" || h.blockquoteStart.test(y)) {
               let T = y.indexOf(">") + 1;
               y = y.slice(T);
               let F = y[0] === " " || y[0] === "	";
               if (x) {
-                let A = (f?.(e.length - S) ?? 0) + T;
-                y[0] === "	" && m?.type !== "blockquote" && (y = qe(y, A, h)), L?.set($, A + Number(F));
+                let A2 = (f?.(e.length - S) ?? 0) + T;
+                y[0] === "	" && m?.type !== "blockquote" && (y = qe(y, A2, h)), L2?.set($, A2 + Number(F));
               }
               F && (y = y.slice(1));
             } else !m && I && h.listSetextUnderline.test(y) ? y = "    " + y.trimStart() : m?.type === "list" && c && h.tableDelimiterRow.test(y) && (y = y.trimStart());
-            S += t[k + I].length + 1, $ += y.length + 1, R[I] = y;
+            S += t2[k + I].length + 1, $ += y.length + 1, R2[I] = y;
           }
-          let M = R.join(`
+          let M = R2.join(`
 `);
           if (m) {
-            let I = m.raw + z, y = I + `
+            let I = m.raw + z2, y = I + `
 ` + M;
             l.lastToken = i.at(-1), l.top = p;
             let T = this[m.type](y);
@@ -4482,20 +4495,20 @@ var w = class a {
 `).length - 1;
             if (m.type === "blockquote") {
               y.slice(T.raw.length) === `
-` && (F = R.length);
-              let A = r.pop();
-              r.push(A.slice(0, Math.max(0, A.length - z.length - m.text.length)) + T.text);
+` && (F = R2.length);
+              let A2 = r.pop();
+              r.push(A2.slice(0, Math.max(0, A2.length - z2.length - m.text.length)) + T.text);
             }
-            for (let A = 0; A < F; A++) {
-              let pe = t[k++];
-              E += pe.length + 1, m.type === "list" && r.push(h.blockquoteStart.test(pe) ? R[A] : pe);
+            for (let A2 = 0; A2 < F; A2++) {
+              let pe = t2[k++];
+              E += pe.length + 1, m.type === "list" && r.push(h.blockquoteStart.test(pe) ? R2[A2] : pe);
             }
-            if (m = void 0, k === s || !h.blockquoteStart.test(t[k])) break;
+            if (m = void 0, k === s || !h.blockquoteStart.test(t2[k])) break;
             continue;
           }
           if (k = b, E = S, r.push(M), l.top = true, l.lastToken = P, this.lexer.blockTokens(M, i, true), b === s) break;
           let C = i.length - 1;
-          if (z = "", !o) for (; i[C]?.type === "space"; ) z = i[C--].raw + z;
+          if (z2 = "", !o) for (; i[C]?.type === "space"; ) z2 = i[C--].raw + z2;
           let G = i[C]?.type;
           if (fr.has(G) || G === "list" && !o && !pt(i[C].items.at(-1)?.tokens)) break;
           (G === "blockquote" || G === "list") && (m = i[C], i.length = C);
@@ -4508,37 +4521,37 @@ var w = class a {
     }
   }
   list(e) {
-    let { block: n, other: t } = this.rules, s = n.list.exec(e);
+    let { block: n, other: t2 } = this.rules, s = n.list.exec(e);
     if (s) {
-      let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u } = this.options, c = u && !o;
-      if (!o && r.lastToken?.type === "text" && !t.listInterruptsParagraph.test(e)) return;
-      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
+      let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u2 } = this.options, c = u2 && !o;
+      if (!o && r.lastToken?.type === "text" && !t2.listInterruptsParagraph.test(e)) return;
+      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t2.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L2 = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
       for (; e && (s = d.exec(e)) && !n.hr.test(e); ) {
-        let b = "", R, S = P?.(e.length) ?? 0, M = e;
+        let b = "", R2, S = P?.(e.length) ?? 0, M = e;
         e = e.slice(s[0].length);
-        let C = He(s[2]), G = s[1].length, I = o ? De(C, G) : qe(C, S + G, t), y = t.blankLine.test(I), T = y ? He(e) : "", F = y ? 1 : I.search(t.nonSpaceChar);
+        let C = He(s[2]), G = s[1].length, I = o ? De(C, G) : qe(C, S + G, t2), y = t2.blankLine.test(I), T = y ? He(e) : "", F = y ? 1 : I.search(t2.nonSpaceChar);
         F > 4 && (F = 1);
-        let A = o ? 2 : G + F;
-        if (o ? b = I.replace(t.leadingSpaceTab, "") : y || (I = I.slice(F), b = I), y && t.blankLine.test(T)) do
+        let A2 = o ? 2 : G + F;
+        if (o ? b = I.replace(t2.leadingSpaceTab, "") : y || (I = I.slice(F), b = I), y && t2.blankLine.test(T)) do
           e = e.slice(T.length + 1), T = He(e);
-        while (e && t.blankLine.test(T));
+        while (e && t2.blankLine.test(T));
         else if (e) {
-          let he = t.nextBulletRegex(A), de = t.hrRegex(A), gt = t.fencesBeginRegex(A), kt = (o ? t.pedanticHeadingBeginRegex : t.headingBeginRegex)(A), mt = t.htmlBeginRegex(A), sn = t.blockquoteBeginRegex(A), re = false, B = o ? -2 : -1, be = 0, ye = 0, Se = "";
+          let he = t2.nextBulletRegex(A2), de = t2.hrRegex(A2), gt = t2.fencesBeginRegex(A2), kt = (o ? t2.pedanticHeadingBeginRegex : t2.headingBeginRegex)(A2), mt = t2.htmlBeginRegex(A2), sn = t2.blockquoteBeginRegex(A2), re = false, B = o ? -2 : -1, be = 0, ye = 0, Se = "";
           for (; e; ) {
             let ve = He(e);
-            if (T = o ? ve.replace(t.listReplaceNesting, "  ") : ve, he.test(T) || sn.test(T) || gt.test(T) || kt.test(T) || mt.test(T) || de.test(T)) break;
-            let se = o ? T : qe(T, 0, t);
-            if (se.search(t.nonSpaceChar) >= A || t.blankLine.test(T)) b += `
-` + se.slice(A), re = false;
+            if (T = o ? ve.replace(t2.listReplaceNesting, "  ") : ve, he.test(T) || sn.test(T) || gt.test(T) || kt.test(T) || mt.test(T) || de.test(T)) break;
+            let se = o ? T : qe(T, 0, t2);
+            if (se.search(t2.nonSpaceChar) >= A2 || t2.blankLine.test(T)) b += `
+` + se.slice(A2), re = false;
             else {
               if (y) break;
-              let ee = c && t.tableDelimiterRow.test(T);
+              let ee = c && t2.tableDelimiterRow.test(T);
               if (!o && !re) {
                 let N = false, W = "";
                 for (let v of b.slice(ye).split(`
 `)) {
                   if (Se = tn(Se, v, this.rules), B === -2) continue;
-                  let oe = v.search(t.nonSpaceChar);
+                  let oe = v.search(t2.nonSpaceChar);
                   if (ye += v.length + 1, W && (oe < 0 || oe >= B)) {
                     W = tn(W, v.slice(B), this.rules);
                     continue;
@@ -4549,22 +4562,22 @@ var w = class a {
                   }
                   if (N && oe >= B + 4) continue;
                   if (N = false, B >= 0 && oe >= 0) {
-                    let U = v.slice(oe);
-                    if (oe >= B + 4 || en(U, t, ee) || ee && t.blockquoteListItemStart.test(U) && !t.listInterruptsParagraph.test(U)) continue;
+                    let U2 = v.slice(oe);
+                    if (oe >= B + 4 || en(U2, t2, ee) || ee && t2.blockquoteListItemStart.test(U2) && !t2.listInterruptsParagraph.test(U2)) continue;
                   }
                   B = -1;
-                  let X = ee ? De(v, S + A) : v, ae = X.includes("	") ? X : nn(X, de, this.rules), Ce = ae.search(t.nonSpaceChar);
+                  let X = ee ? De(v, S + A2) : v, ae = X.includes("	") ? X : nn(X, de, this.rules), Ce = ae.search(t2.nonSpaceChar);
                   if (Ce < 0) continue;
                   let Ie = ae.slice(Ce);
-                  if (Ce < 4 && en(Ie, t, ee)) {
+                  if (Ce < 4 && en(Ie, t2, ee)) {
                     B = X.length - Ie.length;
-                    let U = X.indexOf(">");
-                    ee && U >= 0 && U < B && (B = U), be = ae === X ? B + 4 : 0;
-                  } else if (ee && ae !== X && !t.blockquoteStart.test(X)) {
+                    let U2 = X.indexOf(">");
+                    ee && U2 >= 0 && U2 < B && (B = U2), be = ae === X ? B + 4 : 0;
+                  } else if (ee && ae !== X && !t2.blockquoteStart.test(X)) {
                     if (Ie[0] === "<") {
-                      let U = ae + b.slice(ye - 1);
-                      n.html.exec(U)?.[0] === U && (W = "?");
-                    } else W = t.blockquoteFenceOpen.exec(ae)?.[1] ?? "";
+                      let U2 = ae + b.slice(ye - 1);
+                      n.html.exec(U2)?.[0] === U2 && (W = "?");
+                    } else W = t2.blockquoteFenceOpen.exec(ae)?.[1] ?? "";
                     B = X.length - ae.length, be = 0, N = true;
                   } else Ce < 4 && "`~<".includes(Ie[0]) && (B = -2);
                 }
@@ -4573,74 +4586,74 @@ var w = class a {
               }
               let ie = I;
               if (!o && !b.includes(`
-`) && !I.includes("	") && (ie = nn(I, de, this.rules), t.blankLine.test(ie))) break;
-              let Ze = !re && ie.replace(t.tabCharGlobal, "    ").search(t.nonSpaceChar) >= 4;
+`) && !I.includes("	") && (ie = nn(I, de, this.rules), t2.blankLine.test(ie))) break;
+              let Ze = !re && ie.replace(t2.tabCharGlobal, "    ").search(t2.nonSpaceChar) >= 4;
               if (!re) {
                 if (Ze && B < 0 || gt.test(ie) || kt.test(ie) || mt.test(ie) || de.test(ie)) break;
                 if (!o) {
-                  let N = I.replace(t.nestedContainerMarkers, "");
+                  let N = I.replace(t2.nestedContainerMarkers, "");
                   if (n.fences.test(N) || n.heading.test(N) || n.hr.test(N)) break;
                 }
               }
-              let Ge = !o && t.listSetextUnderline.test(T) && (Ze || re || !T.includes("	") && n.lheading.test(`${I}
+              let Ge = !o && t2.listSetextUnderline.test(T) && (Ze || re || !T.includes("	") && n.lheading.test(`${I}
 ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
-              ee && ((R ?? (R = /* @__PURE__ */ new Set())).add(b.length + 1), Ge = T.trimStart());
+              ee && ((R2 ?? (R2 = /* @__PURE__ */ new Set())).add(b.length + 1), Ge = T.trimStart());
               let We = !o && !re && se.startsWith("    ") ? n.list.exec(I) : null;
               if (We?.[2]) {
-                let N = We[1].length, W = qe(We[2], N, t), v = W.search(t.nonSpaceChar);
-                v > 0 && v <= 4 && !t.nestedBlockMarker.test(W.slice(v)) && se.search(t.nonSpaceChar) >= N + v && t.listInterruptsParagraph.test(se.slice(N + v)) && (Ge = `    ${se}`);
+                let N = We[1].length, W = qe(We[2], N, t2), v = W.search(t2.nonSpaceChar);
+                v > 0 && v <= 4 && !t2.nestedBlockMarker.test(W.slice(v)) && se.search(t2.nonSpaceChar) >= N + v && t2.listInterruptsParagraph.test(se.slice(N + v)) && (Ge = `    ${se}`);
               }
               b += `
 ` + Ge, ye = b.length + 1, re = true;
             }
-            y = t.blankLine.test(T), e = e.slice(ve.length + 1), I = se.slice(A);
+            y = t2.blankLine.test(T), e = e.slice(ve.length + 1), I = se.slice(A2);
           }
         }
         let pe = M.slice(0, M.length - e.length);
-        if (f.loose || (f.loose = $, $ = t.doubleBlankLine.test(pe)), R || c && b.includes("	") && b.split(`
-`).some((he) => t.tableDelimiterRow.test(he.trimStart().replace(t.nestedContainerMarkers, "")))) {
+        if (f.loose || (f.loose = $, $ = t2.doubleBlankLine.test(pe)), R2 || c && b.includes("	") && b.split(`
+`).some((he) => t2.tableDelimiterRow.test(he.trimStart().replace(t2.nestedContainerMarkers, "")))) {
           let he = f.items.length;
-          L[he] = (de) => R?.has(f.items[he].text.length - de) ? -1 : S + A;
+          L2[he] = (de) => R2?.has(f.items[he].text.length - de) ? -1 : S + A2;
         }
-        f.items.push({ type: "list_item", raw: pe, task: !!u && t.listIsTask.test(b), loose: false, text: b, tokens: [] }), k && E.push(A);
+        f.items.push({ type: "list_item", raw: pe, task: !!u2 && t2.listIsTask.test(b), loose: false, text: b, tokens: [] }), k && E.push(A2);
       }
       let m = f.items.at(-1);
       if (m) m.raw = ze(m.raw), m.text = ze(m.text);
       else return;
       f.raw = ze(l.slice(0, l.length - e.length));
-      let z = [];
+      let z2 = [];
       for (let b = 0; b < f.items.length; b++) {
-        let R = f.items[b];
-        r.top = false, z.push(i.length), r.lineColumn = L[b];
+        let R2 = f.items[b];
+        r.top = false, z2.push(i.length), r.lineColumn = L2[b];
         try {
-          R.tokens = this.lexer.blockTokens(R.text, []);
+          R2.tokens = this.lexer.blockTokens(R2.text, []);
         } finally {
           r.lineColumn = P, r.top = x;
         }
-        if (k && R.raw.includes("	") && R.tokens.some((S) => S.type === "code") && dr(R.tokens, R.text, R.raw, E[b], t), !f.loose) {
-          for (let S of R.tokens) if (S.type === "space" && t.anyLine.test(S.raw)) {
+        if (k && R2.raw.includes("	") && R2.tokens.some((S) => S.type === "code") && dr(R2.tokens, R2.text, R2.raw, E[b], t2), !f.loose) {
+          for (let S of R2.tokens) if (S.type === "space" && t2.anyLine.test(S.raw)) {
             f.loose = true;
             break;
           }
         }
       }
       for (let b = 0; b < f.items.length; b++) {
-        let R = f.items[b], S = R.tokens[0];
-        if (R.task && (S?.type === "text" || S?.type === "paragraph")) {
-          R.text = R.text.replace(t.listReplaceTask, ""), S.raw = S.raw.replace(t.listReplaceTask, ""), S.text = S.text.replace(t.listReplaceTask, "");
-          for (let C = z[b]; C < i.length; C++) if (i[C].tokens === S.tokens) {
-            i[C].src = i[C].src.replace(t.listReplaceTask, "");
+        let R2 = f.items[b], S = R2.tokens[0];
+        if (R2.task && (S?.type === "text" || S?.type === "paragraph")) {
+          R2.text = R2.text.replace(t2.listReplaceTask, ""), S.raw = S.raw.replace(t2.listReplaceTask, ""), S.text = S.text.replace(t2.listReplaceTask, "");
+          for (let C = z2[b]; C < i.length; C++) if (i[C].tokens === S.tokens) {
+            i[C].src = i[C].src.replace(t2.listReplaceTask, "");
             break;
           }
-          let M = t.listTaskCheckbox.exec(R.raw);
+          let M = t2.listTaskCheckbox.exec(R2.raw);
           if (M) {
             let C = { type: "checkbox", raw: M[0] + " ", checked: M[0][1] === "x" || M[0][1] === "X" };
-            R.checked = C.checked, f.loose ? S.tokens ? (S.raw = C.raw + S.raw, S.text = C.raw + S.text, S.tokens.unshift(C)) : R.tokens.unshift({ type: "paragraph", raw: C.raw, text: C.raw, tokens: [C] }) : R.tokens.unshift(C);
+            R2.checked = C.checked, f.loose ? S.tokens ? (S.raw = C.raw + S.raw, S.text = C.raw + S.text, S.tokens.unshift(C)) : R2.tokens.unshift({ type: "paragraph", raw: C.raw, text: C.raw, tokens: [C] }) : R2.tokens.unshift(C);
           }
-        } else R.task && (R.task = false);
+        } else R2.task && (R2.task = false);
         if (f.loose) {
-          R.loose = true;
-          for (let M of R.tokens) M.type === "text" && (M.type = "paragraph");
+          R2.loose = true;
+          for (let M of R2.tokens) M.type === "text" && (M.type = "paragraph");
         }
       }
       return f;
@@ -4649,8 +4662,8 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
   html(e) {
     let n = this.rules.block.html.exec(e);
     if (n) {
-      let t = this.lexer.state.lastToken?.type;
-      if (!this.options.pedantic && (t === "paragraph" || t === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
+      let t2 = this.lexer.state.lastToken?.type;
+      if (!this.options.pedantic && (t2 === "paragraph" || t2 === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
       let s = ot(n[0]);
       return { type: "html", block: true, raw: s, pre: n[1] === "pre" || n[1] === "script" || n[1] === "style", text: s };
     }
@@ -4659,16 +4672,16 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
     let n = this.rules.block.def.exec(e);
     if (n) {
       if (!this.rules.other.startAngleBracket.test(n[2]) && at(n[2], "()") !== -1) return;
-      let t = xe(n[1], this.options.pedantic), s = n[2] ? n[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", r = n[3] ? n[3].substring(1, n[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : n[3];
-      return { type: "def", tag: t, raw: Q(n[0], `
+      let t2 = xe(n[1], this.options.pedantic), s = n[2] ? n[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", r = n[3] ? n[3].substring(1, n[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : n[3];
+      return { type: "def", tag: t2, raw: Q(n[0], `
 `), href: s, title: r };
     }
   }
   table(e) {
-    let { block: n, other: t } = this.rules, s;
+    let { block: n, other: t2 } = this.rules, s;
     if (this.options.gfm && !this.options.pedantic) {
       let h = e.includes(`
-`) && t.tableHeader.exec(e);
+`) && t2.tableHeader.exec(e);
       if (!h) return;
       if (s = Fe(h, this.rules), !s || je(e, this.lexer?.state)) {
         this.lexer && (this.lexer.state.rejectedTable = h[0]);
@@ -4677,17 +4690,17 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
     }
     let r = n.table.exec(e);
     if (!r || (s ?? (s = Fe(r, this.rules)), !s)) return;
-    let [i, o] = s, u = r[3] && t.tableContent.test(r[3]) ? r[3].replace(t.tableRowBlankLine, "").split(`
-`) : [], c = o.map((h) => t.tableAlignRight.test(h) ? "right" : t.tableAlignCenter.test(h) ? "center" : t.tableAlignLeft.test(h) ? "left" : null), l = (h, p) => h.map((f, d) => ({ text: f, tokens: this.lexer.inline(f), header: p, align: c[d] }));
+    let [i, o] = s, u2 = r[3] && t2.tableContent.test(r[3]) ? r[3].replace(t2.tableRowBlankLine, "").split(`
+`) : [], c = o.map((h) => t2.tableAlignRight.test(h) ? "right" : t2.tableAlignCenter.test(h) ? "center" : t2.tableAlignLeft.test(h) ? "left" : null), l = (h, p) => h.map((f, d) => ({ text: f, tokens: this.lexer.inline(f), header: p, align: c[d] }));
     return { type: "table", raw: Q(r[0], `
-`), header: l(i, true), align: c, rows: u.map((h) => l($e(h, i.length), false)) };
+`), header: l(i, true), align: c, rows: u2.map((h) => l($e(h, i.length), false)) };
   }
   lheading(e) {
-    let { block: n, other: t } = this.rules, r = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? n.lheadingAfterDef : n.lheading).exec(e);
+    let { block: n, other: t2 } = this.rules, r = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? n.lheadingAfterDef : n.lheading).exec(e);
     if (r) {
-      if (this.options.gfm && !this.options.pedantic && t.tableDelimiter.test(r[1])) for (let o = 0, u; (u = r[1].indexOf(`
-`, o)) >= 0; o = u + 1) {
-        let c = t.tableHeader.exec(r[1].slice(o));
+      if (this.options.gfm && !this.options.pedantic && t2.tableDelimiter.test(r[1])) for (let o = 0, u2; (u2 = r[1].indexOf(`
+`, o)) >= 0; o = u2 + 1) {
+        let c = t2.tableHeader.exec(r[1].slice(o));
         if (c && !je(e.slice(o), this.lexer?.state)) {
           if (Fe(c, this.rules)) {
             this.lexer && (this.lexer.state.lheadingTableStop = e.length - o);
@@ -4698,31 +4711,31 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
       }
       let i = r[1].trim();
       return !this.options.pedantic && i.includes(`
-`) && (i = i.replace(t.setextContinuationIndent, `
+`) && (i = i.replace(t2.setextContinuationIndent, `
 `)), { type: "heading", raw: Q(r[0], `
 `), depth: r[2].charAt(0) === "=" ? 1 : 2, text: i, tokens: this.lexer.inline(i) };
     }
   }
   paragraph(e) {
-    let { block: n, other: t } = this.rules, s = this.lexer.state.rejectedTable, i = (s && e.startsWith(s) ? Lt(n.paragraph) : n.paragraph).exec(e);
+    let { block: n, other: t2 } = this.rules, s = this.lexer.state.rejectedTable, i = (s && e.startsWith(s) ? Lt(n.paragraph) : n.paragraph).exec(e);
     if (i) {
       let o = i[1].endsWith(`
-`) ? i[1].slice(0, -1) : i[1], u = o.indexOf(`
-`) === -1 && o.charCodeAt(0) > 32 ? o : o.replace(t.leadingSpaceTabGlobal, "");
-      return { type: "paragraph", raw: i[0], text: u, tokens: this.lexer.inline(u) };
+`) ? i[1].slice(0, -1) : i[1], u2 = o.indexOf(`
+`) === -1 && o.charCodeAt(0) > 32 ? o : o.replace(t2.leadingSpaceTabGlobal, "");
+      return { type: "paragraph", raw: i[0], text: u2, tokens: this.lexer.inline(u2) };
     }
   }
   text(e) {
-    let { block: n, other: t } = this.rules, s = n.text.exec(e);
+    let { block: n, other: t2 } = this.rules, s = n.text.exec(e);
     if (s) {
-      let r = this.lexer?.state, i = this.options.gfm && !this.options.pedantic, o = t.textIndentedContinuation.exec(e.slice(s[0].length))?.[0] ?? "", u = s[0] + o;
+      let r = this.lexer?.state, i = this.options.gfm && !this.options.pedantic, o = t2.textIndentedContinuation.exec(e.slice(s[0].length))?.[0] ?? "", u2 = s[0] + o;
       if (o && i) {
-        let l = u.lastIndexOf(`
+        let l = u2.lastIndexOf(`
 `), h = e.slice(l + 1);
-        Fe(t.tableHeader.exec(h), this.rules) && !je(h, r) && (u = u.slice(0, l));
+        Fe(t2.tableHeader.exec(h), this.rules) && !je(h, r) && (u2 = u2.slice(0, l));
       }
-      let c = u;
-      return i && (o || je(e, r) || r?.inBlockquote && r.lastToken?.type === "text") ? c = u.replace(t.leadingSpaceTabGlobal, "") : o && (c = s[0] + o.replace(t.codeRemoveIndent, "")), { type: "text", raw: u, text: c, tokens: this.lexer.inline(c) };
+      let c = u2;
+      return i && (o || je(e, r) || r?.inBlockquote && r.lastToken?.type === "text") ? c = u2.replace(t2.leadingSpaceTabGlobal, "") : o && (c = s[0] + o.replace(t2.codeRemoveIndent, "")), { type: "text", raw: u2, text: c, tokens: this.lexer.inline(c) };
     }
   }
   escape(e) {
@@ -4733,8 +4746,8 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
   tag(e) {
     if (e.charCodeAt(0) !== 60) return;
     if (this.rules.inline.tag === Ne) {
-      let t = ut(this, e);
-      if (t && !we(t, t.src.length - e.length)) return;
+      let t2 = ut(this, e);
+      if (t2 && !we(t2, t2.src.length - e.length)) return;
     }
     let n = this.rules.inline.tag.exec(e);
     if (n) return !this.lexer.state.inLink && this.rules.other.startATag.test(n[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(n[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(n[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(n[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: n[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: n[0] };
@@ -4743,36 +4756,36 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
     if (this.lexer.state.linkParenPossible === false) return;
     let n = e.charCodeAt(0);
     if (n !== 91 && n !== 33) return;
-    let t = this.rules.inline.link.exec(e);
-    if (t) {
-      let s = t[0].charAt(0) === "!" ? 2 : 1;
-      if (!this.options.pedantic && rn(e, t[1], s, this.rules, this)) return;
-      let r = t[2].trim();
+    let t2 = this.rules.inline.link.exec(e);
+    if (t2) {
+      let s = t2[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && rn(e, t2[1], s, this.rules, this)) return;
+      let r = t2[2].trim();
       if (!this.options.pedantic && this.rules.other.startAngleBracket.test(r)) {
         if (!this.rules.other.endAngleBracket.test(r)) return;
         let c = Q(r.slice(0, -1), "\\");
         if ((r.length - c.length) % 2 === 0) return;
       } else {
-        let c = at(t[2], "()");
+        let c = at(t2[2], "()");
         if (c === -2) return;
         if (c > -1) {
-          let h = (t[0].charAt(0) === "!" ? 5 : 4) + t[1].length + c;
-          t[2] = t[2].substring(0, c), t[0] = t[0].substring(0, h).trim(), t[3] = "";
+          let h = (t2[0].charAt(0) === "!" ? 5 : 4) + t2[1].length + c;
+          t2[2] = t2[2].substring(0, c), t2[0] = t2[0].substring(0, h).trim(), t2[3] = "";
         }
       }
-      let i = Q(t[0].slice(0, -1), "\\");
-      if ((t[0].length - i.length) % 2 === 0) return;
-      let o = t[2], u = "";
+      let i = Q(t2[0].slice(0, -1), "\\");
+      if ((t2[0].length - i.length) % 2 === 0) return;
+      let o = t2[2], u2 = "";
       if (this.options.pedantic) {
         let c = this.rules.other.pedanticHrefTitle.exec(o);
-        c && (o = c[1], u = c[3]);
-      } else u = t[3] ? t[3].slice(1, -1) : "";
-      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(r) ? o = o.slice(1) : o = o.slice(1, -1)), Yt(t, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: u && u.replace(this.rules.inline.anyPunctuation, "$1") }, t[0], this.lexer, this.rules);
+        c && (o = c[1], u2 = c[3]);
+      } else u2 = t2[3] ? t2[3].slice(1, -1) : "";
+      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(r) ? o = o.slice(1) : o = o.slice(1, -1)), Yt(t2, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: u2 && u2.replace(this.rules.inline.anyPunctuation, "$1") }, t2[0], this.lexer, this.rules);
     }
   }
   reflink(e, n) {
-    let t = e.charCodeAt(0);
-    if (t !== 91 && t !== 33) return;
+    let t2 = e.charCodeAt(0);
+    if (t2 !== 91 && t2 !== 33) return;
     let s;
     if ((s = this.rules.inline.reflink.exec(e)) || (s = this.rules.inline.nolink.exec(e))) {
       let r = s[0].charAt(0) === "!" ? 2 : 1;
@@ -4785,52 +4798,52 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
       return Yt(s, i, s[0], this.lexer, this.rules);
     }
   }
-  emStrong(e, n, t = "") {
+  emStrong(e, n, t2 = "") {
     let s = e[0];
     if (s !== "*" && s !== "_") return;
     let r = n.length - e.length, i = Me(this, n, s);
     if (i <= r) return;
     let o = this.rules.inline.emStrongLDelim.exec(e);
     if (!o || !o[1] && !o[2] && !o[3] && !o[4]) return;
-    let u = t === s, c = r;
+    let u2 = t2 === s, c = r;
     for (; !this.options.pedantic && c > 0 && n[c - 1] === s; ) c--;
     let l = [...n.slice(Math.max(0, c - 2), c)].at(-1) ?? "", h = l === "*" || l === "_" || this.rules.inline.punctuation.test(l);
-    c < r && (t = l);
-    let p = c < r ? h : t === "*" || t === "_" || this.rules.inline.punctuation.test(t);
-    if (o[4] && this.rules.other.unicodeAlphaNumeric.test(t)) return;
+    c < r && (t2 = l);
+    let p = c < r ? h : t2 === "*" || t2 === "_" || this.rules.inline.punctuation.test(t2);
+    if (o[4] && this.rules.other.unicodeAlphaNumeric.test(t2)) return;
     let f = o[1] || o[3] || "";
-    if (!f || !t || p) {
-      let d = [...o[0]].length - 1, P, x, L = d, $ = 0, k = 0, E = 0, m = 0, z = s === "*" ? "_" : "*", b = r - c + d, R = !this.options.pedantic && !!l.trim() && (!!f || s === "*" && !h), S = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, M = r + d;
+    if (!f || !t2 || p) {
+      let d = [...o[0]].length - 1, P, x, L2 = d, $ = 0, k = 0, E = 0, m = 0, z2 = s === "*" ? "_" : "*", b = r - c + d, R2 = !this.options.pedantic && !!l.trim() && (!!f || s === "*" && !h), S = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, M = r + d;
       if (i < M) return;
       n = n.slice(-1 * e.length + d);
       let C = i - M;
       for (S.lastIndex = 0; (o = S.exec(n)) !== null && !(o.index > C); ) {
         if (P = o[1] || o[2] || o[3] || o[4] || o[5] || o[6], !P) continue;
         x = [...P].length;
-        let G = x > L - d, I = x <= k && !!((E + x) % 3 || !(E % 3 || x % 3));
+        let G = x > L2 - d, I = x <= k && !!((E + x) % 3 || !(E % 3 || x % 3));
         if (I) {
-          for (; m < o.index && n[m] !== z; ) m++;
+          for (; m < o.index && n[m] !== z2; ) m++;
           I = m >= o.index;
         }
         if (o[3] || o[4]) {
-          L += x;
+          L2 += x;
           continue;
-        } else if ((o[5] || o[6] || R && G) && b % 3 && !((b + x) % 3)) {
-          if (u && (o[5] || o[6])) break;
+        } else if ((o[5] || o[6] || R2 && G) && b % 3 && !((b + x) % 3)) {
+          if (u2 && (o[5] || o[6])) break;
           I ? ($ -= x, k -= x) : ($ += x, !this.options.pedantic && (o[5] || o[6]) && (k += x, E = x));
           continue;
         }
-        if (I && L <= x) {
+        if (I && L2 <= x) {
           if (x !== k || S.lastIndex > C) break;
           k = 0, $ -= x, C = n.indexOf(s, S.lastIndex);
           continue;
         }
-        if (L -= x, G && (k = 0), L > 0) continue;
-        x = Math.min(x, x + L + $);
+        if (L2 -= x, G && (k = 0), L2 > 0) continue;
+        x = Math.min(x, x + L2 + $);
         let y = [...o[0]][0].length, T = e.slice(0, d + o.index + y + x);
         if (Math.min(d, x) % 2) {
-          let A = T.slice(1, -1);
-          return { type: "em", raw: T, text: A, tokens: this.lexer.inlineTokens(A) };
+          let A2 = T.slice(1, -1);
+          return { type: "em", raw: T, text: A2, tokens: this.lexer.inlineTokens(A2) };
         }
         let F = T.slice(2, -2);
         return { type: "strong", raw: T, text: F, tokens: this.lexer.inlineTokens(F) };
@@ -4841,37 +4854,37 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
     if (e.charCodeAt(0) !== 96) return;
     let n = this.rules.inline.code.exec(e);
     if (n) {
-      let t = n[2].replace(this.rules.other.newLineCharGlobal, " "), s = this.rules.other.nonSpaceChar.test(t), r = this.rules.other.startingSpaceChar.test(t) && this.rules.other.endingSpaceChar.test(t);
-      return s && r && (t = t.substring(1, t.length - 1)), { type: "codespan", raw: n[0], text: t };
+      let t2 = n[2].replace(this.rules.other.newLineCharGlobal, " "), s = this.rules.other.nonSpaceChar.test(t2), r = this.rules.other.startingSpaceChar.test(t2) && this.rules.other.endingSpaceChar.test(t2);
+      return s && r && (t2 = t2.substring(1, t2.length - 1)), { type: "codespan", raw: n[0], text: t2 };
     }
   }
   br(e) {
     let n = e.charCodeAt(0);
     if (n !== 32 && n !== 92 && n !== 10) return;
-    let t = this.rules.inline.br.exec(e);
-    if (t) return { type: "br", raw: t[0] };
+    let t2 = this.rules.inline.br.exec(e);
+    if (t2) return { type: "br", raw: t2[0] };
   }
-  del(e, n, t = "") {
+  del(e, n, t2 = "") {
     if (e.charCodeAt(0) !== 126) return;
     let s = n.length - e.length, r = Be(this, n);
     if (r <= s) return;
     let i = this.rules.inline.delLDelim.exec(e);
     if (!i) return;
-    if (!(i[1] || "") || !t || t === "*" || t === "_" || s > 0 && n[s - 1] === "_" || this.rules.inline.punctuation.test(t)) {
-      let u = [...i[0]].length - 1, c, l, h = u, p = this.rules.inline.delRDelim, f = s + u;
+    if (!(i[1] || "") || !t2 || t2 === "*" || t2 === "_" || s > 0 && n[s - 1] === "_" || this.rules.inline.punctuation.test(t2)) {
+      let u2 = [...i[0]].length - 1, c, l, h = u2, p = this.rules.inline.delRDelim, f = s + u2;
       if (r < f) return;
-      n = n.slice(-1 * e.length + u);
+      n = n.slice(-1 * e.length + u2);
       let d = r - f;
       for (p.lastIndex = 0; (i = p.exec(n)) !== null && !(i.index > d); ) {
-        if (c = i[1] || i[2] || i[3] || i[4] || i[5] || i[6], !c || (l = [...c].length, l !== u)) continue;
+        if (c = i[1] || i[2] || i[3] || i[4] || i[5] || i[6], !c || (l = [...c].length, l !== u2)) continue;
         if (i[3] || i[4]) {
           h += l;
           continue;
         }
         if (h -= l, h > 0) continue;
         l = Math.min(l, l + h);
-        let P = [...i[0]][0].length, x = e.slice(0, u + i.index + P + l), L = x.slice(u, -u);
-        return { type: "del", raw: x, text: L, tokens: this.lexer.inlineTokens(L) };
+        let P = [...i[0]][0].length, x = e.slice(0, u2 + i.index + P + l), L2 = x.slice(u2, -u2);
+        return { type: "del", raw: x, text: L2, tokens: this.lexer.inlineTokens(L2) };
       }
     }
   }
@@ -4879,24 +4892,24 @@ ${T}`)) ? " ".repeat(Ze ? be : B >= 0 && !be ? 0 : 4) + T.trimStart() : T;
     if (e.charCodeAt(0) !== 60) return;
     let n = this.rules.inline.autolink.exec(e);
     if (n) {
-      let t, s;
-      return n[2] === "@" ? (t = n[1], s = "mailto:" + t) : (t = n[1], s = t), { type: "link", raw: n[0], text: t, href: s, autolink: true, tokens: [{ type: "text", raw: t, text: t }] };
+      let t2, s;
+      return n[2] === "@" ? (t2 = n[1], s = "mailto:" + t2) : (t2 = n[1], s = t2), { type: "link", raw: n[0], text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
     }
   }
   url(e) {
     let n;
     if (n = this.rules.inline.url.exec(e)) {
-      let t, s;
-      return n[2] === "@" ? (t = n[0], s = "mailto:" + t) : (t = n[0].slice(0, Ut(n[0])), n[1] === "www." ? s = "http://" + t : s = t), { type: "link", raw: t, text: t, href: s, autolink: true, tokens: [{ type: "text", raw: t, text: t }] };
+      let t2, s;
+      return n[2] === "@" ? (t2 = n[0], s = "mailto:" + t2) : (t2 = n[0].slice(0, Ut(n[0])), n[1] === "www." ? s = "http://" + t2 : s = t2), { type: "link", raw: t2, text: t2, href: s, autolink: true, tokens: [{ type: "text", raw: t2, text: t2 }] };
     }
   }
   inlineText(e) {
     return dt(e, this.rules.inline.text, this.lexer.state.inRawBlock);
   }
 };
-function dt(a3, e, n) {
-  let t = e.exec(a3);
-  if (t) return { type: "text", raw: t[0], text: n ? t[0] : Wt(t[0]), escaped: n };
+function dt(a4, e, n) {
+  let t2 = e.exec(a4);
+  if (t2) return { type: "text", raw: t2[0], text: n ? t2[0] : Wt(t2[0]), escaped: n };
 }
 var _e2, _t2, _n2, _a_instances, r_fn, o_fn, l_fn, i_fn, a_fn, u_fn, c_fn, s_fn, _a;
 var q = (_a = class {
@@ -4921,24 +4934,24 @@ var q = (_a = class {
     return new _a(n).lex(e);
   }
   static lexInline(e, n) {
-    let t = new _a(n);
+    let t2 = new _a(n);
     return e.includes("\r") && (e = e.replace(O.carriageReturn, `
-`)), t.inlineTokens(e);
+`)), t2.inlineTokens(e);
   }
   lex(e) {
     e = e.replace(O.carriageReturn, `
 `), this.blockTokens(e, this.tokens);
     for (let n = 0; n < this.inlineQueue.length; n++) {
-      let t = this.inlineQueue[n];
-      this.state.inRawBlock = false, this.inlineTokens(t.src, t.tokens);
+      let t2 = this.inlineQueue[n];
+      this.state.inRawBlock = false, this.inlineTokens(t2.src, t2.tokens);
     }
     return this.inlineQueue = [], this.tokens;
   }
-  blockTokens(e, n = [], t = false) {
+  blockTokens(e, n = [], t2 = false) {
     this.tokenizer.lexer = this;
     let s = this.state.lastToken;
     this.options.pedantic && (e = e.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
-    let r = false, i = 0, o = 1 / 0, u, c = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === w.prototype.paragraph;
+    let r = false, i = 0, o = 1 / 0, u2, c = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === w.prototype.paragraph;
     for (; e; ) {
       if (e.length < o) o = e.length;
       else {
@@ -5015,8 +5028,8 @@ var q = (_a = class {
       }
       if (this.state.top && (l = this.tokenizer.paragraph(h))) {
         let p = n.at(-1);
-        (t || p === u && c) && p?.type === "paragraph" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
-` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, u = p) : (n.push(l), u = l), t = h.length !== e.length, e = e.substring(l.raw.length), r = false;
+        (t2 || p === u2 && c) && p?.type === "paragraph" ? (__privateMethod(this, _a_instances, r_fn).call(this, p, l.raw), p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, u2 = p) : (n.push(l), u2 = l), t2 = h.length !== e.length, e = e.substring(l.raw.length), r = false;
         continue;
       }
       if (l = this.tokenizer.text(e)) {
@@ -5039,44 +5052,44 @@ var q = (_a = class {
   }
   inlineTokens(e, n = []) {
     this.tokenizer.lexer = this;
-    let t = this.state.linkParenPossible;
+    let t2 = this.state.linkParenPossible;
     this.state.linkParenPossible = e.includes(")");
     try {
       return __privateMethod(this, _a_instances, l_fn).call(this, e, n);
     } finally {
-      this.state.linkParenPossible = t;
+      this.state.linkParenPossible = t2;
     }
   }
 }, _e2 = new WeakMap(), _t2 = new WeakMap(), _n2 = new WeakMap(), _a_instances = new WeakSet(), r_fn = function(e, n) {
-  let t = e === __privateGet(this, _t2) ? __privateGet(this, _n2) : e.raw.endsWith(`
+  let t2 = e === __privateGet(this, _t2) ? __privateGet(this, _n2) : e.raw.endsWith(`
 `);
-  e.raw += (t ? "" : `
+  e.raw += (t2 ? "" : `
 `) + n, __privateSet(this, _t2, e), __privateSet(this, _n2, n.length > 0 ? n.endsWith(`
 `) : true);
 }, o_fn = function(e) {
   if (!e.includes("[")) return false;
   let n = this.tokenizer.rules.inline.link;
-  for (let t of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (n.test(t[0]) && e.charAt(t.index - 1) !== "!") return true;
-  for (let t of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
-    let s = t[0], r = s.lastIndexOf("[");
+  for (let t2 of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (n.test(t2[0]) && e.charAt(t2.index - 1) !== "!") return true;
+  for (let t2 of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+    let s = t2[0], r = s.lastIndexOf("[");
     if (!(s.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, xe(s.slice(r + 1, -1), this.options.pedantic))) && !(r > 1 && __privateMethod(this, _a_instances, o_fn).call(this, s.slice(1, r - 1)))) return true;
   }
   return false;
 }, l_fn = function(e, n) {
-  let t = e.includes("*") || e.includes("_") || e.includes("~"), s = e.indexOf("<"), r = s !== -1 && e.indexOf("<", s + 1) !== -1 ? { src: e, currentSrc: e } : void 0, i = this.tokenizer.emStrong === w.prototype.emStrong && this.tokenizer.del === w.prototype.del, o = t || this.options.hooks?.emStrongMask || !i ? __privateMethod(this, _a_instances, c_fn).call(this, e, r) : e;
-  if (!t && !r) return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, false);
-  let u = t && i && !this.options.extensions?.inline?.length && this.tokenizer.escape === w.prototype.escape && this.tokenizer.tag === w.prototype.tag && this.tokenizer.link === w.prototype.link && this.tokenizer.reflink === w.prototype.reflink && this.tokenizer.codespan === w.prototype.codespan && this.tokenizer.br === w.prototype.br && this.tokenizer.autolink === w.prototype.autolink && this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText, c = this.tokenizer;
-  Qt(c, t ? o : void 0, r);
+  let t2 = e.includes("*") || e.includes("_") || e.includes("~"), s = e.indexOf("<"), r = s !== -1 && e.indexOf("<", s + 1) !== -1 ? { src: e, currentSrc: e } : void 0, i = this.tokenizer.emStrong === w.prototype.emStrong && this.tokenizer.del === w.prototype.del, o = t2 || this.options.hooks?.emStrongMask || !i ? __privateMethod(this, _a_instances, c_fn).call(this, e, r) : e;
+  if (!t2 && !r) return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, false);
+  let u2 = t2 && i && !this.options.extensions?.inline?.length && this.tokenizer.escape === w.prototype.escape && this.tokenizer.tag === w.prototype.tag && this.tokenizer.link === w.prototype.link && this.tokenizer.reflink === w.prototype.reflink && this.tokenizer.codespan === w.prototype.codespan && this.tokenizer.br === w.prototype.br && this.tokenizer.autolink === w.prototype.autolink && this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText, c = this.tokenizer;
+  Qt(c, t2 ? o : void 0, r);
   try {
-    return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, u, r);
+    return __privateMethod(this, _a_instances, a_fn).call(this, e, o, n, u2, r);
   } finally {
     Kt(c);
   }
 }, i_fn = function(e, n) {
-  let t = e.at(-1);
-  t?.type === "text" && !!t.escaped === this.state.inRawBlock ? (t.raw += n, t.text += n) : e.push({ type: "text", raw: n, text: n, escaped: this.state.inRawBlock });
-}, a_fn = function(e, n, t, s, r) {
-  let i = this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText && vt(this.tokenizer.rules.inline), o = e.length, u = i && e.includes("@") ? e.matchAll(i.bare) : void 0, c = u?.next().value, l = false, h = "", p = 1 / 0, f = -1;
+  let t2 = e.at(-1);
+  t2?.type === "text" && !!t2.escaped === this.state.inRawBlock ? (t2.raw += n, t2.text += n) : e.push({ type: "text", raw: n, text: n, escaped: this.state.inRawBlock });
+}, a_fn = function(e, n, t2, s, r) {
+  let i = this.tokenizer.url === w.prototype.url && this.tokenizer.inlineText === w.prototype.inlineText && vt(this.tokenizer.rules.inline), o = e.length, u2 = i && e.includes("@") ? e.matchAll(i.bare) : void 0, c = u2?.next().value, l = false, h = "", p = 1 / 0, f = -1;
   for (; e; ) {
     if (r && (r.currentSrc = e), e.length < p) p = e.length;
     else {
@@ -5085,23 +5098,23 @@ var q = (_a = class {
     }
     l || (h = ""), l = false;
     let d;
-    if (this.options.extensions?.inline?.some((k) => (d = k.call({ lexer: this }, e, t)) ? (e = e.substring(d.raw.length), t.push(d), true) : false)) continue;
+    if (this.options.extensions?.inline?.some((k) => (d = k.call({ lexer: this }, e, t2)) ? (e = e.substring(d.raw.length), t2.push(d), true) : false)) continue;
     if (d = this.tokenizer.escape(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.tag(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.link(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.reflink(e, this.tokens.links)) {
       e = e.substring(d.raw.length);
-      let k = t.at(-1);
-      d.type === "text" && k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t.push(d);
+      let k = t2.at(-1);
+      d.type === "text" && k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
       continue;
     }
     let P = s ? e[0] : "";
@@ -5110,21 +5123,21 @@ var q = (_a = class {
       if (Me(this.tokenizer, n, P) <= k) {
         let m = 1;
         for (; m < e.length && e.charCodeAt(m) === P.charCodeAt(0); ) m++;
-        __privateMethod(this, _a_instances, i_fn).call(this, t, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
         continue;
       } else if (k >= f) {
         let m = false;
-        if (P === "_" && u && !this.state.inLink) {
-          for (; c && c.index + c[0].length <= k; ) c = u.next().value;
+        if (P === "_" && u2 && !this.state.inLink) {
+          for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
           m = !!c && c.index + c[1].length <= k;
         }
         if (!m) {
-          let z = 1;
-          for (; z < e.length && e.charCodeAt(z) === P.charCodeAt(0); ) z++;
-          if (f = k + z, z > 2) {
-            let b = Xt(this.tokenizer, n, P, k + z), R = z - b;
-            if (R > 0) {
-              __privateMethod(this, _a_instances, i_fn).call(this, t, e.slice(0, R)), e = e.slice(R), P !== "_" && (h = P), l = true;
+          let z2 = 1;
+          for (; z2 < e.length && e.charCodeAt(z2) === P.charCodeAt(0); ) z2++;
+          if (f = k + z2, z2 > 2) {
+            let b = Xt(this.tokenizer, n, P, k + z2), R2 = z2 - b;
+            if (R2 > 0) {
+              __privateMethod(this, _a_instances, i_fn).call(this, t2, e.slice(0, R2)), e = e.slice(R2), P !== "_" && (h = P), l = true;
               continue;
             }
           }
@@ -5135,55 +5148,55 @@ var q = (_a = class {
       if (Be(this.tokenizer, n) <= k) {
         let m = 1;
         for (; m < e.length && e.charCodeAt(m) === 126; ) m++;
-        __privateMethod(this, _a_instances, i_fn).call(this, t, e.substring(0, m)), e = e.substring(m), h = P, l = true;
+        __privateMethod(this, _a_instances, i_fn).call(this, t2, e.substring(0, m)), e = e.substring(m), h = P, l = true;
         continue;
       }
     }
     if (d = this.tokenizer.emStrong(e, n, h)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.codespan(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.br(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.del(e, n, h)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     if (d = this.tokenizer.autolink(e)) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
-    let x = 1 / 0, L = 1 / 0;
-    if (u && !this.state.inLink) {
+    let x = 1 / 0, L2 = 1 / 0;
+    if (u2 && !this.state.inLink) {
       let k = o - e.length;
-      for (; c && c.index + c[0].length <= k; ) c = u.next().value;
-      c && (x = c.index + c[1].length - k, L = c.index + c[0].length - k);
+      for (; c && c.index + c[0].length <= k; ) c = u2.next().value;
+      c && (x = c.index + c[1].length - k, L2 = c.index + c[0].length - k);
     }
     if (!this.state.inLink && (!i || x <= 0 || i.urlStart.test(e)) && (d = this.tokenizer.url(e))) {
-      e = e.substring(d.raw.length), t.push(d);
+      e = e.substring(d.raw.length), t2.push(d);
       continue;
     }
     let $ = e;
     if (this.options.extensions?.startInline) {
       let k = 1 / 0, E = e.slice(1), m;
-      this.options.extensions.startInline.forEach((z) => {
-        m = z.call({ lexer: this }, E), typeof m == "number" && m >= 0 && (k = Math.min(k, m));
+      this.options.extensions.startInline.forEach((z2) => {
+        m = z2.call({ lexer: this }, E), typeof m == "number" && m >= 0 && (k = Math.min(k, m));
       }), k < 1 / 0 && k >= 0 && ($ = e.substring(0, k + 1));
     }
-    if (x > 0 && L < $.length && ($ = $.slice(0, x)), d = i ? dt($, i.text, this.state.inRawBlock) : this.tokenizer.inlineText($), d) {
+    if (x > 0 && L2 < $.length && ($ = $.slice(0, x)), d = i ? dt($, i.text, this.state.inRawBlock) : this.tokenizer.inlineText($), d) {
       if (e = e.substring(d.raw.length), d.raw.slice(-1) !== "_") {
         let E = d.raw, m = E.charCodeAt(E.length - 1);
         h = m >= 56320 && m <= 57343 && E.length >= 2 && E.charCodeAt(E.length - 2) >= 55296 && E.charCodeAt(E.length - 2) <= 56319 ? E.slice(-2) : E.slice(-1);
       }
       l = true;
-      let k = t.at(-1);
-      k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t.push(d);
+      let k = t2.at(-1);
+      k?.type === "text" ? (k.raw += d.raw, k.text += d.text) : t2.push(d);
       continue;
     }
     if (e) {
@@ -5191,18 +5204,18 @@ var q = (_a = class {
       break;
     }
   }
-  return t;
-}, u_fn = function(e, n, t) {
-  let { blockSkip: s, tag: r, autolink: i } = this.tokenizer.rules.inline, o = r === Ne, u = i === ht, c = t && e !== n, l = "", h = 0, p;
+  return t2;
+}, u_fn = function(e, n, t2) {
+  let { blockSkip: s, tag: r, autolink: i } = this.tokenizer.rules.inline, o = r === Ne, u2 = i === ht, c = t2 && e !== n, l = "", h = 0, p;
   for (s.lastIndex = 0; p = s.exec(e); ) {
     let f = p.index + (p[2] ? p[2].length : 0), d = p.index + p[0].length;
     if (e.charAt(f) === "<") {
-      let P = !o || !t || we(t, f), x = !u || !t || p[0] !== "<" || c && (t.lastGt ?? (t.lastGt = n.lastIndexOf(">"))) > f;
+      let P = !o || !t2 || we(t2, f), x = !u2 || !t2 || p[0] !== "<" || c && (t2.lastGt ?? (t2.lastGt = n.lastIndexOf(">"))) > f;
       if (!P && !x) {
         s.lastIndex = f + 1;
         continue;
       }
-      let L = n.slice(f), $ = P && r.exec(L) || x && i.exec(L);
+      let L2 = n.slice(f), $ = P && r.exec(L2) || x && i.exec(L2);
       if (!$) {
         s.lastIndex = f + 1;
         continue;
@@ -5213,42 +5226,42 @@ var q = (_a = class {
   }
   return l + e.slice(h);
 }, c_fn = function(e, n) {
-  let t = e;
+  let t2 = e;
   if (this.tokens.links && e.includes("[")) {
     let s = this.tokenizer.rules.inline.reflinkSearch, r = (i) => {
       let o = i.lastIndexOf("[");
       if (!Object.hasOwn(this.tokens.links, xe(i.slice(o + 1, -1), this.options.pedantic))) return i;
       if (o > 1 && i.charAt(0) !== "!") {
-        let u = i.slice(1, o - 1);
-        if (__privateMethod(this, _a_instances, o_fn).call(this, u)) return "[" + u.replace(s, r) + "][" + "a".repeat(i.length - o - 2) + "]";
+        let u2 = i.slice(1, o - 1);
+        if (__privateMethod(this, _a_instances, o_fn).call(this, u2)) return "[" + u2.replace(s, r) + "][" + "a".repeat(i.length - o - 2) + "]";
       }
       return "[" + "a".repeat(i.length - 2) + "]";
     };
-    t = t.replace(s, r);
+    t2 = t2.replace(s, r);
   }
-  return t = t.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (s, r, i) => i ? "+".repeat(s.length) : r ? r + s.slice(r.length, -r.length).replaceAll("`", "+") + r : s), t = __privateMethod(this, _a_instances, u_fn).call(this, t, e, n), t = this.options.hooks?.emStrongMask?.call({ lexer: this }, t) ?? t, t;
+  return t2 = t2.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (s, r, i) => i ? "+".repeat(s.length) : r ? r + s.slice(r.length, -r.length).replaceAll("`", "+") + r : s), t2 = __privateMethod(this, _a_instances, u_fn).call(this, t2, e, n), t2 = this.options.hooks?.emStrongMask?.call({ lexer: this }, t2) ?? t2, t2;
 }, s_fn = function(e) {
   let n = "Infinite loop on byte: " + e;
   if (this.options.silent) console.error(n);
   else throw new Error(n);
 }, _a);
-function ft(a3, e = false) {
+function ft(a4, e = false) {
   let n;
-  for (let t = 0; t < a3.length; t++) {
-    let s = a3[t], r = s;
+  for (let t2 = 0; t2 < a4.length; t2++) {
+    let s = a4[t2], r = s;
     if (s.type === "codespan" || s.type === "escape" || e && s.type === "text") {
       let i = D(s.text, true);
       i !== s.text && (r = { ...s, text: i });
     } else if (s.type === "link" && s.autolink) {
-      let i = D(s.text, true), o = s.tokens, u = o && (o.length === 1 && o[0].type === "text" && o[0].text === s.text ? i !== s.text ? [{ ...o[0], text: i }] : o : ft(o, true));
-      (i !== s.text || u !== o) && (r = u !== o ? { ...s, text: i, tokens: u } : { ...s, text: i });
+      let i = D(s.text, true), o = s.tokens, u2 = o && (o.length === 1 && o[0].type === "text" && o[0].text === s.text ? i !== s.text ? [{ ...o[0], text: i }] : o : ft(o, true));
+      (i !== s.text || u2 !== o) && (r = u2 !== o ? { ...s, text: i, tokens: u2 } : { ...s, text: i });
     } else if ("tokens" in s && s.tokens) {
       let i = ft(s.tokens, e);
       i !== s.tokens && (r = { ...s, tokens: i });
     }
-    r !== s ? (n || (n = a3.slice(0, t)), n.push(r)) : n && n.push(s);
+    r !== s ? (n || (n = a4.slice(0, t2)), n.push(r)) : n && n.push(s);
   }
-  return n || a3;
+  return n || a4;
 }
 var K = class {
   constructor(e) {
@@ -5259,11 +5272,11 @@ var K = class {
   space(e) {
     return "";
   }
-  code({ text: e, lang: n, escaped: t }) {
+  code({ text: e, lang: n, escaped: t2 }) {
     let s = (n || "").trim().match(O.notSpaceStart)?.[0], r = e ? e.replace(O.endingNewline, "") + `
 ` : "";
-    return s ? '<pre><code class="language-' + D(s) + '">' + (t ? r : D(r, true)) + `</code></pre>
-` : "<pre><code>" + (t ? r : D(r, true)) + `</code></pre>
+    return s ? '<pre><code class="language-' + D(s) + '">' + (t2 ? r : D(r, true)) + `</code></pre>
+` : "<pre><code>" + (t2 ? r : D(r, true)) + `</code></pre>
 `;
   }
   blockquote({ tokens: e }) {
@@ -5286,12 +5299,12 @@ ${this.parser.parse(e)}</blockquote>
 `;
   }
   list(e) {
-    let n = e.ordered, t = e.start, s = "";
+    let n = e.ordered, t2 = e.start, s = "";
     for (let o = 0; o < e.items.length; o++) {
-      let u = e.items[o];
-      s += this.listitem(u);
+      let u2 = e.items[o];
+      s += this.listitem(u2);
     }
-    let r = n ? "ol" : "ul", i = n && t !== 1 ? ' start="' + t + '"' : "";
+    let r = n ? "ol" : "ul", i = n && t2 !== 1 ? ' start="' + t2 + '"' : "";
     return "<" + r + i + `>
 ` + s + "</" + r + `>
 `;
@@ -5308,15 +5321,15 @@ ${this.parser.parse(e)}</blockquote>
 `;
   }
   table(e) {
-    let n = "", t = "";
-    for (let r = 0; r < e.header.length; r++) t += this.tablecell(e.header[r]);
-    n += this.tablerow({ text: t });
+    let n = "", t2 = "";
+    for (let r = 0; r < e.header.length; r++) t2 += this.tablecell(e.header[r]);
+    n += this.tablerow({ text: t2 });
     let s = "";
     for (let r = 0; r < e.rows.length; r++) {
       let i = e.rows[r];
-      t = "";
-      for (let o = 0; o < i.length; o++) t += this.tablecell(i[o]);
-      s += this.tablerow({ text: t });
+      t2 = "";
+      for (let o = 0; o < i.length; o++) t2 += this.tablecell(i[o]);
+      s += this.tablerow({ text: t2 });
     }
     return s && (s = `<tbody>${s}</tbody>`), `<table>
 <thead>
@@ -5330,8 +5343,8 @@ ${e}</tr>
 `;
   }
   tablecell(e) {
-    let n = this.parser.parseInline(e.tokens), t = e.header ? "th" : "td";
-    return (e.align ? `<${t} align="${e.align}">` : `<${t}>`) + n + `</${t}>
+    let n = this.parser.parseInline(e.tokens), t2 = e.header ? "th" : "td";
+    return (e.align ? `<${t2} align="${e.align}">` : `<${t2}>`) + n + `</${t2}>
 `;
   }
   strong({ tokens: e }) {
@@ -5349,19 +5362,19 @@ ${e}</tr>
   del({ tokens: e }) {
     return `<del>${this.parser.parseInline(e)}</del>`;
   }
-  link({ href: e, title: n, text: t, tokens: s, autolink: r }) {
-    let i = r ? D(t, true) : this.parser.parseInline(s), o = it(e);
+  link({ href: e, title: n, text: t2, tokens: s, autolink: r }) {
+    let i = r ? D(t2, true) : this.parser.parseInline(s), o = it(e);
     if (o === null) return i;
     e = D(o, r);
-    let u = '<a href="' + e + '"';
-    return n && (u += ' title="' + D(n) + '"'), u += ">" + i + "</a>", u;
+    let u2 = '<a href="' + e + '"';
+    return n && (u2 += ' title="' + D(n) + '"'), u2 += ">" + i + "</a>", u2;
   }
-  image({ href: e, title: n, text: t, tokens: s }) {
-    s && (t = this.parser.parseInline(ft(s), this.parser.textRenderer));
+  image({ href: e, title: n, text: t2, tokens: s }) {
+    s && (t2 = this.parser.parseInline(ft(s), this.parser.textRenderer));
     let r = it(e);
-    if (r === null) return D(t);
+    if (r === null) return D(t2);
     e = r;
-    let i = `<img src="${D(e)}" alt="${D(t)}"`;
+    let i = `<img src="${D(e)}" alt="${D(t2)}"`;
     return n && (i += ` title="${D(n)}"`), i += ">", i;
   }
   text(e) {
@@ -5420,12 +5433,12 @@ var H = class a2 {
   parse(e) {
     this.renderer.parser = this;
     let n = "";
-    for (let t = 0; t < e.length; t++) {
-      let s = e[t], r = this.options.extensions?.renderers;
+    for (let t2 = 0; t2 < e.length; t2++) {
+      let s = e[t2], r = this.options.extensions?.renderers;
       if (r && Object.hasOwn(r, s.type) && r[s.type]) {
-        let o = s, u = r[o.type].call({ parser: this }, o);
-        if (u !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
-          n += u === false ? "" : u ?? "";
+        let o = s, u2 = r[o.type].call({ parser: this }, o);
+        if (u2 !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
+          n += u2 === false ? "" : u2 ?? "";
           continue;
         }
       }
@@ -5490,70 +5503,70 @@ var H = class a2 {
   }
   parseInline(e, n = this.renderer) {
     n.parser = this;
-    let t = "";
+    let t2 = "";
     for (let s = 0; s < e.length; s++) {
       let r = e[s], i = this.options.extensions?.renderers;
       if (i && Object.hasOwn(i, r.type) && i[r.type]) {
-        let u = i[r.type].call({ parser: this }, r);
-        if (u !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(r.type)) {
-          t += u === false ? "" : u ?? "";
+        let u2 = i[r.type].call({ parser: this }, r);
+        if (u2 !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(r.type)) {
+          t2 += u2 === false ? "" : u2 ?? "";
           continue;
         }
       }
       let o = r;
       switch (o.type) {
         case "escape": {
-          t += n.text(o);
+          t2 += n.text(o);
           break;
         }
         case "html": {
-          t += n.html(o);
+          t2 += n.html(o);
           break;
         }
         case "link": {
-          t += n.link(o);
+          t2 += n.link(o);
           break;
         }
         case "image": {
-          t += n.image(o);
+          t2 += n.image(o);
           break;
         }
         case "checkbox": {
-          t += n.checkbox(o);
+          t2 += n.checkbox(o);
           break;
         }
         case "strong": {
-          t += n.strong(o);
+          t2 += n.strong(o);
           break;
         }
         case "em": {
-          t += n.em(o);
+          t2 += n.em(o);
           break;
         }
         case "codespan": {
-          t += n.codespan(o);
+          t2 += n.codespan(o);
           break;
         }
         case "br": {
-          t += n.br(o);
+          t2 += n.br(o);
           break;
         }
         case "del": {
-          t += n.del(o);
+          t2 += n.del(o);
           break;
         }
         case "text": {
-          t += n.text(o);
+          t2 += n.text(o);
           break;
         }
         default: {
-          let u = 'Token with "' + o.type + '" type was not found.';
-          if (this.options.silent) return console.error(u), "";
-          throw new Error(u);
+          let u2 = 'Token with "' + o.type + '" type was not found.';
+          if (this.options.silent) return console.error(u2), "";
+          throw new Error(u2);
         }
       }
     }
-    return t;
+    return t2;
   }
 };
 var _a2;
@@ -5585,9 +5598,9 @@ var Z = (_a2 = class {
 var gr = /* @__PURE__ */ new Set(["options", "parser"]);
 var kr = /* @__PURE__ */ new Set(["options", "rules", "lexer"]);
 var mr = /* @__PURE__ */ new Set(["options", "block"]);
-function ne(a3, e) {
-  if (Array.isArray(e)) for (let n = 0; n < e.length; n++) a3.push(e[n]);
-  else a3.push(e);
+function ne(a4, e) {
+  if (Array.isArray(e)) for (let n = 0; n < e.length; n++) a4.push(e[n]);
+  else a4.push(e);
 }
 var _e3, _Pe_instances, t_fn, n_fn, _a3;
 var Pe = (_a3 = class {
@@ -5609,43 +5622,43 @@ var Pe = (_a3 = class {
   walkTokens(e, n) {
     return this.walkTokensWithExtensions(e, n, this.defaults.extensions);
   }
-  walkTokensWithExtensions(e, n, t) {
+  walkTokensWithExtensions(e, n, t2) {
     let s = [];
     for (let r of e) switch (ne(s, n.call(this, r)), r.type) {
       case "table": {
         let i = r;
-        for (let o of i.header) ne(s, this.walkTokensWithExtensions(o.tokens, n, t));
-        for (let o of i.rows) for (let u of o) ne(s, this.walkTokensWithExtensions(u.tokens, n, t));
+        for (let o of i.header) ne(s, this.walkTokensWithExtensions(o.tokens, n, t2));
+        for (let o of i.rows) for (let u2 of o) ne(s, this.walkTokensWithExtensions(u2.tokens, n, t2));
         break;
       }
       case "list": {
         let i = r;
-        ne(s, this.walkTokensWithExtensions(i.items, n, t));
+        ne(s, this.walkTokensWithExtensions(i.items, n, t2));
         break;
       }
       default: {
-        let i = r, o = t?.childTokens && Object.hasOwn(t.childTokens, i.type) ? t.childTokens[i.type] : void 0;
-        o ? o.forEach((u) => {
-          if (i[u]) {
-            let c = i[u].flat(1 / 0);
-            ne(s, this.walkTokensWithExtensions(c, n, t));
+        let i = r, o = t2?.childTokens && Object.hasOwn(t2.childTokens, i.type) ? t2.childTokens[i.type] : void 0;
+        o ? o.forEach((u2) => {
+          if (i[u2]) {
+            let c = i[u2].flat(1 / 0);
+            ne(s, this.walkTokensWithExtensions(c, n, t2));
           }
-        }) : i.tokens && ne(s, this.walkTokensWithExtensions(i.tokens, n, t));
+        }) : i.tokens && ne(s, this.walkTokensWithExtensions(i.tokens, n, t2));
       }
     }
     return s;
   }
   use(...e) {
     let n = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
-    return e.forEach((t) => {
-      let s = { ...t };
-      if (s.async = this.defaults.async || s.async || false, t.extensions && (t.extensions.forEach((r) => {
+    return e.forEach((t2) => {
+      let s = { ...t2 };
+      if (s.async = this.defaults.async || s.async || false, t2.extensions && (t2.extensions.forEach((r) => {
         if (!r.name) throw new Error("extension name required");
         if ("renderer" in r && r.renderer) {
           let i = r.renderer, o = n.renderers[r.name];
-          o ? n.renderers[r.name] = function(...u) {
-            let c = i.apply(this, u);
-            return c === false && (c = o.apply(this, u)), c;
+          o ? n.renderers[r.name] = function(...u2) {
+            let c = i.apply(this, u2);
+            return c === false && (c = o.apply(this, u2)), c;
           } : n.renderers[r.name] = i;
         }
         if ("tokenizer" in r && r.tokenizer) {
@@ -5654,72 +5667,72 @@ var Pe = (_a3 = class {
           i ? i.unshift(r.tokenizer) : n[r.level] = [r.tokenizer], r.start && (r.level === "block" ? n.startBlock ? n.startBlock.push(r.start) : n.startBlock = [r.start] : r.level === "inline" && (n.startInline ? n.startInline.push(r.start) : n.startInline = [r.start]));
         }
         "childTokens" in r && r.childTokens && (n.childTokens[r.name] = r.childTokens);
-      }), s.extensions = n), t.renderer) {
+      }), s.extensions = n), t2.renderer) {
         let r = this.defaults.renderer || new K(this.defaults);
-        for (let i in t.renderer) {
+        for (let i in t2.renderer) {
           if (!(i in r) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
           if (gr.has(i)) continue;
-          let o = i, u = t.renderer[o];
-          if (u === void 0) continue;
+          let o = i, u2 = t2.renderer[o];
+          if (u2 === void 0) continue;
           let c = r[o];
           r[o] = (...l) => {
-            let h = u.apply(r, l);
+            let h = u2.apply(r, l);
             return h === false && (h = c.apply(r, l)), h === false ? "" : h ?? "";
           };
         }
         s.renderer = r;
       }
-      if (t.tokenizer) {
+      if (t2.tokenizer) {
         let r = this.defaults.tokenizer || new w(this.defaults);
-        for (let i in t.tokenizer) {
+        for (let i in t2.tokenizer) {
           if (!(i in r) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
           if (kr.has(i)) continue;
-          let o = i, u = t.tokenizer[o];
-          if (u === void 0) continue;
+          let o = i, u2 = t2.tokenizer[o];
+          if (u2 === void 0) continue;
           let c = r[o];
           r[o] = (...l) => {
-            let h = u.apply(r, l);
+            let h = u2.apply(r, l);
             return h === false && (h = c.apply(r, l)), h;
           };
         }
         s.tokenizer = r;
       }
-      if (t.hooks) {
+      if (t2.hooks) {
         let r = this.defaults.hooks || new Z();
-        for (let i in t.hooks) {
+        for (let i in t2.hooks) {
           if (!(i in r) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
           if (mr.has(i)) continue;
-          let o = i, u = t.hooks[o];
-          if (u === void 0) continue;
+          let o = i, u2 = t2.hooks[o];
+          if (u2 === void 0) continue;
           let c = r[o];
           if (Z.passThroughHooks.has(i)) {
             let l = Z.passThroughHooksRespectAsync.has(i);
             r[o] = function(h) {
               let p = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? r;
               if (l && p.options.async) return (async () => {
-                let d = await u.call(p, h);
+                let d = await u2.call(p, h);
                 return c.call(p, d);
               })();
-              let f = u.call(p, h);
+              let f = u2.call(p, h);
               return c.call(p, f);
             };
           } else r[o] = function(...l) {
             let h = this && typeof this == "object" && this.options ? this : r;
             if (h.options.async) return (async () => {
-              let f = await u.apply(h, l);
+              let f = await u2.apply(h, l);
               return f === false && (f = await c.apply(h, l)), f;
             })();
-            let p = u.apply(h, l);
+            let p = u2.apply(h, l);
             return p === false && (p = c.apply(h, l)), p;
           };
         }
         s.hooks = r;
       }
-      if (t.walkTokens) {
-        let r = this.defaults.walkTokens, i = t.walkTokens;
+      if (t2.walkTokens) {
+        let r = this.defaults.walkTokens, i = t2.walkTokens;
         s.walkTokens = function(o) {
-          let u = [];
-          return ne(u, i.call(this, o)), r && ne(u, r.call(this, o)), u;
+          let u2 = [];
+          return ne(u2, i.call(this, o)), r && ne(u2, r.call(this, o)), u2;
         };
       }
       this.defaults = { ...this.defaults, ...s };
@@ -5735,33 +5748,33 @@ var Pe = (_a3 = class {
     return H.parse(e, n ?? this.defaults);
   }
 }, _e3 = new WeakMap(), _Pe_instances = new WeakSet(), t_fn = function(e) {
-  return (t, s) => {
+  return (t2, s) => {
     let r = { ...s }, i = { ...this.defaults, ...r }, o = __privateMethod(this, _Pe_instances, n_fn).call(this, !!i.silent, !!i.async);
     if (this.defaults.async === true && r.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
-    if (typeof t > "u" || t === null) return o(new Error("marked(): input parameter is undefined or null"));
-    if (typeof t != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t) + ", string expected"));
+    if (typeof t2 > "u" || t2 === null) return o(new Error("marked(): input parameter is undefined or null"));
+    if (typeof t2 != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t2) + ", string expected"));
     if (i.hooks && ((i.async || __privateGet(this, _e3) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z.prototype && (i.hooks = Object.assign(Object.create(Z.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
-      let c = i.hooks ? await i.hooks.preprocess(t) : t, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
+      let c = i.hooks ? await i.hooks.preprocess(t2) : t2, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
       i.walkTokens && await Promise.all(this.walkTokensWithExtensions(p, i.walkTokens, i.extensions));
       let d = await (i.hooks ? await i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(p, i);
       return i.hooks ? await i.hooks.postprocess(d) : d;
     })().catch(o);
-    let u = i.hooks;
+    let u2 = i.hooks;
     try {
-      u && (__privateWrapper(this, _e3)._++, t = u.preprocess(t));
-      let l = (i.hooks ? i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(t, i);
+      u2 && (__privateWrapper(this, _e3)._++, t2 = u2.preprocess(t2));
+      let l = (i.hooks ? i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(t2, i);
       i.hooks && (l = i.hooks.processAllTokens(l)), i.walkTokens && this.walkTokensWithExtensions(l, i.walkTokens, i.extensions);
       let p = (i.hooks ? i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(l, i);
       return i.hooks && (p = i.hooks.postprocess(p)), p;
     } catch (c) {
       return o(c);
     } finally {
-      u && __privateWrapper(this, _e3)._--;
+      u2 && __privateWrapper(this, _e3)._--;
     }
   };
 }, n_fn = function(e, n) {
-  return (t) => {
-    let s = t instanceof Error ? t : new Error(String(t)), r = s.message + `
+  return (t2) => {
+    let s = t2 instanceof Error ? t2 : new Error(String(t2)), r = s.message + `
 Please report this to https://github.com/markedjs/marked.`;
     if (e) {
       let i = "<p>An error occurred:</p><pre>" + D(r, true) + "</pre>";
@@ -5776,23 +5789,23 @@ Please report this to https://github.com/markedjs/marked.`;
   };
 }, _a3);
 var ce = new Pe();
-function _(a3, e) {
-  return ce.parse(a3, e);
+function _(a4, e) {
+  return ce.parse(a4, e);
 }
-function xr(a3, e) {
-  return ce.parseInline(a3, e);
+function xr(a4, e) {
+  return ce.parseInline(a4, e);
 }
-_.options = _.setOptions = function(a3) {
-  return ce.setOptions(a3), _.defaults = ce.defaults, Ue(_.defaults), _;
+_.options = _.setOptions = function(a4) {
+  return ce.setOptions(a4), _.defaults = ce.defaults, Ue(_.defaults), _;
 };
 _.getDefaults = fe;
 _.defaults = j;
-function br(...a3) {
-  return ce.use(...a3), _.defaults = ce.defaults, Ue(_.defaults), _;
+function br(...a4) {
+  return ce.use(...a4), _.defaults = ce.defaults, Ue(_.defaults), _;
 }
 _.use = br;
-_.walkTokens = function(a3, e) {
-  return ce.walkTokens(a3, e);
+_.walkTokens = function(a4, e) {
+  return ce.walkTokens(a4, e);
 };
 _.parseInline = xr;
 _.Parser = H;
@@ -5909,8 +5922,8 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
     if (top > 0) code.scrollTop -= top;
   }
   let prevStart = 0, prevEnd = 0;
-  const paint = (a3, b) => {
-    const start2 = Math.min(a3, b), end2 = Math.max(a3, b);
+  const paint = (a4, b) => {
+    const start2 = Math.min(a4, b), end2 = Math.max(a4, b);
     const update = (n, active) => {
       const row = rows.get(n);
       row?.classList.toggle("co-picked", active);
@@ -6013,8 +6026,8 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
           title.value = previous;
           return;
         }
-        const name2 = (type.value === "call" || type.value === "function") && callName(lines, ref.start, ref.end, ref.path);
-        previous = name2 ? name2 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
+        const name3 = (type.value === "call" || type.value === "function") && callName(lines, ref.start, ref.end, ref.path);
+        previous = name3 ? name3 + "()" : type.value === "flow" ? suggested || lines[ref.start - 1].trim().replace(/\s*\{\s*$/, "").slice(0, 150) : "";
         title.value = previous;
       };
       type.onchange = suggest;
@@ -6069,23 +6082,23 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
     choices.hidden = true;
     return choices;
   }
-  function select(a3, b, expression) {
+  function select(a4, b, expression) {
     if (editing) {
       new import_obsidian13.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
-    if (!rows.has(a3) || !rows.has(b)) return;
-    anchor = a3;
+    if (!rows.has(a4) || !rows.has(b)) return;
+    anchor = a4;
     if (!selection) initialTop = code.scrollTop;
-    const ref = selection = fileRange(source.ref, Math.min(a3, b), Math.max(a3, b));
+    const ref = selection = fileRange(source.ref, Math.min(a4, b), Math.max(a4, b));
     const kind = relation(source.ref, ref);
-    paint(a3, b);
+    paint(a4, b);
     panel.replaceChildren();
     panel.createSpan({ cls: "co-range-label", text: label(ref) });
     for (const existing of tools.children.filter((child) => child.ref.url === ref.url)) button(panel, "已有子节点 · " + existing.title, () => tools.locate(existing), "co-existing");
     if (kind === "inside") {
       if (tools.symbol || tools.access && !hasDeclaration(source)) {
-        const matches = tools.children.filter((c) => !hasDeclaration(c) && contains(c.ref, ref)).sort((a4, b2) => a4.ref.end - a4.ref.start - (b2.ref.end - b2.ref.start));
+        const matches = tools.children.filter((c) => !hasDeclaration(c) && contains(c.ref, ref)).sort((a5, b2) => a5.ref.end - a5.ref.start - (b2.ref.end - b2.ref.start));
         const target = matches[0] || source;
         let owner;
         if (matches.slice(1).some((e) => !contains(e.ref, target.ref) || e.ref.url === target.ref.url)) {
@@ -6107,14 +6120,14 @@ function selectionPanel(root2, code, lines, tools, beginNote, rows) {
         }
         if (tools.symbol) {
           const choices = group("关联符号", "co-link-symbol");
-          const name2 = symbolName(expression, lines[ref.start - 1]);
+          const name3 = symbolName(expression, lines[ref.start - 1]);
           const link = (kind2) => {
             const entry = selectedOwner();
-            if (entry) tools.symbol(entry, { line: ref.start, name: name2, kind: kind2 });
+            if (entry) tools.symbol(entry, { line: ref.start, name: name3, kind: kind2 });
           };
           button(choices, "宏引用", () => link("宏引用"), "co-link-macro");
           button(choices, "变量访问", () => link("变量读取"), "co-link-global");
-          choices.createSpan({ text: (owner ? "请选择归属" : target.title) + " · L" + ref.start + (name2 ? " · " + name2 : "") });
+          choices.createSpan({ text: (owner ? "请选择归属" : target.title) + " · L" + ref.start + (name3 ? " · " + name3 : "") });
         }
       }
       button(panel, "＋ 逻辑块", () => typed("block"), "co-extract").title = "B / Enter · 新建子节点";
@@ -6288,7 +6301,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
     all.textContent = folded.size || tools.children.some((c) => closedByTree(c.id)) ? "展开已分析" : "折叠已分析";
     tree?.layout();
   }
-  const byLength = [...tools.children].sort((a3, b) => a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
+  const byLength = [...tools.children].sort((a4, b) => a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
   for (const child of byLength) {
     const { ref, style } = child;
     for (let n = ref.start; n <= ref.end; n++) {
@@ -6439,10 +6452,10 @@ function appendTokens(parent, tokens) {
     if (typeof token === "string") {
       parent.append(token);
     } else if (token && typeof token === "object") {
-      const t = token;
+      const t2 = token;
       const span = parent.createSpan();
-      span.className = ["token", t.type || "", ...Array.isArray(t.alias) ? t.alias : t.alias ? [t.alias] : []].join(" ");
-      appendTokens(span, Array.isArray(t.content) ? t.content : [t.content]);
+      span.className = ["token", t2.type || "", ...Array.isArray(t2.alias) ? t2.alias : t2.alias ? [t2.alias] : []].join(" ");
+      appendTokens(span, Array.isArray(t2.content) ? t2.content : [t2.content]);
     }
   }
 }
@@ -6729,21 +6742,21 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const bar = createDiv();
     bar.className = "co-preview-toolbar";
     root2.appendChild(bar);
-    const name2 = createEl("a");
-    name2.className = "co-file";
-    name2.href = ref.url;
-    name2.textContent = ref.path;
-    name2.title = "打开 GitHub · " + ref.repo;
+    const name3 = createEl("a");
+    name3.className = "co-file";
+    name3.href = ref.url;
+    name3.textContent = ref.path;
+    name3.title = "打开 GitHub · " + ref.repo;
     if (ref.repo.startsWith("local:")) {
-      name2.title = "在编辑器中打开";
-      name2.onclick = (e) => {
+      name3.title = "在编辑器中打开";
+      name3.onclick = (e) => {
         e.preventDefault();
         store.openEditor?.(ref);
       };
     }
-    name2.target = "_blank";
-    name2.rel = "noopener noreferrer";
-    bar.appendChild(name2);
+    name3.target = "_blank";
+    name3.rel = "noopener noreferrer";
+    bar.appendChild(name3);
     const sha = createSpan();
     sha.className = "co-sha";
     sha.textContent = ref.sha.slice(0, 8);
@@ -6932,14 +6945,14 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     let drag;
     let dragged = false;
     if (choose || picker) {
-      const paint = (a3, b) => {
+      const paint = (a4, b) => {
         if (picker) {
-          picker.paint(a3, b);
+          picker.paint(a4, b);
           return;
         }
         code.querySelectorAll(".co-preview-row").forEach((row) => {
           const n = Number(row.dataset.line);
-          row.classList.toggle("co-preview-selected", n >= Math.min(a3, b) && n <= Math.max(a3, b));
+          row.classList.toggle("co-preview-selected", n >= Math.min(a4, b) && n <= Math.max(a4, b));
         });
       };
       code.onpointermove = (event) => {
@@ -7001,16 +7014,16 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         }
         row.appendChild(gutter);
       }
-      const number = createEl("a");
-      number.className = "co-preview-number";
-      number.textContent = String(n);
-      number.href = ref.url.split("#")[0] + "#L" + n;
-      if (ref.repo.startsWith("local:")) number.addEventListener("click", (e) => {
+      const number2 = createEl("a");
+      number2.className = "co-preview-number";
+      number2.textContent = String(n);
+      number2.href = ref.url.split("#")[0] + "#L" + n;
+      if (ref.repo.startsWith("local:")) number2.addEventListener("click", (e) => {
         e.preventDefault();
         if (!choose && !picker || e.metaKey || e.ctrlKey) store.openEditor?.(fileRange(ref, n, n));
       });
-      number.target = "_blank";
-      number.rel = "noopener noreferrer";
+      number2.target = "_blank";
+      number2.rel = "noopener noreferrer";
       if (choose || picker) {
         const pick = (shift) => {
           if (editing) {
@@ -7020,18 +7033,18 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           if (picker) picker.click(n, shift);
           else select(shift || ref.start === ref.end ? anchor : n, n);
         };
-        number.draggable = false;
-        number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
-        number.setAttribute("role", "button");
-        number.setAttribute("aria-pressed", String(!picker && selected));
-        number.onpointerdown = (e) => {
+        number2.draggable = false;
+        number2.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
+        number2.setAttribute("role", "button");
+        number2.setAttribute("aria-pressed", String(!picker && selected));
+        number2.onpointerdown = (e) => {
           dragged = false;
           if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
           e.preventDefault();
           drag = { start: n, end: n };
-          number.setPointerCapture?.(e.pointerId);
+          number2.setPointerCapture?.(e.pointerId);
         };
-        number.onclick = (e) => {
+        number2.onclick = (e) => {
           if (picker && (e.ctrlKey || e.metaKey)) return;
           e.preventDefault();
           if (dragged) {
@@ -7039,9 +7052,9 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
             return;
           }
           e.stopPropagation();
-          if (root2.contains(number)) pick(e.shiftKey);
+          if (root2.contains(number2)) pick(e.shiftKey);
         };
-        number.onkeydown = (e) => {
+        number2.onkeydown = (e) => {
           if (e.key === " " || e.key === "Enter") {
             e.preventDefault();
             e.stopPropagation();
@@ -7054,7 +7067,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       const text = fragments[n - first] || createEl("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
-      row.appendChild(number);
+      row.appendChild(number2);
       const memberLine = fieldLines?.[n - ref.start]?.trim();
       const hasNote = notes2.has(n);
       let cell;
@@ -7079,13 +7092,13 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           cell.appendChild(text);
         }
         cell.addClass("co-access-source");
-        const tags = cell.createSpan({ cls: "co-line-fields" });
-        for (const { entry, access: a3 } of accessLines?.get(n) ?? []) {
-          const hint = ["L" + n + " · " + a3.operation + " " + a3.qualified, a3.object && "对象 " + a3.object, a3.note, entry.title].filter(Boolean).join("\n");
-          const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
-          tag2.dataset.operation = a3.operation;
-          tag2.createSpan({ text: a3.operation });
-          tag2.createSpan({ text: a3.qualified });
+        const tags2 = cell.createSpan({ cls: "co-line-fields" });
+        for (const { entry, access: a4 } of accessLines?.get(n) ?? []) {
+          const hint = ["L" + n + " · " + a4.operation + " " + a4.qualified, a4.object && "对象 " + a4.object, a4.note, entry.title].filter(Boolean).join("\n");
+          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field", attr: { title: hint, "aria-label": hint } });
+          tag2.dataset.operation = a4.operation;
+          tag2.createSpan({ text: a4.operation });
+          tag2.createSpan({ text: a4.qualified });
           tag2.disabled = !tools?.access && !annotations?.openField;
           tag2.onclick = (event) => {
             event.stopPropagation();
@@ -7093,13 +7106,13 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
               new obsidian.Notice("请先完成当前编辑。");
               return;
             }
-            if (annotations?.openField) return annotations.openField(a3.raw);
-            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a3.raw });
+            if (annotations?.openField) return annotations.openField(a4.raw);
+            tools?.access?.(entry, { line: n, text: lines[n - 1], record: a4.raw });
           };
         }
         for (const { entry, record, title } of symbols?.get(n) ?? []) {
           const hint = "进入定义 · " + title + "\n" + record.condition;
-          const tag2 = tags.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
+          const tag2 = tags2.createEl("button", { type: "button", cls: "co-line-field co-line-symbol", attr: { title: hint, "aria-label": hint } });
           tag2.dataset.color = record.kind.startsWith("宏") ? "pink" : "cyan";
           tag2.createSpan({ text: record.kind === "宏定义" ? "宏引用" : record.kind });
           tag2.createSpan({ text: title });
@@ -7139,8 +7152,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         refresh: embedded?.refresh,
         selected: active.selected,
         onJump: annotations?.onJump,
-        select: (a3, b) => {
-          if (!editing) active.select(a3, b);
+        select: (a4, b) => {
+          if (!editing) active.select(a4, b);
         }
       });
       ready = () => annotations?.ready?.(nav, code, () => ({ top: active.scrollTop(), left: code.scrollLeft, before, after, contextOpen, folded: nav.folds() }), lines);
@@ -7238,6 +7251,15 @@ function plain2(entry) {
   const style = kinds[entry.kind];
   return !entry.status && !entry.detail && !entry.lineNotes.size && !entry.unknownMetadata.length && !entry.unsafeMetadata && !entry.fieldGroup && entry.style.icon === style.icon && entry.style.color === style.color;
 }
+function compactTitle(site, fn2) {
+  if (site.title === fn2.title) return fn2.title;
+  if (site.note) return;
+  const method = /^(?:[A-Za-z_]\w*::)+([A-Za-z_]\w*\(\))$/.exec(fn2.title);
+  if (!method) return;
+  if (site.title === method[1]) return fn2.title;
+  const dispatch = /^((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)(?:\(\))?\s*(?:->|→)\s*(.+)$/.exec(site.title);
+  if (dispatch?.[2] === fn2.title) return dispatch[1] + " → " + fn2.title;
+}
 function compactRows(scope, getIds, keep) {
   if (!scope.some((r) => r.entry.kind === "block" || r.entry.kind === "call")) return scope;
   const ids2 = getIds();
@@ -7265,7 +7287,8 @@ function compactRows(scope, getIds, keep) {
     if (!definitionNode(fn2) || fn2.unsafeMetadata || ids2.get(fn2.id)?.length !== 1) continue;
     const sites = row.parent ? calls.get(fn2.id)?.filter((r) => r.entry.id === row.parent ? r !== scope[0] && children.get(r.entry.id)?.length === 1 : r.parent === row.parent) : void 0;
     const candidate = sites?.length === 1 ? sites[0] : void 0;
-    const site = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && candidate.entry.title === fn2.title && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? candidate.entry : void 0;
+    const displayTitle = candidate && (!candidate.hasChildren || candidate.entry.id === row.parent) && plain2(candidate.entry) && !keep?.(candidate.entry) && ids2.get(candidate.entry.id)?.length === 1 ? compactTitle(candidate.entry, fn2) : void 0;
+    const site = displayTitle ? candidate?.entry : void 0;
     if (!site && !fn2.kind) continue;
     const blocks = children.get(fn2.id)?.filter((r) => r.entry.kind === "block" && r.entry.title === fn2.title && contains(fn2.ref, r.entry.ref));
     const block = blocks?.length === 1 && !blocks[0].hasChildren ? blocks[0].entry : void 0;
@@ -7274,7 +7297,7 @@ function compactRows(scope, getIds, keep) {
     if (site) hidden.add(site.id);
     if (snippet2) hidden.add(snippet2.id);
     const nested = site && site.id === row.parent;
-    merged.set(fn2.id, { ...row, site, snippet: snippet2, hidden: nested ? candidate.hidden : row.hidden });
+    merged.set(fn2.id, { ...row, site, snippet: snippet2, displayTitle, hidden: nested ? candidate.hidden : row.hidden });
   }
   if (!hidden.size) return scope;
   const result = [];
@@ -7364,7 +7387,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       if (this.flow || other.flow) {
         if (this.flow?.state !== other.flow?.state || this.row.entry !== other.row.entry) return false;
       }
-      if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t, i) => t.entry !== other.tabs?.[i].entry)) return false;
+      if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t2, i) => t2.entry !== other.tabs?.[i].entry)) return false;
       return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
         return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && sameDefinition(entry.definition, prior.definition) && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
@@ -7416,19 +7439,19 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       if (this.row.first) {
         const toolbar = host.createDiv({ cls: "co-toolbar" });
         host.prepend(toolbar);
-        const heading3 = toolbar.createDiv({ cls: "co-outline-heading" });
-        const fold = button5(heading3, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
+        const heading4 = toolbar.createDiv({ cls: "co-outline-heading" });
+        const fold = button5(heading4, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change("group"));
         (0, import_obsidian14.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
         fold.setAttribute("aria-expanded", String(!this.groupClosed));
-        const name2 = heading3.createSpan({ cls: "co-outline-title", text: this.groupTitle });
-        name2.title = this.groupTitle;
+        const name3 = heading4.createSpan({ cls: "co-outline-title", text: this.groupTitle });
+        name3.title = this.groupTitle;
         if (rename) {
           const editName = () => rename(entry, view, this.groupTitle);
-          name2.ondblclick = editName;
-          (0, import_obsidian14.setIcon)(button5(heading3, "co-rename-outline", "", "重命名大纲", editName), "pencil");
+          name3.ondblclick = editName;
+          (0, import_obsidian14.setIcon)(button5(heading4, "co-rename-outline", "", "重命名大纲", editName), "pencil");
         }
         if (this.tabs) {
-          const tabs = heading3.createDiv({ cls: "co-snapshots" });
+          const tabs = heading4.createDiv({ cls: "co-snapshots" });
           for (const tab of this.tabs) {
             const node = tab.entry;
             const b = button5(tabs, "co-snapshot", tab.label, node.ref.sha, () => {
@@ -7442,7 +7465,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           const aliases = bindings(entry);
           for (const alias of aliases) {
             const b = button5(
-              heading3,
+              heading4,
               "co-snapshot co-shared-tab",
               "共享 · " + (alias.version || alias.ref.sha.slice(0, 8)),
               "查看共享版本 " + alias.ref.sha,
@@ -7451,7 +7474,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
             b.setAttribute("aria-pressed", String(this.reading === alias.ref.sha));
           }
           if (this.reading && entry.ref.sha !== this.reading && !aliases.some((b) => b.ref.sha === this.reading))
-            heading3.createSpan({ cls: "co-version-fallback", text: "其他版本 · " + entry.ref.sha.slice(0, 8) });
+            heading4.createSpan({ cls: "co-version-fallback", text: "其他版本 · " + entry.ref.sha.slice(0, 8) });
         }
         if (this.groupClosed) {
           body.remove();
@@ -7536,7 +7559,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       }
       left.dataset.color = color;
       if (icon !== "none") (0, import_obsidian14.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
-      const title = button5(left, "co-title", entry.title, "切换源码预览", () => change("source"));
+      const title = button5(left, "co-title", this.row.displayTitle ?? entry.title, "切换源码预览", () => change("source"));
       if (decl?.field) renderFieldType(
         left,
         entry,
@@ -7872,8 +7895,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       groups.set(key3, tabs);
     }
     for (const [key3, tabs] of groups) {
-      if (tabs.length < 2 || new Set(tabs.map((t) => t.entry.ref.sha)).size !== tabs.length) groups.delete(key3);
-      else if (new Set(tabs.map((t) => t.label)).size !== tabs.length)
+      if (tabs.length < 2 || new Set(tabs.map((t2) => t2.entry.ref.sha)).size !== tabs.length) groups.delete(key3);
+      else if (new Set(tabs.map((t2) => t2.label)).size !== tabs.length)
         for (const tab of tabs) tab.label = tab.entry.ref.sha.slice(0, 12);
     }
     for (let start2 = 0; start2 < rows.length; ) {
@@ -7883,12 +7906,12 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       let end2 = start2;
       do {
         const row = rows[end2++];
-        const { id, detail: content } = row.entry;
+        const { id, detail: content2 } = row.entry;
         detail || (detail = ui.detail.has(id));
         source || (source = ui.source.has(id));
         folded || (folded = closed(row));
         restore || (restore = ui.lastSource.has(id));
-        callout || (callout = /^\s*>[ \t>]*\[!/m.test(content));
+        callout || (callout = /^\s*>[ \t>]*\[!/m.test(content2));
       } while (rows[end2]?.block === block);
       const groupClosed = ui.group.has(block);
       const root2 = rows[start2].entry;
@@ -7896,8 +7919,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const selected = perspective?.() || "", prefix3 = root2.ref.repo.toLowerCase() + "@";
       const reading = selected.startsWith(prefix3) ? selected.slice(prefix3.length) : "";
       const key3 = groupId(root2), tabs = key3 && groups.get(key3);
-      if (tabs && tabs.some((t) => t.entry === root2)) {
-        const active = tabs.find((t) => t.entry.id === ui.versions.get(key3)) ?? tabs.find((t) => t.entry.ref.sha === reading) ?? tabs.find((t) => bindings(t.entry).some((b) => b.ref.sha === reading)) ?? tabs[0];
+      if (tabs && tabs.some((t2) => t2.entry === root2)) {
+        const active = tabs.find((t2) => t2.entry.id === ui.versions.get(key3)) ?? tabs.find((t2) => t2.entry.ref.sha === reading) ?? tabs.find((t2) => bindings(t2.entry).some((b) => b.ref.sha === reading)) ?? tabs[0];
         if (active.entry !== root2) {
           ranges.push(import_view.Decoration.replace({ block: true }).range(marker?.from ?? root2.from, rows[end2 - 1].entry.to));
           start2 = end2;
@@ -8247,13 +8270,13 @@ var OutlineTree = class {
     if (gap > this.text.length) return { from: gap - 1, to: gap - 1, insert: "\n" + text };
     return { from: gap, to: gap, insert: text + "\n" };
   }
-  relocate(n, parent, gap, content) {
+  relocate(n, parent, gap, content2) {
     this.checkBoundary(n);
     if (parent) this.checkBoundary(parent);
     this.checkGap(n.block, gap);
     const start2 = n.entry.from, end2 = n.end;
     const indent = parent ? this.childIndent(parent) : this.root(n).entry.indent;
-    const moved = retab(content, n.entry.indent, indent);
+    const moved = retab(content2, n.entry.indent, indent);
     if (gap === start2 || gap === end2 + 1) return [{ from: start2, to: end2, insert: moved }];
     if (gap < start2) return [{ from: gap, to: end2, insert: moved + "\n" + this.text.slice(gap, start2 - 1) }];
     if (gap > end2 + 1) return [{ from: start2, to: gap - 1, insert: this.text.slice(end2 + 1, gap - 1) + "\n" + moved }];
@@ -8304,7 +8327,7 @@ var OutlineTree = class {
   sortChildren(parent) {
     this.writable(parent);
     const slots = this.siblings(parent.block, parent).filter((n) => this.comparable(parent, n.entry));
-    const ordered = [...slots].sort((a3, b) => a3.entry.ref.start - b.entry.ref.start);
+    const ordered = [...slots].sort((a4, b) => a4.entry.ref.start - b.entry.ref.start);
     const changes = [];
     slots.forEach((slot, i) => {
       const src = ordered[i];
@@ -8419,8 +8442,8 @@ var OutlineTree = class {
       const { id, ref } = part;
       const lineNotes = new Map([...e.lineNotes].filter(([line]) => ref.start <= line && line <= ref.end));
       const value = part === selected ? { ...e, ref, title: draft.title, note: draft.note, lineNotes, parentId: parents.get(id) } : { ref, title: label(ref), note: "", detail: "", lineNotes, parentId: parents.get(id) };
-      const header = part === selected ? nodeText(value, id, e.indent, original, e) : nodeText(value, id, e.indent);
-      return [header, ...part.children].join("\n");
+      const header2 = part === selected ? nodeText(value, id, e.indent, original, e) : nodeText(value, id, e.indent);
+      return [header2, ...part.children].join("\n");
     });
     return { changes: [{ from: e.from, to: n.end, insert: texts.join("\n") }], parents };
   }
@@ -8446,7 +8469,7 @@ var OutlineTree = class {
     for (const child of nodes) this.writable(child);
     return { root: n, nodes, text: this.text.slice(n.entry.from, n.end), remove: this.removeRange(n) };
   }
-  insertSubtree(content, indent, title, anchorId, asChild = false) {
+  insertSubtree(content2, indent, title, anchorId, asChild = false) {
     if (this.text.includes("\r")) throw Error("目标笔记包含 CRLF，请先转换为 LF 再转移子树。");
     const anchor = this.target(anchorId || "");
     if (anchor) {
@@ -8455,7 +8478,7 @@ var OutlineTree = class {
         this.checkBoundary(anchor);
         const gap2 = anchor.end + 1;
         this.checkGap(anchor.block, gap2);
-        return { change: this.insertAt(gap2, retab(content, indent, this.childIndent(anchor))), parentId: anchor.entry.id };
+        return { change: this.insertAt(gap2, retab(content2, indent, this.childIndent(anchor))), parentId: anchor.entry.id };
       }
       const root2 = this.root(anchor);
       const sibling = this.siblings(root2.block, void 0).at(-1);
@@ -8463,9 +8486,9 @@ var OutlineTree = class {
       this.checkBoundary(sibling);
       const gap = sibling.end + 1;
       this.checkGap(root2.block, gap);
-      return { change: this.insertAt(gap, retab(content, indent, root2.entry.indent)), parentId: "" };
+      return { change: this.insertAt(gap, retab(content2, indent, root2.entry.indent)), parentId: "" };
     }
-    const moved = retab(content, indent, "");
+    const moved = retab(content2, indent, "");
     const prefix3 = !this.text || this.text.endsWith("\n\n") ? "" : this.text.endsWith("\n") ? "\n" : "\n\n";
     return { change: { from: this.text.length, to: this.text.length, insert: prefix3 + FORMAT_MARKER + "\n" + heading2(title) + "\n" + moved + "\n" }, parentId: "" };
   }
@@ -8481,7 +8504,7 @@ var OutlineTree = class {
 // src/transfer.ts
 function applyText(text, changes) {
   let cursor = 0, result = "";
-  for (const c of [...changes].sort((a3, b) => a3.from - b.from || a3.to - b.to)) {
+  for (const c of [...changes].sort((a4, b) => a4.from - b.from || a4.to - b.to)) {
     if (c.from < cursor || c.to < c.from || c.to > text.length) throw Error("编辑区间重叠或越界，已取消转移。");
     result += text.slice(cursor, c.from) + c.insert;
     cursor = c.to;
@@ -8504,7 +8527,7 @@ function closingBackticks(text, run, from = 0) {
 }
 function wikiLinks(text) {
   const links = [];
-  let offset = 0, fence = "", inline2 = "", comment = false;
+  let offset = 0, fence = "", inline2 = "", comment2 = false;
   for (const line of text.split("\n")) {
     const marker = /^(?:[ \t]*(?:>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+))*[ \t]*(`{3,}|~{3,})(.*)\r?$/.exec(line);
     if (fence) {
@@ -8512,7 +8535,7 @@ function wikiLinks(text) {
       offset += line.length + 1;
       continue;
     }
-    if (marker && !comment) {
+    if (marker && !comment2) {
       fence = marker[1];
       inline2 = "";
       offset += line.length + 1;
@@ -8532,15 +8555,15 @@ function wikiLinks(text) {
       }
     }
     while (i < line.length) {
-      if (comment) {
+      if (comment2) {
         const end2 = line.indexOf("-->", i);
         if (end2 < 0) break;
-        comment = false;
+        comment2 = false;
         i = end2 + 3;
         continue;
       }
       if (line.startsWith("<!--", i)) {
-        comment = true;
+        comment2 = true;
         i += 4;
         continue;
       }
@@ -8687,7 +8710,7 @@ function planTransfer(notes2, choice2, resolve2, allocate = allocateId) {
     }
     edits.push({ path, before, after, changes: delta });
   }
-  edits.sort((a3, b) => (a3.path === destination2 ? 0 : a3.path === source ? 2 : 1) - (b.path === destination2 ? 0 : b.path === source ? 2 : 1));
+  edits.sort((a4, b) => (a4.path === destination2 ? 0 : a4.path === source ? 2 : 1) - (b.path === destination2 ? 0 : b.path === source ? 2 : 1));
   return { choice: choice2, idMap, edits, sourceGuard: { path: source, before: srcText, after: srcText, changes: [] }, nodes: exported.nodes.length, references, rootTitle: exported.root.entry.title };
 }
 function reverse(edit) {
@@ -8941,7 +8964,7 @@ var ReferenceCatalog = class {
   accesses(node) {
     if (!node.entry.detail) return [];
     this.fields ?? (this.fields = accessIndex(this.nodes, this.resolve));
-    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a3, b) => a3.access.line - b.access.line);
+    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a4, b) => a4.access.line - b.access.line);
   }
 };
 
@@ -8949,11 +8972,11 @@ var ReferenceCatalog = class {
 function scanLinks(text, source, entries) {
   if (!text.includes("#^co-")) return [];
   let offset = 0, start2 = 0, line = 1, current = 0;
-  const header = /^[ \t]*---[ \t]*\r?\n/.exec(text);
+  const header2 = /^[ \t]*---[ \t]*\r?\n/.exec(text);
   let body = 0;
-  if (header) {
-    const end2 = /^(?:---|\.\.\.)[ \t]*\r?$/m.exec(text.slice(header[0].length));
-    body = end2 ? header[0].length + end2.index + end2[0].length : text.length;
+  if (header2) {
+    const end2 = /^(?:---|\.\.\.)[ \t]*\r?$/m.exec(text.slice(header2[0].length));
+    body = end2 ? header2[0].length + end2.index + end2[0].length : text.length;
   }
   return wikiLinks(text).flatMap((l) => {
     const part = targetParts(l.link);
@@ -8999,8 +9022,8 @@ var norm = (s) => s.toLowerCase();
 function definitionNode(entry) {
   return (!entry.kind || entry.kind === "function") && !hasDeclaration(entry);
 }
-function identicalRange(a3, b) {
-  return norm(a3.repo) === norm(b.repo) && a3.sha === b.sha && a3.path === b.path && a3.start === b.start && a3.end === b.end;
+function identicalRange(a4, b) {
+  return norm(a4.repo) === norm(b.repo) && a4.sha === b.sha && a4.path === b.path && a4.start === b.start && a4.end === b.end;
 }
 function searchFields({ path, entry, version: version2 }) {
   const decl = declaration(entry);
@@ -9150,9 +9173,9 @@ function sourceMatches(nodes, ref, mode, symbol) {
     if (decl?.field && e.ref.start !== e.ref.end && structures.has(e.ref.url)) return 3;
     return e.kind === "function" || decl?.field === "" ? 2 : 1;
   };
-  if (mode !== "file") matches.sort(({ entry: a3 }, { entry: b }) => rank2(a3) - rank2(b) || a3.ref.end - a3.ref.start - (b.ref.end - b.ref.start));
-  const name2 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
-  const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name2 === e.title));
+  if (mode !== "file") matches.sort(({ entry: a4 }, { entry: b }) => rank2(a4) - rank2(b) || a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
+  const name3 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
+  const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name3 === e.title));
   return { matches, historical };
 }
 
@@ -9230,13 +9253,13 @@ var IndexModal = class extends CodeOutlineModal {
         const { entry, path } = node;
         const row = this.markStatus ? results.createDiv({ cls: "co-index-result-row" }) : results;
         const item = row.createEl("button", { type: "button", cls: "co-index-result" });
-        const heading3 = item.createDiv({ cls: "co-index-heading" });
-        heading3.createSpan({ cls: "co-index-title", text: entry.title });
-        if (node.shared) heading3.createSpan({ cls: "co-index-meta", text: "共享分析" });
-        if (entry.status) styleStatus(heading3.createSpan(), entry.status);
-        if (node.linkError) heading3.createSpan({ cls: "co-index-unlinked", text: node.linkError });
-        if (entry.implementations) heading3.createSpan({ cls: "co-index-meta", text: "条件实现 · " + entry.implementations });
-        else if (entry.kind === "call" && !entry.target) heading3.createSpan({ cls: "co-index-unlinked", text: "未关联" });
+        const heading4 = item.createDiv({ cls: "co-index-heading" });
+        heading4.createSpan({ cls: "co-index-title", text: entry.title });
+        if (node.shared) heading4.createSpan({ cls: "co-index-meta", text: "共享分析" });
+        if (entry.status) styleStatus(heading4.createSpan(), entry.status);
+        if (node.linkError) heading4.createSpan({ cls: "co-index-unlinked", text: node.linkError });
+        if (entry.implementations) heading4.createSpan({ cls: "co-index-meta", text: "条件实现 · " + entry.implementations });
+        else if (entry.kind === "call" && !entry.target) heading4.createSpan({ cls: "co-index-unlinked", text: "未关联" });
         const decl = declaration(entry);
         const type = decl ? "struct " + decl.qualified : entry.kind ? kinds[entry.kind].label : "普通节点";
         item.createSpan({ cls: "co-index-meta", text: [type, this.context?.(node), path].filter(Boolean).join(" · ") });
@@ -9325,8 +9348,8 @@ var import_obsidian17 = require("obsidian");
 
 // src/lifecycle.ts
 var categories = ["源码推断", "实测", "待验证"];
-function pinAccess({ source, target, access: a3 }) {
-  return { source: source.entry.ref.url, line: a3.line, qualified: a3.qualified, declaration: target.entry.ref.url, operation: a3.operation, object: a3.object };
+function pinAccess({ source, target, access: a4 }) {
+  return { source: source.entry.ref.url, line: a4.line, qualified: a4.qualified, declaration: target.entry.ref.url, operation: a4.operation, object: a4.object };
 }
 function matchLife(record, rows) {
   const matched = rows.filter((r) => {
@@ -9657,7 +9680,7 @@ var ShareLibrary = class {
 var sourceKey = (r) => JSON.stringify([r.repo.toLowerCase(), r.sha, r.path]);
 function union(refs) {
   const ranges = [];
-  for (const { start: start2, end: end2 } of [...refs].sort((a3, b) => a3.start - b.start)) {
+  for (const { start: start2, end: end2 } of [...refs].sort((a4, b) => a4.start - b.start)) {
     const last = ranges.at(-1);
     if (last && start2 <= last.end + 1) last.end = Math.max(end2, last.end);
     else ranges.push({ start: start2, end: end2 });
@@ -9669,7 +9692,7 @@ function guard(value, where) {
   if (secret.test(value) || /(?:^|\s)(?:https?:\/\/[^\s]*[?&](?:key|sig|auth|token)=)/i.test(value)) throw Error(where + " 可能包含本机路径、凭证或未转换引用，请修订或取消勾选。");
   return value;
 }
-async function generate(selection, meta, registry, catalog, store) {
+async function generate(selection, meta2, registry, catalog, store) {
   const { origin: origin2, rows } = selection;
   const warnings = [], local = [];
   const selected = /* @__PURE__ */ new Map();
@@ -9716,9 +9739,9 @@ async function generate(selection, meta, registry, catalog, store) {
   const flowPath = origin2.type === "flow" ? origin2.path : "";
   const article = {
     version: 1,
-    shareId: meta.shareId,
-    title: text(meta.title, "标题"),
-    intro: text(meta.intro, "简介"),
+    shareId: meta2.shareId,
+    title: text(meta2.title, "标题"),
+    intro: text(meta2.intro, "简介"),
     scene: text(selection.scene, "流程引言", flowPath),
     nodes: [],
     steps: [],
@@ -9756,18 +9779,18 @@ async function generate(selection, meta, registry, catalog, store) {
       return result;
     };
     const evidence = [];
-    for (const { access: a3, target: t, error } of catalog.accesses(node)) {
-      evidence.push({ line: a3.line, kind: a3.operation, label: clean([a3.object, a3.qualified].filter(Boolean).join(" · ")), note: clean(a3.note), target: target(error ? void 0 : t) });
+    for (const { access: a4, target: t2, error } of catalog.accesses(node)) {
+      evidence.push({ line: a4.line, kind: a4.operation, label: clean([a4.object, a4.qualified].filter(Boolean).join(" · ")), note: clean(a4.note), target: target(error ? void 0 : t2) });
     }
-    for (const { record: a3, target: t, error } of relationIndex([node], catalog)) {
-      const label2 = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(a3.raw)?.[1] ?? "关联节点";
-      let url = a3.evidence?.url;
+    for (const { record: a4, target: t2, error } of relationIndex([node], catalog)) {
+      const label2 = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(a4.raw)?.[1] ?? "关联节点";
+      let url = a4.evidence?.url;
       if (url?.startsWith("co-git:")) {
         warnings.push(e.title + " · 已排除本地依据地址");
         url = void 0;
       }
       if (url) warnings.push(e.title + " · 外部依据 " + guard(url, e.title));
-      evidence.push({ line: a3.line, kind: a3.kind, label: clean(label2), note: clean(a3.condition), target: target(error ? void 0 : t), url });
+      evidence.push({ line: a4.line, kind: a4.kind, label: clean(label2), note: clean(a4.condition), target: target(error ? void 0 : t2), url });
     }
     const lines = [];
     for (const [line, note2] of e.lineNotes) {
@@ -9820,14 +9843,14 @@ async function generate(selection, meta, registry, catalog, store) {
 }
 
 // src/share-save.ts
-function htmlName(name2) {
-  const file2 = name2.trim();
+function htmlName(name3) {
+  const file2 = name3.trim();
   if (!file2 || file2.startsWith(".") || /[\\/<>:"|?*\u0000-\u001f]/.test(file2) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(file2))
     throw Error("请输入文件名，不含目录和特殊字符。");
   return /\.html$/i.test(file2) ? file2 : file2 + ".html";
 }
-async function writeNew(directory, name2, contents, valid2) {
-  const file2 = htmlName(name2), fs = require("fs").promises, { join } = require("path");
+async function writeNew(directory, name3, contents, valid2) {
+  const file2 = htmlName(name3), fs = require("fs").promises, { join } = require("path");
   const tmp = join(directory, ".code-outline-" + crypto.randomUUID() + ".tmp");
   let created = false;
   try {
@@ -9977,10 +10000,10 @@ var ShareModal = class extends CodeOutlineModal {
     this.reader = body.createDiv("co-share-reader");
     this.report = el.createDiv("co-share-report");
     this.actions = el.createDiv("co-ref-actions");
-    const name2 = el.createDiv("co-ref-actions");
-    this.actions.before(name2);
-    name2.createSpan({ text: "保存到笔记库根目录" });
-    this.filename = name2.createEl("input", { attr: { "aria-label": "HTML 文件名" } });
+    const name3 = el.createDiv("co-ref-actions");
+    this.actions.before(name3);
+    name3.createSpan({ text: "保存到笔记库根目录" });
+    this.filename = name3.createEl("input", { attr: { "aria-label": "HTML 文件名" } });
     this.filename.value = "Code-Outline-" + this.shareId.slice(0, 8) + ".html";
     this.actions.createEl("button", { text: "重新预览" }).onclick = () => void this.refresh();
     void this.refresh();
@@ -10039,8 +10062,8 @@ var ShareModal = class extends CodeOutlineModal {
           this.invalidate();
         };
         const e = r.node?.entry;
-        const name2 = label2.createSpan({ text: i + 1 + ". " + (e?.title ?? r.key) + " " + r.change });
-        name2.createEl("small", { text: r.error || r.key + (e ? " · " + e.ref.path + " L" + e.ref.start + "–" + e.ref.end : "") });
+        const name3 = label2.createSpan({ text: i + 1 + ". " + (e?.title ?? r.key) + " " + r.change });
+        name3.createEl("small", { text: r.error || r.key + (e ? " · " + e.ref.path + " L" + e.ref.start + "–" + e.ref.end : "") });
       }
       await this.preview();
     } catch (e) {
@@ -10059,21 +10082,21 @@ var ShareModal = class extends CodeOutlineModal {
       const preview = await generate(data, manifest, this.registry, this.catalog, this.service.store);
       if (token !== this.epoch) return;
       if (this.revision !== this.service.revision()) throw Error("笔记已变化，请重新预览。");
-      const a3 = preview.article, html = shareHTML(a3), bytes = new TextEncoder().encode(html).length;
+      const a4 = preview.article, html = shareHTML(a4), bytes = new TextEncoder().encode(html).length;
       const result = this.result = { preview, html, bytes, manifest };
       const frame = this.reader.createEl("iframe", { attr: { title: "公开页面试读", sandbox: "allow-scripts allow-popups" } });
       frame.srcdoc = html;
       this.report.empty();
       this.report.createDiv({ text: [
-        a3.nodes.length + " 节点",
-        a3.steps.length + " 步",
-        a3.sources.length + " 文件",
-        new Set(a3.sources.map((x) => x.repo + "@" + x.sha)).size + " 提交",
-        a3.nodes.reduce((n, x) => n + x.lines.length, 0) + " 行批注",
+        a4.nodes.length + " 节点",
+        a4.steps.length + " 步",
+        a4.sources.length + " 文件",
+        new Set(a4.sources.map((x) => x.repo + "@" + x.sha)).size + " 提交",
+        a4.nodes.reduce((n, x) => n + x.lines.length, 0) + " 行批注",
         preview.external + " 外部引用",
         bytes + " 字节"
       ].join(" · ") });
-      for (const s of a3.sources) this.report.createDiv({ text: s.repo + " @ " + s.sha.slice(0, 10) + " / " + s.path + " · " + s.segments.map((p) => "L" + p.start + "–" + (p.start + p.lines.length - 1)).join("，") });
+      for (const s of a4.sources) this.report.createDiv({ text: s.repo + " @ " + s.sha.slice(0, 10) + " / " + s.path + " · " + s.segments.map((p) => "L" + p.start + "–" + (p.start + p.lines.length - 1)).join("，") });
       for (const path of preview.local) this.report.createDiv({ text: "本地 Git · " + path });
       for (const msg of preview.warnings) this.report.createDiv({ text: msg });
       const check = this.report.createEl("label"), ack = check.createEl("input", { type: "checkbox" });
@@ -10097,7 +10120,7 @@ var ShareModal = class extends CodeOutlineModal {
           html,
           local: preview.local,
           valid: valid2,
-          scope: title + " · " + a3.nodes.length + " 节点 / " + a3.sources.length + " 文件",
+          scope: title + " · " + a4.nodes.length + " 节点 / " + a4.sources.length + " 文件",
           remember: () => this.remember(result)
         }).open();
       };
@@ -10360,14 +10383,14 @@ function drawTree(box, status, state, catalog, snap, refresh, visit) {
             draw();
           };
         }
-        const name2 = top.createEl("button", { text: node.entry.title, cls: "co-tree-name" });
-        name2.title = title(node);
-        name2.onclick = () => {
+        const name3 = top.createEl("button", { text: node.entry.title, cls: "co-tree-name" });
+        name3.title = title(node);
+        name3.onclick = () => {
           save(key3 + "n");
           void visit(r, node);
         };
-        focus.set(key3, can ? toggle2 : name2);
-        focus.set(key3 + "n", name2);
+        focus.set(key3, can ? toggle2 : name3);
+        focus.set(key3 + "n", name3);
         const call = top.createEl("button", { text: "L" + line });
         call.onclick = () => {
           save(key3 + "l");
@@ -10472,7 +10495,7 @@ async function openEditorWindow(app, root2, caption, release) {
 }
 
 // src/candidate-review.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 
 // src/editor-candidates.ts
 function decodeCandidates(file2, raw) {
@@ -10617,10 +10640,4551 @@ function candidateProblem(nodes, ref, kind) {
   return "索引中不存在匹配节点";
 }
 
-// src/definitions.ts
+// src/definition-picker.ts
+var import_obsidian20 = require("obsidian");
+
+// node_modules/@lezer/common/dist/index.js
+var DefaultBufferLength = 1024;
+var nextPropID = 0;
+var Range2 = class {
+  constructor(from, to) {
+    this.from = from;
+    this.to = to;
+  }
+};
+var NodeProp = class {
+  /**
+  Create a new node prop type.
+  */
+  constructor(config = {}) {
+    this.id = nextPropID++;
+    this.perNode = !!config.perNode;
+    this.deserialize = config.deserialize || (() => {
+      throw new Error("This node type doesn't define a deserialize function");
+    });
+    this.combine = config.combine || null;
+  }
+  /**
+  This is meant to be used with
+  [`NodeSet.extend`](#common.NodeSet.extend) or
+  [`LRParser.configure`](#lr.ParserConfig.props) to compute
+  prop values for each node type in the set. Takes a [match
+  object](#common.NodeType^match) or function that returns undefined
+  if the node type doesn't get this prop, and the prop's value if
+  it does.
+  */
+  add(match) {
+    if (this.perNode)
+      throw new RangeError("Can't add per-node props to node types");
+    if (typeof match != "function")
+      match = NodeType.match(match);
+    return (type) => {
+      let result = match(type);
+      return result === void 0 ? null : [this, result];
+    };
+  }
+};
+NodeProp.closedBy = new NodeProp({ deserialize: (str) => str.split(" ") });
+NodeProp.openedBy = new NodeProp({ deserialize: (str) => str.split(" ") });
+NodeProp.group = new NodeProp({ deserialize: (str) => str.split(" ") });
+NodeProp.isolate = new NodeProp({ deserialize: (value) => {
+  if (value && value != "rtl" && value != "ltr" && value != "auto")
+    throw new RangeError("Invalid value for isolate: " + value);
+  return value || "auto";
+} });
+NodeProp.contextHash = new NodeProp({ perNode: true });
+NodeProp.lookAhead = new NodeProp({ perNode: true });
+NodeProp.mounted = new NodeProp({ perNode: true });
+var MountedTree = class {
+  constructor(tree, overlay, parser3, bracketed = false) {
+    this.tree = tree;
+    this.overlay = overlay;
+    this.parser = parser3;
+    this.bracketed = bracketed;
+  }
+  /**
+  @internal
+  */
+  static get(tree) {
+    return tree && tree.props && tree.props[NodeProp.mounted.id];
+  }
+};
+var noProps = /* @__PURE__ */ Object.create(null);
+var NodeType = class _NodeType {
+  /**
+  @internal
+  */
+  constructor(name3, props, id, flags2 = 0) {
+    this.name = name3;
+    this.props = props;
+    this.id = id;
+    this.flags = flags2;
+  }
+  /**
+  Define a node type.
+  */
+  static define(spec) {
+    let props = spec.props && spec.props.length ? /* @__PURE__ */ Object.create(null) : noProps;
+    let flags2 = (spec.top ? 1 : 0) | (spec.skipped ? 2 : 0) | (spec.error ? 4 : 0) | (spec.name == null ? 8 : 0);
+    let type = new _NodeType(spec.name || "", props, spec.id, flags2);
+    if (spec.props)
+      for (let src of spec.props) {
+        if (!Array.isArray(src))
+          src = src(type);
+        if (src) {
+          if (src[0].perNode)
+            throw new RangeError("Can't store a per-node prop on a node type");
+          props[src[0].id] = src[1];
+        }
+      }
+    return type;
+  }
+  /**
+  Retrieves a node prop for this type. Will return `undefined` if
+  the prop isn't present on this node.
+  */
+  prop(prop) {
+    return this.props[prop.id];
+  }
+  /**
+  True when this is the top node of a grammar.
+  */
+  get isTop() {
+    return (this.flags & 1) > 0;
+  }
+  /**
+  True when this node is produced by a skip rule.
+  */
+  get isSkipped() {
+    return (this.flags & 2) > 0;
+  }
+  /**
+  Indicates whether this is an error node.
+  */
+  get isError() {
+    return (this.flags & 4) > 0;
+  }
+  /**
+  When true, this node type doesn't correspond to a user-declared
+  named node, for example because it is used to cache repetition.
+  */
+  get isAnonymous() {
+    return (this.flags & 8) > 0;
+  }
+  /**
+  Returns true when this node's name or one of its
+  [groups](#common.NodeProp^group) matches the given string.
+  */
+  is(name3) {
+    if (typeof name3 == "string") {
+      if (this.name == name3)
+        return true;
+      let group = this.prop(NodeProp.group);
+      return group ? group.indexOf(name3) > -1 : false;
+    }
+    return this.id == name3;
+  }
+  /**
+  Create a function from node types to arbitrary values by
+  specifying an object whose property names are node or
+  [group](#common.NodeProp^group) names. Often useful with
+  [`NodeProp.add`](#common.NodeProp.add). You can put multiple
+  names, separated by spaces, in a single property name to map
+  multiple node names to a single value.
+  */
+  static match(map) {
+    let direct = /* @__PURE__ */ Object.create(null);
+    for (let prop in map)
+      for (let name3 of prop.split(" "))
+        direct[name3] = map[prop];
+    return (node) => {
+      for (let groups = node.prop(NodeProp.group), i = -1; i < (groups ? groups.length : 0); i++) {
+        let found = direct[i < 0 ? node.name : groups[i]];
+        if (found)
+          return found;
+      }
+    };
+  }
+};
+NodeType.none = new NodeType(
+  "",
+  /* @__PURE__ */ Object.create(null),
+  0,
+  8
+  /* NodeFlag.Anonymous */
+);
+var NodeSet = class _NodeSet {
+  /**
+  Create a set with the given types. The `id` property of each
+  type should correspond to its position within the array.
+  */
+  constructor(types) {
+    this.types = types;
+    for (let i = 0; i < types.length; i++)
+      if (types[i].id != i)
+        throw new RangeError("Node type ids should correspond to array positions when creating a node set");
+  }
+  /**
+  Create a copy of this set with some node properties added. The
+  arguments to this method can be created with
+  [`NodeProp.add`](#common.NodeProp.add).
+  */
+  extend(...props) {
+    let newTypes = [];
+    for (let type of this.types) {
+      let newProps = null;
+      for (let source of props) {
+        let add2 = source(type);
+        if (add2) {
+          if (!newProps)
+            newProps = Object.assign({}, type.props);
+          let value = add2[1], prop = add2[0];
+          if (prop.combine && prop.id in newProps)
+            value = prop.combine(newProps[prop.id], value);
+          newProps[prop.id] = value;
+        }
+      }
+      newTypes.push(newProps ? new NodeType(type.name, newProps, type.id, type.flags) : type);
+    }
+    return new _NodeSet(newTypes);
+  }
+};
+var CachedNode = /* @__PURE__ */ new WeakMap();
+var CachedInnerNode = /* @__PURE__ */ new WeakMap();
+var IterMode;
+(function(IterMode2) {
+  IterMode2[IterMode2["ExcludeBuffers"] = 1] = "ExcludeBuffers";
+  IterMode2[IterMode2["IncludeAnonymous"] = 2] = "IncludeAnonymous";
+  IterMode2[IterMode2["IgnoreMounts"] = 4] = "IgnoreMounts";
+  IterMode2[IterMode2["IgnoreOverlays"] = 8] = "IgnoreOverlays";
+  IterMode2[IterMode2["EnterBracketed"] = 16] = "EnterBracketed";
+})(IterMode || (IterMode = {}));
+var Tree = class _Tree {
+  /**
+  Construct a new tree. See also [`Tree.build`](#common.Tree^build).
+  */
+  constructor(type, children, positions, length, props) {
+    this.type = type;
+    this.children = children;
+    this.positions = positions;
+    this.length = length;
+    this.props = null;
+    if (props && props.length) {
+      this.props = /* @__PURE__ */ Object.create(null);
+      for (let [prop, value] of props)
+        this.props[typeof prop == "number" ? prop : prop.id] = value;
+    }
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let mounted = MountedTree.get(this);
+    if (mounted && !mounted.overlay)
+      return mounted.tree.toString();
+    let children = "";
+    for (let ch of this.children) {
+      let str = ch.toString();
+      if (str) {
+        if (children)
+          children += ",";
+        children += str;
+      }
+    }
+    return !this.type.name ? children : (/\W/.test(this.type.name) && !this.type.isError ? JSON.stringify(this.type.name) : this.type.name) + (children.length ? "(" + children + ")" : "");
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) positioned at the top of
+  the tree. Mode can be used to [control](#common.IterMode) which
+  nodes the cursor visits.
+  */
+  cursor(mode = 0) {
+    return new TreeCursor(this.topNode, mode);
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) pointing into this tree
+  at the given position and side (see
+  [`moveTo`](#common.TreeCursor.moveTo).
+  */
+  cursorAt(pos, side = 0, mode = 0) {
+    let scope = CachedNode.get(this) || this.topNode;
+    let cursor = new TreeCursor(scope);
+    cursor.moveTo(pos, side);
+    CachedNode.set(this, cursor._tree);
+    return cursor;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) object for the top of the
+  tree.
+  */
+  get topNode() {
+    return new TreeNode(this, 0, 0, null);
+  }
+  /**
+  Get the [syntax node](#common.SyntaxNode) at the given position.
+  If `side` is -1, this will move into nodes that end at the
+  position. If 1, it'll move into nodes that start at the
+  position. With 0, it'll only enter nodes that cover the position
+  from both sides.
+  
+  Note that this will not enter
+  [overlays](#common.MountedTree.overlay), and you often want
+  [`resolveInner`](#common.Tree.resolveInner) instead.
+  */
+  resolve(pos, side = 0) {
+    let node = resolveNode(CachedNode.get(this) || this.topNode, pos, side, false);
+    CachedNode.set(this, node);
+    return node;
+  }
+  /**
+  Like [`resolve`](#common.Tree.resolve), but will enter
+  [overlaid](#common.MountedTree.overlay) nodes, producing a syntax node
+  pointing into the innermost overlaid tree at the given position
+  (with parent links going through all parent structure, including
+  the host trees).
+  */
+  resolveInner(pos, side = 0) {
+    let node = resolveNode(CachedInnerNode.get(this) || this.topNode, pos, side, true);
+    CachedInnerNode.set(this, node);
+    return node;
+  }
+  /**
+  In some situations, it can be useful to iterate through all
+  nodes around a position, including those in overlays that don't
+  directly cover the position. This method gives you an iterator
+  that will produce all nodes, from small to big, around the given
+  position.
+  */
+  resolveStack(pos, side = 0) {
+    return stackIterator(this, pos, side);
+  }
+  /**
+  Iterate over the tree and its children, calling `enter` for any
+  node that touches the `from`/`to` region (if given) before
+  running over such a node's children, and `leave` (if given) when
+  leaving the node. When `enter` returns `false`, that node will
+  not have its children iterated over (or `leave` called).
+  */
+  iterate(spec) {
+    let { enter, leave, from = 0, to = this.length } = spec;
+    let mode = spec.mode || 0, anon = (mode & IterMode.IncludeAnonymous) > 0;
+    for (let c = this.cursor(mode | IterMode.IncludeAnonymous); ; ) {
+      let entered = false;
+      if (c.from <= to && c.to >= from && (!anon && c.type.isAnonymous || enter(c) !== false)) {
+        if (c.firstChild())
+          continue;
+        entered = true;
+      }
+      for (; ; ) {
+        if (entered && leave && (anon || !c.type.isAnonymous))
+          leave(c);
+        if (c.nextSibling())
+          break;
+        if (!c.parent())
+          return;
+        entered = true;
+      }
+    }
+  }
+  /**
+  Get the value of the given [node prop](#common.NodeProp) for this
+  node. Works with both per-node and per-type props.
+  */
+  prop(prop) {
+    return !prop.perNode ? this.type.prop(prop) : this.props ? this.props[prop.id] : void 0;
+  }
+  /**
+  Returns the node's [per-node props](#common.NodeProp.perNode) in a
+  format that can be passed to the [`Tree`](#common.Tree)
+  constructor.
+  */
+  get propValues() {
+    let result = [];
+    if (this.props)
+      for (let id in this.props)
+        result.push([+id, this.props[id]]);
+    return result;
+  }
+  /**
+  Balance the direct children of this tree, producing a copy of
+  which may have children grouped into subtrees with type
+  [`NodeType.none`](#common.NodeType^none).
+  */
+  balance(config = {}) {
+    return this.children.length <= 8 ? this : balanceRange(NodeType.none, this.children, this.positions, 0, this.children.length, 0, this.length, (children, positions, length) => new _Tree(this.type, children, positions, length, this.propValues), config.makeTree || ((children, positions, length) => new _Tree(NodeType.none, children, positions, length)));
+  }
+  /**
+  Build a tree from a postfix-ordered buffer of node information,
+  or a cursor over such a buffer.
+  */
+  static build(data) {
+    return buildTree(data);
+  }
+};
+Tree.empty = new Tree(NodeType.none, [], [], 0);
+var FlatBufferCursor = class _FlatBufferCursor {
+  constructor(buffer, index) {
+    this.buffer = buffer;
+    this.index = index;
+  }
+  get id() {
+    return this.buffer[this.index - 4];
+  }
+  get start() {
+    return this.buffer[this.index - 3];
+  }
+  get end() {
+    return this.buffer[this.index - 2];
+  }
+  get size() {
+    return this.buffer[this.index - 1];
+  }
+  get pos() {
+    return this.index;
+  }
+  next() {
+    this.index -= 4;
+  }
+  fork() {
+    return new _FlatBufferCursor(this.buffer, this.index);
+  }
+};
+var TreeBuffer = class _TreeBuffer {
+  /**
+  Create a tree buffer.
+  */
+  constructor(buffer, length, set) {
+    this.buffer = buffer;
+    this.length = length;
+    this.set = set;
+  }
+  /**
+  @internal
+  */
+  get type() {
+    return NodeType.none;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let result = [];
+    for (let index = 0; index < this.buffer.length; ) {
+      result.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result.join(",");
+  }
+  /**
+  @internal
+  */
+  childString(index) {
+    let id = this.buffer[index], endIndex = this.buffer[index + 3];
+    let type = this.set.types[id], result = type.name;
+    if (/\W/.test(result) && !type.isError)
+      result = JSON.stringify(result);
+    index += 4;
+    if (endIndex == index)
+      return result;
+    let children = [];
+    while (index < endIndex) {
+      children.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result + "(" + children.join(",") + ")";
+  }
+  /**
+  @internal
+  */
+  findChild(startIndex, endIndex, dir, pos, side) {
+    let { buffer } = this, pick = -1;
+    for (let i = startIndex; i != endIndex; i = buffer[i + 3]) {
+      if (checkSide(side, pos, buffer[i + 1], buffer[i + 2])) {
+        pick = i;
+        if (dir > 0)
+          break;
+      }
+    }
+    return pick;
+  }
+  /**
+  @internal
+  */
+  slice(startI, endI, from) {
+    let b = this.buffer;
+    let copy = new Uint16Array(endI - startI), len = 0;
+    for (let i = startI, j2 = 0; i < endI; ) {
+      copy[j2++] = b[i++];
+      copy[j2++] = b[i++] - from;
+      let to = copy[j2++] = b[i++] - from;
+      copy[j2++] = b[i++] - startI;
+      len = Math.max(len, to);
+    }
+    return new _TreeBuffer(copy, len, this.set);
+  }
+};
+function checkSide(side, pos, from, to) {
+  switch (side) {
+    case -2:
+      return from < pos;
+    case -1:
+      return to >= pos && from < pos;
+    case 0:
+      return from < pos && to > pos;
+    case 1:
+      return from <= pos && to > pos;
+    case 2:
+      return to > pos;
+    case 4:
+      return true;
+  }
+}
+function resolveNode(node, pos, side, overlays) {
+  var _a4;
+  while (node.from == node.to || (side < 1 ? node.from >= pos : node.from > pos) || (side > -1 ? node.to <= pos : node.to < pos)) {
+    let parent = !overlays && node instanceof TreeNode && node.index < 0 ? null : node.parent;
+    if (!parent)
+      return node;
+    node = parent;
+  }
+  let mode = overlays ? 0 : IterMode.IgnoreOverlays;
+  if (overlays)
+    for (let scan = node, parent = scan.parent; parent; scan = parent, parent = scan.parent) {
+      if (scan instanceof TreeNode && scan.index < 0 && ((_a4 = parent.enter(pos, side, mode)) === null || _a4 === void 0 ? void 0 : _a4.from) != scan.from)
+        node = parent;
+    }
+  for (; ; ) {
+    let inner = node.enter(pos, side, mode);
+    if (!inner)
+      return node;
+    node = inner;
+  }
+}
+var BaseNode = class {
+  cursor(mode = 0) {
+    return new TreeCursor(this, mode);
+  }
+  getChild(type, before = null, after = null) {
+    let r = getChildren(this, type, before, after);
+    return r.length ? r[0] : null;
+  }
+  getChildren(type, before = null, after = null) {
+    return getChildren(this, type, before, after);
+  }
+  resolve(pos, side = 0) {
+    return resolveNode(this, pos, side, false);
+  }
+  resolveInner(pos, side = 0) {
+    return resolveNode(this, pos, side, true);
+  }
+  matchContext(context) {
+    return matchNodeContext(this.parent, context);
+  }
+  enterUnfinishedNodesBefore(pos) {
+    let scan = this.childBefore(pos), node = this;
+    while (scan) {
+      let last = scan.lastChild;
+      if (!last || last.to != scan.to)
+        break;
+      if (last.type.isError && last.from == last.to) {
+        node = scan;
+        scan = last.prevSibling;
+      } else {
+        scan = last;
+      }
+    }
+    return node;
+  }
+  get node() {
+    return this;
+  }
+  get next() {
+    return this.parent;
+  }
+};
+var TreeNode = class _TreeNode extends BaseNode {
+  constructor(_tree, from, index, _parent) {
+    super();
+    this._tree = _tree;
+    this.from = from;
+    this.index = index;
+    this._parent = _parent;
+  }
+  get type() {
+    return this._tree.type;
+  }
+  get name() {
+    return this._tree.type.name;
+  }
+  get to() {
+    return this.from + this._tree.length;
+  }
+  nextChild(i, dir, pos, side, mode = 0) {
+    for (let parent = this; ; ) {
+      for (let { children, positions } = parent._tree, e = dir > 0 ? children.length : -1; i != e; i += dir) {
+        let next = children[i], start2 = positions[i] + parent.from, mounted;
+        if (!(mode & IterMode.EnterBracketed && next instanceof Tree && (mounted = MountedTree.get(next)) && !mounted.overlay && mounted.bracketed && pos >= start2 && pos <= start2 + next.length) && !checkSide(side, pos, start2, start2 + next.length))
+          continue;
+        if (next instanceof TreeBuffer) {
+          if (mode & IterMode.ExcludeBuffers)
+            continue;
+          let index = next.findChild(0, next.buffer.length, dir, pos - start2, side);
+          if (index > -1)
+            return new BufferNode(new BufferContext(parent, next, i, start2), null, index);
+        } else if (mode & IterMode.IncludeAnonymous || (!next.type.isAnonymous || hasChild(next))) {
+          let mounted2;
+          if (!(mode & IterMode.IgnoreMounts) && (mounted2 = MountedTree.get(next)) && !mounted2.overlay)
+            return new _TreeNode(mounted2.tree, start2, i, parent);
+          let inner = new _TreeNode(next, start2, i, parent);
+          return mode & IterMode.IncludeAnonymous || !inner.type.isAnonymous ? inner : inner.nextChild(dir < 0 ? next.children.length - 1 : 0, dir, pos, side, mode);
+        }
+      }
+      if (mode & IterMode.IncludeAnonymous || !parent.type.isAnonymous)
+        return null;
+      if (parent.index >= 0)
+        i = parent.index + dir;
+      else
+        i = dir < 0 ? -1 : parent._parent._tree.children.length;
+      parent = parent._parent;
+      if (!parent)
+        return null;
+    }
+  }
+  get firstChild() {
+    return this.nextChild(
+      0,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.nextChild(
+      0,
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this._tree.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    let mounted;
+    if (!(mode & IterMode.IgnoreOverlays) && (mounted = MountedTree.get(this._tree)) && mounted.overlay) {
+      let rPos = pos - this.from, enterBracketed = mode & IterMode.EnterBracketed && mounted.bracketed;
+      for (let { from, to } of mounted.overlay) {
+        if ((side > 0 || enterBracketed ? from <= rPos : from < rPos) && (side < 0 || enterBracketed ? to >= rPos : to > rPos))
+          return new _TreeNode(mounted.tree, mounted.overlay[0].from + this.from, -1, this);
+      }
+    }
+    return this.nextChild(0, 1, pos, side, mode);
+  }
+  nextSignificantParent() {
+    let val = this;
+    while (val.type.isAnonymous && val._parent)
+      val = val._parent;
+    return val;
+  }
+  get parent() {
+    return this._parent ? this._parent.nextSignificantParent() : null;
+  }
+  get nextSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index + 1,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get prevSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get tree() {
+    return this._tree;
+  }
+  toTree() {
+    return this._tree;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this._tree.toString();
+  }
+};
+function getChildren(node, type, before, after) {
+  let cur = node.cursor(), result = [];
+  if (!cur.firstChild())
+    return result;
+  if (before != null)
+    for (let found = false; !found; ) {
+      found = cur.type.is(before);
+      if (!cur.nextSibling())
+        return result;
+    }
+  for (; ; ) {
+    if (after != null && cur.type.is(after))
+      return result;
+    if (cur.type.is(type))
+      result.push(cur.node);
+    if (!cur.nextSibling())
+      return after == null ? result : [];
+  }
+}
+function matchNodeContext(node, context, i = context.length - 1) {
+  for (let p = node; i >= 0; p = p.parent) {
+    if (!p)
+      return false;
+    if (!p.type.isAnonymous) {
+      if (context[i] && context[i] != p.name)
+        return false;
+      i--;
+    }
+  }
+  return true;
+}
+var BufferContext = class {
+  constructor(parent, buffer, index, start2) {
+    this.parent = parent;
+    this.buffer = buffer;
+    this.index = index;
+    this.start = start2;
+  }
+};
+var BufferNode = class _BufferNode extends BaseNode {
+  get name() {
+    return this.type.name;
+  }
+  get from() {
+    return this.context.start + this.context.buffer.buffer[this.index + 1];
+  }
+  get to() {
+    return this.context.start + this.context.buffer.buffer[this.index + 2];
+  }
+  constructor(context, _parent, index) {
+    super();
+    this.context = context;
+    this._parent = _parent;
+    this.index = index;
+    this.type = context.buffer.set.types[context.buffer.buffer[index]];
+  }
+  child(dir, pos, side) {
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get firstChild() {
+    return this.child(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.child(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.child(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.child(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this.type.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    if (mode & IterMode.ExcludeBuffers)
+      return null;
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], side > 0 ? 1 : -1, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get parent() {
+    return this._parent || this.context.parent.nextSignificantParent();
+  }
+  externalSibling(dir) {
+    return this._parent ? null : this.context.parent.nextChild(
+      this.context.index + dir,
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get nextSibling() {
+    let { buffer } = this.context;
+    let after = buffer.buffer[this.index + 3];
+    if (after < (this._parent ? buffer.buffer[this._parent.index + 3] : buffer.buffer.length))
+      return new _BufferNode(this.context, this._parent, after);
+    return this.externalSibling(1);
+  }
+  get prevSibling() {
+    let { buffer } = this.context;
+    let parentStart = this._parent ? this._parent.index + 4 : 0;
+    if (this.index == parentStart)
+      return this.externalSibling(-1);
+    return new _BufferNode(this.context, this._parent, buffer.findChild(
+      parentStart,
+      this.index,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ));
+  }
+  get tree() {
+    return null;
+  }
+  toTree() {
+    let children = [], positions = [];
+    let { buffer } = this.context;
+    let startI = this.index + 4, endI = buffer.buffer[this.index + 3];
+    if (endI > startI) {
+      let from = buffer.buffer[this.index + 1];
+      children.push(buffer.slice(startI, endI, from));
+      positions.push(0);
+    }
+    return new Tree(this.type, children, positions, this.to - this.from);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.context.buffer.childString(this.index);
+  }
+};
+function iterStack(heads) {
+  if (!heads.length)
+    return null;
+  let pick = 0, picked = heads[0];
+  for (let i = 1; i < heads.length; i++) {
+    let node = heads[i];
+    if (node.from > picked.from || node.to < picked.to) {
+      picked = node;
+      pick = i;
+    }
+  }
+  let next = picked instanceof TreeNode && picked.index < 0 ? null : picked.parent;
+  let newHeads = heads.slice();
+  if (next)
+    newHeads[pick] = next;
+  else
+    newHeads.splice(pick, 1);
+  return new StackIterator(newHeads, picked);
+}
+var StackIterator = class {
+  constructor(heads, node) {
+    this.heads = heads;
+    this.node = node;
+  }
+  get next() {
+    return iterStack(this.heads);
+  }
+};
+function stackIterator(tree, pos, side) {
+  let inner = tree.resolveInner(pos, side), layers = null;
+  for (let scan = inner instanceof TreeNode ? inner : inner.context.parent; scan; scan = scan.parent) {
+    if (scan.index < 0) {
+      let parent = scan.parent;
+      (layers || (layers = [inner])).push(parent.resolve(pos, side));
+      scan = parent;
+    } else {
+      let mount = MountedTree.get(scan.tree);
+      if (mount && mount.overlay && mount.overlay[0].from <= pos && mount.overlay[mount.overlay.length - 1].to >= pos) {
+        let root2 = new TreeNode(mount.tree, mount.overlay[0].from + scan.from, -1, scan);
+        (layers || (layers = [inner])).push(resolveNode(root2, pos, side, false));
+      }
+    }
+  }
+  return layers ? iterStack(layers) : inner;
+}
+var TreeCursor = class {
+  /**
+  Shorthand for `.type.name`.
+  */
+  get name() {
+    return this.type.name;
+  }
+  /**
+  @internal
+  */
+  constructor(node, mode = 0) {
+    this.buffer = null;
+    this.stack = [];
+    this.index = 0;
+    this.bufferNode = null;
+    this.mode = mode & ~IterMode.EnterBracketed;
+    if (node instanceof TreeNode) {
+      this.yieldNode(node);
+    } else {
+      this._tree = node.context.parent;
+      this.buffer = node.context;
+      for (let n = node._parent; n; n = n._parent)
+        this.stack.unshift(n.index);
+      this.bufferNode = node;
+      this.yieldBuf(node.index);
+    }
+  }
+  yieldNode(node) {
+    if (!node)
+      return false;
+    this._tree = node;
+    this.type = node.type;
+    this.from = node.from;
+    this.to = node.to;
+    return true;
+  }
+  yieldBuf(index, type) {
+    this.index = index;
+    let { start: start2, buffer } = this.buffer;
+    this.type = type || buffer.set.types[buffer.buffer[index]];
+    this.from = start2 + buffer.buffer[index + 1];
+    this.to = start2 + buffer.buffer[index + 2];
+    return true;
+  }
+  /**
+  @internal
+  */
+  yield(node) {
+    if (!node)
+      return false;
+    if (node instanceof TreeNode) {
+      this.buffer = null;
+      return this.yieldNode(node);
+    }
+    this.buffer = node.context;
+    return this.yieldBuf(node.index, node.type);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
+  }
+  /**
+  @internal
+  */
+  enterChild(dir, pos, side) {
+    if (!this.buffer)
+      return this.yield(this._tree.nextChild(dir < 0 ? this._tree._tree.children.length - 1 : 0, dir, pos, side, this.mode));
+    let { buffer } = this.buffer;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.buffer.start, side);
+    if (index < 0)
+      return false;
+    this.stack.push(this.index);
+    return this.yieldBuf(index);
+  }
+  /**
+  Move the cursor to this node's first child. When this returns
+  false, the node has no child, and the cursor has not been moved.
+  */
+  firstChild() {
+    return this.enterChild(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to this node's last child.
+  */
+  lastChild() {
+    return this.enterChild(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to the first child that ends after `pos`.
+  */
+  childAfter(pos) {
+    return this.enterChild(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  /**
+  Move to the last child that starts before `pos`.
+  */
+  childBefore(pos) {
+    return this.enterChild(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  /**
+  Move the cursor to the child around `pos`. If side is -1 the
+  child may end at that position, when 1 it may start there. This
+  will also enter [overlaid](#common.MountedTree.overlay)
+  [mounted](#common.NodeProp^mounted) trees unless `overlays` is
+  set to false.
+  */
+  enter(pos, side, mode = this.mode) {
+    if (!this.buffer)
+      return this.yield(this._tree.enter(pos, side, mode));
+    return mode & IterMode.ExcludeBuffers ? false : this.enterChild(1, pos, side);
+  }
+  /**
+  Move to the node's parent node, if this isn't the top node.
+  */
+  parent() {
+    if (!this.buffer)
+      return this.yieldNode(this.mode & IterMode.IncludeAnonymous ? this._tree._parent : this._tree.parent);
+    if (this.stack.length)
+      return this.yieldBuf(this.stack.pop());
+    let parent = this.mode & IterMode.IncludeAnonymous ? this.buffer.parent : this.buffer.parent.nextSignificantParent();
+    this.buffer = null;
+    return this.yieldNode(parent);
+  }
+  /**
+  @internal
+  */
+  sibling(dir) {
+    if (!this.buffer)
+      return !this._tree._parent ? false : this.yield(this._tree.index < 0 ? null : this._tree._parent.nextChild(this._tree.index + dir, dir, 0, 4, this.mode));
+    let { buffer } = this.buffer, d = this.stack.length - 1;
+    if (dir < 0) {
+      let parentStart = d < 0 ? 0 : this.stack[d] + 4;
+      if (this.index != parentStart)
+        return this.yieldBuf(buffer.findChild(
+          parentStart,
+          this.index,
+          -1,
+          0,
+          4
+          /* Side.DontCare */
+        ));
+    } else {
+      let after = buffer.buffer[this.index + 3];
+      if (after < (d < 0 ? buffer.buffer.length : buffer.buffer[this.stack[d] + 3]))
+        return this.yieldBuf(after);
+    }
+    return d < 0 ? this.yield(this.buffer.parent.nextChild(this.buffer.index + dir, dir, 0, 4, this.mode)) : false;
+  }
+  /**
+  Move to this node's next sibling, if any.
+  */
+  nextSibling() {
+    return this.sibling(1);
+  }
+  /**
+  Move to this node's previous sibling, if any.
+  */
+  prevSibling() {
+    return this.sibling(-1);
+  }
+  atLastNode(dir) {
+    let index, parent, { buffer } = this;
+    if (buffer) {
+      if (dir > 0) {
+        if (this.index < buffer.buffer.buffer.length)
+          return false;
+      } else {
+        for (let i = 0; i < this.index; i++)
+          if (buffer.buffer.buffer[i + 3] < this.index)
+            return false;
+      }
+      ({ index, parent } = buffer);
+    } else {
+      ({ index, _parent: parent } = this._tree);
+    }
+    for (; parent; { index, _parent: parent } = parent) {
+      if (index > -1)
+        for (let i = index + dir, e = dir < 0 ? -1 : parent._tree.children.length; i != e; i += dir) {
+          let child = parent._tree.children[i];
+          if (this.mode & IterMode.IncludeAnonymous || child instanceof TreeBuffer || !child.type.isAnonymous || hasChild(child))
+            return false;
+        }
+    }
+    return true;
+  }
+  move(dir, enter) {
+    if (enter && this.enterChild(
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    ))
+      return true;
+    for (; ; ) {
+      if (this.sibling(dir))
+        return true;
+      if (this.atLastNode(dir) || !this.parent())
+        return false;
+    }
+  }
+  /**
+  Move to the next node in a
+  [pre-order](https://en.wikipedia.org/wiki/Tree_traversal#Pre-order,_NLR)
+  traversal, going from a node to its first child or, if the
+  current node is empty or `enter` is false, its next sibling or
+  the next sibling of the first parent node that has one.
+  */
+  next(enter = true) {
+    return this.move(1, enter);
+  }
+  /**
+  Move to the next node in a last-to-first pre-order traversal. A
+  node is followed by its last child or, if it has none, its
+  previous sibling or the previous sibling of the first parent
+  node that has one.
+  */
+  prev(enter = true) {
+    return this.move(-1, enter);
+  }
+  /**
+  Move the cursor to the innermost node that covers `pos`. If
+  `side` is -1, it will enter nodes that end at `pos`. If it is 1,
+  it will enter nodes that start at `pos`.
+  */
+  moveTo(pos, side = 0) {
+    while (this.from == this.to || (side < 1 ? this.from >= pos : this.from > pos) || (side > -1 ? this.to <= pos : this.to < pos))
+      if (!this.parent())
+        break;
+    while (this.enterChild(1, pos, side)) {
+    }
+    return this;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) at the cursor's current
+  position.
+  */
+  get node() {
+    if (!this.buffer)
+      return this._tree;
+    let cache = this.bufferNode, result = null, depth = 0;
+    if (cache && cache.context == this.buffer) {
+      scan: for (let index = this.index, d = this.stack.length; d >= 0; ) {
+        for (let c = cache; c; c = c._parent)
+          if (c.index == index) {
+            if (index == this.index)
+              return c;
+            result = c;
+            depth = d + 1;
+            break scan;
+          }
+        index = this.stack[--d];
+      }
+    }
+    for (let i = depth; i < this.stack.length; i++)
+      result = new BufferNode(this.buffer, result, this.stack[i]);
+    return this.bufferNode = new BufferNode(this.buffer, result, this.index);
+  }
+  /**
+  Get the [tree](#common.Tree) that represents the current node, if
+  any. Will return null when the node is in a [tree
+  buffer](#common.TreeBuffer).
+  */
+  get tree() {
+    return this.buffer ? null : this._tree._tree;
+  }
+  /**
+  Iterate over the current node and all its descendants, calling
+  `enter` when entering a node and `leave`, if given, when leaving
+  one. When `enter` returns `false`, any children of that node are
+  skipped, and `leave` isn't called for it.
+  */
+  iterate(enter, leave) {
+    for (let depth = 0; ; ) {
+      let mustLeave = false;
+      if (this.type.isAnonymous || enter(this) !== false) {
+        if (this.firstChild()) {
+          depth++;
+          continue;
+        }
+        if (!this.type.isAnonymous)
+          mustLeave = true;
+      }
+      for (; ; ) {
+        if (mustLeave && leave)
+          leave(this);
+        mustLeave = this.type.isAnonymous;
+        if (!depth)
+          return;
+        if (this.nextSibling())
+          break;
+        this.parent();
+        depth--;
+        mustLeave = true;
+      }
+    }
+  }
+  /**
+  Test whether the current node matches a given context—a sequence
+  of direct parent node names. Empty strings in the context array
+  are treated as wildcards.
+  */
+  matchContext(context) {
+    if (!this.buffer)
+      return matchNodeContext(this.node.parent, context);
+    let { buffer } = this.buffer, { types } = buffer.set;
+    for (let i = context.length - 1, d = this.stack.length - 1; i >= 0; d--) {
+      if (d < 0)
+        return matchNodeContext(this._tree, context, i);
+      let type = types[buffer.buffer[this.stack[d]]];
+      if (!type.isAnonymous) {
+        if (context[i] && context[i] != type.name)
+          return false;
+        i--;
+      }
+    }
+    return true;
+  }
+};
+function hasChild(tree) {
+  return tree.children.some((ch) => ch instanceof TreeBuffer || !ch.type.isAnonymous || hasChild(ch));
+}
+function buildTree(data) {
+  var _a4;
+  let { buffer, nodeSet, maxBufferLength = DefaultBufferLength, reused = [], minRepeatType = nodeSet.types.length } = data;
+  let cursor = Array.isArray(buffer) ? new FlatBufferCursor(buffer, buffer.length) : buffer;
+  let types = nodeSet.types;
+  let contextHash = 0, lookAhead = 0;
+  function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth) {
+    let { id, start: start2, end: end2, size: size2 } = cursor;
+    if (size2 < 0) {
+      cursor.next();
+      if (size2 == -1) {
+        let node2 = reused[id];
+        children2.push(node2);
+        positions2.push(start2 - parentStart);
+        return;
+      } else if (size2 == -3) {
+        contextHash = id;
+        return;
+      } else if (size2 == -4) {
+        lookAhead = id;
+        return;
+      } else {
+        throw new RangeError(`Unrecognized record size: ${size2}`);
+      }
+    }
+    let type = types[id], node, buffer2;
+    let startPos = start2 - parentStart;
+    if (end2 - start2 <= maxBufferLength && (buffer2 = findBufferSize(cursor.pos - minPos, inRepeat))) {
+      let data2 = new Uint16Array(buffer2.size - buffer2.skip);
+      let endPos = cursor.pos - buffer2.size, index = data2.length;
+      while (cursor.pos > endPos)
+        index = copyToBuffer(buffer2.start, data2, index);
+      node = new TreeBuffer(data2, end2 - buffer2.start, nodeSet);
+      startPos = buffer2.start - parentStart;
+    } else {
+      let lookAheadAtStart = lookAhead, contextAtStart = contextHash;
+      let endPos = cursor.pos - size2;
+      cursor.next();
+      let localChildren = [], localPositions = [];
+      let localInRepeat = id >= minRepeatType ? id : -1;
+      let lastGroup = 0, lastEnd = end2, groupLookAhead = lookAheadAtStart;
+      while (cursor.pos > endPos) {
+        if (localInRepeat >= 0 && cursor.id == localInRepeat && cursor.size >= 0) {
+          if (cursor.end <= lastEnd - maxBufferLength) {
+            makeRepeatLeaf(localChildren, localPositions, start2, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length;
+            lastEnd = cursor.end;
+            groupLookAhead = lookAhead;
+          }
+          cursor.next();
+        } else if (depth > 2500) {
+          takeFlatNode(start2, endPos, localChildren, localPositions);
+        } else {
+          if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet.types[localInRepeat]) {
+            if (lastGroup < localChildren.length)
+              makeRepeatLeaf(localChildren, localPositions, start2, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length + 1;
+            lastEnd = cursor.start;
+            groupLookAhead = lookAhead;
+          }
+          takeNode(start2, endPos, localChildren, localPositions, localInRepeat, depth + 1);
+        }
+      }
+      if (localInRepeat >= 0 && lastGroup > 0 && lastGroup < localChildren.length)
+        makeRepeatLeaf(localChildren, localPositions, start2, lastGroup, start2, lastEnd, localInRepeat, groupLookAhead, contextHash);
+      localChildren.reverse();
+      localPositions.reverse();
+      if (localInRepeat > -1 && lastGroup > 0) {
+        let make = makeBalanced(type);
+        node = balanceRange(type, localChildren, localPositions, 0, localChildren.length, 0, end2 - start2, make, make);
+      } else {
+        node = makeTree(type, localChildren, localPositions, end2 - start2, lookAheadAtStart - end2, contextAtStart);
+      }
+    }
+    children2.push(node);
+    positions2.push(startPos);
+  }
+  function takeFlatNode(parentStart, minPos, children2, positions2) {
+    let nodes = [];
+    let nodeCount = 0, stopAt = -1;
+    while (cursor.pos > minPos) {
+      let { id, start: start2, end: end2, size: size2 } = cursor;
+      if (size2 > 4) {
+        cursor.next();
+      } else if (stopAt > -1 && start2 < stopAt) {
+        break;
+      } else {
+        if (stopAt < 0)
+          stopAt = end2 - maxBufferLength;
+        nodes.push(id, start2, end2);
+        nodeCount++;
+        cursor.next();
+      }
+    }
+    if (nodeCount) {
+      let buffer2 = new Uint16Array(nodeCount * 4);
+      let start2 = nodes[nodes.length - 2];
+      for (let i = nodes.length - 3, j2 = 0; i >= 0; i -= 3) {
+        buffer2[j2++] = nodes[i];
+        buffer2[j2++] = nodes[i + 1] - start2;
+        buffer2[j2++] = nodes[i + 2] - start2;
+        buffer2[j2++] = j2;
+      }
+      children2.push(new TreeBuffer(buffer2, nodes[2] - start2, nodeSet));
+      positions2.push(start2 - parentStart);
+    }
+  }
+  function makeBalanced(type) {
+    return (children2, positions2, length2) => {
+      var _a5;
+      let lookAhead2 = 0, lastI = children2.length - 1, last, lookAheadProp;
+      if (lastI >= 0 && (last = children2[lastI]) instanceof Tree) {
+        if (!lastI && last.type == type && last.length == length2)
+          return last;
+        if (lookAheadProp = last.prop(NodeProp.lookAhead))
+          lookAhead2 = positions2[lastI] + last.length + lookAheadProp - length2;
+      }
+      let contextHash2 = 0;
+      for (let i = 0; i < children2.length; i++)
+        if (children2[i] instanceof Tree) {
+          contextHash2 = (_a5 = children2[i].prop(NodeProp.contextHash)) !== null && _a5 !== void 0 ? _a5 : 0;
+          break;
+        }
+      return makeTree(type, children2, positions2, length2, lookAhead2, contextHash2);
+    };
+  }
+  function makeRepeatLeaf(children2, positions2, base, i, from, to, type, lookAhead2, contextHash2) {
+    let localChildren = [], localPositions = [];
+    while (children2.length > i) {
+      localChildren.push(children2.pop());
+      localPositions.push(positions2.pop() + base - from);
+    }
+    children2.push(makeTree(nodeSet.types[type], localChildren, localPositions, to - from, lookAhead2 - to, contextHash2));
+    positions2.push(from - base);
+  }
+  function makeTree(type, children2, positions2, length2, lookAhead2, contextHash2, props) {
+    if (contextHash2) {
+      let pair2 = [NodeProp.contextHash, contextHash2];
+      props = props ? [pair2].concat(props) : [pair2];
+    }
+    if (lookAhead2 > 25) {
+      let pair2 = [NodeProp.lookAhead, lookAhead2];
+      props = props ? [pair2].concat(props) : [pair2];
+    }
+    return new Tree(type, children2, positions2, length2, props);
+  }
+  function findBufferSize(maxSize, inRepeat) {
+    let fork = cursor.fork();
+    let size2 = 0, start2 = 0, skip = 0, minStart = fork.end - maxBufferLength;
+    let result = { size: 0, start: 0, skip: 0 };
+    scan: for (let minPos = fork.pos - maxSize; fork.pos > minPos; ) {
+      let nodeSize2 = fork.size;
+      if (fork.id == inRepeat && nodeSize2 >= 0) {
+        result.size = size2;
+        result.start = start2;
+        result.skip = skip;
+        skip += 4;
+        size2 += 4;
+        fork.next();
+        continue;
+      }
+      let startPos = fork.pos - nodeSize2;
+      if (nodeSize2 < 0 || startPos < minPos || fork.start < minStart)
+        break;
+      let localSkipped = fork.id >= minRepeatType ? 4 : 0;
+      let nodeStart = fork.start;
+      fork.next();
+      while (fork.pos > startPos) {
+        if (fork.size < 0) {
+          if (fork.size == -3 || fork.size == -4)
+            localSkipped += 4;
+          else
+            break scan;
+        } else if (fork.id >= minRepeatType) {
+          localSkipped += 4;
+        }
+        fork.next();
+      }
+      start2 = nodeStart;
+      size2 += nodeSize2;
+      skip += localSkipped;
+    }
+    if (inRepeat < 0 || size2 == maxSize) {
+      result.size = size2;
+      result.start = start2;
+      result.skip = skip;
+    }
+    return result.size > 4 ? result : void 0;
+  }
+  function copyToBuffer(bufferStart, buffer2, index) {
+    let { id, start: start2, end: end2, size: size2 } = cursor;
+    cursor.next();
+    if (size2 >= 0 && id < minRepeatType) {
+      let startIndex = index;
+      if (size2 > 4) {
+        let endPos = cursor.pos - (size2 - 4);
+        while (cursor.pos > endPos)
+          index = copyToBuffer(bufferStart, buffer2, index);
+      }
+      buffer2[--index] = startIndex;
+      buffer2[--index] = end2 - bufferStart;
+      buffer2[--index] = start2 - bufferStart;
+      buffer2[--index] = id;
+    } else if (size2 == -3) {
+      contextHash = id;
+    } else if (size2 == -4) {
+      lookAhead = id;
+    }
+    return index;
+  }
+  let children = [], positions = [];
+  while (cursor.pos > 0)
+    takeNode(data.start || 0, data.bufferStart || 0, children, positions, -1, 0);
+  let length = (_a4 = data.length) !== null && _a4 !== void 0 ? _a4 : children.length ? positions[0] + children[0].length : 0;
+  return new Tree(types[data.topID], children.reverse(), positions.reverse(), length);
+}
+var nodeSizeCache = /* @__PURE__ */ new WeakMap();
+function nodeSize(balanceType, node) {
+  if (!balanceType.isAnonymous || node instanceof TreeBuffer || node.type != balanceType)
+    return 1;
+  let size2 = nodeSizeCache.get(node);
+  if (size2 == null) {
+    size2 = 1;
+    for (let child of node.children) {
+      if (child.type != balanceType || !(child instanceof Tree)) {
+        size2 = 1;
+        break;
+      }
+      size2 += nodeSize(balanceType, child);
+    }
+    nodeSizeCache.set(node, size2);
+  }
+  return size2;
+}
+function balanceRange(balanceType, children, positions, from, to, start2, length, mkTop, mkTree) {
+  let total = 0;
+  for (let i = from; i < to; i++)
+    total += nodeSize(balanceType, children[i]);
+  let maxChild = Math.ceil(
+    total * 1.5 / 8
+    /* Balance.BranchFactor */
+  );
+  let localChildren = [], localPositions = [];
+  function divide(children2, positions2, from2, to2, offset) {
+    for (let i = from2; i < to2; ) {
+      let groupFrom = i, groupStart = positions2[i], groupSize = nodeSize(balanceType, children2[i]);
+      i++;
+      for (; i < to2; i++) {
+        let nextSize = nodeSize(balanceType, children2[i]);
+        if (groupSize + nextSize >= maxChild)
+          break;
+        groupSize += nextSize;
+      }
+      if (i == groupFrom + 1) {
+        if (groupSize > maxChild) {
+          let only = children2[groupFrom];
+          divide(only.children, only.positions, 0, only.children.length, positions2[groupFrom] + offset);
+          continue;
+        }
+        localChildren.push(children2[groupFrom]);
+      } else {
+        let length2 = positions2[i - 1] + children2[i - 1].length - groupStart;
+        localChildren.push(balanceRange(balanceType, children2, positions2, groupFrom, i, groupStart, length2, null, mkTree));
+      }
+      localPositions.push(groupStart + offset - start2);
+    }
+  }
+  divide(children, positions, from, to, 0);
+  return (mkTop || mkTree)(localChildren, localPositions, length);
+}
+var Parser = class {
+  /**
+  Start a parse, returning a [partial parse](#common.PartialParse)
+  object. [`fragments`](#common.TreeFragment) can be passed in to
+  make the parse incremental.
+  
+  By default, the entire input is parsed. You can pass `ranges`,
+  which should be a sorted array of non-empty, non-overlapping
+  ranges, to parse only those ranges. The tree returned in that
+  case will start at `ranges[0].from`.
+  */
+  startParse(input, fragments, ranges) {
+    if (typeof input == "string")
+      input = new StringInput(input);
+    ranges = !ranges ? [new Range2(0, input.length)] : ranges.length ? ranges.map((r) => new Range2(r.from, r.to)) : [new Range2(0, 0)];
+    return this.createParse(input, fragments || [], ranges);
+  }
+  /**
+  Run a full parse, returning the resulting tree.
+  */
+  parse(input, fragments, ranges) {
+    let parse = this.startParse(input, fragments, ranges);
+    for (; ; ) {
+      let done = parse.advance();
+      if (done)
+        return done;
+    }
+  }
+};
+var StringInput = class {
+  constructor(string2) {
+    this.string = string2;
+  }
+  get length() {
+    return this.string.length;
+  }
+  chunk(from) {
+    return this.string.slice(from);
+  }
+  get lineChunks() {
+    return false;
+  }
+  read(from, to) {
+    return this.string.slice(from, to);
+  }
+};
+var stoppedInner = new NodeProp({ perNode: true });
+
+// node_modules/@lezer/lr/dist/index.js
+var Stack = class _Stack {
+  /**
+  @internal
+  */
+  constructor(p, stack, state, reducePos, pos, score, buffer, bufferBase, curContext, lookAhead = 0, parent) {
+    this.p = p;
+    this.stack = stack;
+    this.state = state;
+    this.reducePos = reducePos;
+    this.pos = pos;
+    this.score = score;
+    this.buffer = buffer;
+    this.bufferBase = bufferBase;
+    this.curContext = curContext;
+    this.lookAhead = lookAhead;
+    this.parent = parent;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return `[${this.stack.filter((_2, i) => i % 3 == 0).concat(this.state)}]@${this.pos}${this.score ? "!" + this.score : ""}`;
+  }
+  // Start an empty stack
+  /**
+  @internal
+  */
+  static start(p, state, pos = 0) {
+    let cx = p.parser.context;
+    return new _Stack(p, [], state, pos, pos, 0, [], 0, cx ? new StackContext(cx, cx.start) : null, 0, null);
+  }
+  /**
+  The stack's current [context](#lr.ContextTracker) value, if
+  any. Its type will depend on the context tracker's type
+  parameter, or it will be `null` if there is no context
+  tracker.
+  */
+  get context() {
+    return this.curContext ? this.curContext.context : null;
+  }
+  // Push a state onto the stack, tracking its start position as well
+  // as the buffer base at that point.
+  /**
+  @internal
+  */
+  pushState(state, start2) {
+    this.stack.push(this.state, start2, this.bufferBase + this.buffer.length);
+    this.state = state;
+  }
+  // Apply a reduce action
+  /**
+  @internal
+  */
+  reduce(action) {
+    var _a4;
+    let depth = action >> 19, type = action & 65535;
+    let { parser: parser3 } = this.p;
+    let lookaheadRecord = this.reducePos < this.pos - 25 && this.setLookAhead(this.pos);
+    let dPrec = parser3.dynamicPrecedence(type);
+    if (dPrec)
+      this.score += dPrec;
+    if (depth == 0) {
+      if (type < parser3.minRepeatTerm && this.reducePos < this.pos)
+        this.reducePos = this.pos;
+      this.reduceContext(type, this.reducePos);
+      this.pushState(parser3.getGoto(this.state, type, true), this.reducePos);
+      if (type < parser3.minRepeatTerm)
+        this.storeNode(type, this.reducePos, this.reducePos, lookaheadRecord ? 8 : 4, true);
+      return;
+    }
+    let base = this.stack.length - (depth - 1) * 3 - (action & 262144 ? 6 : 0);
+    let start2 = base ? this.stack[base - 2] : this.p.ranges[0].from;
+    if (type < parser3.minRepeatTerm && start2 == this.reducePos && this.reducePos < this.pos)
+      this.reducePos = this.pos;
+    let size2 = this.reducePos - start2;
+    if (size2 >= 2e3 && !((_a4 = this.p.parser.nodeSet.types[type]) === null || _a4 === void 0 ? void 0 : _a4.isAnonymous)) {
+      if (start2 == this.p.lastBigReductionStart) {
+        this.p.bigReductionCount++;
+        this.p.lastBigReductionSize = size2;
+      } else if (this.p.lastBigReductionSize < size2) {
+        this.p.bigReductionCount = 1;
+        this.p.lastBigReductionStart = start2;
+        this.p.lastBigReductionSize = size2;
+      }
+    }
+    let bufferBase = base ? this.stack[base - 1] : 0, count = this.bufferBase + this.buffer.length - bufferBase;
+    if (type < parser3.minRepeatTerm || action & 131072) {
+      let pos = parser3.stateFlag(
+        this.state,
+        1
+        /* StateFlag.Skipped */
+      ) ? this.pos : this.reducePos;
+      this.storeNode(type, start2, pos, count + 4, true);
+    }
+    if (action & 262144) {
+      this.state = this.stack[base];
+    } else {
+      let baseStateID = this.stack[base - 3];
+      this.state = parser3.getGoto(baseStateID, type, true);
+    }
+    while (this.stack.length > base)
+      this.stack.pop();
+    this.reduceContext(type, start2);
+  }
+  // Shift a value into the buffer
+  /**
+  @internal
+  */
+  storeNode(term, start2, end2, size2 = 4, mustSink = false) {
+    if (term == 0 && (!this.stack.length || this.stack[this.stack.length - 1] < this.buffer.length + this.bufferBase)) {
+      let top = this.buffer.length;
+      if (top > 0 && this.buffer[top - 4] == 0 && this.buffer[top - 1] > -1) {
+        if (start2 == end2)
+          return;
+        if (this.buffer[top - 2] >= start2) {
+          this.buffer[top - 2] = end2;
+          return;
+        }
+      }
+    }
+    if (!mustSink || this.pos == end2) {
+      this.buffer.push(term, start2, end2, size2);
+    } else {
+      let index = this.buffer.length;
+      if (index > 0 && (this.buffer[index - 4] != 0 || this.buffer[index - 1] < 0)) {
+        let mustMove = false;
+        for (let scan = index; scan > 0 && this.buffer[scan - 2] > end2; scan -= 4) {
+          if (this.buffer[scan - 1] >= 0) {
+            mustMove = true;
+            break;
+          }
+        }
+        if (mustMove)
+          while (index > 0 && this.buffer[index - 2] > end2) {
+            this.buffer[index] = this.buffer[index - 4];
+            this.buffer[index + 1] = this.buffer[index - 3];
+            this.buffer[index + 2] = this.buffer[index - 2];
+            this.buffer[index + 3] = this.buffer[index - 1];
+            index -= 4;
+            if (size2 > 4)
+              size2 -= 4;
+          }
+      }
+      this.buffer[index] = term;
+      this.buffer[index + 1] = start2;
+      this.buffer[index + 2] = end2;
+      this.buffer[index + 3] = size2;
+    }
+  }
+  // Apply a shift action
+  /**
+  @internal
+  */
+  shift(action, type, start2, end2) {
+    if (action & 131072) {
+      this.pushState(action & 65535, this.pos);
+    } else if ((action & 262144) == 0) {
+      let nextState = action, { parser: parser3 } = this.p;
+      this.pos = end2;
+      let skipped = parser3.stateFlag(
+        nextState,
+        1
+        /* StateFlag.Skipped */
+      );
+      if (!skipped && (end2 > start2 || type <= parser3.maxNode))
+        this.reducePos = end2;
+      this.shiftContext(type, start2);
+      this.pushState(nextState, skipped ? start2 : Math.min(start2, this.reducePos));
+      if (type <= parser3.maxNode)
+        this.buffer.push(type, start2, end2, 4);
+    } else {
+      this.pos = end2;
+      this.shiftContext(type, start2);
+      if (type <= this.p.parser.maxNode)
+        this.buffer.push(type, start2, end2, 4);
+    }
+  }
+  // Apply an action
+  /**
+  @internal
+  */
+  apply(action, next, nextStart, nextEnd) {
+    if (action & 65536)
+      this.reduce(action);
+    else
+      this.shift(action, next, nextStart, nextEnd);
+  }
+  // Add a prebuilt (reused) node into the buffer.
+  /**
+  @internal
+  */
+  useNode(value, next, start2) {
+    let index = this.p.reused.length - 1;
+    if (index < 0 || this.p.reused[index] != value) {
+      this.p.reused.push(value);
+      index++;
+    }
+    let end2 = this.reducePos = this.pos = start2 + value.length;
+    this.pushState(next, start2);
+    this.buffer.push(
+      index,
+      start2,
+      end2,
+      -1
+      /* size == -1 means this is a reused value */
+    );
+    if (this.curContext)
+      this.updateContext(this.curContext.tracker.reuse(this.curContext.context, value, this, this.p.stream, this.pos - value.length));
+  }
+  // Split the stack. Due to the buffer sharing and the fact
+  // that `this.stack` tends to stay quite shallow, this isn't very
+  // expensive.
+  /**
+  @internal
+  */
+  split() {
+    let parent = this;
+    let off = parent.buffer.length;
+    if (off && parent.buffer[off - 4] == 0)
+      off -= 4;
+    while (off > 0 && parent.buffer[off - 2] > parent.reducePos)
+      off -= 4;
+    let buffer = parent.buffer.slice(off), base = parent.bufferBase + off;
+    while (parent && base == parent.bufferBase)
+      parent = parent.parent;
+    return new _Stack(this.p, this.stack.slice(), this.state, this.reducePos, this.pos, this.score, buffer, base, this.curContext, this.lookAhead, parent);
+  }
+  // Try to recover from an error by 'deleting' (ignoring) one token.
+  /**
+  @internal
+  */
+  recoverByDelete(next, nextEnd) {
+    let isNode = next <= this.p.parser.maxNode;
+    if (isNode)
+      this.storeNode(next, this.pos, nextEnd, 4);
+    this.storeNode(0, this.pos, nextEnd, isNode ? 8 : 4);
+    this.pos = this.reducePos = nextEnd;
+    this.score -= 190;
+  }
+  /**
+  Check if the given term would be able to be shifted (optionally
+  after some reductions) on this stack. This can be useful for
+  external tokenizers that want to make sure they only provide a
+  given token when it applies.
+  */
+  canShift(term) {
+    for (let sim = new SimulatedStack(this); ; ) {
+      let action = this.p.parser.stateSlot(
+        sim.state,
+        4
+        /* ParseState.DefaultReduce */
+      ) || this.p.parser.hasAction(sim.state, term);
+      if (action == 0)
+        return false;
+      if ((action & 65536) == 0)
+        return true;
+      sim.reduce(action);
+    }
+  }
+  // Apply up to Recover.MaxNext recovery actions that conceptually
+  // inserts some missing token or rule.
+  /**
+  @internal
+  */
+  recoverByInsert(next) {
+    if (this.stack.length >= 300)
+      return [];
+    let nextStates = this.p.parser.nextStates(this.state);
+    if (nextStates.length > 4 << 1 || this.stack.length >= 120) {
+      let best = [];
+      for (let i = 0, s; i < nextStates.length; i += 2) {
+        if ((s = nextStates[i + 1]) != this.state && this.p.parser.hasAction(s, next))
+          best.push(nextStates[i], s);
+      }
+      if (this.stack.length < 120)
+        for (let i = 0; best.length < 4 << 1 && i < nextStates.length; i += 2) {
+          let s = nextStates[i + 1];
+          if (!best.some((v, i2) => i2 & 1 && v == s))
+            best.push(nextStates[i], s);
+        }
+      nextStates = best;
+    }
+    let result = [];
+    for (let i = 0; i < nextStates.length && result.length < 4; i += 2) {
+      let s = nextStates[i + 1];
+      if (s == this.state)
+        continue;
+      let stack = this.split();
+      stack.pushState(s, this.pos);
+      stack.storeNode(0, stack.pos, stack.pos, 4, true);
+      stack.shiftContext(nextStates[i], this.pos);
+      stack.reducePos = this.pos;
+      stack.score -= 200;
+      result.push(stack);
+    }
+    return result;
+  }
+  // Force a reduce, if possible. Return false if that can't
+  // be done.
+  /**
+  @internal
+  */
+  forceReduce() {
+    let { parser: parser3 } = this.p;
+    let reduce = parser3.stateSlot(
+      this.state,
+      5
+      /* ParseState.ForcedReduce */
+    );
+    if ((reduce & 65536) == 0)
+      return false;
+    if (!parser3.validAction(this.state, reduce)) {
+      let depth = reduce >> 19, term = reduce & 65535;
+      let target = this.stack.length - depth * 3;
+      if (target < 0 || parser3.getGoto(this.stack[target], term, false) < 0) {
+        let backup = this.findForcedReduction();
+        if (backup == null)
+          return false;
+        reduce = backup;
+      }
+      this.storeNode(0, this.pos, this.pos, 4, true);
+      this.score -= 100;
+    }
+    this.reducePos = this.pos;
+    this.reduce(reduce);
+    return true;
+  }
+  /**
+  Try to scan through the automaton to find some kind of reduction
+  that can be applied. Used when the regular ForcedReduce field
+  isn't a valid action. @internal
+  */
+  findForcedReduction() {
+    let { parser: parser3 } = this.p, seen = [];
+    let explore = (state, depth) => {
+      if (seen.includes(state))
+        return;
+      seen.push(state);
+      return parser3.allActions(state, (action) => {
+        if (action & (262144 | 131072)) ;
+        else if (action & 65536) {
+          let rDepth = (action >> 19) - depth;
+          if (rDepth > 1) {
+            let term = action & 65535, target = this.stack.length - rDepth * 3;
+            if (target >= 0 && parser3.getGoto(this.stack[target], term, false) >= 0)
+              return rDepth << 19 | 65536 | term;
+          }
+        } else {
+          let found = explore(action, depth + 1);
+          if (found != null)
+            return found;
+        }
+      });
+    };
+    return explore(this.state, 0);
+  }
+  /**
+  @internal
+  */
+  forceAll() {
+    while (!this.p.parser.stateFlag(
+      this.state,
+      2
+      /* StateFlag.Accepting */
+    )) {
+      if (!this.forceReduce()) {
+        this.storeNode(0, this.pos, this.pos, 4, true);
+        break;
+      }
+    }
+    return this;
+  }
+  /**
+  Check whether this state has no further actions (assumed to be a direct descendant of the
+  top state, since any other states must be able to continue
+  somehow). @internal
+  */
+  get deadEnd() {
+    if (this.stack.length != 3)
+      return false;
+    let { parser: parser3 } = this.p;
+    return parser3.data[parser3.stateSlot(
+      this.state,
+      1
+      /* ParseState.Actions */
+    )] == 65535 && !parser3.stateSlot(
+      this.state,
+      4
+      /* ParseState.DefaultReduce */
+    );
+  }
+  /**
+  Restart the stack (put it back in its start state). Only safe
+  when this.stack.length == 3 (state is directly below the top
+  state). @internal
+  */
+  restart() {
+    this.storeNode(0, this.pos, this.pos, 4, true);
+    this.state = this.stack[0];
+    this.stack.length = 0;
+  }
+  /**
+  @internal
+  */
+  sameState(other) {
+    if (this.state != other.state || this.stack.length != other.stack.length)
+      return false;
+    for (let i = 0; i < this.stack.length; i += 3)
+      if (this.stack[i] != other.stack[i])
+        return false;
+    return true;
+  }
+  /**
+  Get the parser used by this stack.
+  */
+  get parser() {
+    return this.p.parser;
+  }
+  /**
+  Test whether a given dialect (by numeric ID, as exported from
+  the terms file) is enabled.
+  */
+  dialectEnabled(dialectID) {
+    return this.p.parser.dialect.flags[dialectID];
+  }
+  shiftContext(term, start2) {
+    if (this.curContext)
+      this.updateContext(this.curContext.tracker.shift(this.curContext.context, term, this, this.p.stream, start2));
+  }
+  reduceContext(term, start2) {
+    if (this.curContext)
+      this.updateContext(this.curContext.tracker.reduce(this.curContext.context, term, this, this.p.stream, start2));
+  }
+  /**
+  @internal
+  */
+  emitContext() {
+    let last = this.buffer.length - 1;
+    if (last < 0 || this.buffer[last] != -3)
+      this.storeNode(this.curContext.hash, this.reducePos, this.reducePos, -3, true);
+  }
+  /**
+  @internal
+  */
+  emitLookAhead() {
+    let last = this.buffer.length - 1;
+    if (last < 0 || this.buffer[last] != -4)
+      this.buffer.push(this.lookAhead, this.pos, this.pos, -4);
+  }
+  updateContext(context) {
+    if (context != this.curContext.context) {
+      let newCx = new StackContext(this.curContext.tracker, context);
+      if (newCx.hash != this.curContext.hash)
+        this.emitContext();
+      this.curContext = newCx;
+    }
+  }
+  /**
+  @internal
+  */
+  setLookAhead(lookAhead) {
+    if (lookAhead <= this.lookAhead)
+      return false;
+    this.emitLookAhead();
+    this.lookAhead = lookAhead;
+    return true;
+  }
+  /**
+  @internal
+  */
+  close() {
+    if (this.curContext && this.curContext.tracker.strict)
+      this.emitContext();
+    if (this.lookAhead > 0)
+      this.emitLookAhead();
+  }
+};
+var StackContext = class {
+  constructor(tracker, context) {
+    this.tracker = tracker;
+    this.context = context;
+    this.hash = tracker.strict ? tracker.hash(context) : 0;
+  }
+};
+var SimulatedStack = class {
+  constructor(start2) {
+    this.start = start2;
+    this.state = start2.state;
+    this.stack = start2.stack;
+    this.base = this.stack.length;
+  }
+  reduce(action) {
+    let term = action & 65535, depth = action >> 19;
+    if (depth == 0) {
+      if (this.stack == this.start.stack)
+        this.stack = this.stack.slice();
+      this.stack.push(this.state, 0, 0);
+      this.base += 3;
+    } else {
+      this.base -= (depth - 1) * 3;
+    }
+    let goto = this.start.p.parser.getGoto(this.stack[this.base - 3], term, true);
+    this.state = goto;
+  }
+};
+var StackBufferCursor = class _StackBufferCursor {
+  constructor(stack, pos, index) {
+    this.stack = stack;
+    this.pos = pos;
+    this.index = index;
+    this.buffer = stack.buffer;
+    if (this.index == 0)
+      this.maybeNext();
+  }
+  static create(stack, pos = stack.bufferBase + stack.buffer.length) {
+    return new _StackBufferCursor(stack, pos, pos - stack.bufferBase);
+  }
+  maybeNext() {
+    let next = this.stack.parent;
+    if (next != null) {
+      this.index = this.stack.bufferBase - next.bufferBase;
+      this.stack = next;
+      this.buffer = next.buffer;
+    }
+  }
+  get id() {
+    return this.buffer[this.index - 4];
+  }
+  get start() {
+    return this.buffer[this.index - 3];
+  }
+  get end() {
+    return this.buffer[this.index - 2];
+  }
+  get size() {
+    return this.buffer[this.index - 1];
+  }
+  next() {
+    this.index -= 4;
+    this.pos -= 4;
+    if (this.index == 0)
+      this.maybeNext();
+  }
+  fork() {
+    return new _StackBufferCursor(this.stack, this.pos, this.index);
+  }
+};
+function decodeArray(input, Type = Uint16Array) {
+  if (typeof input != "string")
+    return input;
+  let array = null;
+  for (let pos = 0, out = 0; pos < input.length; ) {
+    let value = 0;
+    for (; ; ) {
+      let next = input.charCodeAt(pos++), stop = false;
+      if (next == 126) {
+        value = 65535;
+        break;
+      }
+      if (next >= 92)
+        next--;
+      if (next >= 34)
+        next--;
+      let digit = next - 32;
+      if (digit >= 46) {
+        digit -= 46;
+        stop = true;
+      }
+      value += digit;
+      if (stop)
+        break;
+      value *= 46;
+    }
+    if (array)
+      array[out++] = value;
+    else
+      array = new Type(value);
+  }
+  return array;
+}
+var CachedToken = class {
+  constructor() {
+    this.start = -1;
+    this.value = -1;
+    this.end = -1;
+    this.extended = -1;
+    this.lookAhead = 0;
+    this.mask = 0;
+    this.context = 0;
+  }
+};
+var nullToken = new CachedToken();
+var InputStream = class {
+  /**
+  @internal
+  */
+  constructor(input, ranges) {
+    this.input = input;
+    this.ranges = ranges;
+    this.chunk = "";
+    this.chunkOff = 0;
+    this.chunk2 = "";
+    this.chunk2Pos = 0;
+    this.next = -1;
+    this.token = nullToken;
+    this.rangeIndex = 0;
+    this.pos = this.chunkPos = ranges[0].from;
+    this.range = ranges[0];
+    this.end = ranges[ranges.length - 1].to;
+    this.readNext();
+  }
+  /**
+  @internal
+  */
+  resolveOffset(offset, assoc) {
+    let range = this.range, index = this.rangeIndex;
+    let pos = this.pos + offset;
+    while (pos < range.from) {
+      if (!index)
+        return null;
+      let next = this.ranges[--index];
+      pos -= range.from - next.to;
+      range = next;
+    }
+    while (assoc < 0 ? pos > range.to : pos >= range.to) {
+      if (index == this.ranges.length - 1)
+        return null;
+      let next = this.ranges[++index];
+      pos += next.from - range.to;
+      range = next;
+    }
+    return pos;
+  }
+  /**
+  @internal
+  */
+  clipPos(pos) {
+    if (pos >= this.range.from && pos < this.range.to)
+      return pos;
+    for (let range of this.ranges)
+      if (range.to > pos)
+        return Math.max(pos, range.from);
+    return this.end;
+  }
+  /**
+  Look at a code unit near the stream position. `.peek(0)` equals
+  `.next`, `.peek(-1)` gives you the previous character, and so
+  on.
+  
+  Note that looking around during tokenizing creates dependencies
+  on potentially far-away content, which may reduce the
+  effectiveness incremental parsing—when looking forward—or even
+  cause invalid reparses when looking backward more than 25 code
+  units, since the library does not track lookbehind.
+  */
+  peek(offset) {
+    let idx = this.chunkOff + offset, pos, result;
+    if (idx >= 0 && idx < this.chunk.length) {
+      pos = this.pos + offset;
+      result = this.chunk.charCodeAt(idx);
+    } else {
+      let resolved = this.resolveOffset(offset, 1);
+      if (resolved == null)
+        return -1;
+      pos = resolved;
+      if (pos >= this.chunk2Pos && pos < this.chunk2Pos + this.chunk2.length) {
+        result = this.chunk2.charCodeAt(pos - this.chunk2Pos);
+      } else {
+        let i = this.rangeIndex, range = this.range;
+        while (range.to <= pos)
+          range = this.ranges[++i];
+        this.chunk2 = this.input.chunk(this.chunk2Pos = pos);
+        if (pos + this.chunk2.length > range.to)
+          this.chunk2 = this.chunk2.slice(0, range.to - pos);
+        result = this.chunk2.charCodeAt(0);
+      }
+    }
+    if (pos >= this.token.lookAhead)
+      this.token.lookAhead = pos + 1;
+    return result;
+  }
+  /**
+  Accept a token. By default, the end of the token is set to the
+  current stream position, but you can pass an offset (relative to
+  the stream position) to change that.
+  */
+  acceptToken(token, endOffset = 0) {
+    let end2 = endOffset ? this.resolveOffset(endOffset, -1) : this.pos;
+    if (end2 == null || end2 < this.token.start)
+      throw new RangeError("Token end out of bounds");
+    this.token.value = token;
+    this.token.end = end2;
+  }
+  /**
+  Accept a token ending at a specific given position.
+  */
+  acceptTokenTo(token, endPos) {
+    this.token.value = token;
+    this.token.end = endPos;
+  }
+  getChunk() {
+    if (this.pos >= this.chunk2Pos && this.pos < this.chunk2Pos + this.chunk2.length) {
+      let { chunk, chunkPos } = this;
+      this.chunk = this.chunk2;
+      this.chunkPos = this.chunk2Pos;
+      this.chunk2 = chunk;
+      this.chunk2Pos = chunkPos;
+      this.chunkOff = this.pos - this.chunkPos;
+    } else {
+      this.chunk2 = this.chunk;
+      this.chunk2Pos = this.chunkPos;
+      let nextChunk = this.input.chunk(this.pos);
+      let end2 = this.pos + nextChunk.length;
+      this.chunk = end2 > this.range.to ? nextChunk.slice(0, this.range.to - this.pos) : nextChunk;
+      this.chunkPos = this.pos;
+      this.chunkOff = 0;
+    }
+  }
+  readNext() {
+    if (this.chunkOff >= this.chunk.length) {
+      this.getChunk();
+      if (this.chunkOff == this.chunk.length)
+        return this.next = -1;
+    }
+    return this.next = this.chunk.charCodeAt(this.chunkOff);
+  }
+  /**
+  Move the stream forward N (defaults to 1) code units. Returns
+  the new value of [`next`](#lr.InputStream.next).
+  */
+  advance(n = 1) {
+    this.chunkOff += n;
+    while (this.pos + n >= this.range.to) {
+      if (this.rangeIndex == this.ranges.length - 1)
+        return this.setDone();
+      n -= this.range.to - this.pos;
+      this.range = this.ranges[++this.rangeIndex];
+      this.pos = this.range.from;
+    }
+    this.pos += n;
+    if (this.pos >= this.token.lookAhead)
+      this.token.lookAhead = this.pos + 1;
+    return this.readNext();
+  }
+  setDone() {
+    this.pos = this.chunkPos = this.end;
+    this.range = this.ranges[this.rangeIndex = this.ranges.length - 1];
+    this.chunk = "";
+    return this.next = -1;
+  }
+  /**
+  @internal
+  */
+  reset(pos, token) {
+    if (token) {
+      this.token = token;
+      token.start = pos;
+      token.lookAhead = pos + 1;
+      token.value = token.extended = -1;
+    } else {
+      this.token = nullToken;
+    }
+    if (this.pos != pos) {
+      this.pos = pos;
+      if (pos == this.end) {
+        this.setDone();
+        return this;
+      }
+      while (pos < this.range.from)
+        this.range = this.ranges[--this.rangeIndex];
+      while (pos >= this.range.to)
+        this.range = this.ranges[++this.rangeIndex];
+      if (pos >= this.chunkPos && pos < this.chunkPos + this.chunk.length) {
+        this.chunkOff = pos - this.chunkPos;
+      } else {
+        this.chunk = "";
+        this.chunkOff = 0;
+      }
+      this.readNext();
+    }
+    return this;
+  }
+  /**
+  @internal
+  */
+  read(from, to) {
+    if (from >= this.chunkPos && to <= this.chunkPos + this.chunk.length)
+      return this.chunk.slice(from - this.chunkPos, to - this.chunkPos);
+    if (from >= this.chunk2Pos && to <= this.chunk2Pos + this.chunk2.length)
+      return this.chunk2.slice(from - this.chunk2Pos, to - this.chunk2Pos);
+    if (from >= this.range.from && to <= this.range.to)
+      return this.input.read(from, to);
+    let result = "";
+    for (let r of this.ranges) {
+      if (r.from >= to)
+        break;
+      if (r.to > from)
+        result += this.input.read(Math.max(r.from, from), Math.min(r.to, to));
+    }
+    return result;
+  }
+};
+var TokenGroup = class {
+  constructor(data, id) {
+    this.data = data;
+    this.id = id;
+  }
+  token(input, stack) {
+    let { parser: parser3 } = stack.p;
+    readToken(this.data, input, stack, this.id, parser3.data, parser3.tokenPrecTable);
+  }
+};
+TokenGroup.prototype.contextual = TokenGroup.prototype.fallback = TokenGroup.prototype.extend = false;
+var LocalTokenGroup = class {
+  constructor(data, precTable, elseToken) {
+    this.precTable = precTable;
+    this.elseToken = elseToken;
+    this.data = typeof data == "string" ? decodeArray(data) : data;
+  }
+  token(input, stack) {
+    let start2 = input.pos, skipped = 0;
+    for (; ; ) {
+      let atEof = input.next < 0, nextPos = input.resolveOffset(1, 1);
+      readToken(this.data, input, stack, 0, this.data, this.precTable);
+      if (input.token.value > -1)
+        break;
+      if (this.elseToken == null)
+        return;
+      if (!atEof)
+        skipped++;
+      if (nextPos == null)
+        break;
+      input.reset(nextPos, input.token);
+    }
+    if (skipped) {
+      input.reset(start2, input.token);
+      input.acceptToken(this.elseToken, skipped);
+    }
+  }
+};
+LocalTokenGroup.prototype.contextual = TokenGroup.prototype.fallback = TokenGroup.prototype.extend = false;
+var ExternalTokenizer = class {
+  /**
+  Create a tokenizer. The first argument is the function that,
+  given an input stream, scans for the types of tokens it
+  recognizes at the stream's position, and calls
+  [`acceptToken`](#lr.InputStream.acceptToken) when it finds
+  one.
+  */
+  constructor(token, options = {}) {
+    this.token = token;
+    this.contextual = !!options.contextual;
+    this.fallback = !!options.fallback;
+    this.extend = !!options.extend;
+  }
+};
+function readToken(data, input, stack, group, precTable, precOffset) {
+  let state = 0, groupMask = 1 << group, { dialect } = stack.p.parser;
+  scan: for (; ; ) {
+    if ((groupMask & data[state]) == 0)
+      break;
+    let accEnd = data[state + 1];
+    for (let i = state + 3; i < accEnd; i += 2)
+      if ((data[i + 1] & groupMask) > 0) {
+        let term = data[i];
+        if (dialect.allows(term) && (input.token.value == -1 || input.token.value == term || overrides(term, input.token.value, precTable, precOffset))) {
+          input.acceptToken(term);
+          break;
+        }
+      }
+    let next = input.next, low = 0, high = data[state + 2];
+    if (input.next < 0 && high > low && data[accEnd + high * 3 - 3] == 65535) {
+      state = data[accEnd + high * 3 - 1];
+      continue scan;
+    }
+    for (; low < high; ) {
+      let mid = low + high >> 1;
+      let index = accEnd + mid + (mid << 1);
+      let from = data[index], to = data[index + 1] || 65536;
+      if (next < from)
+        high = mid;
+      else if (next >= to)
+        low = mid + 1;
+      else {
+        state = data[index + 2];
+        input.advance();
+        continue scan;
+      }
+    }
+    break;
+  }
+}
+function findOffset(data, start2, term) {
+  for (let i = start2, next; (next = data[i]) != 65535; i++)
+    if (next == term)
+      return i - start2;
+  return -1;
+}
+function overrides(token, prev, tableData, tableOffset) {
+  let iPrev = findOffset(tableData, tableOffset, prev);
+  return iPrev < 0 || findOffset(tableData, tableOffset, token) < iPrev;
+}
+var verbose = typeof process != "undefined" && process.env && /\bparse\b/.test(process.env.LOG);
+var stackIDs = null;
+function cutAt(tree, pos, side) {
+  let cursor = tree.cursor(IterMode.IncludeAnonymous);
+  cursor.moveTo(pos);
+  for (; ; ) {
+    if (!(side < 0 ? cursor.childBefore(pos) : cursor.childAfter(pos)))
+      for (; ; ) {
+        if ((side < 0 ? cursor.to < pos : cursor.from > pos) && !cursor.type.isError)
+          return side < 0 ? Math.max(0, Math.min(
+            cursor.to - 1,
+            pos - 25
+            /* Lookahead.Margin */
+          )) : Math.min(tree.length, Math.max(
+            cursor.from + 1,
+            pos + 25
+            /* Lookahead.Margin */
+          ));
+        if (side < 0 ? cursor.prevSibling() : cursor.nextSibling())
+          break;
+        if (!cursor.parent())
+          return side < 0 ? 0 : tree.length;
+      }
+  }
+}
+var FragmentCursor = class {
+  constructor(fragments, minRepeat) {
+    this.fragments = fragments;
+    this.minRepeat = minRepeat;
+    this.i = 0;
+    this.fragment = null;
+    this.safeFrom = -1;
+    this.safeTo = -1;
+    this.trees = [];
+    this.start = [];
+    this.index = [];
+    this.lastRepeat = null;
+    this.lastRepeatPos = -1;
+    this.nextFragment();
+  }
+  nextFragment() {
+    let fr2 = this.fragment = this.i == this.fragments.length ? null : this.fragments[this.i++];
+    if (fr2) {
+      this.safeFrom = fr2.openStart ? cutAt(fr2.tree, fr2.from + fr2.offset, 1) - fr2.offset : fr2.from;
+      this.safeTo = fr2.openEnd ? cutAt(fr2.tree, fr2.to + fr2.offset, -1) - fr2.offset : fr2.to;
+      while (this.trees.length) {
+        this.trees.pop();
+        this.start.pop();
+        this.index.pop();
+      }
+      this.trees.push(fr2.tree);
+      this.start.push(-fr2.offset);
+      this.index.push(0);
+      this.nextStart = this.safeFrom;
+    } else {
+      this.nextStart = 1e9;
+    }
+  }
+  // `pos` must be >= any previously given `pos` for this cursor
+  nodeAt(pos) {
+    if (pos < this.nextStart)
+      return null;
+    while (this.fragment && this.safeTo <= pos)
+      this.nextFragment();
+    if (!this.fragment)
+      return null;
+    for (; ; ) {
+      let last = this.trees.length - 1;
+      if (last < 0) {
+        this.nextFragment();
+        return null;
+      }
+      if (pos < this.safeFrom)
+        return null;
+      let top = this.trees[last], index = this.index[last];
+      if (index == top.children.length) {
+        this.trees.pop();
+        this.start.pop();
+        this.index.pop();
+        continue;
+      }
+      let next = top.children[index];
+      let start2 = this.start[last] + top.positions[index];
+      if (start2 > pos) {
+        this.nextStart = start2;
+        return null;
+      }
+      if (next instanceof Tree) {
+        let storeRepeat = start2 > this.lastRepeatPos && next.type.id >= this.minRepeat;
+        if (start2 == pos || storeRepeat) {
+          let end2 = start2 + next.length, lookahead;
+          if (start2 >= this.safeFrom && end2 <= this.safeTo && (!(lookahead = next.prop(NodeProp.lookAhead)) || end2 + lookahead < this.fragment.to)) {
+            if (storeRepeat) {
+              this.lastRepeat = next;
+              this.lastRepeatPos = start2;
+            }
+            if (start2 == pos)
+              return next;
+          }
+        }
+        this.index[last]++;
+        if (start2 + next.length >= Math.max(this.safeFrom, pos)) {
+          this.trees.push(next);
+          this.start.push(start2);
+          this.index.push(0);
+        }
+      } else {
+        this.index[last]++;
+        this.nextStart = start2 + next.length;
+      }
+    }
+  }
+};
+var TokenCache = class {
+  constructor(parser3, stream) {
+    this.stream = stream;
+    this.tokens = [];
+    this.mainToken = null;
+    this.actions = [];
+    this.tokens = parser3.tokenizers.map((_2) => new CachedToken());
+  }
+  getActions(stack) {
+    let actionIndex = 0;
+    let main = null;
+    let { parser: parser3 } = stack.p, { tokenizers } = parser3;
+    let mask = parser3.stateSlot(
+      stack.state,
+      3
+      /* ParseState.TokenizerMask */
+    );
+    let context = stack.curContext ? stack.curContext.hash : 0;
+    let lookAhead = 0;
+    for (let i = 0; i < tokenizers.length; i++) {
+      if ((1 << i & mask) == 0)
+        continue;
+      let tokenizer = tokenizers[i], token = this.tokens[i];
+      if (main && !tokenizer.fallback)
+        continue;
+      if (tokenizer.contextual || token.start != stack.pos || token.mask != mask || token.context != context) {
+        this.updateCachedToken(token, tokenizer, stack);
+        token.mask = mask;
+        token.context = context;
+      }
+      if (token.lookAhead > token.end + 25)
+        lookAhead = Math.max(token.lookAhead, lookAhead);
+      if (token.value != 0) {
+        let startIndex = actionIndex;
+        if (token.extended > -1)
+          actionIndex = this.addActions(stack, token.extended, token.end, actionIndex);
+        actionIndex = this.addActions(stack, token.value, token.end, actionIndex);
+        if (!tokenizer.extend) {
+          main = token;
+          if (actionIndex > startIndex)
+            break;
+        }
+      }
+    }
+    while (this.actions.length > actionIndex)
+      this.actions.pop();
+    if (lookAhead)
+      stack.setLookAhead(lookAhead);
+    if (!main && stack.pos == this.stream.end) {
+      main = new CachedToken();
+      main.value = stack.p.parser.eofTerm;
+      main.start = main.end = stack.pos;
+      actionIndex = this.addActions(stack, main.value, main.end, actionIndex);
+    }
+    this.mainToken = main;
+    return this.actions;
+  }
+  getMainToken(stack) {
+    if (this.mainToken)
+      return this.mainToken;
+    let main = new CachedToken(), { pos, p } = stack;
+    main.start = pos;
+    main.end = Math.min(pos + 1, p.stream.end);
+    main.value = pos == p.stream.end ? p.parser.eofTerm : 0;
+    return main;
+  }
+  updateCachedToken(token, tokenizer, stack) {
+    let start2 = this.stream.clipPos(stack.pos);
+    tokenizer.token(this.stream.reset(start2, token), stack);
+    if (token.value > -1) {
+      let { parser: parser3 } = stack.p;
+      for (let i = 0; i < parser3.specialized.length; i++)
+        if (parser3.specialized[i] == token.value) {
+          let result = parser3.specializers[i](this.stream.read(token.start, token.end), stack);
+          if (result >= 0 && stack.p.parser.dialect.allows(result >> 1)) {
+            if ((result & 1) == 0)
+              token.value = result >> 1;
+            else
+              token.extended = result >> 1;
+            break;
+          }
+        }
+    } else {
+      token.value = 0;
+      token.end = this.stream.clipPos(start2 + 1);
+    }
+  }
+  putAction(action, token, end2, index) {
+    for (let i = 0; i < index; i += 3)
+      if (this.actions[i] == action)
+        return index;
+    this.actions[index++] = action;
+    this.actions[index++] = token;
+    this.actions[index++] = end2;
+    return index;
+  }
+  addActions(stack, token, end2, index) {
+    let { state } = stack, { parser: parser3 } = stack.p, { data } = parser3;
+    for (let set = 0; set < 2; set++) {
+      for (let i = parser3.stateSlot(
+        state,
+        set ? 2 : 1
+        /* ParseState.Actions */
+      ); ; i += 3) {
+        if (data[i] == 65535) {
+          if (data[i + 1] == 1) {
+            i = pair(data, i + 2);
+          } else {
+            if (index == 0 && data[i + 1] == 2)
+              index = this.putAction(pair(data, i + 2), token, end2, index);
+            break;
+          }
+        }
+        if (data[i] == token)
+          index = this.putAction(pair(data, i + 1), token, end2, index);
+      }
+    }
+    return index;
+  }
+};
+var Parse = class {
+  constructor(parser3, input, fragments, ranges) {
+    this.parser = parser3;
+    this.input = input;
+    this.ranges = ranges;
+    this.recovering = 0;
+    this.nextStackID = 9812;
+    this.minStackPos = 0;
+    this.reused = [];
+    this.stoppedAt = null;
+    this.lastBigReductionStart = -1;
+    this.lastBigReductionSize = 0;
+    this.bigReductionCount = 0;
+    this.stream = new InputStream(input, ranges);
+    this.tokens = new TokenCache(parser3, this.stream);
+    this.topTerm = parser3.top[1];
+    let { from } = ranges[0];
+    this.stacks = [Stack.start(this, parser3.top[0], from)];
+    this.fragments = fragments.length && this.stream.end - from > parser3.bufferLength * 4 ? new FragmentCursor(fragments, parser3.minRepeatTerm) : null;
+  }
+  get parsedPos() {
+    return this.minStackPos;
+  }
+  // Move the parser forward. This will process all parse stacks at
+  // `this.pos` and try to advance them to a further position. If no
+  // stack for such a position is found, it'll start error-recovery.
+  //
+  // When the parse is finished, this will return a syntax tree. When
+  // not, it returns `null`.
+  advance() {
+    let stacks = this.stacks, pos = this.minStackPos;
+    let newStacks = this.stacks = [];
+    let stopped, stoppedTokens;
+    if (this.bigReductionCount > 300 && stacks.length == 1) {
+      let [s] = stacks;
+      while (s.forceReduce() && s.stack.length && s.stack[s.stack.length - 2] >= this.lastBigReductionStart) {
+      }
+      this.bigReductionCount = this.lastBigReductionSize = 0;
+    }
+    for (let i = 0; i < stacks.length; i++) {
+      let stack = stacks[i];
+      for (; ; ) {
+        this.tokens.mainToken = null;
+        if (stack.pos > pos) {
+          newStacks.push(stack);
+        } else if (this.advanceStack(stack, newStacks, stacks)) {
+          continue;
+        } else {
+          if (!stopped) {
+            stopped = [];
+            stoppedTokens = [];
+          }
+          stopped.push(stack);
+          let tok = this.tokens.getMainToken(stack);
+          stoppedTokens.push(tok.value, tok.end);
+        }
+        break;
+      }
+    }
+    if (!newStacks.length) {
+      let finished = stopped && findFinished(stopped);
+      if (finished) {
+        if (verbose)
+          console.log("Finish with " + this.stackID(finished));
+        return this.stackToTree(finished);
+      }
+      if (this.parser.strict) {
+        if (verbose && stopped)
+          console.log("Stuck with token " + (this.tokens.mainToken ? this.parser.getName(this.tokens.mainToken.value) : "none"));
+        throw new SyntaxError("No parse at " + pos);
+      }
+      if (!this.recovering)
+        this.recovering = 5;
+    }
+    if (this.recovering && stopped) {
+      let finished = this.stoppedAt != null && stopped[0].pos > this.stoppedAt ? stopped[0] : this.runRecovery(stopped, stoppedTokens, newStacks);
+      if (finished) {
+        if (verbose)
+          console.log("Force-finish " + this.stackID(finished));
+        return this.stackToTree(finished.forceAll());
+      }
+    }
+    if (this.recovering) {
+      let maxRemaining = this.recovering == 1 ? 1 : this.recovering * 3;
+      if (newStacks.length > maxRemaining) {
+        newStacks.sort((a4, b) => b.score - a4.score);
+        while (newStacks.length > maxRemaining)
+          newStacks.pop();
+      }
+      if (newStacks.some((s) => s.reducePos > pos))
+        this.recovering--;
+    } else if (newStacks.length > 1) {
+      outer: for (let i = 0; i < newStacks.length - 1; i++) {
+        let stack = newStacks[i];
+        for (let j2 = i + 1; j2 < newStacks.length; j2++) {
+          let other = newStacks[j2];
+          if (stack.sameState(other) || stack.buffer.length > 500 && other.buffer.length > 500) {
+            if ((stack.score - other.score || stack.buffer.length - other.buffer.length) > 0) {
+              newStacks.splice(j2--, 1);
+            } else {
+              newStacks.splice(i--, 1);
+              continue outer;
+            }
+          }
+        }
+      }
+      if (newStacks.length > 12) {
+        newStacks.sort((a4, b) => b.score - a4.score);
+        newStacks.splice(
+          12,
+          newStacks.length - 12
+          /* Rec.MaxStackCount */
+        );
+      }
+    }
+    this.minStackPos = newStacks[0].pos;
+    for (let i = 1; i < newStacks.length; i++)
+      if (newStacks[i].pos < this.minStackPos)
+        this.minStackPos = newStacks[i].pos;
+    return null;
+  }
+  stopAt(pos) {
+    if (this.stoppedAt != null && this.stoppedAt < pos)
+      throw new RangeError("Can't move stoppedAt forward");
+    this.stoppedAt = pos;
+  }
+  // See if a given tree, or a descendant right at its start, can be
+  // reused in the given stack.
+  tryReuse(stack, start2, tree, repeatOnly) {
+    if (!tree)
+      return null;
+    let strictCx = stack.curContext && stack.curContext.tracker.strict, cxHash = strictCx ? stack.curContext.hash : 0;
+    for (; tree; ) {
+      let match = this.parser.nodeSet.types[tree.type.id] != tree.type ? -1 : this.parser.getGoto(stack.state, tree.type.id);
+      if (match > -1 && tree.length && (!strictCx || (tree.prop(NodeProp.contextHash) || 0) == cxHash)) {
+        stack.useNode(tree, match, start2);
+        return tree;
+      }
+      if (tree.children.length == 0 || tree.positions[0] > 0)
+        break;
+      let inner = tree.children[0];
+      if (inner instanceof Tree && (!repeatOnly || inner.type.id >= this.parser.minRepeatTerm))
+        tree = inner;
+      else
+        break;
+    }
+    return null;
+  }
+  // Returns an updated version of the given stack, or null if the
+  // stack can't advance normally. When `split` and `stacks` are
+  // given, stacks split off by ambiguous operations will be pushed to
+  // `split`, or added to `stacks` if they move `pos` forward.
+  advanceStack(stack, stacks, split) {
+    let start2 = stack.pos, { parser: parser3 } = this;
+    let base = verbose ? this.stackID(stack) + " -> " : "";
+    if (this.stoppedAt != null && start2 > this.stoppedAt)
+      return stack.forceReduce() ? stack : null;
+    if (this.fragments) {
+      let reused = stack.reducePos < start2 && stack.buffer.length && stack.buffer[stack.buffer.length - 2] <= stack.reducePos && this.fragments.lastRepeatPos == stack.reducePos && this.tryReuse(stack, stack.reducePos, this.fragments.lastRepeat, true) || this.tryReuse(stack, start2, this.fragments.nodeAt(start2), false);
+      if (reused) {
+        if (verbose)
+          console.log(base + this.stackID(stack) + ` (via reuse of ${parser3.getName(reused.type.id)})`);
+        return true;
+      }
+    }
+    let defaultReduce = parser3.stateSlot(
+      stack.state,
+      4
+      /* ParseState.DefaultReduce */
+    );
+    if (defaultReduce > 0) {
+      stack.reduce(defaultReduce);
+      if (verbose)
+        console.log(base + this.stackID(stack) + ` (via always-reduce ${parser3.getName(
+          defaultReduce & 65535
+          /* Action.ValueMask */
+        )})`);
+      return true;
+    }
+    if (stack.stack.length >= 8400) {
+      while (stack.stack.length > 6e3 && stack.forceReduce()) {
+      }
+    }
+    let actions = this.tokens.getActions(stack);
+    for (let i = 0; i < actions.length; ) {
+      let action = actions[i++], term = actions[i++], end2 = actions[i++];
+      let last = i == actions.length || !split;
+      let localStack = last ? stack : stack.split();
+      let main = this.tokens.mainToken;
+      localStack.apply(action, term, main ? main.start : localStack.pos, end2);
+      if (verbose)
+        console.log(base + this.stackID(localStack) + ` (via ${(action & 65536) == 0 ? "shift" : `reduce of ${parser3.getName(
+          action & 65535
+          /* Action.ValueMask */
+        )}`} for ${parser3.getName(term)} @ ${start2}${localStack == stack ? "" : ", split"})`);
+      if (last)
+        return true;
+      else if (localStack.pos > start2)
+        stacks.push(localStack);
+      else
+        split.push(localStack);
+    }
+    return false;
+  }
+  // Advance a given stack forward as far as it will go. Returns the
+  // (possibly updated) stack if it got stuck, or null if it moved
+  // forward and was given to `pushStackDedup`.
+  advanceFully(stack, newStacks) {
+    let pos = stack.pos;
+    for (; ; ) {
+      if (!this.advanceStack(stack, null, null))
+        return false;
+      if (stack.pos > pos) {
+        pushStackDedup(stack, newStacks);
+        return true;
+      }
+    }
+  }
+  runRecovery(stacks, tokens, newStacks) {
+    let finished = null, restarted = false;
+    for (let i = 0; i < stacks.length; i++) {
+      let stack = stacks[i], token = tokens[i << 1], tokenEnd = tokens[(i << 1) + 1];
+      let base = verbose ? this.stackID(stack) + " -> " : "";
+      if (stack.deadEnd) {
+        if (restarted)
+          continue;
+        restarted = true;
+        stack.restart();
+        if (verbose)
+          console.log(base + this.stackID(stack) + " (restarted)");
+        let done = this.advanceFully(stack, newStacks);
+        if (done)
+          continue;
+      }
+      let force = stack.split(), forceBase = base;
+      for (let j2 = 0; j2 < 10 && force.forceReduce(); j2++) {
+        if (verbose)
+          console.log(forceBase + this.stackID(force) + " (via force-reduce)");
+        let done = this.advanceFully(force, newStacks);
+        if (done)
+          break;
+        if (verbose)
+          forceBase = this.stackID(force) + " -> ";
+      }
+      for (let insert of stack.recoverByInsert(token)) {
+        if (verbose)
+          console.log(base + this.stackID(insert) + " (via recover-insert)");
+        this.advanceFully(insert, newStacks);
+      }
+      if (this.stream.end > stack.pos) {
+        if (tokenEnd == stack.pos) {
+          tokenEnd++;
+          token = 0;
+        }
+        stack.recoverByDelete(token, tokenEnd);
+        if (verbose)
+          console.log(base + this.stackID(stack) + ` (via recover-delete ${this.parser.getName(token)})`);
+        pushStackDedup(stack, newStacks);
+      } else if (!finished || finished.score < force.score) {
+        finished = force;
+      }
+    }
+    return finished;
+  }
+  // Convert the stack's buffer to a syntax tree.
+  stackToTree(stack) {
+    stack.close();
+    return Tree.build({
+      buffer: StackBufferCursor.create(stack),
+      nodeSet: this.parser.nodeSet,
+      topID: this.topTerm,
+      maxBufferLength: this.parser.bufferLength,
+      reused: this.reused,
+      start: this.ranges[0].from,
+      length: stack.pos - this.ranges[0].from,
+      minRepeatType: this.parser.minRepeatTerm
+    });
+  }
+  stackID(stack) {
+    let id = (stackIDs || (stackIDs = /* @__PURE__ */ new WeakMap())).get(stack);
+    if (!id)
+      stackIDs.set(stack, id = String.fromCodePoint(this.nextStackID++));
+    return id + stack;
+  }
+};
+function pushStackDedup(stack, newStacks) {
+  for (let i = 0; i < newStacks.length; i++) {
+    let other = newStacks[i];
+    if (other.pos == stack.pos && other.sameState(stack)) {
+      if (newStacks[i].score < stack.score)
+        newStacks[i] = stack;
+      return;
+    }
+  }
+  newStacks.push(stack);
+}
+var Dialect = class {
+  constructor(source, flags2, disabled) {
+    this.source = source;
+    this.flags = flags2;
+    this.disabled = disabled;
+  }
+  allows(term) {
+    return !this.disabled || this.disabled[term] == 0;
+  }
+};
+var LRParser = class _LRParser extends Parser {
+  /**
+  @internal
+  */
+  constructor(spec) {
+    super();
+    this.wrappers = [];
+    if (spec.version != 14)
+      throw new RangeError(`Parser version (${spec.version}) doesn't match runtime version (${14})`);
+    let nodeNames = spec.nodeNames.split(" ");
+    this.minRepeatTerm = nodeNames.length;
+    for (let i = 0; i < spec.repeatNodeCount; i++)
+      nodeNames.push("");
+    let topTerms = Object.keys(spec.topRules).map((r) => spec.topRules[r][1]);
+    let nodeProps = [];
+    for (let i = 0; i < nodeNames.length; i++)
+      nodeProps.push([]);
+    function setProp(nodeID, prop, value) {
+      nodeProps[nodeID].push([prop, prop.deserialize(String(value))]);
+    }
+    if (spec.nodeProps)
+      for (let propSpec of spec.nodeProps) {
+        let prop = propSpec[0];
+        if (typeof prop == "string")
+          prop = NodeProp[prop];
+        for (let i = 1; i < propSpec.length; ) {
+          let next = propSpec[i++];
+          if (next >= 0) {
+            setProp(next, prop, propSpec[i++]);
+          } else {
+            let value = propSpec[i + -next];
+            for (let j2 = -next; j2 > 0; j2--)
+              setProp(propSpec[i++], prop, value);
+            i++;
+          }
+        }
+      }
+    this.nodeSet = new NodeSet(nodeNames.map((name3, i) => NodeType.define({
+      name: i >= this.minRepeatTerm ? void 0 : name3,
+      id: i,
+      props: nodeProps[i],
+      top: topTerms.indexOf(i) > -1,
+      error: i == 0,
+      skipped: spec.skippedNodes && spec.skippedNodes.indexOf(i) > -1
+    })));
+    if (spec.propSources)
+      this.nodeSet = this.nodeSet.extend(...spec.propSources);
+    this.strict = false;
+    this.bufferLength = DefaultBufferLength;
+    let tokenArray = decodeArray(spec.tokenData);
+    this.context = spec.context;
+    this.specializerSpecs = spec.specialized || [];
+    this.specialized = new Uint16Array(this.specializerSpecs.length);
+    for (let i = 0; i < this.specializerSpecs.length; i++)
+      this.specialized[i] = this.specializerSpecs[i].term;
+    this.specializers = this.specializerSpecs.map(getSpecializer);
+    this.states = decodeArray(spec.states, Uint32Array);
+    this.data = decodeArray(spec.stateData);
+    this.goto = decodeArray(spec.goto);
+    this.maxTerm = spec.maxTerm;
+    this.tokenizers = spec.tokenizers.map((value) => typeof value == "number" ? new TokenGroup(tokenArray, value) : value);
+    this.topRules = spec.topRules;
+    this.dialects = spec.dialects || {};
+    this.dynamicPrecedences = spec.dynamicPrecedences || null;
+    this.tokenPrecTable = spec.tokenPrec;
+    this.termNames = spec.termNames || null;
+    this.maxNode = this.nodeSet.types.length - 1;
+    this.dialect = this.parseDialect();
+    this.top = this.topRules[Object.keys(this.topRules)[0]];
+  }
+  createParse(input, fragments, ranges) {
+    let parse = new Parse(this, input, fragments, ranges);
+    for (let w2 of this.wrappers)
+      parse = w2(parse, input, fragments, ranges);
+    return parse;
+  }
+  /**
+  Get a goto table entry @internal
+  */
+  getGoto(state, term, loose = false) {
+    let table = this.goto;
+    if (term >= table[0])
+      return -1;
+    for (let pos = table[term + 1]; ; ) {
+      let groupTag = table[pos++], last = groupTag & 1;
+      let target = table[pos++];
+      if (last && loose)
+        return target;
+      for (let end2 = pos + (groupTag >> 1); pos < end2; pos++)
+        if (table[pos] == state)
+          return target;
+      if (last)
+        return -1;
+    }
+  }
+  /**
+  Check if this state has an action for a given terminal @internal
+  */
+  hasAction(state, terminal) {
+    let data = this.data;
+    for (let set = 0; set < 2; set++) {
+      for (let i = this.stateSlot(
+        state,
+        set ? 2 : 1
+        /* ParseState.Actions */
+      ), next; ; i += 3) {
+        if ((next = data[i]) == 65535) {
+          if (data[i + 1] == 1)
+            next = data[i = pair(data, i + 2)];
+          else if (data[i + 1] == 2)
+            return pair(data, i + 2);
+          else
+            break;
+        }
+        if (next == terminal || next == 0)
+          return pair(data, i + 1);
+      }
+    }
+    return 0;
+  }
+  /**
+  @internal
+  */
+  stateSlot(state, slot) {
+    return this.states[state * 6 + slot];
+  }
+  /**
+  @internal
+  */
+  stateFlag(state, flag) {
+    return (this.stateSlot(
+      state,
+      0
+      /* ParseState.Flags */
+    ) & flag) > 0;
+  }
+  /**
+  @internal
+  */
+  validAction(state, action) {
+    return !!this.allActions(state, (a4) => a4 == action ? true : null);
+  }
+  /**
+  @internal
+  */
+  allActions(state, action) {
+    let deflt = this.stateSlot(
+      state,
+      4
+      /* ParseState.DefaultReduce */
+    );
+    let result = deflt ? action(deflt) : void 0;
+    for (let i = this.stateSlot(
+      state,
+      1
+      /* ParseState.Actions */
+    ); result == null; i += 3) {
+      if (this.data[i] == 65535) {
+        if (this.data[i + 1] == 1)
+          i = pair(this.data, i + 2);
+        else
+          break;
+      }
+      result = action(pair(this.data, i + 1));
+    }
+    return result;
+  }
+  /**
+  Get the states that can follow this one through shift actions or
+  goto jumps. @internal
+  */
+  nextStates(state) {
+    let result = [];
+    for (let i = this.stateSlot(
+      state,
+      1
+      /* ParseState.Actions */
+    ); ; i += 3) {
+      if (this.data[i] == 65535) {
+        if (this.data[i + 1] == 1)
+          i = pair(this.data, i + 2);
+        else
+          break;
+      }
+      if ((this.data[i + 2] & 65536 >> 16) == 0) {
+        let value = this.data[i + 1];
+        if (!result.some((v, i2) => i2 & 1 && v == value))
+          result.push(this.data[i], value);
+      }
+    }
+    return result;
+  }
+  /**
+  Configure the parser. Returns a new parser instance that has the
+  given settings modified. Settings not provided in `config` are
+  kept from the original parser.
+  */
+  configure(config) {
+    let copy = Object.assign(Object.create(_LRParser.prototype), this);
+    if (config.props)
+      copy.nodeSet = this.nodeSet.extend(...config.props);
+    if (config.top) {
+      let info = this.topRules[config.top];
+      if (!info)
+        throw new RangeError(`Invalid top rule name ${config.top}`);
+      copy.top = info;
+    }
+    if (config.tokenizers)
+      copy.tokenizers = this.tokenizers.map((t2) => {
+        let found = config.tokenizers.find((r) => r.from == t2);
+        return found ? found.to : t2;
+      });
+    if (config.specializers) {
+      copy.specializers = this.specializers.slice();
+      copy.specializerSpecs = this.specializerSpecs.map((s, i) => {
+        let found = config.specializers.find((r) => r.from == s.external);
+        if (!found)
+          return s;
+        let spec = Object.assign(Object.assign({}, s), { external: found.to });
+        copy.specializers[i] = getSpecializer(spec);
+        return spec;
+      });
+    }
+    if (config.contextTracker)
+      copy.context = config.contextTracker;
+    if (config.dialect)
+      copy.dialect = this.parseDialect(config.dialect);
+    if (config.strict != null)
+      copy.strict = config.strict;
+    if (config.wrap)
+      copy.wrappers = copy.wrappers.concat(config.wrap);
+    if (config.bufferLength != null)
+      copy.bufferLength = config.bufferLength;
+    return copy;
+  }
+  /**
+  Tells you whether any [parse wrappers](#lr.ParserConfig.wrap)
+  are registered for this parser.
+  */
+  hasWrappers() {
+    return this.wrappers.length > 0;
+  }
+  /**
+  Returns the name associated with a given term. This will only
+  work for all terms when the parser was generated with the
+  `--names` option. By default, only the names of tagged terms are
+  stored.
+  */
+  getName(term) {
+    return this.termNames ? this.termNames[term] : String(term <= this.maxNode && this.nodeSet.types[term].name || term);
+  }
+  /**
+  The eof term id is always allocated directly after the node
+  types. @internal
+  */
+  get eofTerm() {
+    return this.maxNode + 1;
+  }
+  /**
+  The type of top node produced by the parser.
+  */
+  get topNode() {
+    return this.nodeSet.types[this.top[1]];
+  }
+  /**
+  @internal
+  */
+  dynamicPrecedence(term) {
+    let prec = this.dynamicPrecedences;
+    return prec == null ? 0 : prec[term] || 0;
+  }
+  /**
+  @internal
+  */
+  parseDialect(dialect) {
+    let values = Object.keys(this.dialects), flags2 = values.map(() => false);
+    if (dialect)
+      for (let part of dialect.split(" ")) {
+        let id = values.indexOf(part);
+        if (id < 0)
+          throw new Error(`Undefined dialect ${part} specified`);
+        flags2[id] = true;
+      }
+    let disabled = null;
+    for (let i = 0; i < values.length; i++)
+      if (!flags2[i]) {
+        for (let j2 = this.dialects[values[i]], id; (id = this.data[j2++]) != 65535; )
+          (disabled || (disabled = new Uint8Array(this.maxTerm + 1)))[id] = 1;
+      }
+    return new Dialect(dialect, flags2, disabled);
+  }
+  /**
+  Used by the output of the parser generator. Not available to
+  user code. @hide
+  */
+  static deserialize(spec) {
+    return new _LRParser(spec);
+  }
+};
+function pair(data, off) {
+  return data[off] | data[off + 1] << 16;
+}
+function findFinished(stacks) {
+  let best = null;
+  for (let stack of stacks) {
+    let stopped = stack.p.stoppedAt;
+    if ((stack.pos == stack.p.stream.end || stopped != null && stack.pos > stopped) && stack.p.parser.stateFlag(
+      stack.state,
+      2
+      /* StateFlag.Accepting */
+    ) && (!best || best.score < stack.score))
+      best = stack;
+  }
+  return best;
+}
+function getSpecializer(spec) {
+  if (spec.external) {
+    let mask = spec.extend ? 1 : 0;
+    return (value, stack) => spec.external(value, stack) << 1 | mask;
+  }
+  return spec.get;
+}
+
+// node_modules/@lezer/highlight/dist/index.js
+var nextTagID = 0;
+var Tag = class _Tag {
+  /**
+  @internal
+  */
+  constructor(name3, set, base, modified) {
+    this.name = name3;
+    this.set = set;
+    this.base = base;
+    this.modified = modified;
+    this.id = nextTagID++;
+  }
+  toString() {
+    let { name: name3 } = this;
+    for (let mod of this.modified)
+      if (mod.name)
+        name3 = `${mod.name}(${name3})`;
+    return name3;
+  }
+  static define(nameOrParent, parent) {
+    let name3 = typeof nameOrParent == "string" ? nameOrParent : "?";
+    if (nameOrParent instanceof _Tag)
+      parent = nameOrParent;
+    if (parent === null || parent === void 0 ? void 0 : parent.base)
+      throw new Error("Can not derive from a modified tag");
+    let tag2 = new _Tag(name3, [], null, []);
+    tag2.set.push(tag2);
+    if (parent)
+      for (let t2 of parent.set)
+        tag2.set.push(t2);
+    return tag2;
+  }
+  /**
+  Define a tag _modifier_, which is a function that, given a tag,
+  will return a tag that is a subtag of the original. Applying the
+  same modifier to a twice tag will return the same value (`m1(t1)
+  == m1(t1)`) and applying multiple modifiers will, regardless or
+  order, produce the same tag (`m1(m2(t1)) == m2(m1(t1))`).
+  
+  When multiple modifiers are applied to a given base tag, each
+  smaller set of modifiers is registered as a parent, so that for
+  example `m1(m2(m3(t1)))` is a subtype of `m1(m2(t1))`,
+  `m1(m3(t1)`, and so on.
+  */
+  static defineModifier(name3) {
+    let mod = new Modifier(name3);
+    return (tag2) => {
+      if (tag2.modified.indexOf(mod) > -1)
+        return tag2;
+      return Modifier.get(tag2.base || tag2, tag2.modified.concat(mod).sort((a4, b) => a4.id - b.id));
+    };
+  }
+};
+var nextModifierID = 0;
+var Modifier = class _Modifier {
+  constructor(name3) {
+    this.name = name3;
+    this.instances = [];
+    this.id = nextModifierID++;
+  }
+  static get(base, mods) {
+    if (!mods.length)
+      return base;
+    let exists = mods[0].instances.find((t2) => t2.base == base && sameArray(mods, t2.modified));
+    if (exists)
+      return exists;
+    let set = [], tag2 = new Tag(base.name, set, base, mods);
+    for (let m of mods)
+      m.instances.push(tag2);
+    let configs = powerSet(mods);
+    for (let parent of base.set)
+      if (!parent.modified.length)
+        for (let config of configs)
+          set.push(_Modifier.get(parent, config));
+    return tag2;
+  }
+};
+function sameArray(a4, b) {
+  return a4.length == b.length && a4.every((x, i) => x == b[i]);
+}
+function powerSet(array) {
+  let sets = [[]];
+  for (let i = 0; i < array.length; i++) {
+    for (let j2 = 0, e = sets.length; j2 < e; j2++) {
+      sets.push(sets[j2].concat(array[i]));
+    }
+  }
+  return sets.sort((a4, b) => b.length - a4.length);
+}
+function styleTags(spec) {
+  let byName = /* @__PURE__ */ Object.create(null);
+  for (let prop in spec) {
+    let tags2 = spec[prop];
+    if (!Array.isArray(tags2))
+      tags2 = [tags2];
+    for (let part of prop.split(" "))
+      if (part) {
+        let pieces = [], mode = 2, rest = part;
+        for (let pos = 0; ; ) {
+          if (rest == "..." && pos > 0 && pos + 3 == part.length) {
+            mode = 1;
+            break;
+          }
+          let m = /^"(?:[^"\\]|\\.)*?"|[^\/!]+/.exec(rest);
+          if (!m)
+            throw new RangeError("Invalid path: " + part);
+          pieces.push(m[0] == "*" ? "" : m[0][0] == '"' ? JSON.parse(m[0]) : m[0]);
+          pos += m[0].length;
+          if (pos == part.length)
+            break;
+          let next = part[pos++];
+          if (pos == part.length && next == "!") {
+            mode = 0;
+            break;
+          }
+          if (next != "/")
+            throw new RangeError("Invalid path: " + part);
+          rest = part.slice(pos);
+        }
+        let last = pieces.length - 1, inner = pieces[last];
+        if (!inner)
+          throw new RangeError("Invalid path: " + part);
+        let rule = new Rule(tags2, mode, last > 0 ? pieces.slice(0, last) : null);
+        byName[inner] = rule.sort(byName[inner]);
+      }
+  }
+  return ruleNodeProp.add(byName);
+}
+var ruleNodeProp = new NodeProp({
+  combine(a4, b) {
+    let cur, root2, take;
+    while (a4 || b) {
+      if (!a4 || b && a4.depth <= b.depth) {
+        take = b;
+        b = b.next;
+      } else {
+        take = a4;
+        a4 = a4.next;
+      }
+      if (cur && cur.mode == take.mode && !take.context && !cur.context)
+        continue;
+      let copy = new Rule(take.tags, take.mode, take.context);
+      if (cur)
+        cur.next = copy;
+      else
+        root2 = copy;
+      cur = copy;
+    }
+    return root2;
+  }
+});
+var Rule = class {
+  constructor(tags2, mode, context, next) {
+    this.tags = tags2;
+    this.mode = mode;
+    this.context = context;
+    this.next = next;
+  }
+  get opaque() {
+    return this.mode == 0;
+  }
+  get inherit() {
+    return this.mode == 1;
+  }
+  sort(other) {
+    if (!other || other.depth < this.depth) {
+      this.next = other;
+      return this;
+    }
+    other.next = this.sort(other.next);
+    return other;
+  }
+  get depth() {
+    return this.context ? this.context.length : 0;
+  }
+};
+Rule.empty = new Rule([], 2, null);
+function tagHighlighter(tags2, options) {
+  let map = /* @__PURE__ */ Object.create(null);
+  for (let style of tags2) {
+    if (!Array.isArray(style.tag))
+      map[style.tag.id] = style.class;
+    else
+      for (let tag2 of style.tag)
+        map[tag2.id] = style.class;
+  }
+  let { scope, all = null } = options || {};
+  return {
+    style: (tags3) => {
+      let cls = all;
+      for (let tag2 of tags3) {
+        for (let sub of tag2.set) {
+          let tagClass = map[sub.id];
+          if (tagClass) {
+            cls = cls ? cls + " " + tagClass : tagClass;
+            break;
+          }
+        }
+      }
+      return cls;
+    },
+    scope
+  };
+}
+var t = Tag.define;
+var comment = t();
+var name = t();
+var typeName = t(name);
+var propertyName = t(name);
+var literal = t();
+var string = t(literal);
+var number = t(literal);
+var content = t();
+var heading3 = t(content);
+var keyword = t();
+var operator = t();
+var punctuation = t();
+var bracket = t(punctuation);
+var meta = t();
+var tags = {
+  /**
+  A comment.
+  */
+  comment,
+  /**
+  A line [comment](#highlight.tags.comment).
+  */
+  lineComment: t(comment),
+  /**
+  A block [comment](#highlight.tags.comment).
+  */
+  blockComment: t(comment),
+  /**
+  A documentation [comment](#highlight.tags.comment).
+  */
+  docComment: t(comment),
+  /**
+  Any kind of identifier.
+  */
+  name,
+  /**
+  The [name](#highlight.tags.name) of a variable.
+  */
+  variableName: t(name),
+  /**
+  A type [name](#highlight.tags.name).
+  */
+  typeName,
+  /**
+  A tag name (subtag of [`typeName`](#highlight.tags.typeName)).
+  */
+  tagName: t(typeName),
+  /**
+  A property or field [name](#highlight.tags.name).
+  */
+  propertyName,
+  /**
+  An attribute name (subtag of [`propertyName`](#highlight.tags.propertyName)).
+  */
+  attributeName: t(propertyName),
+  /**
+  The [name](#highlight.tags.name) of a class.
+  */
+  className: t(name),
+  /**
+  A label [name](#highlight.tags.name).
+  */
+  labelName: t(name),
+  /**
+  A namespace [name](#highlight.tags.name).
+  */
+  namespace: t(name),
+  /**
+  The [name](#highlight.tags.name) of a macro.
+  */
+  macroName: t(name),
+  /**
+  A literal value.
+  */
+  literal,
+  /**
+  A string [literal](#highlight.tags.literal).
+  */
+  string,
+  /**
+  A documentation [string](#highlight.tags.string).
+  */
+  docString: t(string),
+  /**
+  A character literal (subtag of [string](#highlight.tags.string)).
+  */
+  character: t(string),
+  /**
+  An attribute value (subtag of [string](#highlight.tags.string)).
+  */
+  attributeValue: t(string),
+  /**
+  A number [literal](#highlight.tags.literal).
+  */
+  number,
+  /**
+  An integer [number](#highlight.tags.number) literal.
+  */
+  integer: t(number),
+  /**
+  A floating-point [number](#highlight.tags.number) literal.
+  */
+  float: t(number),
+  /**
+  A boolean [literal](#highlight.tags.literal).
+  */
+  bool: t(literal),
+  /**
+  Regular expression [literal](#highlight.tags.literal).
+  */
+  regexp: t(literal),
+  /**
+  An escape [literal](#highlight.tags.literal), for example a
+  backslash escape in a string.
+  */
+  escape: t(literal),
+  /**
+  A color [literal](#highlight.tags.literal).
+  */
+  color: t(literal),
+  /**
+  A URL [literal](#highlight.tags.literal).
+  */
+  url: t(literal),
+  /**
+  A language keyword.
+  */
+  keyword,
+  /**
+  The [keyword](#highlight.tags.keyword) for the self or this
+  object.
+  */
+  self: t(keyword),
+  /**
+  The [keyword](#highlight.tags.keyword) for null.
+  */
+  null: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) denoting some atomic value.
+  */
+  atom: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that represents a unit.
+  */
+  unit: t(keyword),
+  /**
+  A modifier [keyword](#highlight.tags.keyword).
+  */
+  modifier: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that acts as an operator.
+  */
+  operatorKeyword: t(keyword),
+  /**
+  A control-flow related [keyword](#highlight.tags.keyword).
+  */
+  controlKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that defines something.
+  */
+  definitionKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) related to defining or
+  interfacing with modules.
+  */
+  moduleKeyword: t(keyword),
+  /**
+  An operator.
+  */
+  operator,
+  /**
+  An [operator](#highlight.tags.operator) that dereferences something.
+  */
+  derefOperator: t(operator),
+  /**
+  Arithmetic-related [operator](#highlight.tags.operator).
+  */
+  arithmeticOperator: t(operator),
+  /**
+  Logical [operator](#highlight.tags.operator).
+  */
+  logicOperator: t(operator),
+  /**
+  Bit [operator](#highlight.tags.operator).
+  */
+  bitwiseOperator: t(operator),
+  /**
+  Comparison [operator](#highlight.tags.operator).
+  */
+  compareOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that updates its operand.
+  */
+  updateOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that defines something.
+  */
+  definitionOperator: t(operator),
+  /**
+  Type-related [operator](#highlight.tags.operator).
+  */
+  typeOperator: t(operator),
+  /**
+  Control-flow [operator](#highlight.tags.operator).
+  */
+  controlOperator: t(operator),
+  /**
+  Program or markup punctuation.
+  */
+  punctuation,
+  /**
+  [Punctuation](#highlight.tags.punctuation) that separates
+  things.
+  */
+  separator: t(punctuation),
+  /**
+  Bracket-style [punctuation](#highlight.tags.punctuation).
+  */
+  bracket,
+  /**
+  Angle [brackets](#highlight.tags.bracket) (usually `<` and `>`
+  tokens).
+  */
+  angleBracket: t(bracket),
+  /**
+  Square [brackets](#highlight.tags.bracket) (usually `[` and `]`
+  tokens).
+  */
+  squareBracket: t(bracket),
+  /**
+  Parentheses (usually `(` and `)` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  paren: t(bracket),
+  /**
+  Braces (usually `{` and `}` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  brace: t(bracket),
+  /**
+  Content, for example plain text in XML or markup documents.
+  */
+  content,
+  /**
+  [Content](#highlight.tags.content) that represents a heading.
+  */
+  heading: heading3,
+  /**
+  A level 1 [heading](#highlight.tags.heading).
+  */
+  heading1: t(heading3),
+  /**
+  A level 2 [heading](#highlight.tags.heading).
+  */
+  heading2: t(heading3),
+  /**
+  A level 3 [heading](#highlight.tags.heading).
+  */
+  heading3: t(heading3),
+  /**
+  A level 4 [heading](#highlight.tags.heading).
+  */
+  heading4: t(heading3),
+  /**
+  A level 5 [heading](#highlight.tags.heading).
+  */
+  heading5: t(heading3),
+  /**
+  A level 6 [heading](#highlight.tags.heading).
+  */
+  heading6: t(heading3),
+  /**
+  A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
+  */
+  contentSeparator: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a list.
+  */
+  list: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a quote.
+  */
+  quote: t(content),
+  /**
+  [Content](#highlight.tags.content) that is emphasized.
+  */
+  emphasis: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled strong.
+  */
+  strong: t(content),
+  /**
+  [Content](#highlight.tags.content) that is part of a link.
+  */
+  link: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled as code or
+  monospace.
+  */
+  monospace: t(content),
+  /**
+  [Content](#highlight.tags.content) that has a strike-through
+  style.
+  */
+  strikethrough: t(content),
+  /**
+  Inserted text in a change-tracking format.
+  */
+  inserted: t(),
+  /**
+  Deleted text.
+  */
+  deleted: t(),
+  /**
+  Changed text.
+  */
+  changed: t(),
+  /**
+  An invalid or unsyntactic element.
+  */
+  invalid: t(),
+  /**
+  Metadata or meta-instruction.
+  */
+  meta,
+  /**
+  [Metadata](#highlight.tags.meta) that applies to the entire
+  document.
+  */
+  documentMeta: t(meta),
+  /**
+  [Metadata](#highlight.tags.meta) that annotates or adds
+  attributes to a given syntactic element.
+  */
+  annotation: t(meta),
+  /**
+  Processing instruction or preprocessor directive. Subtag of
+  [meta](#highlight.tags.meta).
+  */
+  processingInstruction: t(meta),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that a
+  given element is being defined. Expected to be used with the
+  various [name](#highlight.tags.name) tags.
+  */
+  definition: Tag.defineModifier("definition"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that
+  something is constant. Mostly expected to be used with
+  [variable names](#highlight.tags.variableName).
+  */
+  constant: Tag.defineModifier("constant"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) used to indicate that
+  a [variable](#highlight.tags.variableName) or [property
+  name](#highlight.tags.propertyName) is being called or defined
+  as a function.
+  */
+  function: Tag.defineModifier("function"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that can be applied to
+  [names](#highlight.tags.name) to indicate that they belong to
+  the language's standard environment.
+  */
+  standard: Tag.defineModifier("standard"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates a given
+  [names](#highlight.tags.name) is local to some scope.
+  */
+  local: Tag.defineModifier("local"),
+  /**
+  A generic variant [modifier](#highlight.Tag^defineModifier) that
+  can be used to tag language-specific alternative variants of
+  some common tag. It is recommended for themes to define special
+  forms of at least the [string](#highlight.tags.string) and
+  [variable name](#highlight.tags.variableName) tags, since those
+  come up a lot.
+  */
+  special: Tag.defineModifier("special")
+};
+for (let name3 in tags) {
+  let val = tags[name3];
+  if (val instanceof Tag)
+    val.name = name3;
+}
+var classHighlighter = tagHighlighter([
+  { tag: tags.link, class: "tok-link" },
+  { tag: tags.heading, class: "tok-heading" },
+  { tag: tags.emphasis, class: "tok-emphasis" },
+  { tag: tags.strong, class: "tok-strong" },
+  { tag: tags.keyword, class: "tok-keyword" },
+  { tag: tags.atom, class: "tok-atom" },
+  { tag: tags.bool, class: "tok-bool" },
+  { tag: tags.url, class: "tok-url" },
+  { tag: tags.labelName, class: "tok-labelName" },
+  { tag: tags.inserted, class: "tok-inserted" },
+  { tag: tags.deleted, class: "tok-deleted" },
+  { tag: tags.literal, class: "tok-literal" },
+  { tag: tags.string, class: "tok-string" },
+  { tag: tags.number, class: "tok-number" },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], class: "tok-string2" },
+  { tag: tags.variableName, class: "tok-variableName" },
+  { tag: tags.local(tags.variableName), class: "tok-variableName tok-local" },
+  { tag: tags.definition(tags.variableName), class: "tok-variableName tok-definition" },
+  { tag: tags.special(tags.variableName), class: "tok-variableName2" },
+  { tag: tags.definition(tags.propertyName), class: "tok-propertyName tok-definition" },
+  { tag: tags.typeName, class: "tok-typeName" },
+  { tag: tags.namespace, class: "tok-namespace" },
+  { tag: tags.className, class: "tok-className" },
+  { tag: tags.macroName, class: "tok-macroName" },
+  { tag: tags.propertyName, class: "tok-propertyName" },
+  { tag: tags.operator, class: "tok-operator" },
+  { tag: tags.comment, class: "tok-comment" },
+  { tag: tags.meta, class: "tok-meta" },
+  { tag: tags.invalid, class: "tok-invalid" },
+  { tag: tags.punctuation, class: "tok-punctuation" }
+]);
+
+// node_modules/@lezer/rust/dist/index.js
+var closureParamDelim = 1;
+var tpOpen = 2;
+var tpClose = 3;
+var RawString = 4;
+var Float = 5;
+var andand = 301;
+var _b = 98;
+var _e4 = 101;
+var _f = 102;
+var _r = 114;
+var _E = 69;
+var Zero = 48;
+var Dot = 46;
+var Plus = 43;
+var Minus = 45;
+var Hash = 35;
+var Quote = 34;
+var Pipe = 124;
+var LessThan = 60;
+var GreaterThan = 62;
+var Equal = 61;
+var And = 38;
+function isNum(ch) {
+  return ch >= 48 && ch <= 57;
+}
+function isNum_(ch) {
+  return isNum(ch) || ch == 95;
+}
+var literalTokens = new ExternalTokenizer((input, stack) => {
+  if (isNum(input.next)) {
+    let isFloat = false;
+    do {
+      input.advance();
+    } while (isNum_(input.next));
+    if (input.next == Dot) {
+      isFloat = true;
+      input.advance();
+      if (isNum(input.next)) {
+        do {
+          input.advance();
+        } while (isNum_(input.next));
+      } else if (input.next == Dot || input.next > 127 || /\w/.test(String.fromCharCode(input.next))) {
+        return;
+      }
+    }
+    if (input.next == _e4 || input.next == _E) {
+      isFloat = true;
+      input.advance();
+      if (input.next == Plus || input.next == Minus) input.advance();
+      if (!isNum_(input.next)) return;
+      do {
+        input.advance();
+      } while (isNum_(input.next));
+    }
+    if (input.next == _f) {
+      let after = input.peek(1);
+      if (after == Zero + 3 && input.peek(2) == Zero + 2 || after == Zero + 6 && input.peek(2) == Zero + 4) {
+        input.advance(3);
+        isFloat = true;
+      } else {
+        return;
+      }
+    }
+    if (isFloat) input.acceptToken(Float);
+  } else if (input.next == _b || input.next == _r) {
+    if (input.next == _b) input.advance();
+    if (input.next != _r) return;
+    input.advance();
+    let count = 0;
+    while (input.next == Hash) {
+      count++;
+      input.advance();
+    }
+    if (input.next != Quote) return;
+    input.advance();
+    content: for (; ; ) {
+      if (input.next < 0) return;
+      let isQuote = input.next == Quote;
+      input.advance();
+      if (isQuote) {
+        for (let i = 0; i < count; i++) {
+          if (input.next != Hash) continue content;
+          input.advance();
+        }
+        input.acceptToken(RawString);
+        return;
+      }
+    }
+  }
+});
+var closureParam = new ExternalTokenizer((input) => {
+  if (input.next == Pipe) input.acceptToken(closureParamDelim, 1);
+});
+var tpDelim = new ExternalTokenizer((input) => {
+  if (input.next == LessThan && input.peek(1) != Equal) input.acceptToken(tpOpen, 1);
+  else if (input.next == GreaterThan) input.acceptToken(tpClose, 1);
+});
+var logicAnd = new ExternalTokenizer((input, stack) => {
+  if (input.next == And && input.peek(1) == And && stack.canShift(andand))
+    input.acceptToken(andand, 2);
+}, { contextual: true });
+var rustHighlighting = styleTags({
+  "const macro_rules struct union enum type fn impl trait let static": tags.definitionKeyword,
+  "mod use crate": tags.moduleKeyword,
+  "pub unsafe async mut extern default move": tags.modifier,
+  "for if else loop while match continue break return await": tags.controlKeyword,
+  "as in ref": tags.operatorKeyword,
+  "where _ crate super dyn": tags.keyword,
+  "self": tags.self,
+  String: tags.string,
+  Char: tags.character,
+  RawString: tags.special(tags.string),
+  Boolean: tags.bool,
+  Identifier: tags.variableName,
+  "CallExpression/Identifier": tags.function(tags.variableName),
+  BoundIdentifier: tags.definition(tags.variableName),
+  "FunctionItem/BoundIdentifier": tags.function(tags.definition(tags.variableName)),
+  LoopLabel: tags.labelName,
+  FieldIdentifier: tags.propertyName,
+  "CallExpression/FieldExpression/FieldIdentifier": tags.function(tags.propertyName),
+  Lifetime: tags.special(tags.variableName),
+  ScopeIdentifier: tags.namespace,
+  TypeIdentifier: tags.typeName,
+  "MacroInvocation/Identifier MacroInvocation/ScopedIdentifier/Identifier": tags.macroName,
+  "MacroInvocation/TypeIdentifier MacroInvocation/ScopedIdentifier/TypeIdentifier": tags.macroName,
+  '"!"': tags.macroName,
+  UpdateOp: tags.updateOperator,
+  "LineComment Shebang": tags.lineComment,
+  BlockComment: tags.blockComment,
+  Integer: tags.integer,
+  Float: tags.float,
+  ArithOp: tags.arithmeticOperator,
+  LogicOp: tags.logicOperator,
+  BitOp: tags.bitwiseOperator,
+  CompareOp: tags.compareOperator,
+  "=": tags.definitionOperator,
+  ".. ... => ->": tags.punctuation,
+  "( )": tags.paren,
+  "[ ]": tags.squareBracket,
+  "{ }": tags.brace,
+  ". DerefOp": tags.derefOperator,
+  "&": tags.operator,
+  ", ; ::": tags.separator,
+  "Attribute/...": tags.meta
+});
+var spec_identifier = { __proto__: null, self: 26, super: 30, crate: 32, impl: 44, true: 76, false: 76, pub: 94, in: 98, const: 102, _: 106, unsafe: 114, try: 120, async: 124, move: 126, if: 130, let: 136, ref: 160, mut: 162, else: 222, match: 226, raw: 247, as: 272, return: 276, await: 286, break: 294, continue: 298, while: 334, loop: 338, for: 342, macro: 349, macro_rules: 353, mod: 360, extern: 368, safe: 375, fn: 376, where: 400, static: 410, struct: 416, union: 427, enum: 430, type: 438, default: 443, trait: 448, use: 456, dyn: 522 };
+var parser = LRParser.deserialize({
+  version: 14,
+  states: "%#tQ%WQgOOP%_O`OOO'^QhO'#CmO)wQhO'#JOOOQX'#JO'#JOOOQO'#JT'#JTO*[OpO'#DPOOQZ'#JY'#JYOOQ_'#De'#DeO*gQ`O'#DdO*lQ`O'#JgOOQO'#IU'#IUO*qQ`O'#DyOOQZ'#Ji'#JiO*qQ`O'#DyO+SQ`O'#DyOOQO'#Jh'#JhO,{QhO'#KSO-SQ`O'#EtOOQV'#I['#I[O-XQgO'#GYOOQV'#Ew'#EwOOQV'#Ex'#ExOOQV'#Ey'#EyO0|QgO'#EvO3[QgO'#EzO5pQhOOO7ZQoO'#F]O:}QhO'#KSO;eQgO'#FiO=|QgO'#FlOOQW'#Fk'#FkOAxQgO'#FnOBSQgO'#FmODeQ`O'#FrOOQW'#KS'#KSOOQ_'#Jb'#JbOEnQoO'#JaOIkQhO'#JaOOQV'#GU'#GUOJvQ`O'#KiOK{Q`O'#GZOOQO'#Ik'#IkOLeQ`O'#HQOOQV'#J`'#J`OOQV'#J_'#J_OOQV'#IT'#ITQ-XQgOOOLlQgO'#DXOLvQbO'#CpOOQX'#I}'#I}ONWQbO'#CgOOQV'#IP'#IPQLoQgOOQLoQgOOQ]QgOOONrQhO'#JOO!!yQbO'#D[O!$qQ`O'#KiO!%dQ`O'#KiO!%kQ`O'#DiO!%pQaO'#KiO!%}QgO'#DnO!(mQ`O'#FWO!(rQoO'#FZO!,fQoO'#FdO!0YQhO'#FfO!2`QaO'#FmO!2eQgO'#EpO!%}QgO'#FxO!%kQ`O'#FzO!5QQfO'#F|O!5XQ`O'#GPO!5^Q`O'#GRO!5XQ`O'#GVO!6QQ`O'#K[O!6XQ`O'#GsO!6XQ`O'#GxO!6XQ`O'#GzO!6XQ`O'#HVOOQO'#Ki'#KiO!6^Q`O'#HQO!7sQbO'#HSO!6XQ`O'#HTO!7zQfO'#HWO!8RQ`O'#HXO!8mQ`O'#HbP!8xO!bO'#CcPOOO)CDl)CDlOOOO'#IS'#ISO!9TOpO,59kOOQ_,59k,59kO!9`Q`O,5:OO!9nQbO,5@ROOQO-E<S-E<SOOQO,5:e,5:eOOQX,59Y,59YO*qQ`O,5:eO*qQ`O,5:eO!:SQ`O,5@]O!:_QbO,5;}ONWQbO,5;`OOQV-E<Y-E<YO!:dQoO,5=}O!>aQhO,5=}OOQV,5<t,5<tO!?TQhO'#KSO!?nQhO,5;bOOQW'#Ja'#JaO!%kQ`O'#DfO!%kQ`O'#DhO!AqQaO'#DkO!A|QhO,5;fO0|QgO,5;fO!BgQ`O,5;fOOQW,5;h,5;hOOQV'#FO'#FOOOQV'#FP'#FPOOQV'#FQ'#FQOOQV'#FR'#FROOQV'#FS'#FSOOQV'#FT'#FTOOQV'#FU'#FUOOQV'#FV'#FVO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;iO0|QgO,5;rO!BoQoO,5;wO!FcQgO'#F_OOQW,5;x,5;xO!HwQ`O,5;|O0|QgO,5<SOLvQbO,5;sO!JdQhO,5;wO!KWQgO,5<TO!MiQhO,5<TOOQW,5<T,5<TO!MvQ`O,5<TO!M{QgO,5<TO#!dQhO,5<]O#!nQgO,5<]OOQW,5<W,5<WO#%hQaO'#CmO#&|QaO'#JOOOQS'#Dt'#DtOOQP'#Je'#JeO#'vQdO'#JeO#(OQaO'#DsO#)PQ`O'#DwO#)PQ`O'#DwO#)bQ`O'#DwOOQP'#Jf'#JfO#)gQaO'#JfO#*bQfO'#DxO#*lQ`O'#D{O#*tQfO'#EUO#+OQfO'#EWO#+VQ`O'#EZO#,cQgO'#JdO#+eQfO'#EZO!5QQfO'#E]O#-]QaO'#FoOOQP'#E^'#E^OOQP'#Jd'#JdO#-kQaO'#KWOOQP'#KV'#KVO#-sQaO,5<YO#-xQaO'#JOO!5QQfO'#ESO!5QQfO'#FoO#.rQhO,5<XOOQW,5<X,5<XOLvQbO,5<XO#/]Q`O'#FsOOQW,5<^,5<^O!:_QbO,5<^OOQV,5=},5=}O#1nQbO'#G]OOQV,5<u,5<uO#1uQ`O,5<uO#1|Q`O,5=lO#2TQ`O,59uO!5XQ`O,5<kO!5XQ`O,5<qO#2_Q`O,5={O#2fQ`O,5<uO!6XQ`O,5=_O!6XQ`O,5=dO!6XQ`O,5=fO!6XQ`O,5=jO!6^Q`O,5=lO!6XQ`O,5=oO!8RQ`O,5=sO#2pQ`O,5=|OOQO-E<i-E<iO!5cQ`O'#K[OOQV-E<R-E<RO-XQgO'#GYO#2{QhO'#HdO#3SQgO,59sOOQ_,59s,59sO#3ZQ`O,59sO#3`QgO,59sO#4RQkO'#CtO#6xQkO'#CuO#9QQ`O'#CvOOQ_'#DO'#DOO#;rQkO'#JQO#9QQ`O'#CvO#<SQ`O'#CvO#<XQkO'#JQO#<cQ`O'#CvOOQZ'#JS'#JSO#=`QbO'#HfO#=jQbO'#HrO#=qQbO'#HuOLvQbO'#HvOOQZ'#Hx'#HxO#=xQ`O'#H|O#=}QbO,59[OOQZ'#JQ'#JQO#>YQkO'#CsO#@xQ`O'#IQO#@}QbO'#HgO#ASQ`O'#HfO#AXQ`O'#HfO#A^Q`O'#HfO#AfQbO'#CqO#BSQ`O'#HsOOQZ'#Hy'#HyO#AfQbO'#HzO#CYQaO'#CmO#CgQaO'#JOO#DqQ`O'#CnO#DqQ`O'#CnO#ESQ`O'#CnO#EXQ`O'#ChO#EjQ`O,59RO#CgQaO'#JOO#EoQ`O'#ChOOQV-E;}-E;}O#EtQ`O,59vOOQ_,5:Q,5:QO#FSQ`O,5<uO#F[QbO,5=nOOQQ'#Db'#DbOOQ_,5:S,5:SO#FcQ`O,59uOOQ_,5:T,5:TOOQ_,5:V,5:VO#FhQaO,5:VO#FpQgO,5<XO#IRQhO'#DpO#JnQhO'#JcOOQO'#Jc'#JcO!5QQfO'#DqO!%kQ`O,5:YO#JxQhO,5;uO#KcQoO,5<OO$ YQhO,5<OOOQW,5<Q,5<QO$ sQhO,5;[O!%kQ`O,5<dOOQ_,5<f,5<fO$ }Q`O,5<hO!5QQfO'#EYO$!VQ`O,5<kO$!_Q`O,5<mO$!dQ`O,5<qOOQO,5@v,5@vO$!lQ`O,5={OOQZ'#Cu'#CuO$!tQbO,5=_O$#VQbO,5=dO$#bQbO,5=fO$#mQbO,5=qOOQQ'#K]'#K]O$$OQbO,5=lO$%eQbO'#GaO$%uQbO,5=nO$&SQ`O,5=nO$&bQbO,5=nO$'[QbO,5=oO$'jQ`O,5=rO!5QQfO,5=rO$'xQ`O'#CmO$(ZQ`O'#JOOOQO'#Kk'#KkO$(lQ`O'#IlO$(qQ`O'#HZOOQO'#Kl'#KlO$)YQ`O'#H^OOQO'#H`'#H`OOQO'#Kj'#KjO$(qQ`O'#HZO$)aQ`O'#H[O$)fQ`O,5=sO$)kQ`O,5=|O!5XQ`O,5=|O#2sQ`O,5=|POOO'#IO'#IOP$)pO!bO,58}POOO,58},58}OOOO-E<Q-E<QOOQ_1G/V1G/VOOQ_1G/j1G/jO!%}QgO1G2OO!%kQ`O1G2QO!5QQfO1G2SO$){Q`O1G5mO$*QQfO'#CyPOQO'#Cw'#CwOOQO1G0P1G0POOQX1G.t1G.tO*qQ`O1G0PO$-aQ$QO'#E`O$-hQ$QO'#ElO$-oQ$QO'#EmO$.wQhO1G2UO$/kQoO1G2UOOQX1G5w1G5wOOQW1G1i1G1iO$3hQ`O1G0zOOQV1G3i1G3iO!:SQ`O,5@]O$3mQhO1G1QO0|QgO1G1QO$6QQhO1G1TO$7{QhO1G1TO$8cQhO1G1TO$:jQhO1G1TO$:qQhO1G1TO$<uQhO1G1TO$<|QhO1G1TO$?QQhO1G1TO$?XQhO1G1TO$@pQhO1G1^O$BtQhO1G1cO!KWQgO'#KUO$ChQhO'#KUOOQO'#KT'#KTO$CrQ`O,5;yOOQW'#EQ'#EQOOQW1G1h1G1hOOQW1G1f1G1fO$CwQhO1G1nOOQW1G1_1G1_O$DOQhO1G1oO$D]QgO'#I]O$FwQ`O,5@pO$GSQgO1G1oOOQW1G1o1G1oO!KWQgO1G1oO$IbQhO1G1oO$IoQ`O1G1oO$ItQgO'#I^O$LYQ`O1G1pOOQW1G1w1G1wO$LbQhO1G1wOOQP,5@P,5@PO#+eQfO,5:uO$LlQaO,5:cO#)PQ`O,5:cO#)PQ`O,5:cO!5QQfO,5:qO$MpQ`O'#JkOOQO'#Jj'#JjO$NOQ`O,5:dO#*bQfO,5:dO$NTQ`O'#D|OOQP,5:g,5:gO$NfQ`O,5:pOOQP,5:r,5:rO!5QQfO,5:rOOQP,5:u,5:uO$NkQaO,5:wO!5QQfO,5:wOLvQbO,5<ZO% cQgO'#I_O% pQaO,5@rOOQV1G1t1G1tOOQP,5:n,5:nO% xQaO,5<ZO%!WQ`O1G1sO%!`Q`O'#CmO%!kQ`O'#FtOOQO'#Ft'#FtO%!vQ`O'#FuO0|QgO'#FvOOQO'#KZ'#KZO%!{Q`O'#KYOOQO'#KX'#KXO%#TQ`O,5<_ODhQ`O1G1xO%#YQbO'#GYO%%VQ`O'#GOOOQQ'#Ic'#IcO%%[QbO,5<wOOQV,5<w,5<wO%%cQbO,5<wO%%jQ`O'#GZO%%tQ`O'#JOO!$xQ`O'#KiO%&OQ`O'#G^O%&WQ`O'#KiOOQV1G2a1G2aO!6^Q`O1G3WO%&_Q`O1G/aO$!VQ`O1G2VO%&dQ`O1G2]O%&lQ`O1G3gO%&tQ`O1G2aO!6XQ`O1G3ZO%&|QbO1G2yO$#VQbO1G3OO$#bQbO1G3QO%'_QbO1G3UO$$OQbO1G3WO$'[QbO1G3ZO%'jQ`O1G3_O%'oQ`O1G3hO!5XQ`O1G3hO%'tQ`O1G3hO%'|QhO,5>OOOQ_1G/_1G/_O%(TQ`O1G/_O%(YQgO1G/_O%(aQkO'#JTOOQO-E<O-E<OOOQZ,59b,59bOOQZ,59d,59dO!:_QbO,5AZO%+PQbO'#HhO%+WQkO,5>QO!:SQ`O,5>cO#9QQ`O,59bO#9QQ`O,59bO#<cQ`O,59bO%-mQbO,5>QO%-xQ`O'#CvO#ASQ`O,5>QO%-}Q`O,5>QO%.SQ`O,5>QO%.[QkO,5>^O%0nQbO,5>^OLvQbO,5>^O%0xQ`O'#KvO%1TQ`O,5>`OOQZ,5>a,5>aO%1YQ`O,5>bOLvQbO,5>hO%1eQbO,5>hOOQO1G.v1G.vOLvQbO1G.vOOQO,5>l,5>lO%2XQbO,5>RO%3wQbO'#HkO%6_QkO'#JRO%6lQkO'#JRO#AfQbO'#HoO#AfQbO'#HqOOQZ'#JR'#JRO%6vQbO'#GoO%6{Q`O'#HpO%7QQ`O'#HpO#AfQbO'#HpOOQZ,59],59]OLvQbO,5>_OOQZ,5>f,5>fO#DqQ`O,59YO#DqQ`O,59YOOQ_'#Jr'#JrO0|QgO,59SOOQO,59S,59SOOQV1G.m1G.mO%7VQ`O1G/bO%7[QbO1G/bO$%uQbO1G3YO%7fQ`O1G3YO%7tQbO1G3YOLvQbO1G/aOOQ_1G/q1G/qO%8nQgO1G1sO%;PQhO1G1sOOQW1G1s1G1sOLvQbO1G1sO%;jQhO,5:[O%;rQgO'#IYO%>fQgO,5:[O%>mQ`O,5:]O%>uQoO1G/tO%DUQhO1G1jO%DoQfO'#ErOOQ_1G0v1G0vOOQ_1G2O1G2OO!2eQgO1G2SOOQP,5:t,5:tOOQV1G2V1G2VO%EPQ`O1G2VOOQQ'#Cm'#CmO%EUQ`O1G2XO%G^QbO'#GXOOQV1G2]1G2]O%GeQ`O'#CmO%GmQ`O1G3gO%GrQ`O1G3gO%GwQbO'#GaO%H]Q`O'#GuO%JUQbO'#GwO%J]QbO'#GkOOQV1G2y1G2yO%K`Q`O1G2yO%KeQ`O1G2yO%'PQ`O1G2yOOQV1G3O1G3OO%K`Q`O1G3OO$#YQ`O1G3OO%KmQ`O'#G|OOQV1G3Q1G3QO%LOQ`O1G3QO$#eQ`O1G3QO%LTQbO'#C|OLvQbO1G3UO%LtQ`O1G3]O%L|Q`O1G3]OOQV1G3]1G3]O%MSQ`O1G3]O%N{QfO'#GfO& VQ`O1G3WO$$RQ`O1G3WO& eQbO,5<{O& oQ`O,5<{O&!QQbO,5<{O&!tQbO,5<{O&#UQbO,5<{OOQQ,5<{,5<{O!5XQ`O'#GdO&#aQbO,5<{O&#iQ`O1G3YOOQV1G3Y1G3YO&#qQ`O1G3YOLvQbO1G3YOOQV1G3Z1G3ZO&#qQ`O1G3ZO$'bQ`O1G3ZO$'_Q`O1G3ZOOQV1G3^1G3^O0|QgO1G3^OLvQbO1G3^O&#vQ`O1G3^OOQO,5?W,5?WOOQO-E<j-E<jOOQO,5=u,5=uOOQO,5=w,5=wOOQO,5=y,5=yOOQO,5=z,5=zO&$UQ`O'#KnOOQO'#Km'#KmO&$^Q`O,5=xO&$cQ`O,5=uO&$zQ`O,5=vOOQV1G3_1G3_OLvQbO1G3hPOOO-E;|-E;|POOO1G.i1G.iO!%kQ`O7+'jOOQ_7+'l7+'lO&%SQ`O7+'nOOQO7++X7++XO&%[QbO'#JSO&%iQbO'#JQOOQS'#DU'#DUO&%}QbO'#JUO&&YQbO'#JUO&&bQbO'#JUO&&mQdO'#JUO&&uQbO,59eOOQO7+%k7+%kOOQX7+$`7+$`O&&zQ$QO'#JvOOQ['#Ed'#EdOOQ['#Ee'#EeOOQ['#Ef'#EfOOQ['#Jv'#JvO&)vQ`O'#EcOOQ['#Ek'#EkOOQ['#Js'#JsOOQ['#IX'#IXO&){Q$QO,5:zOOQ_,5:z,5:zO&*SQ$QO,5;WOOQ_,5;W,5;WO&*ZQ$QO,5;XOOQ_,5;X,5;XOOQV7+'p7+'pOOQV7+&f7+&fO&*bQhO7+&lO&*{QhO,5@pOOQW1G1e1G1eOOQW7+'Y7+'YO&+VQ`O1G6[O&+bQgO7+'ZO!KWQgO,5>wO&-pQhO,5>wOOQO-E<Z-E<ZO&-}QhO7+'ZO&.UQ`O7+'ZO&.^QhO7+'ZOOQW7+'Z7+'ZO&.kQhO,5>xOOQO-E<[-E<[OOQW7+'[7+'[O&.uQ`O7+'[OOQW7+'c7+'cOOQP1G0a1G0aO&.}QaO1G/}O#)PQ`O1G/}O&0RQaO1G0]O&0yQfO'#IVO&1ZQ`O,5@VOOQP1G0O1G0OO&1fQ`O1G0OO&1kQ`O'#DbOOQO'#D}'#D}O&1vQ`O'#D}O&1{Q`O'#JmOOQO'#Jl'#JlO&2TQ`O,5:hO&2YQ`O'#D}O&2_Q`O'#D}OOQP1G0[1G0[OOQP1G0^1G0^OOQP1G0c1G0cO&2gQaO1G1uO&2rQaO'#FpOOQP,5>y,5>yO!5QQfO'#FpOOQP-E<]-E<]OLvQbO1G1uOOQW7+'_7+'_OOQO,5<`,5<`O&3QQ`O,5<aO0|QgO,5<aO&3VQhO,5<bO&3aQ`O'#I`O&3uQ`O,5@tOOQW1G1y1G1yOOQW7+'d7+'dOOQQ,5=^,5=^O!:SQ`O,5<jOOQQ-E<a-E<aOOQV1G2c1G2cO&3}QbO1G2cO&4UQ`O,5<xO&4^Q`O,5<uO!6^Q`O,5<xO&4kQ`O,5=[O$$OQbO7+(rOLvQbO7+${OOQV7+'q7+'qO%EPQ`O7+'qOOQV7+'w7+'wO&4sQ`O7+)RO&4xQ`O7+)ROOQV7+'{7+'{O$'[QbO7+(uOOQV7+(e7+(eO%K`Q`O7+(eO&4}Q`O7+(eO&5VQ`O7+(eOOQV7+(j7+(jO%K`Q`O7+(jO$#YQ`O7+(jOOQV7+(l7+(lO%LOQ`O7+(lO$#eQ`O7+(lOLvQbO7+(pO&5eQ`O7+(pO&5jQ`O7+(pO&5rQ`O7+(rO$$RQ`O7+(rOOQV7+(u7+(uO&#qQ`O7+(uO$'bQ`O7+(uO$'_Q`O7+(uOOQV7+(y7+(yOLvQbO7+)SO&6QQ`O7+)SO!5XQ`O7+)SOOQ_7+$y7+$yO&6VQ`O7+$yO&6[Q`O1G6uO&6aQ`O'#HiO&6lQ`O'#KsOOQO'#Kr'#KrO&6tQ`O,5>SOLvQbO1G3lOOQZ1G3}1G3}OOQZ1G.|1G.|O#9QQ`O1G.|O&6yQkO1G3lO#ASQ`O1G3lO&9`Q`O1G3lO&9eQkO1G3xOLvQbO1G3xO&;wQbO'#IrO&<RQ`O,5AbOOQZ1G3z1G3zOOQZ1G3|1G3|O0|QgO1G3|OOQZ1G4S1G4SO&<ZQbO'#H}O&<`QbO7+$bO&<hQbO'#KqOOQQ'#Kp'#KpO&<pQbO1G3mO&<uQbO'#CuO%2aQbO'#KuO&<|Q`O'#HlO&=XQ`O'#HlOOQO'#Hm'#HmO&=^Q`O'#KuOOQO'#Kt'#KtO&=fQ`O,5>VO&=kQ`O'#HyOOQZ,5>Z,5>ZO&=yQ`O,5>]O%GwQbO,5>ROLvQbO,5=ZO&>OQ`O,5>[O#AfQbO,5>[OOQZ,5>[,5>[O&>TQkO1G3yO#DqQ`O1G.tO&@gQhO1G.nOOQQ7+$|7+$|O&@nQ`O7+$|O&@sQ`O7+(tOOQV7+(t7+(tO&#qQ`O7+(tOLvQbO7+(tO$%uQbO7+(tO&@{Q`O7+(tO&AZQ`O7+${O&AfQhO7+'_OLvQbO7+'_O%!WQ`O7+'_OOQW-E<W-E<WO&BPQhO,5>tO!5QQfO'#DqOOQW,5>t,5>tO&BZQhO1G/vO!2eQgO1G/wO&BcQ`O7+%`O&BkQ`O'#EsO&BvQfO'#EsOOQU'#IZ'#IZO&BvQfO,5;^OOQ_,5;^,5;^O&CQQ`O,5;^O&CVQfO,5;^O&CgQhO7+'nO&FdQ$QO7+'sO&FkQ$QO7+'sO&FrQ$QO7+'sO&FyQbO'#GYOOQQ'#Ib'#IbO&HsQbO,5<sOOQV,5<s,5<sO&HzQbO,5<sO!$SQ`O'#KiOOQV7+)R7+)RO&IRQ`O7+)RO&IZQbO,5<{O&IfQbO,5<{O&ItQ`O'#KdO&JSQ`O'#GvO!H}Q`O'#GvO&JXQ`O'#KdOOQO'#Kc'#KcO&JaQ`O,5=aOOQO'#D['#D[O%HnQbO'#KfO&JfQ`O'#KfOLvQbO'#KfOOQO'#Ke'#KeO&JqQ`O,5=cO&JvQ`O'#GmO&KOQ`O'#GnO&KTQ`O'#GnO&K]Q`O'#KaOOQO'#K`'#K`OOQO,5=V,5=VO&KkQ`O7+(eO&KpQ`O'#KhO&LOQ`O'#G}O$!_Q`O'#G}O&LaQ`O'#KhOOQO'#Kg'#KgO&LiQ`O,5=hO&LnQbO'#JVOOQQ,59h,59hO&MVQ`O7+(pOOQV7+(w7+(wO&MbQ`O7+(wO&MjQ`O7+(wO&MeQ`O7+(wO' YQfO'#EWO' dQ`O'#GgO' lQfO'#K_OOQO'#Gi'#GiO' sQ`O'#K_OOQO'#K^'#K^O' {Q`O,5=QO'!QQ`O'#JOO'!bQfO'#GhO'!iQ`O'#JdO'!wQ`O'#GhOOQV7+(r7+(rO'#PQ`O7+(rOLvQbO7+(rO'#XQbO'#IdO'#pQbO1G2gOOQQ1G2g1G2gO'#xQbO1G2gO'$TQbO1G2gO'$cQbO1G2gO'#pQbO1G2gOOQQ,5<|,5<|OLvQbO,5<}O'$nQ`O,5=OO'$sQ`O7+(tO'%OQhO7+(xO'%YQ`O7+(xOOQV7+(x7+(xO0|QgO7+(xOLvQbO7+(xO'%eQ`O'#ImO'%oQ`O,5AYOOQO1G3d1G3dOOQO1G3a1G3aOOQO1G3c1G3cOOQO1G3e1G3eOOQO1G3f1G3fOOQO1G3b1G3bO'%wQ`O7+)SOOQ_<<KU<<KUO!2eQgO<<KYOLvQbO,59fOOQQ,59f,59fO'&SQfO'#InO'&vQbO,5?pO'&vQbO,5?pOOQZ1G/P1G/PO')nQ$QO,5:{O')uQ$QO,5:}OOQ[-E<V-E<VOOQ_1G0f1G0fOOQ_1G0r1G0rOOQ_1G0s1G0sO')|QhO<<JuO'*TQ`O<<JuO'*]QhO1G4cOOQW<<Ju<<JuO'*jQgO<<JuOOQW<<Jv<<JvO',xQaO7+%iO'-|Q`O,5>qOOQO-E<T-E<TOOQP7+%j7+%jO!5QQfO,5:iO'.[Q`O'#IWO'.pQ`O,5@XOOQP1G0S1G0SOOQO,5:i,5:iO'.xQ`O,5:iO&2YQ`O,5:iOLvQbO,5<[O'.}QaO,5<[O'/]QaO7+'aO0|QgO1G1{O'/hQhO1G1{OOQO,5>z,5>zOOQO-E<^-E<^O'/rQ`O1G2UOOQQ1G2U1G2UOOQV7+'}7+'}O!6^Q`O1G2dO'/wQ`O1G2vO$$OQbO1G2dO'0PQ`O1G2vO!5XQ`O1G2vO'0UQ`O<<L^O$$RQ`O<<L^O'0dQ`O<<HgOOQV<<K]<<K]OOQV<<Lm<<LmO'0oQ`O<<LmOOQV<<La<<LaO&#qQ`O<<LaO$'bQ`O<<LaO$'_Q`O<<LaOOQV<<LP<<LPO'0wQ`O<<LPO%K`Q`O<<LPO'0|Q`O<<LPOOQV<<LU<<LUO%K`Q`O<<LUOOQV<<LW<<LWO%LOQ`O<<LWO'1UQ`O<<L[OLvQbO<<L[O'1aQ`O<<L[OOQV<<L^<<L^O'1fQ`O<<L^OLvQbO<<L^O'1nQ`O<<LnOLvQbO<<LnO'1yQ`O<<LnOOQ_<<He<<HeOOQO7+,a7+,aO'2OQbO'#IpO'2YQ`O,5A_OOQZ1G3n1G3nO'4qQkO7+)WOOQZ7+$h7+$hOLvQbO7+)WO'4xQkO7+)WO#ASQ`O7+)WO'5SQkO7+)dO'7fQ`O,5?^OOQO-E<p-E<pO'7qQhO7+)hO'7xQbO,5>iOOQO<<G|<<G|O'8TQbO'#IoO'8`QbO,5A]OOQQ7+)X7+)XO'8hQ`O,5AaO'8pQbO,5>WO':_QbO'#IqO'8hQ`O,5AaOOQZ1G3q1G3qOOQZ1G3w1G3wO&IZQbO,5<{O':iQkO1G2uO#AfQbO1G3vOOQZ1G3v1G3vOOQQ<<Hh<<HhOLvQbO<<L`OOQV<<L`<<L`O'$sQ`O<<L`O'<{Q`O<<L`O&#qQ`O<<L`OOQV<<Hg<<HgO0|QgO<<HgO%!WQ`O<<JyOOQW<<Jy<<JyO'=TQ`O,5:]O'=]QhO7+%bO'=eQhO7+%cOOQ_<<Hz<<HzO0|QgO,5;_O'=oQ`O,5;_O'=tQgO'#EuO'@VQ`O,5;_OOQU-E<X-E<XO'@bQ`O1G0xOOQ_1G0x1G0xO&BvQfO1G0xOOQ_<<KY<<KYO'@gQ`O'#JvO'@oQ`O'#GTO'@tQ`O<<K_O'@|Q$QO<<K_O'ATQ`O<<K_O'AYQ`O<<K_O'AbQ$QO<<K_O'AiQ`O<<K_O'AqQ$QO<<K_OOQV<<K_<<K_OOQQ-E<`-E<`OOQV1G2_1G2_O'AxQbO1G2_O'BPQ`O<<LmO'BUQ`O,5AOOLvQbO,5=bO'B^Q`O,5=bO'BcQ`O'#IhO'BUQ`O,5AOOOQV1G2{1G2{O'BwQ`O,5AQOLvQbO,5AQO'CSQbO'#IiO'C^Q`O,5AQOOQO1G2}1G2}O'CfQ`O,5=XOOQO,5=Y,5=YO'CkQbO'#IgO'DqQ`O,5@{O'EPQ`O,5ASO0|QgO,5=iO'EXQ`O,5=iO'EdQ`O,5=iO'EuQ`O'#IjO'EPQ`O,5ASOOQV1G3S1G3SO%LTQbO'#IRO'FZQbO,5?qOOQV<<L[<<L[O'FrQ`O<<L[OOQV<<Lc<<LcO'FwQ`O<<LcO'F|Q`O,5=SO'HtQfO,5:rO'H{Q`O,5=SO'ITQbO,5=RO'I[Q`O,5@yO'IdQ`O,5@yO'KcQfO'#IeO'I[Q`O,5@yOOQO1G2l1G2lO'KpQ`O,5=ROOQO,5=S,5=SO'KxQ`O,5=SO'K}Q`O<<L^O'L]Q`O,5?OO'LnQbO,5?ZO'LyQbO,5?OO'MXQbO,5?OOOQQ,5?O,5?OOOQQ-E<b-E<bOOQQ7+(R7+(RO'MdQbO7+(RO'MlQbO1G2iOLvQbO1G2jOOQV<<Ld<<LdO!%kQ`O<<LdO0|QgO<<LdO'MwQhO<<LdO'NRQ`O<<LdOOQO,5?X,5?XOOQO-E<k-E<kOOQV<<Ln<<LnO0|QgO<<LnO&CgQhOAN@tO'N^QbO1G/QOOQS'#He'#HeO'NiQbO,5?YOOQQ,5?Y,5?YO'NtQbO,5?YO( PQdO,5?YOOQQ-E<l-E<lO( XQbO1G5[OOQ[1G0g1G0gOOQ[1G5z1G5zO(#mQ$QO1G0iO(#zQ$QO1G0iOOQWAN@aAN@aO($RQhOAN@aO($YQ`OAN@aO($bQ`O1G0TOOQO,5>r,5>rOOQO-E<U-E<UO!5QQfO1G0TOOQO1G0T1G0TO($mQ`O1G0TO($rQaO1G1vOLvQbO1G1vO($}QhO7+'gO$$OQbO7+(OO(%XQ`O7+(bO!5XQ`O7+(bO(%^Q`O7+(OO$$RQ`O7+(OOLvQbO7+(bOOQVANAxANAxO(%iQ`OANAxOLvQbOANAxO(%qQ`OANAxOOQVAN>RAN>RO0|QgOAN>RO(&PQ`OANBXOOQVANA{ANA{O&#qQ`OANA{O$'bQ`OANA{OOQVANAkANAkO(&UQ`OANAkOOQVANApANApOOQVANArANArOOQVANAvANAvO(&ZQ`OANAvO(&`Q`OANAvOLvQbOANAvO(&kQ`OANAxOOQVANBYANBYO0|QgOANBYO(&yQ`OANBYOLvQbOANBYO('UQ`O'#HjOOQO,5?[,5?[OOQO-E<n-E<nO()pQkO<<LrOLvQbO<<LrO()wQkO<<LrOOQZ<<MS<<MSO(*RQbO'#KxOOQQ'#Kw'#KwO(*ZQbO1G4TOOQQ,5?Z,5?ZOOQQ-E<m-E<mO(*`Q`O1G6{O(*hQ`O1G3rOOQO1G3r1G3rO'8wQbO,5?]OOQO'#Hn'#HnOOQO,5?],5?]OOQO-E<o-E<oOOQZ7+)b7+)bO'$sQ`OANAzOOQVANAzANAzO&#qQ`OANAzOLvQbOANAzO(*sQhOAN>ROOQWAN@eAN@eO!2eQgO1G/wO(*zQhO1G1}O(.^QnO1G0yO0|QgO1G0yOOQO,5;a,5;aO(.hQ`O1G0yP(.mQ`O'#E]P&BvQfO'#I[OOQ_7+&d7+&dO(.xQ`O7+&dO!:SQ`O,5<oOOQ[,5>{,5>{O(.}Q`OAN@yO(/SQ`OAN@yOOQ[-E<_-E<_OOQVAN@yAN@yO(/[Q`OAN@yO(/dQ`OAN@yOOQV7+'y7+'yOOQVANBXANBXO(/lQ`O1G6jO(/tQ`O1G2|OLvQbO1G2|O&ItQ`O,5?SOOQO,5?S,5?SOOQO-E<f-E<fO(0PQ`O1G6lO(0XQ`O1G6lO%HnQbO,5?TO(0dQ`O,5?TOLvQbO,5?TOOQO-E<g-E<gO(0oQ`O'#KbOOQO1G2s1G2sOOQO,5?R,5?ROOQO-E<e-E<eO(1QQ`O1G6nO(1YQhO1G3TO0|QgO1G3TO(1dQ`O1G3TO&KpQ`O,5?UOOQO,5?U,5?UOOQO-E<h-E<hOOQQ,5>m,5>mOOQQ-E<P-E<POOQVANA}ANA}O(1oQ`O1G2nOOQO1G2n1G2nO(2PQ`O1G2nO(2UQ`O1G2mOOQO1G2m1G2mO(2aQ`O1G6eO(2iQfO,5?POOQO'#Gj'#GjOOQO,5?P,5?PO(2pQ`O,5?POOQO-E<c-E<cO(3OQbO1G2mO(3VQbO1G4jO(3bQbO1G4jO(3pQbO1G4jOOQQ1G4j1G4jOOQQ<<Km<<KmO(3{QbO7+(UO(4ZQ`OANBOO(4`QhOANBOOOQVANBOANBOO!%kQ`OANBOO0|QgOANBOO(4jQhOANBYOOQ_G26`G26`OOQQ1G4t1G4tOOQ[7+&T7+&TO(4qQ`O7+&TO(4|Q$QO7+&TOOQWG25{G25{O(5ZQ`O7+%oO!5QQfO7+%oO(5fQaO7+'bO(5qQ`O<<KjO$$RQ`O<<KjOLvQbO<<K|O(5|Q`O<<K|OOQQ<<Kj<<KjO(6RQ`O<<KjOLvQbO<<KjO(6WQ`O<<K|OOQVG27dG27dO(6`Q`OG27dO(6nQ`OG27dOLvQbOG27dO(6vQhOG23mOOQVG27sG27sOOQVG27gG27gO&#qQ`OG27gOOQVG27VG27VOOQVG27bG27bO(6}Q`OG27bO(7SQ`OG27bO(7_QhOG27tOOQVG27tG27tO0|QgOG27tO(7fQ`OG27tO(7qQkOANB^OLvQbOANB^O(:TQbO'#IsO(:cQbO,5AdOOQZ7+)o7+)oOOQO1G4w1G4wOOQVG27fG27fO&#qQ`OG27fO'$sQ`OG27fOOQVG23mG23mO(:kQhO7+%cO(:uQfO7+&eO(<fQhO7+'iO(=YQnO7+&eO0|QgO7+&eP0|QgO,5;_P(>cQ`O,5;_P(>hQ`O,5;_OOQ_<<JO<<JOOOQO1G2Z1G2ZOOQVG26eG26eO(>sQ`OG26eP'A]Q`O'#IaO(>xQ`O7+(hOOQO1G4n1G4nO(?TQ`O7+,WO(?]Q`O1G4oOLvQbO1G4oO'CfQ`O'#IfO(?hQ`O,5@|O(?yQhO7+(oO0|QgO7+(oOOQO1G4p1G4pOOQO7+(Y7+(YOOQO1G4k1G4kO(@TQ`O1G4kO(@cQ`O7+(XOOQO7+(X7+(XO(AVQdO<<KpOOQVG27jG27jO!%kQ`OG27jO(AaQ`OG27jO(AfQhOG27jOOQ[<<Io<<IoO(ApQ`O<<IoO(A{Q`O<<IZOOQQANAUANAUO(BWQ`OANAUOLvQbOANAUO(B]Q`OANAUO(BhQ`OANAhOLvQbOANAhO(BpQ`OANAUOOQQANAhANAhOOQVLD-OLD-OO(B{Q`OLD-OO(CTQ`OLD-OOOQVLD)XLD)XOOQVLD-RLD-ROOQVLD,|LD,|O(CcQ`OLD,|OOQVLD-`LD-`O(ChQhOLD-`O(CoQgOLD-`O(EwQkOG27xOOQQ,5?_,5?_OOQQ-E<q-E<qOOQVLD-QLD-QO&#qQ`OLD-QO(HZQfO<<JPO(IzQhO<<KTO(JnQnO<<JPP(KwQhO1G0yP(LhQnO1G0yP(CoQgO1G0yP(LoQ`O1G0yOOQVLD,PLD,PO(LtQ`O7+*ZOOQO,5?Q,5?QOOQO-E<d-E<dO(MPQhO<<LZOOQS'#Ge'#GeOOQQANA[ANA[O(MZQdOANA[O(McQ`OLD-UOOQVLD-ULD-UO!%kQ`OLD-UOOQ[AN?ZAN?ZOOQQG26pG26pO(MhQ`OG26pO(MsQ`OG26pOLvQbOG26pOOQQG27SG27SO(MxQ`OG27SOOQV!$(!j!$(!jO(NQQ`O!$(!jOOQV!$(!h!$(!hOOQV!$(!z!$(!zO(NYQhO!$(!zOOQV!$(!l!$(!lO(NaQfOAN?kPOQU7+&e7+&eP)!QQhO7+&eP)#uQnO7+&eP(CoQgO7+&eOOQQG26vG26vOOQV!$(!p!$(!pO)%hQ`O!$(!pOOQQLD,[LD,[O)%mQ`OLD,[O)%rQ`OLD,[OOQQLD,nLD,nOOQV!)9FU!)9FUOOQV!)9Ff!)9FfPOQU<<JP<<JPP)%}QhO<<JPP)&kQnO<<JPOOQV!)9F[!)9F[OOQQ!$( v!$( vO)(^Q`O!$( vPOQUAN?kAN?kOOQQ!)9Eb!)9EbO)(cQhO'#CmO)(jQaO'#CmO))iQhO'#JOO)+OQaO'#JOO)+uQ`O'#DyO)+uQ`O'#DyO!2eQgO'#EvO),WQgO'#EzO),bQoO'#F]O)/oQgO'#FmO)/vQaO'#JOO)0mQoO'#FZO)1pQoO'#FdO)+uQ`O,5:eO)+uQ`O,5:eO!2eQgO,5;fO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;iO!2eQgO,5;rO)2sQoO,5;wO)6QQhO,5;wO)6bQhO,5<XO)6lQgO,5<XO)8ZQhO'#JcO)8eQhO,5;uO)8oQoO,5<OO)9uQhO,5<OO)+uQ`O1G0PO):PQhO1G1QO!2eQgO1G1QO);qQhO1G1TO);{QhO1G1TO)=pQhO1G1TO)=wQhO1G1TO)?iQhO1G1TO)?pQhO1G1TO)AbQhO1G1TO)AiQhO1G1TO)ApQhO1G1^O)BQQhO1G1cO)BbQgO1G1sO)BiQhO1G1sO)BsQgO'#IYO)EOQhO1G1jO)EYQhO7+&lO)EdQhO7+'_O)EnQhO,5>tO)ExQhO1G/vO(CoQgO1G/wO)FQQ$QO,5:{O)HsQhO7+%bO)H{QhO7+%cO(CoQgO1G/wO)IVQhO7+%cO)IaQ`O'#DyO)IfQ`O'#FWO!2`QaO'#FmO)IkQaO'#DkO)IvQhO,5;fO)JQQ`O,5;fO#FhQaO,5:VO)JYQhO'#DpO)J_QhO,5:[O)JgQgO,5:[O)JnQ`O,5:]O)JvQ`O,5:]O!5QQfO'#DqO!5QQfO'#Dq",
+  stateData: ")K_~O'kOSUOS'lPQ~OPpOQ!ROSVOTVOX!WO]RO^RO_RO`!YOc^Of!tOuVOvVOwVOz!QO|wO!P!ZO!QnO!T!]O!V!aO!Z![O!^!^O!`!_O!a!eO!c!`O!f!vO!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO$t!jO$v!kO$z!lO%O!mO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO'p!TO'sQO'zWO(OUO(QeO(ckO(rbO(tfO~O'o!XO~P]O'l!yO~OcaXciXckXoaXziX!QaX!uaX!waX!{aX#OaX#RaX#ZaX#[aX#|aX'iaX'{aX(QaX(caX(daX(kaX(laX(maX(naX(oaX(paX(qaX(taX(uaX~O|aXYaX!naX!SaXyaX#caX#^aX~P%dOc'rXc'wXc(]Xo'rXz(]X|'rX!Q'rX!u'rX!w'rX!{'rX#O'rX#R'rX#Z'rX#['rX#|'rX'i'rX'{'rX(Q'rX(c'rX(d'rX(k'rX(l'rX(m'rX(n'rX(o'rX(p'rX(q'rX(t'rX(u'rXy'rX~OY'rX!n'rX!S'rX#c'rX#^'rX~P'wOt!{O'}!}O(P!{O~Oq#OO~Oc#PO~O]RO^RO_RO`RO'sQO~Oc#UO~Oc#WOo(vX|(vX!Q(vX!u(vX!w(vX!{(vX#O(vX#Z(vX#[(vX#|(vX'i(vX'{(vX(Q(vX(c(vX(d(vX(k(vX(l(vX(m(vX(n(vX(o(vX(p(vX(q(vX(t(vX(u(vXy(vX~O#R#VO~P+XO!w#XO~OPpOQ!ROSVOTVO]RO^RO_RO`!YOc^Of!tOuVOvVOwVOz!QO|wO!P!ZO!QnO!T!]O!V!aO!Z![O!^!^O!`!_O!a!eO!c!`O!f!vO!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO$t!jO$v!kO$z!lO%O!mO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO'sQO'zWO(OUO(QeO(ckO(rbO(tfO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!s#eO!ukO!wmO!{iO#OkO#RgO#e!fO#o#fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qOo#yO!Q#{O!u#zO!w$OO!{#kO#O#zO#Z#yO#[#vO#|$PO'i#nO'{#hO(Q#hO(c#zO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUOo$PX|$PX!Q$PX!u$PX!w$PX!{$PX#O$PX#Z$PX#[$PX#|$PX'i$PX'{$PX(Q$PX(c$PX(d$PX(k$PX(l$PX(m$PX(n$PX(o$PX(p$PX(q$PX(t$PX(u$PXY$PX!n$PX!S$PXy$PX#c$PX#^$PX~P*qOY(vX!n(vX!S(vXz(vX#c(vX#^(vX~P+XOPpOQ!ROSVOTVOY$TOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'p!TO'zWO(OUO(QeO(ckO(rbO(tfO~P*qOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!S$YO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'p!TO'zWO(OUO(QeO(ckO(tfO~P*qOQ!ROSVOTVO]$tO^$[O_>qO`>qOc$bOuVOvVOwVO!Q$fO!V$pO!r$uO!u$kO!w$hO!{$iO's$ZO(OUO(Q$]O(c$lO(d$mO~O!s$vOP(yP~P@bOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#]$yO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qOc$|Oz$zO~Oo(TX#Z(TX#[(TX#|(TX'i(TX'{(TX(d(TX(k(TX(l(TX(m(TX(n(TX(o(TX(p(TX(q(TX(u(TX~OP&VXQ&VXS&VXT&VX]&VX^&VX_&VX`&VXc&VXf&VXu&VXv&VXw&VXz&VX|&VX!P&VX!Q&VX!T&VX!V&VX!Z&VX!^&VX!`&VX!a&VX!c&VX!f&VX!u&VX!w&VX!{&VX#O&VX#R&VX#e&VX$O&VX$X&VX$Z&VX$m&VX$o&VX$q&VX$t&VX$v&VX$z&VX%O&VX%S&VX%e&VX%h&VX%m&VX%o&VX%s&VX%u&VX%x&VX%|&VX'h&VX's&VX'z&VX(O&VX(Q&VX(c&VX(r&VX(t&VXy&VX~PDmO|$}O!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TXy(TX~PDmOz%OO!T)]X!Z)]X!`)]X%O)]X%S)]X%u)]X~O|%PO~PJ_O!T%SO!`!rO$t%TO$z%UO%O%VO%S%]O%e%`O%h%XO%m%YO%o%ZO%s%[O%u!rO%x%^O%|%_O~O!Z%WO~PJ}O!T!rO!Z!rO!`!rO%O%bO%u!rO~O%S%]O~PLSOy%gO'p!TO~P-XOQ!RO]%|O^%jO_TO`TOc%oOf&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R%xO$q&OO%O%bO%S&PO&o&VO's%kO'z%mO(t&TO~OQ!RO]&XO^&XO_&XO`&_Oc&ZO!Z&`O's&WO~O!T!OX!Z!OX!`!OX$t!OX$z!OX%O!OX%S!OX%e!OX%h!OX%m!OX%o!OX%s!OX%u!OX%x!OX%|!OX~P'wO!T!OX!Z!OX!`!OX$t!OX$z!OX%O!OX%S!OX%e!OX%h!OX%m!OX%o!OX%s!OX%u!OX%x!OX%|!OX%R!OX~O!Q&bO's!OXQ!OX]!OX^!OX_!OX`!OXc!OXf!OX!V!OX!w!OX!{!OX#R!OX$q!OX&o!OX'z!OX(t!OX~P! uOf&eO%O%bO%x%^O!T)]X!Z)]X!`)]X%O)]X%S)]X%u)]X~Oz!QO~P!$SO!V&hO's&fO!T)]X!Z)]X!`)]X%O)]X%S)]X%u)]X~Oz!QO~P!$xOz!QO~OPpOz!QO!a&kO~PJbOPpOQ!ROSVOTVO]>iO^>iO_>iO`>iOc>lOuVOvVOwVOz!QO!QnO!T#bO!V?wO!Z#aO!^!^O!`?yO!a?xO!c!`O!f&pO!u>oO!wmO!{>nO#O>oO#RgO#e!fO$O>rO$X>sO$Z!dO$m!gO$o!hO$q!iO's>gO'zWO(OUO(QeO(c>oO(tfO~Oo#yO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfOo#}X|#}X#Z#}X#[#}X#|#}X'i#}X'{#}X(d#}X(k#}X(l#}X(m#}X(n#}X(o#}X(p#}X(q#}X(u#}XY#}X!n#}X!S#}Xy#}X#c#}X#^#}X~P*qOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfOo$WX|$WX#Z$WX#[$WX#|$WX'i$WX'{$WX(d$WX(k$WX(l$WX(m$WX(n$WX(o$WX(p$WX(q$WX(u$WXY$WX!n$WX!S$WXy$WX#c$WX#^$WX~P*qO'zWOo$YX|$YX!Q$YX!u$YX!w$YX!{$YX#O$YX#Z$YX#[$YX#|$YX'i$YX'{$YX(Q$YX(c$YX(d$YX(k$YX(l$YX(m$YX(n$YX(o$YX(p$YX(q$YX(t$YX(u$YXY$YX!n$YX!S$YXy$YXz$YX#c$YX#^$YX~OPpO~OPpOQ!ROSVOTVO]>iO^>iO_>iO`>iOc>lOuVOvVOwVOz!QO!QnO!T#bO!V?wO!Z#aO!^!^O!`?yO!a?xO!c!`O!u>oO!wmO!{>nO#O>oO#RgO#e!fO$O>rO$X>sO$Z!dO$m!gO$o!hO$q!iO's>gO'zWO(OUO(QeO(c>oO(tfO~O!s&zO~P@bO's&fO~O#R&|O~O(OUOz)OX|)OX!T)OX!Z)OX!`)OX%O)OX%S)OX%u)OX~O`'PO~P!5cO's'QO~O^'VO's&fO~OQ'XO]%|O^%jO_TO`TOc%oOf&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO$q&OO%O%bO%S&PO&o&VO's%kO'z%mO(t&TO~O#R'YO~P!6fO!s'_O~P@bO]'aO^'aO_'aO`'aOc'iOz'fO's'`O(t'gO~O!r'nO!s'mO's&fO~O'l!yO'm'oO'n'qO~Ot!{O'}'sO(P!{O~Oz!QO$m'uO$o'vO$q'wO~OQ'yO](Za^(Za_(Za`(Za's(Za~Oz(QO!Q(OO!w(PO~OQ'yO~OP&VaQ&VaS&VaT&Va]&Va^&Va_&Va`&Vac&Vaf&Vau&Vav&Vaw&Vaz&Va|&Va!P&Va!Q&Va!T&Va!V&Va!Z&Va!^&Va!`&Va!a&Va!c&Va!f&Va!u&Va!w&Va!{&Va#O&Va#R&Va#e&Va$O&Va$X&Va$Z&Va$m&Va$o&Va$q&Va$t&Va$v&Va$z&Va%O&Va%S&Va%e&Va%h&Va%m&Va%o&Va%s&Va%u&Va%x&Va%|&Va'h&Va's&Va'z&Va(O&Va(Q&Va(c&Va(r&Va(t&Vay&Va~PDmO|(WO!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TXy(TX~PDmO#R(XOY(vX!n(vX!S(vXz(vX#c(vX#^(vX~P+XO!Q#{O!w$OO(q#}O(u#gOo#ja|#ja!u#ja!{#ja#O#ja#Z#ja#[#ja#|#ja'i#ja'{#ja(Q#ja(c#ja(d#ja(k#ja(l#ja(m#ja(n#ja(o#ja(p#ja(t#jaY#ja!n#ja!S#jay#jaz#ja#c#ja#^#ja~OPpOz!QO!a&kO~O|#naY#na!n#na!S#nay#na#c#na#^#na~P5pO!T(ZO!s(ZO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUOo$Pa|$Pa!Q$Pa!u$Pa!w$Pa!{$Pa#O$Pa#Z$Pa#[$Pa#|$Pa'i$Pa'{$Pa(Q$Pa(c$Pa(d$Pa(k$Pa(l$Pa(m$Pa(n$Pa(o$Pa(p$Pa(q$Pa(t$Pa(u$PaY$Pa!n$Pa!S$Pay$Pa#c$Pa#^$Pa~P*qOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(rbO(tfO!S(wP~P*qOw(lO$T(mO's(kO~O!Q#{O!w$OO!{#kO'i#nO'{#hO(Q#hO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO!u$Pa#O$Pa#|$Pa(c$Pa~Oo#yO#Z#yO#[#vO|$PaY$Pa!n$Pa!S$Pay$Pa#c$Pa#^$Pa~P!ISOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(rbO(tfO~P*qO|(sO!n(qOY(xX~P5pOY(tO~OPpOQ!ROSVOTVOY(tOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'p!TO'zWO(OUO(QeO(ckO(rbO(tfO~P*qO!S(zO!n(xO~P5pOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'p!TO'zWO(OUO(QeO(ckO(tfO~P*qOckXziX!QiX!uaX#OaX#RaX(caX~OP!UXq!UX!n!UX(b!UX(d!UX!R!UXo!UX|!UX!S!UXY!UX!c!UX#^!UXy!UX~P#%POc'wXz(]X!Q(]X!u'rX#O'rX#R'rX(c'rX~OP!iXq!iX!n!iX(d!iX!R!iXo!iX|!iX!S!iXY!iX!c!iX#^!iXy!iX~P#&eOT(|Ow(|O~O!u(}O#O(}O(c(}OP!gXq!gX!n!gX(d!gX!R!gXo!gX|!gX!S!gXY!gX!c!gX#^!gXy!gX~O]>jO^>jO_>qO`>qO's>hO~Oc)QO~O(b)ROP(YXq(YX!n(YX(d(YX!R(YXo(YX|(YX!S(YXY(YX!c(YX#^(YXy(YX~O!s&zO!S(^P~P@bOz)WO!Q)VO~O!s&zOY(^P~P@bO!s)[O~P@bO!u(}O#O(}O#R(XO(c(}O~OQ!ROSVOTVO]&XO^&XO_&XO`&_Oc&ZOuVOvVOwVO's&WO(OUO(Q$]O~OP(WXq(WX!n(WX(d(WX!R(WXo(WX|(WX!S(WXY(WX!c(WX#^(WXy(WX~P#+eOq)`O(d)_OP$cX!n$cX~O!n)aOP(zX~OP)cO~OP!jXq!jX!n!jX(d!jX!R!jXo!jX|!jX!S!jXY!jX!c!jX#^!jXy!jX~P#&eO|$aaY$aa!n$aa!S$aay$aa#c$aa#^$aa~P5pOw)jO!u)kO's)gO(rbOy({P~OQ!RO]&XO^&XO_&XO`)xOc&ZOf!tO|wO!P!ZO!T)yO!Z){O!`!rO!f!vO$t!jO$v!kO$z!lO%O!mO%R)zO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO'p!TO's&WO(rbO~Oy)uO~P#/nO|)|O~PJ_O%S)}O~PLSO!V*OO's&fO~PJbO`*RO~P!5cO%O%bO%x*TO~PJbO!r*_O!s*^O's&fO~Oy&WX~P5pOy*aO~P-XOy*aO~Oy*aO'p!TO~P-XOQhXchXc'wX!QhX#RhX#|hX'{hX~ORhXzhX$qhX%`hXohX|hX!uhX!whX!{hX#OhX#ZhX#[hX'ihX(QhX(chX(dhX(khX(lhX(mhX(nhX(ohX(phX(qhX(thX(uhX!ShX!nhXYhXPhXyhXqhX#chX#^hX~P#3jOQiXciXckX!QiX#RiX'{iX!SiX!niX~ORiX#|iXziX$qiX%`iXoiX|iX!uiX!wiX!{iX#OiX#ZiX#[iX'iiX(QiX(ciX(diX(kiX(liX(miX(niX(oiX(piX(qiX(tiX(uiXYiXqiXPiXyiX#ciX#^iX~P#6^O]*dO^*dO_*dO`*dO's%kO~OR'tX#|'tX'{'tXz'tX$q'tX%`'tXo'tX|'tX!u'tX!w'tX!{'tX#O'tX#Z'tX#['tX'i'tX(Q'tX(c'tX(d'tX(k'tX(l'tX(m'tX(n'tX(o'tX(p'tX(q'tX(t'tX(u'tX!S'tX!n'tXY'tXP'tXy'tXq'tX#c'tX#^'tX~OQ'yOc*hO!Q*iO#R*kO~P#9cOc*mO~Oc*nO!Q'tX~P#9cO]]O^]O_]O`]O's'QO~OQ!RO]%|O^%jO_TO`TOc%oO%O%bO's%kO~O!Z*sO%S*qO~P#<tO!s*vO~PLvO!S*yO~PLvO'{*{O~OR*}O#|+OO'{*|O~OQgXRgXcgXc'wX!QgX#RgX#|gX'{gXzgX$qgX%`gXogX|gX!ugX!wgX!{gX#OgX#ZgX#[gX'igX(QgX(cgX(dgX(kgX(lgX(mgX(ngX(ogX(pgX(qgX(tgX(ugX!SgX!ngXYgXPgXygXqgX#cgX#^gX~Oc+PO~OQ+QO~O!Q+RO~O%S*qO~O%O%bO%S*qO~O!Q+VO!T+[O!Z&RO!w+YO$q+XO%S&PO(s+ZO(u+UO~P#<tO!T+^O!s+^O~OYaXckXoaXPaXqaX!naX(daX#RaX!RaX|aX!SaX!caX#^aXyaX~OzaX!QaX!waX~P#B[OY'rXc'wXo'rXz'rX!Q'rX!w'rXP'rXq'rX!n'rX(d'rX#R'rX!R'rX|'rX#|'rX!S'rX!c'rX#^'rXy'rX~O]&XO^&XO_&XO`&_O's&WO~Oc+aO~Oo+cOz(QO!Q(OO!w(POY[X~OY+eO~O!Q(OO~O]+fO_+fO`+fO!R+gO~Oz%OO|)|O~O#R+hO~P!6fOq+kO~OPpOz!QO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#]+pO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qO'i+rO~Oo?QO!Q#{O!u?RO!w$OO!{#kO#O?RO#Z?QO#[>}O#|$PO'{#hO(Q#hO(c?RO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO~O'i+sOz(VX~P#IWO|#}aY#}a!n#}a!S#}ay#}a#c#}a#^#}a~P5pOPpOQ!ROSVOTVOc^Oq#OOuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfOo$Wa|$Wa#Z$Wa#[$Wa#|$Wa'i$Wa'{$Wa(d$Wa(k$Wa(l$Wa(m$Wa(n$Wa(o$Wa(p$Wa(q$Wa(u$WaY$Wa!n$Wa!S$Way$Wa#c$Wa#^$Wa~P*qO|$WaY$Wa!n$Wa!S$Way$Wa#c$Wa#^$Wa~P5pOz+wO'i#nO~P#IWO!R+zO(d)_O~Oz(QO!Q(OO~O's,OO~Oz,QO|,RO~O],UO's,SO~OQ,VOz,WO|,ZO!Q,XO%`,YO~OQ,VOz,WO%`,YO~OQ,VOz,bO%`,YO~OQ,VOo,gOq,fO|,jO%`,YO~OQ,VO!Q,lO~OQ!RO]%|O_TO`TOc%oOf&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R%xO$q&OO%O%bO%S&PO&o&VO's%kO'z%mO(t&TO~OR,tO^,oO!T,uO(rbO~P$$WOz&lX%`&lX'{&lX~PLvOz,QO$q,zO%`,YO'{*|O~Of&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R+hO$q&OO%S&PO&o&VO'z%mO(t&TO~P#<tOQ,VOq,fOz,QO%`,YO~Oo-QOq-RO|-PO(d)_O~OckX|!UX#|aXy!UX!n!UX~Oc'wX|)_X#|'rXy)_X!n)_X~Oc-TO~O]&XO^&XO_&XO`&_Oz'fO's'`O(t-YO~Oy)aP~P!8RO#|-_O~O|-`O~Oq-aO~O'l!yO'm'oO'n-cO~Oc-gO~OSVOTVOuVOvVOwVOz!QO(OUO(Q-jO~PLvOS-vOT-vO^-rOc-vOo-vOq-vOu-vOw-vOz(QO|-vO!Q(OO!n-vO!u-vO!w(PO!{-tO#O-vO#R-vO#U-vO#Z-vO#[-vO#]-vO#^-vO'i-uO'z%mO'{-xO(OUO(Q-sO(b-vO(d-tO(i-wO(k-sO(l-sO(m-tO(n-tO(o-tO(p-uO(q-vO(r-vO(s-vO(t-xO(u-yO~O!S-|O~P$*nOY.OO~P$*nOy.QO~P$*nOo(fX#Z(fX#[(fX#|(fX'i(fX'{(fX(d(fX(k(fX(l(fX(m(fX(n(fX(o(fX(p(fX(q(fX(u(fX~O|.RO!Q(fX!u(fX!w(fX!{(fX#O(fX(Q(fX(c(fX(t(fXy(fX~P$-vOP$riQ$riS$riT$ri]$ri^$ri_$ri`$ric$rif$riu$riv$riw$riz$ri|$ri!P$ri!Q$ri!T$ri!V$ri!Z$ri!^$ri!`$ri!a$ri!c$ri!f$ri!u$ri!w$ri!{$ri#O$ri#R$ri#e$ri$O$ri$X$ri$Z$ri$m$ri$o$ri$q$ri$t$ri$v$ri$z$ri%O$ri%S$ri%e$ri%h$ri%m$ri%o$ri%s$ri%u$ri%x$ri%|$ri'h$ri's$ri'z$ri(O$ri(Q$ri(c$ri(r$ri(t$riy$ri~P$-vOY.SO~O|#niY#ni!n#ni!S#niy#ni#c#ni#^#ni~P5pO!Q#{O!w$OO(k#iO(l#iO(q#}O(t#iO(u#gOo#qi|#qi!u#qi!{#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(d#qi(m#qi(n#qi(o#qi(p#qiY#qi!n#qi!S#qiy#qi#c#qi#^#qi~O'{#qi(Q#qi~P$4WO!Q#{O!w$OO(q#}O(u#gOo#qi|#qi!u#qi!{#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(d#qi(m#qi(n#qi(o#qi(p#qiY#qi!n#qi!S#qiy#qi#c#qi#^#qi~O'{#qi(Q#qi(k#qi(l#qi(t#qiz#qi~P$6[O'{#hO(Q#hO~P$4WO!Q#{O!w$OO'{#hO(Q#hO(k#iO(l#iO(m#jO(n#jO(q#}O(t#iO(u#gOo#qi|#qi!u#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(d#qi(o#qi(p#qiY#qi!n#qi!S#qiy#qi#c#qi#^#qi~O!{#qi~P$8mO!{#kO~P$8mO!Q#{O!w$OO!{#kO'{#hO(Q#hO(k#iO(l#iO(m#jO(n#jO(o#lO(q#}O(t#iO(u#gOo#qi|#qi!u#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(p#qiY#qi!n#qi!S#qiy#qi#c#qi#^#qi~O(d#qi~P$:xO(d#mO~P$:xO!Q#{O!w$OO!{#kO#[#vO'{#hO(Q#hO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(q#}O(t#iO(u#gOo#qi|#qi!u#qi#O#qi#Z#qi#|#qi(c#qi(p#qiY#qi!n#qi!S#qiy#qi#c#qi#^#qi~O'i#qi~P$=TO'i#nO~P$=TO!Q#{O!w$OO!{#kO'i#nO'{#hO(Q#hO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO!u#zi#O#zi#|#zi(c#zi~Oo#yO#Z#yO#[#vO|#ziY#zi!n#zi!S#ziy#zi#c#zi#^#zi~P$?`O!Q#{O!w$OO!{#kO'i#nO'{#hO(Q#hO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO!u$Pi#O$Pi#|$Pi(c$Pi~Oo#yO#Z#yO#[#vO|$PiY$Pi!n$Pi!S$Piy$Pi#c$Pi#^$Pi~P$AdO!n(qO!S(xX~P5pO!S.VO~OY.WO~P5pO|.YO!n(qOY(xa~P5pOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(rbO(tfOY'PX!n'PX!S'PX~P*qO!n(qOY(xa!S(xa~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V._O!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qO|.YO!n(qOY(xX~P5pOY.aO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO!S'QX!n'QX~P*qO!S.dO!n(xO~O!S.fO!n(xO~P5pOP!kaq!ka!n!ka!uba#Oba#Rba(cba(d!ka!R!kao!ka|!ka!S!kaY!ka!c!ka#^!kay!ka~O!n.kO(d)_O!S(_XY(_X~O!S.mO~O!r.vO!s.uO!u.rO's.oOy(`P~OY.wO~O(d)_OP#Paq#Pa!n#Pa!R#Pao#Pa|#Pa!S#PaY#Pa!c#Pa#^#Pay#Pa~O!s.}OP'RX!n'RX~P@bO!n)aOP(za~Oq/PO(d)_OP$ca!n$ca~Oz!QO'{*|O~Oq!tXyaX!naX~Ow/SO's)gO(rbO~Oq/TO~O!n/VOy(|X~Oy/XO~OQ!RO]&XO^&XO_&XO`)xOc&ZOf!tO|wO!P!ZO!T)yO!Z){O!`!rO!f!vO$t!jO$v!kO$z!lO%O!mO%R)zO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO's&WO(rbO~O#R/[O~Oy/^O~P%#YOy/^O~P#/nO!Z/aO%R/`O~PJ}Oc'wX#R'rX~P! uO%S/bO%e/cO~O%e/cO~P!$SOq/eO~Oz,QO|/hO~O]/jO's,SO~Oz%OO|/kO~OQ,VOz,WO|/mO!Q,XO%`,YO~OQ,VOo/wO%`,YO~O|0QO~Oq0RO~O!s0TO's&fO~Oy&Wa~P5pOy0UO~Oy0UO~P-XOQ(]XR(]Xc'wXc(]X!Q(]X#R(]X#|(]X'{(]Xz(]X$q(]X%`(]Xo(]X|(]X!u(]X!w(]X!{(]X#O(]X#Z(]X#[(]X'i(]X(Q(]X(c(]X(d(]X(k(]X(l(]X(m(]X(n(]X(o(]X(p(]X(q(]X(t(]X(u(]X!S(]X!n(]XY(]XP(]Xy(]Xq(]X#c(]X#^(]X~O!S)fP~PLvO#]0]OR&Ya#|&Ya'{&Yaz&Ya$q&Ya%`&Yao&Ya|&Ya!Q&Ya!u&Ya!w&Ya!{&Ya#O&Ya#Z&Ya#[&Ya'i&Ya(Q&Ya(c&Ya(d&Ya(k&Ya(l&Ya(m&Ya(n&Ya(o&Ya(p&Ya(q&Ya(t&Ya(u&Ya!S&Ya!n&YaY&YaP&Yay&Yaq&Ya#c&Ya#^&Ya~OQ'yOc*hO!Q*iO~Oc*nO~O%S0bO~O%O%bO%S0bO~O'{*|OR&fa#|&faz&fa$q&fa%`&fao&fa|&fa!Q&fa!u&fa!w&fa!{&fa#O&fa#Z&fa#[&fa'i&fa(Q&fa(c&fa(d&fa(k&fa(l&fa(m&fa(n&fa(o&fa(p&fa(q&fa(t&fa(u&fa!S&fa!n&faY&faP&fay&faq&fa#c&fa#^&fa~O!s0eO'{*{O~PLvO!n0fO'{*|O!S)jX~O!S0hO~OY0iO|0jO'{*|O~O!Q+VO!T+[O!Z&RO!w+YO$q+XO%S&PO%|0lO'z%mO(s+ZO(u+UO~P#<tO'z%mOR)dP~OQ!RO]%|O^%jO_TO`TOc%oOf&SO!Q%vO!V0yO!Z&RO!w%wO!{%uO#O0uO#R%xO$q&OO%O%bO%S&PO&o&VO's0qO'z%mO(rbO(t&TO~O!S)hP~P%2aOR'uX#|'uX'{'uXz'uX$q'uX%`'uXo'uX|'uX!u'uX!w'uX!{'uX#O'uX#Z'uX#['uX'i'uX(Q'uX(c'uX(d'uX(k'uX(l'uX(m'uX(n'uX(o'uX(p'uX(q'uX(t'uX(u'uX!S'uX!n'uXY'uXP'uXy'uXq'uX#c'uX#^'uX~OQ'yOc*hO!Q*iO~P%4OOc*nO!Q'uX~P%4OOQ0|O~O!T1OO~O!T1PO~O!S1UO~OQ!ROc&ZO~P#DqOz,QO$q1ZO%`,YO'{*|O~Of&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R1[O$q&OO%S&PO&o&VO'z%mO(t&TO~P#<tOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#]1`O#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qO|$aiY$ai!n$ai!S$aiy$ai#c$ai#^$ai~P5pO'i+rOz!da~O!f1dO~P!2eOP#xXQ#xXS#xXT#xX]#xX^#xX_#xX`#xXc#xXu#xXv#xXw#xXz#xX!Q#xX!T#xX!V#xX!Z#xX!^#xX!`#xX!a#xX!c#xX!u#xX!w#xX!{#xX#O#xX#R#xX#e#xX$O#xX$X#xX$Z#xX$m#xX$o#xX$q#xX's#xX'z#xX(O#xX(Q#xX(c#xX(t#xX~O!f1dO~P%;yOo1gO(d)_O~O#c1hOP!biQ!biS!biT!bi]!bi^!bi_!bi`!bic!bif!bio!biu!biv!biw!biz!bi|!bi!P!bi!Q!bi!T!bi!V!bi!Z!bi!^!bi!`!bi!a!bi!c!bi!f!bi!u!bi!w!bi!{!bi#O!bi#R!bi#Z!bi#[!bi#e!bi#|!bi$O!bi$X!bi$Z!bi$m!bi$o!bi$q!bi$t!bi$v!bi$z!bi%O!bi%S!bi%e!bi%h!bi%m!bi%o!bi%s!bi%u!bi%x!bi%|!bi'h!bi'i!bi's!bi'z!bi'{!bi(O!bi(Q!bi(c!bi(d!bi(k!bi(l!bi(m!bi(n!bi(o!bi(p!bi(q!bi(r!bi(t!bi(u!biY!bi!n!bi!S!biy!bi!r!bi!s!bi#^!bi~O|$WiY$Wi!n$Wi!S$Wiy$Wi#c$Wi#^$Wi~P5pOy1mO!s&zO'p!TO(rbO~P@bOz(QO~Oz1sO!Q1qO!w1rO~OQ!RO]&XO^&XO_&XO`)xOc&ZOf!tO|wO!P!ZO!T)yO!Z1yO!`!rO!f!vO$t!jO$v!kO$z!lO%O!mO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO'p!TO's&WO(rbO~Oy1wO~P%EaO|!UX#|aX~O|1zO~O#|1{O~OR,tO^,vO!T,uO's'QO'z%mO(rbO~O`2UO!P!ZO's(kO(rbOy)VP~OQ!RO]%|O^%jO_TO`2UOc%oOf&SO!P!ZO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R%xO$q&OO%O%bO%S&PO&o&VO's%kO'z%mO(rbO(t&TO~O!S)XP~P%HnOf&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R%xO$q+XO%S&PO&o&VO'z%mO(t&TOz)SPo)SP|)SP~P#<tOz,WO~O|/mO%`,YO~O`2UO!P!ZO's,OO(rbOy)ZP~Oz,bO~O!Q+VO!T+[O!Z&RO!w+YO$q+XO%S&PO'z%mO(s+ZO(u+UO~P#<tOo/wO|2lO~Oo/wOq,fO|2lO%`,YO~OQ!ROSVOTVO]2wO^$[O_>qO`>qOc$bOuVOvVOwVO!Q$fO!r$uO!s2xO!u$kO!w$hO!{2pO#O2sO's$ZO'z%mO(OUO(Q$]O(c$lO(d$mO(rbO~O!V2yO!S)QP~P%M[Oz!QO|2{O#]2}O%`,YO~OR3QO!n3OO~P#3jO^3UO!T,uO's'QO'z%mO(rbO~OR3QOq,fO!n3OO'{*{O~Oq,fOQ'vXc'vX!Q'vX#R'vX'{'vX~OR3QOo3WO!n3OO#|'vX~P&!`OR3QOo3WO!n3OO~OR3QO!n3OO~O$q1ZO'{*|O~Oz,QO~Oo3^Oq3_O|3]O(d)_O~O!n3`Oy)bX~Oy3bO~O]&XO^&XO_&XO`&_Oz'fO's'`O(t3fO~O!V3gO's&fO~O!R3jO(d)_O~Oo3kOR'vX!n'vX~P&!`Oc*nOo3kOq,fOR'tX!n'tX'{'tX~O!n3mO'{*|OR'xX~O!n3mOR'xX~O!n3mO'{*{OR'xX~OT3oOw3oO~OR3pO~Oq3qOS(jXT(jX^(jXc(jXo(jXu(jXw(jXz(jX|(jX!Q(jX!S(jX!n(jX!u(jX!w(jX!{(jX#O(jX#R(jX#U(jX#Z(jX#[(jX#](jX#^(jX'i(jX'z(jX'{(jX(O(jX(Q(jX(b(jX(d(jX(i(jX(k(jX(l(jX(m(jX(n(jX(o(jX(p(jX(q(jX(r(jX(s(jX(t(jX(u(jXY(jXy(jX~O!Q3rO~O!S3tO~P$*nOY3uO~P$*nOy3vO~P$*nO|#nqY#nq!n#nq!S#nqy#nq#c#nq#^#nq~P5pO!n(qO!S(xa~P5pO!n(qOY(xi!S(xi~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V3xO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qOY'Pa!n'Pa!S'Pa~P5pOY3zO~P5pOY3zOo#yO~O|3{O!n(qOY(xa~P5pO!S'Qa!n'Qa~P5pO!S3|O!n(xO~OP!kiq!ki!n!ki!ubi#Obi#Rbi(cbi(d!ki!R!kio!ki|!ki!S!kiY!ki!c!ki#^!kiy!ki~O(d)_OP!yiq!yi!n!yi!R!yio!yi|!yi!S!yiY!yi!c!yi#^!yiy!yi~O!s&zO!S&yX!n&yXY&yX~P@bO!n.kO!S(_aY(_a~O!S4QO~Oq!tXy!UX!n!UX~Oq4RO~O!n4SOy(aX~Oy4UO~O's.oO~O!s4XO's.oO~O'{*|OP$ci!n$ci~Oq4YO(d)_OP$dX!n$dX~Oq4]O~Oy$ja!n$ja~P5pOw)jO!u)kO's)gO(rbOy'SX!n'SX~O!n/VOy(|a~Oy4cO~P%#YO%S4dO%e4eO~O%O%bO%e4eO%x*TO~PJbO!s4hO's&fO~O|4mO~O#|4nO~O|4sO%`,YO~Oz,WO|4sO!Q,XO%`,YO~Oo4|O~Oo4|O%`,YO~Oz!QO|5OO#]5QO%`,YO~Oq5SO~Oy5UO~Oc5VO~O'{*|O!S&]X!n&]X~O!n5WO!S)gX~O!S5YO~O#]5]OR&Yi#|&Yi'{&Yiz&Yi$q&Yi%`&Yio&Yi|&Yi!Q&Yi!u&Yi!w&Yi!{&Yi#O&Yi#Z&Yi#[&Yi'i&Yi(Q&Yi(c&Yi(d&Yi(k&Yi(l&Yi(m&Yi(n&Yi(o&Yi(p&Yi(q&Yi(t&Yi(u&Yi!S&Yi!n&YiY&YiP&Yiy&Yiq&Yi#c&Yi#^&Yi~O%S5_O~O'{*|OR&fi#|&fiz&fi$q&fi%`&fio&fi|&fi!Q&fi!u&fi!w&fi!{&fi#O&fi#Z&fi#[&fi'i&fi(Q&fi(c&fi(d&fi(k&fi(l&fi(m&fi(n&fi(o&fi(p&fi(q&fi(t&fi(u&fi!S&fi!n&fiY&fiP&fiy&fiq&fi#c&fi#^&fi~O!S'fX!n'fX~PLvO!n0fO!S)ja~OQ5dO~OR5eO'{*|O~O!n5fOR)eX~OR5hO~Oq!UX~P#6^O'{*|O!S&`X!n&`X~Oq5jO~O!n5kO!S)iX~O!S5mO~Oq5jO!S&mX!n&mX'{&mX~O!S5nO~OY5qO~O'{*|OR&gi#|&giz&gi$q&gi%`&gio&gi|&gi!Q&gi!u&gi!w&gi!{&gi#O&gi#Z&gi#[&gi'i&gi(Q&gi(c&gi(d&gi(k&gi(l&gi(m&gi(n&gi(o&gi(p&gi(q&gi(t&gi(u&gi!S&gi!n&giY&giP&giy&giq&gi#c&gi#^&gi~OY[i~P5pO!S5sO~O$q5tO'{*|O~Oz,QO$q5tO%`,YO'{*|O~Oo5zO|5yO'{*|O~O|$aqY$aq!n$aq!S$aqy$aq#c$aq#^$aq~P5pOz&|a'i&|a~P#IWO'i+rOz!di~Oz!QO!c!`O~O!c6TO#^6RO(d)_O~O!s&zO(rbO~P@bOy6XO~Oy6XO!s&zO'p!TO(rbO~P@bOz!QO'i#nO~P#IWOS-vOT-vO^6[Oc-vOo-vOq-vOu-vOw-vOz(QO|-vO!Q(OO!n-vO!u-vO!w(PO!{-tO#O-vO#R-vO#U-vO#Z-vO#[-vO#]-vO#^-vO'i-uO'z%mO'{-xO(OUO(Q-sO(b-vO(d-tO(i-wO(k-sO(l-sO(m-tO(n-tO(o-tO(p-uO(q-vO(r-vO(s-vO(t-xO(u-yO~O!S6`O~P&CqOY6`O~P&CqOy6eO~P&CqOQ!RO]&XO^&XO_&XO`)xOc&ZOf!tO|wO!P!ZO!T)yO!Z1yO!`!rO!f!vO$t!jO$v!kO$z!lO%O!mO%S!sO%e!xO%h!nO%m!oO%o!pO%s!qO%u!rO%x!uO%|!wO's&WO(rbO~Oy6gO~P&FyOy6gO~P%EaO!V6iO's&fO~OR3QOq,fO!n3OO~OR3QOo3WOq,fO!n3OO~O`2UO!P!ZO's(kO(rbO~Oq6kO~O!n6mOy)WX~Oy6oO~O!n6rO'{*|O!S)YX~O!S6tO~Oq6uO'{*{O~Oq,fO~Oq,fO'{*|O~O!n6wOz)TXo)TX|)TX~O|4sO~O`2UO!P!ZO's,OO(rbO~Oo6zOz,WO!Q,XOy%qX!n%qX~O!n6}Oy)[X~Oy7PO~O'{7QO|'yX%`'yXz'yXR'yXo'yX!n'yX~O|7SO%`,YO'{*|O~Oo4|O|7UO~O|7UO%`,YO~OQ!ROSVOTVO]7WO^$[O_>qO`>qOc$bOuVOvVOwVO!Q$fO!V$pO!r$uO!u$kO!w$hO!{$iO's$ZO(OUO(Q$]O(c$lO(d$mO~O!s7XO'z%mO~P&MrOq7ZO(d)_O~O!V7]O~P%M[O!n7^O!S)RX~O!S7`O~Oq!jX!S%[X!n%[X(d!jX~P#&eO!s&zO~P&MrO!n7^Oq(WX!S)RX(d(WX~O]7bO!s7cO~Oz!QO|5OO~O^7iO!T,uO's'QO'z%mO(rbOR'WX!n'WX~OR7kO!n3OO~OR7kOq,fO!n3OO~OR7kOo3WOq,fO!n3OO~OR7kOo3WO!n3OO~Oq7nO~Oz,QO%`,YO'{*|O~O|7oO#c7pO~P5pOo7qO|7oO'{*|O~Oy'aX!n'aX~P!8RO!n3`Oy)ba~Oo7wO|7vO'{*|O~OSVOTVOuVOvVOwVOz!QO(OUO(Q7zOR'bX!n'bX~PLvO!n3mOR'xa~OS-vOT-vO^-rOc-vOo-vOq-vOu-vOw-vOz(QO|-vO!Q(OO!n-vO!u-vO!w(PO!{-tO#O-vO#R-vO#Z-vO#[-vO#]-vO#^-vO'i-uO'z%mO'{-xO(OUO(Q-sO(b-vO(d-tO(i-wO(k-sO(l-sO(m-tO(n-tO(o-tO(p-uO(q-vO(r-vO(s-vO(t-xO(u-yO~O#U8RO~P''OO!S8TO~P$*nOY8VO~P5pOY8VOo#yO~OY'Pi!n'Pi!S'Pi~P5pOPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V8XO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qOP!kqq!kq!n!kq!ubq#Obq#Rbq(cbq(d!kq!R!kqo!kq|!kq!S!kqY!kq!c!kq#^!kqy!kq~O(d)_O!S&ya!n&yaY&ya~O!r.vO!s.uO!u8ZO's.oOy&zX!n&zX~O!n4SOy(aa~Oq8]O~Oq8aO(d)_OP$da!n$da~O'{*|OP$cq!n$cq~Oy$ii!n$ii~P5pO|.RO~O!s8eO's&fO~Oq8hO~Oz!QO|8iO#]8kO%`,YO~Oo8nO|8mO'{*|O~O!V8oO's&fO~O|8sO~O|8sO%`,YO~O|8wO%`,YO'{*|O~Oo8zO~Oz!QO|8iO~Oo8}O|8|O'{*|O~Oq9PO~O!S'dX!n'dX~PLvO!n5WO!S)ga~OR&Yq#|&Yqz&Yq$q&Yq%`&Yqo&Yq|&Yq!Q&Yq!u&Yq!w&Yq!{&Yq#O&Yq#Z&Yq#[&Yq'i&Yq(Q&Yq(c&Yq(d&Yq(k&Yq(l&Yq(m&Yq(n&Yq(o&Yq(p&Yq(q&Yq(t&Yq(u&Yq!S&Yq!n&YqY&YqP&Yqy&Yqq&Yq#c&Yq#^&Yq~O'{*|O~P'2bO#]9UO'{&Yq~P'2bO'{*|OR&fq#|&fqz&fq$q&fq%`&fqo&fq|&fq!Q&fq!u&fq!w&fq!{&fq#O&fq#Z&fq#[&fq'i&fq(Q&fq(c&fq(d&fq(k&fq(l&fq(m&fq(n&fq(o&fq(p&fq(q&fq(t&fq(u&fq!S&fq!n&fqY&fqP&fqy&fqq&fq#c&fq#^&fq~O'{*|O!S'fa!n'fa~OY9WO~P5pO's,OO'z%mOR)kP~O'z%mOR'cX!n'cX~O!n5fOR)ea~O!n5kO!S)ia~O#O9`O~PLvOQ!RO]%|O^%jO_TO`TOc%oOf&SO!Q%vO!V0yO!Z&RO!w%wO!{%uO#O9bO#R%xO$q&OO%O%bO%S&PO&o&VO's0qO'z%mO(rbO(t&TO~O!S'eX!n'eX~P'8wO'{*|OR%ci#|%ciz%ci$q%ci%`%cio%ci|%ci!Q%ci!u%ci!w%ci!{%ci#O%ci#Z%ci#[%ci'i%ci(Q%ci(c%ci(d%ci(k%ci(l%ci(m%ci(n%ci(o%ci(p%ci(q%ci(t%ci(u%ci!S%ci!n%ciY%ciq%ciP%ciy%ci#c%ci#^%ci~O$q9iO'{*|O~Oo9lO(d)_O~O'i+rOz!dq~Oz#bq'i!eq~P#IWO#^9oO~OPpOQ!ROSVOTVOc^OuVOvVOwVOz!QO!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!f@SO!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'zWO(OUO(QeO(ckO(tfO~P*qO!c6TO#^9oO(d)_O~Oy9tO~Oq?qO#^(jX~O#^9vO~O|9wO!S9xO~O!S9xO~P&CqO|9{O~OY9xO|9wO~OY9xO~P&CqOy9{O|9wO~Oy9{O~P&CqOy:OO~P&FyO|:PO~O!n6mOy)Wa~Oq:SO~O`2UO!P!ZO's(kO(rbOy'[X!n'[X~O!n6rO'{*|O!S)Ya~O!S']X!n']X~P%HnO!n6rO!S)Ya~O'z%mO~Of&SO!Q%vO!V&UO!Z&RO!w%wO!{%uO#R%xO$q+XO%S&PO&o&VO'z%mO(t&TOz'ZX!n'ZXo'ZX|'ZX~P#<tO!n6wOz)Tao)Ta|)Ta~O!n6}Oy)[a~Oo:dOy%qa!n%qa~Oo:dOz,WO!Q,XOy%qa!n%qa~O`2UO!P!ZO's,OO(rbOy'^X!n'^X~O'{7QO|'ya%`'yaz'yaR'yao'ya!n'ya~O|8wO~O|:kO~Oq!jX!S%[a!n%[a(d!jX~P#&eOQ!ROSVOTVO^$[O_>qO`>qOc$bOuVOvVOwVO!Q$fO!V$pO!r$uO!s&zO!u$kO!w$hO!{$iO's$ZO(OUO(Q$]O(c$lO(d$mO~O]:lO~P'G^O]:mO!s:nO~O#O:pO~PLvO!n7^O!S)Ra~O!n7^Oq(WX!S)Ra(d(WX~OQ!ROSVOTVO]2wO^$[O_>qO`>qOc$bOuVOvVOwVO!Q$fO!r$uO!s2xO!u$kO!w$hO!{2pO#O:sO's$ZO'z%mO(OUO(Q$]O(c$lO(d$mO(rbO~O!V:uO!S'XX!n'XX~P'IrOq:wO(d)_O~O]:mO~Oz!QO|8iO%`,YO'{*|O~O^:{O!T,uO's'QO'z%mO(rbO~Oq,fOR'Wa!n'Wa~Oo3WOq,fOR'Wa!n'Wa~Oo3WOR'Wa!n'Wa~OR:|O!n3OO~O'{*|OR%Vi!n%Vi~O|;QO#c;RO~P5pOo;SO|;QO'{*|O~O'{*|ORni!nni~O'{*|OR'ba!n'ba~O'{*{OR'ba!n'ba~OT;VOw;VO~O!n3mOR'xi~OS-vOT-vO^-vOc-vOo-vOq-vOu-vOw-vO|-vO!n-vO!u-vO!{-tO#O-vO#R-vO#U-vO#Z-vO#[-vO#]-vO#^-vO'i-uO'z%mO(OUO(Q-sO(b-vO(d-tO(k-sO(l-sO(m-tO(n-tO(o-tO(p-uO(q-vO(r-vO(s-vO~O'{;WO(t;WO(u;WO~P( aO!S;YO~P$*nOY;ZO~P5pOY;ZOo#yO~O(d)_Oy!qi!n!qi~Oq;]O~O'{*|OP$di!n$di~Oy$iq!n$iq~P5pOq;aO~O|;cO#];eO%`,YO~Oz!QO|;gO~Oz!QO|;gO#];jO%`,YO~O|;lO~O|;oO~O|;pO~O|;pO%`,YO'{*|O~Oz!QO|;gO%`,YO'{*|O~Oo;uO|;tO'{*|O~O'{*|O!S&^X!n&^X~OR&Yy#|&Yyz&Yy$q&Yy%`&Yyo&Yy|&Yy!Q&Yy!u&Yy!w&Yy!{&Yy#O&Yy#Z&Yy#[&Yy'i&Yy(Q&Yy(c&Yy(d&Yy(k&Yy(l&Yy(m&Yy(n&Yy(o&Yy(p&Yy(q&Yy(t&Yy(u&Yy!S&Yy!n&YyY&YyP&Yyy&Yyq&Yy#c&Yy#^&Yy~O'{*|O~P('aO#];xO'{&Yy~P('aO!n;yOR)lX~OR;{O~O!n5kO!S)ii~O'{*|O!S&`i!n&`i~O|<QO~P5pO!n<SOy$ki!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TX~PDmOQ#giS#giT#gi]#gi^#gi_#gi`#gic#gio(TXu#giv#giw#gi!Q#gi!V#gi!r#gi!s#gi!u#gi!w#gi!{#gi#O(TX#Z(TX#[(TX#|(TX'i(TX's#gi'{(TX(O#gi(Q#gi(c#gi(d#gi(k(TX(l(TX(m(TX(n(TX(o(TX(p(TX(q(TX(r#gi(t(TX(u(TX~O!n<SOy$ki~P(+nO#^<VO~O!c6TO#^<WO(d)_O~Oy<ZO~O|<]O~O|9wO!S<^O~OY<^O|9wO~Oy<]O|9wO~O!n6mOy)Wi~O'{*|Oy%ji!n%ji~O!n6rO!S)Yi~O!n6rO'{*|O!S)Yi~O'{*|O!S']a!n']a~O'{<eOz)UX!n)UXo)UX|)UX~O!n6}Oy)[i~Oy%qi!n%qi~P5pOo<hOy%qi!n%qi~Oq!jX!S%[i!n%[i(d!jX~P#&eO]<jO~O'{*|O!S%Zi!n%Zi~O!n7^O!S)Ri~O!V<lO~P'IrOq(WX!S'Xa!n'Xa(d(WX~O#O<nO~PLvOq,fOR'Wi!n'Wi~Oo3WOq,fOR'Wi!n'Wi~Oo3WOR'Wi!n'Wi~Oo<oO'{*|OR%Wq!n%Wq~O|<pO~O|<pO#c<qO~P5pO|;tO~P5pO'{<tO(t<tO(u<tO~O'{<tO(t<tO(u<tO~P( aO(d)_Oy!qq!n!qq~O'{*|OP$dq!n$dq~O|<wO#]<yO%`,YO~Oq<|O~O|<wO~O|=OO'{*|O~Oz!QO|=PO%`,YO'{*|O~Oz!QO|=PO~O|=SO~P5pO|=UO~O|=UO%`,YO'{*|O~O|=WO~P5pOo=YO|=WO'{*|O~O'{*|OR&Y!R#|&Y!Rz&Y!R$q&Y!R%`&Y!Ro&Y!R|&Y!R!Q&Y!R!u&Y!R!w&Y!R!{&Y!R#O&Y!R#Z&Y!R#[&Y!R'i&Y!R(Q&Y!R(c&Y!R(d&Y!R(k&Y!R(l&Y!R(m&Y!R(n&Y!R(o&Y!R(p&Y!R(q&Y!R(t&Y!R(u&Y!R!S&Y!R!n&Y!RY&Y!RP&Y!Ry&Y!Rq&Y!R#c&Y!R#^&Y!R~O's,OO'z%mOR'gX!n'gX~O!n;yOR)la~Oz!eq'i!eq~P#IWOQ#gqS#gqT#gq]#gq^#gq_#gq`#gqc#gqu#gqv#gqw#gqy$kq!Q#gq!V#gq!r#gq!s#gq!u#gq!w#gq!{#gq's#gq(O#gq(Q#gq(c#gq(d#gq(r#gq~O!n=`Oy$kq!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TX~PDmO!n=`Oo(TX#O(TX#Z(TX#[(TX#|(TX'i(TX'{(TX(k(TX(l(TX(m(TX(n(TX(o(TX(p(TX(q(TX(t(TX(u(TX~P(:uO#^=eO~O!c6TO#^=eO(d)_O~O|=gO~O'{*|Oy%jq!n%jq~O!n6rO!S)Yq~O'{*|O!S']i!n']i~O'{<eOz)Ua!n)Uao)Ua|)Ua~Oy%qq!n%qq~P5pOq(WX!S'Xi!n'Xi(d(WX~O'{*|O!S%Zq!n%Zq~OSVOTVOuVOvVOwVOz!QO(OUO~O's,OO(Q=lO~P(@nO|=pO~O|=pO#c=qO~P5pO'{=rO(t=rO(u=rO~O(d)_Oy!qy!n!qy~O|=sO~O|=sO#]=vO%`,YO~O|=wO'{*|O~O|=sO%`,YO'{*|O~Oz!QO|=yO~Oz!QO|=yO%`,YO'{*|O~O|={O~O|=|O~P5pOPpOQ!RO]RO^RO_RO`ROc^O!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'sQO'zWO(QeO(ckO(tfO~P(@nO'{*|OR&Y!Z#|&Y!Zz&Y!Z$q&Y!Z%`&Y!Zo&Y!Z|&Y!Z!Q&Y!Z!u&Y!Z!w&Y!Z!{&Y!Z#O&Y!Z#Z&Y!Z#[&Y!Z'i&Y!Z(Q&Y!Z(c&Y!Z(d&Y!Z(k&Y!Z(l&Y!Z(m&Y!Z(n&Y!Z(o&Y!Z(p&Y!Z(q&Y!Z(t&Y!Z(u&Y!Z!S&Y!Z!n&Y!ZY&Y!ZP&Y!Zy&Y!Zq&Y!Z#c&Y!Z#^&Y!Z~OQ#gyS#gyT#gy]#gy^#gy_#gy`#gyc#gyu#gyv#gyw#gyy$ky!Q#gy!V#gy!r#gy!s#gy!u#gy!w#gy!{#gy's#gy(O#gy(Q#gy(c#gy(d#gy(r#gy~O!n>POy$ky!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TX~PDmO!n>POo(TX#O(TX#Z(TX#[(TX#|(TX'i(TX'{(TX(k(TX(l(TX(m(TX(n(TX(o(TX(p(TX(q(TX(t(TX(u(TX~P(HZO!n>QO!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TX~PDmO!n>QO~P(+nO#^>TO~O'{*|O!S']q!n']q~Oy%qy!n%qy~P5pOT>UOw>UO~O|>VO~O|>XO%`,YO'{*|O~O|>XO~O|>[O'{*|O~Oz!QO|>]O~O|>^O~P5pOQ#g!RS#g!RT#g!R]#g!R^#g!R_#g!R`#g!Rc#g!Ru#g!Rv#g!Rw#g!Ry$k!R!Q#g!R!V#g!R!r#g!R!s#g!R!u#g!R!w#g!R!{#g!R's#g!R(O#g!R(Q#g!R(c#g!R(d#g!R(r#g!R~O!n>_O!Q(TX!u(TX!w(TX!{(TX#O(TX(Q(TX(c(TX(t(TX~PDmOo(TX#O(TX#Z(TX#[(TX#|(TX'i(TX'{(TX(k(TX(l(TX(m(TX(n(TX(o(TX(p(TX(q(TX(t(TX(u(TX~O!n>_OQ#gqS#gqT#gq]#gq^#gq_#gq`#gqc#gqu#gqv#gqw#gq!Q#gq!V#gq!r#gq!s#gq!u#gq!w#gq!{#gq's#gq(O#gq(Q#gq(c#gq(d#gq(r#gq~P)!qO|>bO~O|>cO~O|>cO%`,YO'{*|O~O!n>eO!Q(TX!u(TX!w(TX!{(TX(Q(TX(c(TX(d(TX~P)!qO!n>eOQ#gyS#gyT#gy]#gy^#gy_#gy`#gyc#gyu#gyv#gyw#gy!Q#gy!V#gy!r#gy!s#gy!u#gy!w#gy!{#gy's#gy(O#gy(Q#gy(c#gy(d#gy(r#gy~P)!qO|>fO~OzaX~P%dOziX!QiX!uaX#OaX(caX~P#B[Oc'wXo'rXz(]X!u'rX#O'rX#R'rX(c'rX(d'rX~Oc'rXc(]Xz'rX!Q'rX!w'rX!{'rX#Z'rX#['rX#|'rX'i'rX'{'rX(Q'rX(k'rX(l'rX(m'rX(n'rX(o'rX(p'rX(q'rX(t'rX(u'rX~P)(}OP'rXq'rX!Q(]X!n'rX!R'rX|'rX!S'rXY'rX!c'rX#^'rXy'rX~P)(}O]>iO^>iO_>iO`>iO's>gO~O!s>vO#o?{O~P!2eOPpOQ!ROSVOTVOc>lOuVOvVOwVO!T#bO!V?wO!Z#aO!^!^O!`?yO!a?xO!c!`O#RgO#e!fO$O>rO$X>sO$Z!dO$m!gO$o!hO$q!iO'zWO(OUOo$PXz$PX!Q$PX!u$PX!w$PX!{$PX#O$PX#Z$PX#[$PX#|$PX'i$PX'{$PX(Q$PX(c$PX(d$PX(k$PX(l$PX(m$PX(n$PX(o$PX(p$PX(q$PX(t$PX(u$PX~P)+uO#]$yO~P!2eO!Q(]XP'rXq'rX!n'rX!R'rX|'rX!S'rXY'rX!c'rX#^'rXy'rX~P)(}Oo#}X#Z#}X#[#}X#|#}X'i#}X'{#}X(d#}X(k#}X(l#}X(m#}X(n#}X(o#}X(p#}X(q#}X(u#}X~P!2eOo$WX#Z$WX#[$WX#|$WX'i$WX'{$WX(d$WX(k$WX(l$WX(m$WX(n$WX(o$WX(p$WX(q$WX(u$WX~P!2eOPpOQ!ROSVOTVOc>lOuVOvVOwVO!T#bO!V?wO!Z#aO!^!^O!`?yO!a?xO!c!`O#RgO#e!fO$O>rO$X>sO$Z!dO$m!gO$o!hO$q!iO'zWO(OUOo$Paz$Pa!Q$Pa!u$Pa!w$Pa!{$Pa#O$Pa#Z$Pa#[$Pa#|$Pa'i$Pa'{$Pa(Q$Pa(c$Pa(d$Pa(k$Pa(l$Pa(m$Pa(n$Pa(o$Pa(p$Pa(q$Pa(t$Pa(u$Pa~P)+uOo?QO#Z?QO#[>}Oz$Pa~P!ISO'i#nOz$aa~P#IWO#]+pO~P!2eOo#yO!Q#{O!u#zO!w$OO!{#kO#O#zO#Z#yO#[#vO#|$PO'{#hO(Q#hO(c#zO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(p#oO(q#}O(t#iO(u#gO~O'i@PO#^(VX~P)6sO'i#nOz#}a~P#IWOq#OOo$Wa#Z$Wa#[$Wa#|$Wa'i$Wa'{$Wa(d$Wa(k$Wa(l$Wa(m$Wa(n$Wa(o$Wa(p$Wa(q$Wa(u$Wa~P!2eO'i#nOz$Wa~P#IWO'i#nOz#ni~P#IWO!Q#{O!w$OO(k#iO(l#iO(q#}O(t#iO(u#gOo#qiz#qi!u#qi!{#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(d#qi(m#qi(n#qi(o#qi(p#qi~O'{#qi(Q#qi~P):ZO'{#hO(Q#hO~P):ZO!Q#{O!w$OO'{#hO(Q#hO(k#iO(l#iO(m#jO(n#jO(q#}O(t#iO(u#gOo#qiz#qi!u#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(d#qi(o#qi(p#qi~O!{#qi~P)<VO!{#kO~P)<VO!Q#{O!w$OO!{#kO'{#hO(Q#hO(k#iO(l#iO(m#jO(n#jO(o#lO(q#}O(t#iO(u#gOo#qiz#qi!u#qi#O#qi#Z#qi#[#qi#|#qi'i#qi(c#qi(p#qi~O(d#qi~P)>OO(d#mO~P)>OO!Q#{O!w$OO!{#kO#[>}O'{#hO(Q#hO(d#mO(k#iO(l#iO(m#jO(n#jO(o#lO(q#}O(t#iO(u#gOo#qiz#qi!u#qi#O#qi#Z#qi#|#qi(c#qi(p#qi~O'i#qi~P)?wO'i#nO~P)?wOo?QO#Z?QO#[>}Oz#zi~P$?`Oo?QO#Z?QO#[>}Oz$Pi~P$AdO#]1`O~P!2eO'i#nOz$ai~P#IWOPpOQ!RO]RO^RO_RO`ROc^O!QnO!T#bO!V!aO!Z#aO!^!^O!`#cO!a!eO!c!`O!f@TO!ukO!wmO!{iO#OkO#RgO#e!fO$O!bO$X!cO$Z!dO$m!gO$o!hO$q!iO'sQO'zWO(QeO(ckO(tfO~P(@nO'i#nOz$Wi~P#IWO'i#nOz#nq~P#IWO'i#nOz$aq~P#IWO#^&|a'i&|a~P)6sO'i?jO#^!di~OS-vOT-vO^6[Oc-vOo-vOq-vOu-vOw-vOz(QO|-vO!Q(OO!n-vO!u-vO!w(PO!{-tO#O-vO#R-vO#U8RO#Z-vO#[-vO#]-vO#^-vO'i-uO'z%mO'{-xO(OUO(Q-sO(b-vO(d-tO(i-wO(k-sO(l-sO(m-tO(n-tO(o-tO(p-uO(q-vO(r-vO(s-vO(t-xO(u-yO~O'i?jO#^!dq~O#^#bq'i!eq~P)6sO#^!eq'i!eq~P)6sOc>uO~Oo?QO~OPpOz!QO!a?|O~O'i#nOz#na~P#IWO!T?]O!s?]O~O'i?jO~O'i?jO#^!da~O!f@TO~P%;yOo?pO(d)_O~Oo?tO(d)_O~O'pX^(i(rU(k(Ou#U'z'n'm's~",
+  goto: "%?Y)mPPPPPPP)nPPP)u*XPPPP*_/YP2t8kP:e:e<j:eCeItLPLbPLhPMc!#QPPPP!&{PP!'OP!+p!,XPPPPP!-[P!0^!2o!0^P!0^!0^P!0^PP!5XP!7m!7sP!8V!9Q!:O!:O!:O!8V!:yP!8V!>T!>WPP!>^P!8VP!8V!8V!8VP!8V!8VP!8V!8VP!>|!?sP!?s!&g!&g!&gPPPP!?s!@V!@s!7mP!0^P!Ak!An!At!CY!Cf!Ew!Ew!HW!JkP!Cf!Cf!Lx!Nu#!t#$o#&h#(_#*S#+m!Cf!CfP!CfP!Cf!Cf#-[!CfP#/Z!Cf!CfP!CfP!Cf!Jk!Jk!Cf!Jk!Cf#1l#4`#4c!Jk!Cf#4f#4l#4l#4l#4p!0^P!0^P!0^P!+p!+pP!+pP#4z!+p!+pP#5^#6l!+pP#7T#7_PP#7h#8s#9R#9R#9a#9d#9|#9|#:Y#:S#:`P#=f#=f#=l#7_P#=|!+pP#>S#>x#?U!+pP!+pP#?f#?u!+pP!+pP!+p!+pP!+p!+p!+pP#@R#@R#@X#@_#@R#@R!+p!+p#@l#@w#AR#AU#C[#E`#Eg#Ej#Em#Ey#FV#FP#CO#CO#CO8k8k8k8k8k8k8k8k8kP8k#F]#F`#Ff#GW#Ih#In#It#JV#No#Nu#N{$ _$ q$ {$$_$$m$$w$$}$%T$%c$%m$%w$&]$&i$&o$&u$'P$'_$'i$(Y$(g$(m$(y$)Q$)W$)b$)hPPPPPPPPP$)n$-hP$2R$7V$7u$:O$@c$@fPP$@iPPPP$DR$D^$D{$KU$Mw$NT%!Y!8V%#[%'[%*h%.f%.o%.t%.wPPP%.z%2W%2w!?sP%3_PPPPPPPPPPP%3w%6j%6m%6v%6y%6|%7P%7S%7Y%:_%:n%:q%:t%:w%:z%:}%;Q%;T%;W%;Z%;^%;a%;|#@R%<Y%<`%<c%<f%>k%>o%>s%>v%>y%>|%?P%?S%?VQ!zPT'o!y'pq!UOmn!Q!V!W!X$V$X%O%i)v+w,Q1o1xQ&^!TR(V#X)YSO[^dhikmnpq!P!Q!T!V!W!X!`!b!c!f!g!i!v!w#T#U#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$a$b$f$h$i$k$l$m$u$v%O%_%d%f%i&Y&Z&l&p&s&z'_'d'f'i'u'w'}(Z(g(q(s(u(x(})P)Q)R)V)[)_)a)k)q)t)v*c+`+a+c+g+m+r+w+z,Q,l-Q-^.Y.Z.i.k.}/T/_0j1S1d1g1j1l1o1t1v1x2p2r2x3^3`3j3{4R4]5z6R6T6Y6h6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>k>l>m>n>o>p>r>s>t>u>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?Z?]?h?j?p?t@S@TS)i$z/VQ,P&|Q,U'PQ/R)hQ/j*RW2d,b2c6}:fQ6|2eQ9X5dQ=[;yR=m<o(R!SOdhikmnpq!P!Q!T!V!W!X!`!b!c!f!g!i!v#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$f$h$i$k$l$m$u$v%O%d%f%i&l&p&s&z'_'u'w(Z(g(q(s(u(x(})R)V)[)_)a)k)q)t)v*c+c+g+m+r+w+z,Q,l-Q.Y.Z.k.}/T/_0j1d1g1j1l1o1t1v1x2p2r2x3^3j3{4R4]5z6R6T6Y6h6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t@S@T$^_Odhikmnq!P!Q!V!W!X!b!c#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s(Z(g(q(s(u(x)k*c+c+m-Q.Y.Z/T0j3^3{4]5z6R6T6z7q7w8n8}9o:d;S;u<V<W<h=Y=e>T?j?p?t!p$cp!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@T%U%p!R!t$P$y%t%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vp&[!T#X$k$l%O(})q)t)v+g,Q/_1t1v1x6h!a?v!`!f!g'u+r+z1g3j9l>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h$o%{!R!t$P$y%u%v%w&e'X'Y'['y)`*i*u*v*{+O+R+^+h+j+k+p,X,Y,g,z-R-a/P/e/w0R0]0e0f0r0}1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5t6k6q6r6w7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=v%V%s!R!t$P$y%t%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=v(^]O[^dhikmnpq!P!Q!V!W!X!`!b!c!f!g!i!v#T#U#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$a$b$f$h$i$m$u$v%d%f%i%l%o%r&l&p&s&z'_'u'w'}(Z(g(q(s(u(x)P)Q)R)V)[)_)a)k*c*l*m*n+c+m+r+w+z,l-Q.Y.Z.i.k.}/T0`0j1d1g1j1l1o2p2r2x3^3j3{4R4]5z6R6T6Y6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>k>l>m>n>o>p>r>s>t>u>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?Z?]?h?j?p?t@S@T%O%s!R!t$P$y%t%u%v%w&S&V&e'Y'[)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vQ'R!nQ'S!oQ'T!pQ'U!qQ']!uQ*U%XQ*V%YQ*W%ZQ*X%[Q*Z%^Q,r'XS-h'y3mQ/l*TS1},V0|Q3S,pQ7g3OR:y7e-kTO[^dhikmnpq!P!Q!R!T!V!W!X!`!b!c!f!g!i!t!v!w#T#U#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$P$R$V$X$a$b$f$h$i$k$l$m$u$v$y%O%_%d%f%i%l%o%t%u%v%w&S&V&Y&Z&e&l&p&s&z'X'Y'['_'d'f'i'u'w'y'}(Z(g(q(s(u(x(})P)Q)R)V)[)_)`)a)k)q)t)v*c*i*l*m*u*v*{*|+O+R+U+V+[+^+`+a+c+g+h+j+k+m+p+r+w+z,Q,X,Y,f,g,l,z-Q-R-^-a.Y.Z.i.k.}/P/T/_/e/w0R0]0`0e0f0j0r0}1P1S1Z1[1`1d1g1j1l1o1t1v1x2V2X2p2r2x2}3W3^3_3`3j3k3m3{4R4Y4]4|5Q5S5W5]5j5k5q5t5z6R6T6Y6h6k6q6r6w6z7Q7X7Z7^7n7q7w8]8a8h8k8n8z8}9P9U9a9i9l9o9s:S:Y:[:d:r:w;S;];a;e;j;u;x<V<W<d<h<y<|=Y=e=v>T>k>l>m>n>o>p>r>s>t>u>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?Z?]?h?j?p?t@S@T$j%q!R!t$P$y%u%v%w&e'X'Y'[)`*i*u*v*{+O+R+^+h+j+k+p,X,Y,g,z-R-a/P/e/w0R0]0e0f0r0}1Z1[1`2V2X2}3W3_3k4Y4|5Q5S5W5]5j5k5t6k6q6r6w7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vQ*p%td+T&S&V*|+U+V+[,f1P5q7QT-i'y3mQ'x#PQ(U#WQ)p$|U*g%n*o+SR0W*hQ-l'yR7|3mQ,k'UQ,}']S0O*Z-OQ2n,if3V,q,r1|1}3R3S5o7f7g:x:yS3l-h-iS4q/l0PS6v2]2^R8r4r$b%y!R!t$P$y%v%w&e'Y'[)`*i*u*v*{+O+R+^+h+j+k+p,X,g,z-R-a/P/e/w0R0]0e0f0r0}1Z1[1`2V2X2}3W3_3k4Y4|5Q5S5W5]5j5k5t6k6q6r7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vQ*u%uQ,q'XQ-m'yt-v(O(P(Q-{-}.P1q1r1s3q3r6_6b6d8T8U;Y?qQ0k*|Q0n+QQ1|,VS2[,Y6wQ2i,fW2z,l2r7^:rQ3R,pQ5o0|Q7Y2pQ7f3OQ7}3mQ9X5dQ9[5fQ:^6uQ:i7QQ:x7eQ=[;yR=i<e'lVOdhikmnpq!P!Q!V!W!X!`!b!c!f!g!i!v#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$f$h$i$k$l$m$u$v%d%f%i&l&p&s&z'_'u'w'y(Z(g(q(s(u(x(})R)V)[)_)a)k*c+c+m+r+w+z,l-Q.Y.Z.k.}/T0j1d1g1j1l1o2p2r2x3^3j3m3{4R4]5z6R6T6Y6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h<o=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t@S@TU'O!m%V%bu-v(O(P(Q-{-}.P1q1r1s3q3r6_6b6d8T8U;Y?qR-n'y%^tOdhikmn!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&s'u(Z(g(q(s(u(x)k*c+c+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>r>s>v>w>x>y>z>{>|>}?O?P?Q?X?]?j?p?tS$xq>pS&c![#aS&g!]#bQ&i!^U&j!_#c?yQ&x!hQ't#OS+l&k?|S+o&l?UQ+u&qQ+y&wQ-e'vQ-l'yU/Q)f+m?hQ2{,mQ3i-dS5O/z2|Q5|1aQ6Q1hQ6Z1pQ7|3mU8i4i5P7dQ9k5{Q;O7pQ;U7xU;g8j8l8{Q<r;RS=P;h;iQ=m<oQ=o<qS=y=Q=RQ>W=qR>]=z{|Od!P!Q!V!W!X%O%d%f%i)q)t)v*c,Q/_1t1v1x6hpyOd!P!Q!V!W!X%d%f%i*c,Q1t1v1x6hY)w%O)q)t)v/_W2Q,W2O6m:TQ2X,XW2e,b2c6}:fQ6q2VQ:[6rR<d:Y!p$ep!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@TS&h!])yQ&{!jQ&}!lY'V!s%])}/b4dW'b!w%_'f3`Q'l!xQ*O%SQ*P%TQ*Q%UU*]%`'m'nQ,T'PS-V'd'iS.p)W4SQ/i*RS0S*^*_W0t+R0r5k9aQ3X,uQ3c-^Q3g-_S4V.u.vQ4g/cQ5T0TQ6i1{Q8^4XS8d4e4hQ8o4nR;b8e%otOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t%jXOdhikmnq!P!Q!V!W!X!`!b!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?tQ&s!cQ&u!dR?X>s%ntOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?tR6Q1hX&o!`!g'u6TU&m!`!g'uS1e+r?jQ1f+sQ?o@PR?}6T!q$pp!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@T!w$_p!i!v$f$h$i$k$l$m$u$v&p&z'_'w(})R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@T!q$dp!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@T'a`Odhikmnpq!P!Q!V!W!X!`!b!c!f!g!i!v#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$f$h$i$m$u$v%d%f%i&l&p&s&z'_'u'w(Z(g(q(s(u(x)R)V)[)_)a)k*c+c+m+r+w+z,l-Q.Y.Z.k.}/T0j1d1g1j1l1o2p2r2x3^3j3{4R4]5z6R6T6Y6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t@S@TR)X$gQ.r)WR8Z4SQ(l#}S)j$z/VS.q)W4SQ/S)hW2P,W2O6m:TS4W.u.vQ6l2QR8_4XQ(R#Vx+b&](O(P(Q(X*k-{-}.P1q1r1s3q3r6_6b6d8U9v?qQ+d&`Q+}&{Q/g*PR4a/[q-y(O(P(Q-{-}.P1q1r1s3q3r6_6b6d8U?qQ(R#Vx+b&](O(P(Q(X*k-{-}.P1q1r1s3q3r6_6b6d8U9v?qR4a/[Q(S#Vx+b&](O(P(Q(X*k-{-}.P1q1r1s3q3r6_6b6d8U9v?qQ+|&{S/f*P+}Q4b/[R4l/gR+x&vX1k+w1l1o6Y#ucOdm!P!Q!V!W!X#{$R$V$z%O%d%f%i'X(g(q(u)h)q)t)v*c+R+w,Q,V,W,X,b,l,p.Z/V/_0r0|1j1l1o1t1v1x2O2V2c2r3O5k6Y6h6m6r6}7^7e9a9s:T:Y:f:rQ6S1iQ9q6UQ<X9rR=f<Y%osOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t$YhOdhimnq!P!Q!V!W!X!b!c#e#p#q#r#s#t#u#v#w#x#y#{$O$R$V$X%d%f%i&l&s(Z(g(q(s(u(x)k*c+c+m-Q.Y.Z/T0j3^3{4]5z6R6T6z7q7w8n8}9o:d;S;u<V<W<h=Y=e>T?j?p?t!]>m!`!f!g'u+r+z1g3j9l>m>n>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?U?X?]?h$^hOdhikmnq!P!Q!V!W!X!b!c#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s(Z(g(q(s(u(x)k*c+c+m-Q.Y.Z/T0j3^3{4]5z6R6T6z7q7w8n8}9o:d;S;u<V<W<h=Y=e>T?j?p?t!a>m!`!f!g'u+r+z1g3j9l>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h%gsOdhimnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?U?X?]?h?j?p?t#j#pj#d$Q$S$W$w%e&r&t(Y(^(_(`(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u!V>w&n&v1c1p6P7x<R?S?T?W?Y?[?_?`?a?b?c?d?e?f?g?i?k?l?m?z#l#qj#d$Q$S$W$w%e&r&t(Y([(^(_(`(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u!X>x&n&v1c1p6P7x<R?S?T?W?Y?[?^?_?`?a?b?c?d?e?f?g?i?k?l?m?z#h#rj#d$Q$S$W$w%e&r&t(Y(_(`(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u!T>y&n&v1c1p6P7x<R?S?T?W?Y?[?`?a?b?c?d?e?f?g?i?k?l?m?z#f#sj#d$Q$S$W$w%e&r&t(Y(`(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u!R>z&n&v1c1p6P7x<R?S?T?W?Y?[?a?b?c?d?e?f?g?i?k?l?m?z#d#tj#d$Q$S$W$w%e&r&t(Y(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u!P>{&n&v1c1p6P7x<R?S?T?W?Y?[?b?c?d?e?f?g?i?k?l?m?z#b#uj#d$Q$S$W$w%e&r&t(Y(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?u}>|&n&v1c1p6P7x<R?S?T?W?Y?[?c?d?e?f?g?i?k?l?m?z#W#wj#d$Q$S$W$w%e&r&t(Y(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?Vs?O&n&v1p7x?S?T?W?Y?[?e?f?g?i?k?l?m?z#[#xj#d$Q$S$W$w%e&r&t(Y(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_3Z3w3y4^5c7r8W8b9j:c;P;T;k;s<g<s=X=k=}?V?n?s?uw?P&n&v1c1p6P7x<R?S?T?W?Y?[?f?g?i?k?l?m?z$y#|j#_#d$Q$S$W$w%e&n&r&t&v(Y([(](^(_(`(a(b(c(d(e(f(h(n(p(v({*`+n+v.T.U.[.^.`.b/U1T1_1c1p3Z3w3y4^5c6P7r7x8W8b9j:c;P;T;k;s<R<g<s=X=k=}?S?T?V?W?Y?[?^?_?`?a?b?c?d?e?f?g?i?k?l?m?n?s?u?z%olOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t$^qOdhikmnq!P!Q!V!W!X!b!c#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s(Z(g(q(s(u(x)k*c+c+m-Q.Y.Z/T0j3^3{4]5z6R6T6z7q7w8n8}9o:d;S;u<V<W<h=Y=e>T?j?p?tU&l!_!e#cQ+m&k!`>p!`!f!g'u+r+z1g3j9l>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?hS?U?x?yR?h?|R$qpR.|)aQ${rR/Y)pT)l$z/VQ1n+wS6W1l1oR9u6YQ6^1qQ6a1rQ6c1sQ9y6_Q9|6bR9}6dQ,R&}Q,x'ZQ,{']Q/h*QW/|*Z,|,}-OS1X+i,yW4o/l/}0O0PU5u1Y1]3YU8p4p4q4rS9g5v5xS;m8q8rS;}9f9hQ=T;nS=^<O<PR>O=_b}O!P!Q!V!W!X%f%i*cW)s%O)t)v/_X1u,Q1v1x6hQ%PxS)|%Q&dR/k*SW)s%O)t)v/_R/Z)qQ'[!tQ+j&eQ,^'RQ,a'SQ,e'TQ,i'UQ,n'WQ-O']Q/p*UQ/s*VQ/v*WQ/y*XQ/{*YQ0P*ZQ0}+XQ4j/dQ4r/lQ8g4fR;`8cU,s'X,V0|Q3T,pQ7h3OR:z7eU,v'X,V0|Q3U,pQ7i3OR:{7eR=n<oQ,m'WS/z*Y,nS4i/d/{Q8f4fQ8l4jS;_8c8gR<z;`Q2t,lQ7[2rQ:t7^R<k:rQ2t,lR7[2rQ,['RQ,`'SQ,d'TQ,h'UQ,y'ZQ,|']S/n*U,^S/r*V,aS/u*W,eQ/x*XU/}*Z,}-OQ1Y+iQ2b,]Q2m,iQ2o,kQ2|,mU4p/l0O0PQ4t/oQ4u/pQ4x/sQ4z/vQ4}/yQ5P/zS5x1]3YQ7T2kQ7V2nS8j4i7dS8q4q4rQ8t4vQ8x4{Q9h5vQ;d8fS;i8l8{Q;n8rQ;q8yQ<O9fQ<x;_Q=Q;hQ=V;rQ=_<PS=u<z<}Q=z=RQ>Y=tR>d>ZQ2_,YR:`6wd+W&S&V*|+U+V+[,f1P5q7QT2],Y6wX)s%O)t)v/_Q,Z'RQ,_'SU/m*U,[,^U/q*V,`,aS4s/n/pS4w/r/sQ6{2dQ8s4uQ8u4xR:e6|Q2R,WQ6j2OQ:U6mR<a:TQ,]'RS/o*U,^Q4v/pQ6{2dR:e6|Q,c'TU/t*W,d,eS4y/u/vR8v4zQ2f,bQ6y2cQ:g6}R<i:fX'h!w%_'f3`X'e!w%_'f3`W'h!w%_'f3`S-X'd'iR3e-^c}O!P!Q!V!W!X%f%i*cQ%h!QS*b%f%iR0V*cR8O3m$n%{!R!t$P$y%u%v%w&e'X'Y'['y)`*i*u*v*{+O+R+^+h+j+k+p,X,Y,g,z-R-a/P/e/w0R0]0e0f0r0}1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5t6k6q6r6w7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=ve+W&S&V*|+U+V+[,f1P5q7Q%T%t!R!t$P$y%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vS*j%n+SR0a*oR0Y*iR9R5WQ*j&PQ0a*qQ5^0bR9V5_Q0v+RQ5i0rQ9c5kR;|9aQ0v+RR5i0rR0k*|Q'p!yR-b'pU!VO!W!XQ$VmQ$XnQ%i!Q^&a!V$V$X%i)v1o1xQ)v%OQ1o+wR1x,Q%U%l!R!t$P$y%t%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vU*e%l*l0`Q*l%oR0`*mQ7R2iR:j7RQ!|UR'r!|W!PO!V!W!XU%c!P%f*cQ%f!QR*c%i$^[Odhikmnq!P!Q!V!W!X!b!c#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s(Z(g(q(s(u(x)k*c+c+m-Q.Y.Z/T0j3^3{4]5z6R6T6z7q7w8n8}9o:d;S;u<V<W<h=Y=e>T?j?p?th#Q[#T$a&Y'})P+`.i1S>k>t?ZQ#T^!p$ap!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@Tp&Y!T#X$k$l%O(})q)t)v+g,Q/_1t1v1x6hQ'}#UQ)P$bQ+`&ZQ.i)QQ1S+a!`>k!`!f!g'u+r+z1g3j9l>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?hQ>t>lR?Z>uQ.l)SR4P.lQ4T.rR8[4TQ-{(OQ-}(PQ.P(QW3s-{-}.P8UR8U3rQ+q&mW1b+q6O?r@OQ6O1fQ?r?oR@O?}Q1l+wS6V1l6YR6Y1oYdO!P!V!W!X!O#Yd$R%d(g(u)h)q,p.Z0r1j1t2O2V2c2r7e9a9s:T:Y:f:rQ$RmW%d!Q%f%i*cQ(g#{Q(u$VS)h$z/VW)q%O)t)v/_U,p'X,V0|Q.Z(qQ0r+RW1j+w1l1o6YW1t,Q1v1x6hQ2O,WQ2V,XQ2c,bQ2r,lQ7e3OQ9a5kQ:T6mQ:Y6rQ:f6}R:r7^U(r$S(h(vU.X(p.U.`T.](r.XQ(y$WS.c(y.eR.e({Q)b$qR/O)bQ/W)mR4`/WQ6_1qQ6b1rQ6d1sV9z6_6b6dQ1v,QS6f1v6hR6h1xQ)t%OS/])t/_R/_)v`3P,o,q,r,s,v1|1}5oS7j3P7lX7l3R3S3T3US7_2t2yS:q7[7]T:v7_:qQ<f:^R=j<fQ6x2_R:a6xQ6n2RQ:Q6jT:V6n:QQ6s2WQ:W6pU:]6s:W<bR<b:XQ7O2fQ:b6yT:h7O:bz{Od!P!Q!V!W!X%O%d%f%i)q)t)v*c,Q/_1t1v1x6hS%Ry)wT%a{%RW'd!w%_'f3`S-U'd-^R-^'iQ3a-ZR7u3aU3n-k-l-mS8P3n8QR8Q3oS5g0n5oR9]5gQ5X0YR9S5XQ5l0vQ9^5iT9d5l9^Q0g*wR5b0gQ;z9XR=];zfaOd!P!Q!V!W!X%d%f%i*c%W#^hikmnq!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X&l&s'u(Z(g(q(s(u(x)k+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t!p$jp!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@TS&]!T#XS)]$k$ld)r%O)q)t)v,Q/_1t1v1x6hQ.g(}R1V+g(Q!SOdhikmnpq!P!Q!T!V!W!X!`!b!c!f!g!i!v#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$f$h$i$k$l$m$u$v%O%d%f%i&l&p&s&z'_'u'w(Z(g(q(s(u(x(})R)V)[)_)a)k)q)t)v*c+c+g+m+r+w+z,Q,l-Q.Y.Z.k.}/T/_0j1d1g1j1l1o1t1v1x2p2r2x3^3j3{4R4]5z6R6T6Y6h6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t@S@T[#S[^&Y&Z>k>lW'e!w%_'f3`['|#T#U+`+a>t>uS)O$a$bS-W'd'iU-q'}1S?ZS.h)P)QQ3d-^R3}.iS%z!R'XQ'Z!tQ(o$PQ)f$yQ*t%uQ*w%vQ*z%wS+i&e'[Q,w'YQ-k'yQ.z)`Q0X*iS0d*u*vQ0k*{Q0m+OW0s+R0r5k9aQ1R+^Q1W+hQ1]+jQ1^+kQ1a+pQ2W,XS2^,Y6wQ2k,gQ3Y,zQ3[-RQ3h-aQ4[/PQ4k/eQ4{/wQ5R0RQ5Z0]Q5`0eQ5a0fQ5p0}Q5v1ZQ5w1[Q5{1`S6p2V2XQ7d2}Q7m3WQ7s3_Q7y3kQ7{3mQ8`4YQ8y4|Q8{5QQ9O5SQ9Q5WQ9T5]Q9_5jQ9f5tQ:R6kQ:X6qQ:Z6rQ:o7ZQ:}7nQ;^8aQ;f8hQ;h8kQ;r8zQ;v9PQ;w9UQ<P9iQ<`:SS<c:Y:[Q<m:wQ<{;aQ<};eQ=R;jQ=Z;xQ=h<dQ=t<yQ=x<|R>Z=vQ+]&SQ+_&VQ0k*|Q0z+UQ0{+VQ1Q+[Q2i,fQ5r1PQ9e5qR:i7Q$n%n!R!t$P$y%u%v%w&e'X'Y'['y)`*i*u*v*{+O+R+^+h+j+k+p,X,Y,g,z-R-a/P/e/w0R0]0e0f0r0}1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5t6k6q6r6w7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vQ*o%te+S&S&V*|+U+V+[,f1P5q7Q(zYO[^dhikmnpq!P!Q!T!V!W!X!`!b!c!f!g!i!v#T#U#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$a$b$f$h$i$k$l$m$u$v%O%d%f%i&Y&Z&l&p&s&z'_'u'w'}(Z(g(q(s(u(x(})P)Q)R)V)[)_)a)k)q)t)v*c+`+a+c+g+m+r+w+z,Q,l-Q.Y.Z.i.k.}/T/_0j1S1d1g1j1l1o1t1v1x2p2r2x3^3j3{4R4]5z6R6T6Y6h6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>k>l>m>n>o>p>r>s>t>u>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?Z?]?h?j?p?t@S@T%`%}!R!t$P$y%l%o%t%u%v%w&S&V&e'X'Y'['y)`*i*l*m*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0`0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=v_'c!w%_'d'f'i-^3`R-o'yR2j,f%nsOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t!v$^p!i!v$f$h$i$k$l$m$u$v&p&z'_'w(})R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@TQ-l'yQ7|3mR=m<oc!OO!P!Q!V!W!X%f%i*cb}O!P!Q!V!W!X%f%i*cW#]d%d)q1tW)s%O)t)v/_X1u,Q1v1x6hhjOd!P!V!W!X6R9o<V<W=e>TS#_h>mQ#diQ$QkQ$SmQ$WnQ$wqW%e!Q%f%i*cU&n!`!g'uQ&r!bQ&t!cQ&v!fQ(Y#eQ([#pS(]#q>xQ(^#rQ(_#sQ(`#tQ(a#uQ(b#vQ(c#wQ(d#xQ(e#yQ(f#zQ(h#{Q(n$OQ(p$RQ(v$VQ({$XQ*`%dQ+n&lQ+v&sQ.T(ZQ.U(gQ.[(qQ.^(sQ.`(uQ.b(xQ/U)kQ1T+cQ1_+mQ1c+rQ1p+zQ3Z-QQ3w.YQ3y.ZQ4^/TQ5c0jQ6P1gQ7r3^Q7x3jQ8W3{Q8b4]Q9j5zQ:c6zQ;P7qQ;T7wQ;k8nQ;s8}Q<R9lQ<g:dQ<s;SQ=X;uQ=k<hQ=}=YQ?S>oQ?T>pQ?V6TQ?W>rQ?Y>sQ?[>vQ?^>wQ?_>yQ?`>zQ?a>{Q?b>|Q?c>}Q?d?OQ?e?PQ?f?QQ?g?RQ?i?UQ?k?XQ?l?]Q?m?hQ?n?jQ?s?pQ?u?tR?z>nbuO!P!Q!V!W!X%f%i*cS#Zd%d$z#`hikmnq!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X&l&s'u(Z(g(q(s(u(x)k+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6T6z7q7w8n8}9l:d;S;u<h=Y>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?tQ9n6RQ<U9oQ=b<VQ=d<WQ>S=eR>a>TQ&q!`Q&w!gQ-d'uR9p6TQ$npQ&y!iQ'^!vU)S$f$h)VS)Z$i2pQ)^$mQ)d$uQ)e$vQ+t&pQ+{&zQ-S'_Q-f'wQ.j)RS.x)[7XQ.y)_Q.{)aW1i+w1l1o6YW2q,l2r7^:rQ4O.kQ4Z.}Q5}1dQ6U1jQ7a2xQ8Y4RQ;[8]Q<Y9sQ<v;]Q@Q@SR@R@T!p$`p!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@TS)]$k$lR.g(}({ZO[^dhikmnpq!P!Q!T!V!W!X!`!b!c!f!g!i!v#T#U#X#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$a$b$f$h$i$k$l$m$u$v%O%d%f%i&Y&Z&l&p&s&z'_'u'w'}(Z(g(q(s(u(x(})P)Q)R)V)[)_)a)k)q)t)v*c+`+a+c+g+m+r+w+z,Q,l-Q.Y.Z.i.k.}/T/_0j1S1d1g1j1l1o1t1v1x2p2r2x3^3j3{4R4]5z6R6T6Y6h6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>k>l>m>n>o>p>r>s>t>u>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?Z?]?h?j?p?t@S@T%nrOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t!q$gp!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@T'``Odhikmnpq!P!Q!V!W!X!`!b!c!f!g!i!v#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X$f$h$i$m$u$v%d%f%i&l&p&s&z'_'u'w(Z(g(q(s(u(x)R)V)[)_)a)k*c+c+m+r+w+z,l-Q.Y.Z.k.}/T0j1d1g1j1l1o2p2r2x3^3j3{4R4]5z6R6T6Y6z7X7^7q7w8]8n8}9l9o9s:d:r;S;];u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t@S@T[#R[^$a$b>k>l['{#T#U)P)Q>t>uU*f%l%o%rU-p'}.i?ZU0_*l*m*nR5[0`Q)U$fQ)Y$hR.n)VV)T$f$h)VR.t)WR.s)W%noOdhikmnq!P!Q!V!W!X!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X%d%f%i&l&s'u(Z(g(q(s(u(x)k*c+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6R6T6z7q7w8n8}9l9o:d;S;u<V<W<h=Y=e>T>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?t!q$op!i!v$f$h$i$m$u$v&p&z'_'w)R)V)[)_)a+w,l.k.}1d1j1l1o2p2r2x4R6Y7X7^8]9s:r;]@S@TS(T#V(XQ+d&]p-y(O(P(Q-{-}.P1q1r1s3q3r6_6b6d8U?qQ0^*kR<[9v`-z(O(P(Q-{-}.P3r8U[6]1q1r1s6_6b6dT8S3q?qp-y(O(P(Q-{-}.P1q1r1s3q3r6_6b6d8U?qQ;X8TR<u;YbvO!P!Q!V!W!X%f%i*cS#[d%d$z#`hikmnq!`!b!c!f!g#e#p#q#r#s#t#u#v#w#x#y#z#{$O$R$V$X&l&s'u(Z(g(q(s(u(x)k+c+m+r+z-Q.Y.Z/T0j1g3^3j3{4]5z6T6z7q7w8n8}9l:d;S;u<h=Y>m>n>o>p>r>s>v>w>x>y>z>{>|>}?O?P?Q?R?U?X?]?h?j?p?tQ9m6RQ<T9oQ=a<VQ=c<WQ>R=eR>`>TR(j#{Q$UmQ(i#{R(w$VR$spR$rpR)o$zR)n$zQ)m$zR4_/VzxOd!P!Q!V!W!X%O%d%f%i)q)t)v*c,Q/_1t1v1x6hS!r{%RS%Qy)w%S&Q!R!t$P$y%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vU&d![){1yS*S%W/aS*r%t&RR0c*sQ'W!sQ*Y%]Q/d)}Q4f/bR8c4dR2v,lR2u,lR2a,YR2`,YR:_6uR2T,WR2S,WR2Z,XR2Y,XR2h,bR2g,b!TzOdy{!P!Q!V!W!X%O%R%d%f%i)q)t)v)w*c,Q/_1t1v1x6hQ'k!wQ*[%_Q-Z'fR7t3`X'j!w%_'f3`R-]'fR-['f%V%r!R!t$P$y%t%u%v%w&S&V&e'X'Y'['y)`*i*u*v*{*|+O+R+U+V+[+^+h+j+k+p,X,Y,f,g,z-R-a/P/e/w0R0]0e0f0r0}1P1Z1[1`2V2X2}3W3_3k3m4Y4|5Q5S5W5]5j5k5q5t6k6q6r6w7Q7Z7n8a8h8k8z9P9U9a9i:S:Y:[:w;a;e;j;x<d<y<|=vT0p+Q0|T0o+Q0|R0[*iR0Z*iR0x+RR0w+RR*x%vR9Z5dR9Y5d",
+  nodeNames: "⚠ | < > RawString Float LineComment BlockComment SourceFile Shebang ] InnerAttribute MetaItem self Metavariable super crate Identifier ScopedIdentifier :: QualifiedScope AbstractType impl SelfType MetaType TypeIdentifier ScopedTypeIdentifier ScopeIdentifier GenericType TypeArgList TypeBinding = TraitBounds : Lifetime String Escape Char Boolean Integer ArithOp } { Block ; ConstItem Vis pub ( in ) const BoundIdentifier _ LabeledBlock LoopLabel UnsafeBlock unsafe ConstBlock TryBlock try AsyncBlock async move IfExpression if LetChain LetDeclaration let LiteralPattern ArithOp MetaPattern SelfPattern ScopedIdentifier TuplePattern ScopedTypeIdentifier , StructPattern FieldPatternList FieldPattern ref mut FieldIdentifier .. RefPattern [ SlicePattern CapturedPattern ReferencePattern & MutPattern RangePattern ... OrPattern MacroPattern ! ParenthesizedTokens TokenBinding Identifier TokenRepetition ArithOp BitOp LogicOp UpdateOp CompareOp -> => ArithOp BracketedTokens BracedTokens LetDeclaration else MatchExpression match MatchBlock MatchArm Attribute Guard UnaryExpression ArithOp DerefOp LogicOp ReferenceExpression raw TryExpression BinaryExpression ArithOp ArithOp BitOp BitOp BitOp BitOp LogicOp LogicOp AssignmentExpression TypeCastExpression as ReturnExpression return RangeExpression CallExpression ArgList AwaitExpression await FieldExpression GenericFunction BreakExpression break ContinueExpression continue IndexExpression ArrayExpression TupleExpression MacroInvocation UnitExpression ClosureExpression ParamList Parameter Parameter ParenthesizedExpression StructExpression FieldInitializerList ShorthandFieldInitializer FieldInitializer BaseFieldInitializer MatchArm WhileExpression while LoopExpression loop ForExpression for MacroInvocation DeclarativeMacroItem macro MacroDefinition macro_rules MacroRule EmptyStatement ModItem mod DeclarationList AttributeItem ForeignModItem extern DeclarationList FunctionItem safe fn TypeParamList ConstrainedTypeParameter OptionalTypeParameter ConstParameter ArithOp ParamList Parameter SelfParameter VariadicParameter VariadicParameter WhereClause where LifetimeClause TypeBoundClause HigherRankedTraitBound StaticItem static AttributeItem StructItem struct FieldDeclarationList FieldDeclaration OrderedFieldDeclarationList UnionItem union EnumItem enum EnumVariantList EnumVariant TypeItem type FunctionItem default ImplItem TraitItem trait AssociatedType LetDeclaration UseDeclaration use ScopedIdentifier UseAsClause ScopedIdentifier UseList ScopedUseList UseWildcard ExternCrateDeclaration StaticItem ExpressionStatement ExpressionStatement ArithOp FunctionType ForLifetimes ParamList Parameter Parameter ParamList Parameter VariadicParameter VariadicParameter RemovedTraitBound ConstTraitBound ParenthesizedTraitBound ReferenceType PointerType TupleType UnitType ArrayType MacroInvocation EmptyType InferredType DynamicType dyn BoundedType UseBound",
+  maxTerm: 396,
+  nodeProps: [
+    ["isolate", -4, 4, 6, 7, 35, ""],
+    ["group", -45, 4, 5, 13, 14, 15, 16, 17, 18, 35, 37, 38, 39, 43, 54, 56, 58, 59, 61, 64, 112, 118, 122, 124, 125, 134, 135, 137, 139, 140, 142, 144, 145, 146, 148, 150, 151, 152, 153, 154, 155, 159, 160, 166, 168, 170, "Expression", -17, 21, 23, 24, 25, 26, 28, 240, 252, 253, 254, 255, 256, 257, 258, 259, 260, 262, "Type", -21, 45, 172, 173, 175, 178, 179, 182, 183, 207, 212, 214, 218, 220, 222, 223, 225, 226, 227, 235, 236, 237, "Statement", -17, 52, 53, 69, 71, 72, 73, 74, 77, 83, 84, 86, 87, 88, 90, 91, 93, 94, "Pattern"],
+    ["openedBy", 10, "[", 41, "{", 50, "("],
+    ["closedBy", 42, "}", 48, ")", 85, "]"]
+  ],
+  propSources: [rustHighlighting],
+  skippedNodes: [0, 6, 7, 264],
+  repeatNodeCount: 36,
+  tokenData: "$7T_R!dOX%aXY.hYZ/jZ^.h^p%apq.hqr0Yrs2dst3StuDruvHevwJowxKwxy!7jyz!8lz{!9n{|!;t|}!<|}!O!>O!O!P!@]!P!Q!Dq!Q!R#!c!R![#$^![!]#9]!]!^#;g!^!_#<i!_!`#>|!`!a#AZ!a!b#Cn!b!c#Dp!c!}#Er!}#O#Go#O#P#Hq#P#Q$!|#Q#R$$O#R#S#Er#S#T%a#T#U#Er#U#V$%W#V#W$(}#W#f#Er#f#g$*z#g#o#Er#o#p$0k#p#q$1m#q#r$3}#r#s$5P#s#y%a#y#z.h#z${%a${$|#Er$|4w%a4w5b#Er5b5i%a5i6S#Er6S$Ib%a$Ib$Ic.h$Ic$Id.h$Id$I|%a$I|$I}.h$I}$JO.h$JO;'S%a;'S;=`-t<%l?HT%a?HT?HU$6R?HUO%aU%h](PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aU&hV(PQ'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}S'SV'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}S'lVOz(Rz{'i{!P(R!P!Q)^!Q;'S(R;'S;=`)Q<%lO(RS(UVOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}S(nUOz(R{!P(R!P!Q(k!Q;'S(R;'S;=`)Q<%lO(RS)TP;=`<%l(RS)ZP;=`<%l&}S)cO'nSU)h](PQOY*aYZ,]Zr*ars(Rsz*az{)c{!P*a!P!Q-z!Q#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*aU*f](PQOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aU+d](PQOY*aYZ,]Zr*ars(Rsz*az{,w{!P*a!P!Q+_!Q#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*aU,bV(PQOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}Q,|V(PQOY,wYZ-cZr,ws#O,w#P;'S,w;'S;=`-h<%lO,wQ-hO(PQQ-kP;=`<%l,wU-qP;=`<%l*aU-wP;=`<%l%aU.RV(PQ'nSOY,wYZ-cZr,ws#O,w#P;'S,w;'S;=`-h<%lO,w_.q](PQ'kX'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_/sV(PQ'kX'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}_0c_#RX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`1b!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_1k]#[X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_2mV'}Q(OX'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}_3]^(PQ(rX'mSOY%aYZ&aZq%aqr4Xrs&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aV4bj(PQXP'mSOX6SXY4XYZ@QZ^4X^p6Spq4Xqr6Srs7Usz6Sz{;U{!P6S!P!Q=U!Q!}6S!}#OCn#O#P7U#P#y6S#y#z4X#z$Ib6S$Ib$Ic4X$Ic$Id4X$Id$I|6S$I|$I}4X$I}$JO4X$JO;'S6S;'S;=`?U<%lO6SV6]](PQXP'mSOY6SYZ&aZr6Srs7Usz6Sz{;U{!P6S!P!Q=U!Q#O6S#O#P7U#P;'S6S;'S;=`?U<%lO6ST7]XXP'mSOY7UYZ&}Zz7Uz{7x{!P7U!P!Q9[!Q;'S7U;'S;=`:k<%lO7UT7}XXPOY8jYZ(RZz8jz{7x{!P8j!P!Q:q!Q;'S8j;'S;=`:e<%lO8jT8oXXPOY7UYZ&}Zz7Uz{7x{!P7U!P!Q9[!Q;'S7U;'S;=`:k<%lO7UT9aXXPOY8jYZ(RZz8jz{9|{!P8j!P!Q9[!Q;'S8j;'S;=`:e<%lO8jP:RSXPOY9|Z;'S9|;'S;=`:_<%lO9|P:bP;=`<%l9|T:hP;=`<%l8jT:nP;=`<%l7UT:xSXP'nSOY9|Z;'S9|;'S;=`:_<%lO9|V;]](PQXPOY<UYZ,]Zr<Urs8jsz<Uz{;U{!P<U!P!Q?[!Q#O<U#O#P8j#P;'S<U;'S;=`?O<%lO<UV<]](PQXPOY6SYZ&aZr6Srs7Usz6Sz{;U{!P6S!P!Q=U!Q#O6S#O#P7U#P;'S6S;'S;=`?U<%lO6SV=]](PQXPOY<UYZ,]Zr<Urs8jsz<Uz{>U{!P<U!P!Q=U!Q#O<U#O#P8j#P;'S<U;'S;=`?O<%lO<UR>]X(PQXPOY>UYZ-cZr>Urs9|s#O>U#O#P9|#P;'S>U;'S;=`>x<%lO>UR>{P;=`<%l>UV?RP;=`<%l<UV?XP;=`<%l6SV?eX(PQXP'nSOY>UYZ-cZr>Urs9|s#O>U#O#P9|#P;'S>U;'S;=`>x<%lO>UV@Xe(PQ'mSOX&}X^Aj^p&}pqAjqz&}z{'i{!P&}!P!Q(k!Q!}&}!}#OCQ#O#y&}#y#zAj#z$Ib&}$Ib$IcAj$Ic$IdAj$Id$I|&}$I|$I}Aj$I}$JOAj$JO;'S&};'S;=`)W<%lO&}TAoe'mSOX&}X^Aj^p&}pqAjqz&}z{'i{!P&}!P!Q(k!Q!}&}!}#OCQ#O#y&}#y#zAj#z$Ib&}$Ib$IcAj$Ic$IdAj$Id$I|&}$I|$I}Aj$I}$JOAj$JO;'S&};'S;=`)W<%lO&}TCXV'pP'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}VCy](PQ'pPXP'mSOY6SYZ&aZr6Srs7Usz6Sz{;U{!P6S!P!Q=U!Q#O6S#O#P7U#P;'S6S;'S;=`?U<%lO6S_D{i(PQ(iW'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!c%a!c!}Fj!}#O%a#O#P&}#P#R%a#R#SFj#S#T%a#T#oFj#o${%a${$|Fj$|4w%a4w5bFj5b5i%a5i6SFj6S;'S%a;'S;=`-t<%lO%a_Fsj(PQ^X'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![Fj![!c%a!c!}Fj!}#O%a#O#P&}#P#R%a#R#SFj#S#T%a#T#oFj#o${%a${$|Fj$|4w%a4w5bFj5b5i%a5i6SFj6S;'S%a;'S;=`-t<%lO%a_Hn_(lX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_Iv]#ZX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_Jx_!{X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_LOm(PQ'mSOYMyYZ!!RZrMyrs!#cswMywx! PxzMyz{!$T{!PMy!P!Q!&X!Q!cMy!c!}!']!}#OMy#O#P!+X#P#RMy#R#S!']#S#TMy#T#f!']#f#g!3j#g#o!']#o${My${$|!']$|4wMy4w5b!']5b5iMy5i6S!']6S;'SMy;'S;=`!7d<%lOMy_NQ_(PQ'mSOY%aYZ&aZr%ars&}sw%awx! Pxz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_! Y](PQuX'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!!YX(PQ'mSOw&}wx!!uxz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}]!!|VuX'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}]!#hX'mSOw&}wx!!uxz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}_!$Y_(PQOY*aYZ,]Zr*ars(Rsw*awx!%Xxz*az{)c{!P*a!P!Q-z!Q#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*a_!%`](PQuXOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!&^_(PQOY*aYZ,]Zr*ars(Rsw*awx!%Xxz*az{,w{!P*a!P!Q+_!Q#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*a_!'fl(PQ'zX'mSOY%aYZ&aZr%ars&}sw%awx! Pxz%az{)c{!P%a!P!Q+_!Q![!)^![!c%a!c!}!)^!}#O%a#O#P&}#P#R%a#R#S!)^#S#T%a#T#o!)^#o${%a${$|!)^$|4w%a4w5b!)^5b5i%a5i6S!)^6S;'S%a;'S;=`-t<%lO%a_!)gj(PQ'zX'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![!)^![!c%a!c!}!)^!}#O%a#O#P&}#P#R%a#R#S!)^#S#T%a#T#o!)^#o${%a${$|!)^$|4w%a4w5b!)^5b5i%a5i6S!)^6S;'S%a;'S;=`-t<%lO%a]!+^Z'mSOz!#cz{!,P{!P!#c!P!Q!-Z!Q#i!#c#i#j!-v#j#l!#c#l#m!/r#m;'S!#c;'S;=`!3d<%lO!#c]!,SXOw(Rwx!,oxz(Rz{'i{!P(R!P!Q)^!Q;'S(R;'S;=`)Q<%lO(R]!,tVuXOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}]!-^WOw(Rwx!,oxz(R{!P(R!P!Q(k!Q;'S(R;'S;=`)Q<%lO(R]!-{^'mSOz&}z{'i{!P&}!P!Q(k!Q![!.w![!c&}!c!i!.w!i#T&}#T#Z!.w#Z#o&}#o#p!1h#p;'S&};'S;=`)W<%lO&}]!.|['mSOz&}z{'i{!P&}!P!Q(k!Q![!/r![!c&}!c!i!/r!i#T&}#T#Z!/r#Z;'S&};'S;=`)W<%lO&}]!/w['mSOz&}z{'i{!P&}!P!Q(k!Q![!0m![!c&}!c!i!0m!i#T&}#T#Z!0m#Z;'S&};'S;=`)W<%lO&}]!0r['mSOz&}z{'i{!P&}!P!Q(k!Q![!#c![!c&}!c!i!#c!i#T&}#T#Z!#c#Z;'S&};'S;=`)W<%lO&}]!1m['mSOz&}z{'i{!P&}!P!Q(k!Q![!2c![!c&}!c!i!2c!i#T&}#T#Z!2c#Z;'S&};'S;=`)W<%lO&}]!2h^'mSOz&}z{'i{!P&}!P!Q(k!Q![!2c![!c&}!c!i!2c!i#T&}#T#Z!2c#Z#q&}#q#r!#c#r;'S&};'S;=`)W<%lO&}]!3gP;=`<%l!#c_!3sm(PQ'zX'mSOY%aYZ&aZr%ars&}st!5ntw%awx! Pxz%az{)c{!P%a!P!Q+_!Q![!)^![!c%a!c!}!)^!}#O%a#O#P&}#P#R%a#R#S!)^#S#T%a#T#o!)^#o${%a${$|!)^$|4w%a4w5b!)^5b5i%a5i6S!)^6S;'S%a;'S;=`-t<%lO%a_!5ui(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!c%a!c!}!)^!}#O%a#O#P&}#P#R%a#R#S!)^#S#T%a#T#o!)^#o${%a${$|!)^$|4w%a4w5b!)^5b5i%a5i6S!)^6S;'S%a;'S;=`-t<%lO%a_!7gP;=`<%lMy_!7s]!QX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!8u]!SX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!9u_(tX(PQOY*aYZ,]Zr*ars(Rsz*az{)c{!P*a!P!Q-z!Q!_*a!_!`!:t!`#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*a_!:{]#ZX(PQOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!;}_'{X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!=V]!nX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!>X`(QX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`!a!?Z!a#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!?d]#]X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!@f^(qX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!O%a!O!P!Ab!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!Ak`!uX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!O%a!O!P!Bm!P!Q+_!Q!_%a!_!`!Co!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!Bv]#OX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aV!Cx](cP(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_!Dx_(PQ(kXOY*aYZ,]Zr*ars(Rsz*az{!Ew{!P*a!P!Q!Fe!Q!_*a!_!`!:t!`#O*a#O#P(R#P;'S*a;'S;=`-n<%lO*a_!FOV'l](PQOY,wYZ-cZr,ws#O,w#P;'S,w;'S;=`-h<%lO,w_!Fl](PQUXOY!GeYZ,]Zr!Gers!J{sz!Gez{# ]{!P!Ge!P!Q!Fe!Q#O!Ge#O#P!J{#P;'S!Ge;'S;=`#!V<%lO!Ge_!Gl](PQUXOY!HeYZ&aZr!Hers!Igsz!Hez{!Mg{!P!He!P!Q!Fe!Q#O!He#O#P!Ig#P;'S!He;'S;=`#!]<%lO!He_!Hn](PQUX'mSOY!HeYZ&aZr!Hers!Igsz!Hez{!Mg{!P!He!P!Q!Fe!Q#O!He#O#P!Ig#P;'S!He;'S;=`#!]<%lO!He]!InXUX'mSOY!IgYZ&}Zz!Igz{!JZ{!P!Ig!P!Q!Km!Q;'S!Ig;'S;=`!L|<%lO!Ig]!J`XUXOY!J{YZ(RZz!J{z{!JZ{!P!J{!P!Q!MS!Q;'S!J{;'S;=`!Lv<%lO!J{]!KQXUXOY!IgYZ&}Zz!Igz{!JZ{!P!Ig!P!Q!Km!Q;'S!Ig;'S;=`!L|<%lO!Ig]!KrXUXOY!J{YZ(RZz!J{z{!L_{!P!J{!P!Q!Km!Q;'S!J{;'S;=`!Lv<%lO!J{X!LdSUXOY!L_Z;'S!L_;'S;=`!Lp<%lO!L_X!LsP;=`<%l!L_]!LyP;=`<%l!J{]!MPP;=`<%l!Ig]!MZSUX'nSOY!L_Z;'S!L_;'S;=`!Lp<%lO!L__!Mn](PQUXOY!GeYZ,]Zr!Gers!J{sz!Gez{!Mg{!P!Ge!P!Q!Ng!Q#O!Ge#O#P!J{#P;'S!Ge;'S;=`#!V<%lO!Ge_!NpX(PQUX'nSOY# ]YZ-cZr# ]rs!L_s#O# ]#O#P!L_#P;'S# ];'S;=`#!P<%lO# ]Z# dX(PQUXOY# ]YZ-cZr# ]rs!L_s#O# ]#O#P!L_#P;'S# ];'S;=`#!P<%lO# ]Z#!SP;=`<%l# ]_#!YP;=`<%l!Ge_#!`P;=`<%l!He_#!ljwX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![#$^![#O%a#O#P&}#P#R%a#R#S#$^#S#U%a#U#V#0i#V#]%a#]#^#%u#^#c%a#c#d#3a#d#i%a#i#j#%u#j#l%a#l#m#6R#m;'S%a;'S;=`-t<%lO%a_#$gdwX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![#$^![#O%a#O#P&}#P#R%a#R#S#$^#S#]%a#]#^#%u#^#i%a#i#j#%u#j;'S%a;'S;=`-t<%lO%a_#%|g(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!R%a!R!S#'e!S!T%a!T!U#*y!U!W%a!W!X#,P!X!Y%a!Y!Z#)w!Z#O%a#O#P&}#P#g%a#g#h#-V#h;'S%a;'S;=`-t<%lO%a_#'la(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!S%a!S!T#(q!T!W%a!W!X#)w!X#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#(x_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!Y%a!Y!Z#)w!Z#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#*Q]wX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#+Q_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!S%a!S!T#)w!T#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#,W_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!U%a!U!V#)w!V#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#-^_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P#]%a#]#^#.]#^;'S%a;'S;=`-t<%lO%a_#.d_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P#n%a#n#o#/c#o;'S%a;'S;=`-t<%lO%a_#/j_(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P#X%a#X#Y#)w#Y;'S%a;'S;=`-t<%lO%a_#0pa(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!R#1u!R!S#1u!S#O%a#O#P&}#P#R%a#R#S#1u#S;'S%a;'S;=`-t<%lO%a_#2OewX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!R#1u!R!S#1u!S#O%a#O#P&}#P#R%a#R#S#1u#S#]%a#]#^#%u#^#i%a#i#j#%u#j;'S%a;'S;=`-t<%lO%a_#3h`(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!Y#4j!Y#O%a#O#P&}#P#R%a#R#S#4j#S;'S%a;'S;=`-t<%lO%a_#4sdwX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!Y#4j!Y#O%a#O#P&}#P#R%a#R#S#4j#S#]%a#]#^#%u#^#i%a#i#j#%u#j;'S%a;'S;=`-t<%lO%a_#6Yd(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![#7h![!c%a!c!i#7h!i#O%a#O#P&}#P#R%a#R#S#7h#S#T%a#T#Z#7h#Z;'S%a;'S;=`-t<%lO%a_#7qhwX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![#7h![!c%a!c!i#7h!i#O%a#O#P&}#P#R%a#R#S#7h#S#T%a#T#Z#7h#Z#]%a#]#^#%u#^#i%a#i#j#%u#j;'S%a;'S;=`-t<%lO%a_#9f_qX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![%a![!]#:e!]#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#:n]cX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#;p]|X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#<r`#[X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!^%a!^!_#=t!_!`1b!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#=}_(mX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#?V`oX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`1b!`!a#@X!a#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#@b]#^X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#Ad`#[X(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`1b!`!a#Bf!a#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#Bo_(nX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#Cw](uX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#Dy](bX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_#E}j(PQ#UW'mS'sPOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![#Er![!c%a!c!}#Er!}#O%a#O#P&}#P#R%a#R#S#Er#S#T%a#T#o#Er#o${%a${$|#Er$|4w%a4w5b#Er5b5i%a5i6S#Er6S;'S%a;'S;=`-t<%lO%a_#Gx]!wX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aU#HvZ'mSOz#Iiz{#JV{!P#Ii!P!Q#Jq!Q#i#Ii#i#j#KY#j#l#Ii#l#m#MU#m;'S#Ii;'S;=`$!v<%lO#IiU#IpVtQ'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}U#J[VtQOz(Rz{'i{!P(R!P!Q)^!Q;'S(R;'S;=`)Q<%lO(RU#JvUtQOz(R{!P(R!P!Q(k!Q;'S(R;'S;=`)Q<%lO(RU#K_^'mSOz&}z{'i{!P&}!P!Q(k!Q![#LZ![!c&}!c!i#LZ!i#T&}#T#Z#LZ#Z#o&}#o#p#Nz#p;'S&};'S;=`)W<%lO&}U#L`['mSOz&}z{'i{!P&}!P!Q(k!Q![#MU![!c&}!c!i#MU!i#T&}#T#Z#MU#Z;'S&};'S;=`)W<%lO&}U#MZ['mSOz&}z{'i{!P&}!P!Q(k!Q![#NP![!c&}!c!i#NP!i#T&}#T#Z#NP#Z;'S&};'S;=`)W<%lO&}U#NU['mSOz&}z{'i{!P&}!P!Q(k!Q![#Ii![!c&}!c!i#Ii!i#T&}#T#Z#Ii#Z;'S&};'S;=`)W<%lO&}U$ P['mSOz&}z{'i{!P&}!P!Q(k!Q![$ u![!c&}!c!i$ u!i#T&}#T#Z$ u#Z;'S&};'S;=`)W<%lO&}U$ z^'mSOz&}z{'i{!P&}!P!Q(k!Q![$ u![!c&}!c!i$ u!i#T&}#T#Z$ u#Z#q&}#q#r#Ii#r;'S&};'S;=`)W<%lO&}U$!yP;=`<%l#Ii_$#V]YX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_$$X_(oX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_$%cl(PQ#UW'mS'sPOY%aYZ&aZr%ars$'Zsw%awx$'wxz%az{)c{!P%a!P!Q+_!Q![#Er![!c%a!c!}#Er!}#O%a#O#P&}#P#R%a#R#S#Er#S#T%a#T#o#Er#o${%a${$|#Er$|4w%a4w5b#Er5b5i%a5i6S#Er6S;'S%a;'S;=`-t<%lO%a]$'bV(OX'mSOz&}z{'i{!P&}!P!Q(k!Q;'S&};'S;=`)W<%lO&}_$(O_(PQ'mSOYMyYZ!!RZrMyrs!#cswMywx! PxzMyz{!$T{!PMy!P!Q!&X!Q#OMy#O#P!+X#P;'SMy;'S;=`!7d<%lOMy_$)Yj(PQ#UW'mS'sPOY%aYZ&aZr%ars$'Zsz%az{)c{!P%a!P!Q+_!Q![#Er![!c%a!c!}#Er!}#O%a#O#P&}#P#R%a#R#S#Er#S#T%a#T#o#Er#o${%a${$|#Er$|4w%a4w5b#Er5b5i%a5i6S#Er6S;'S%a;'S;=`-t<%lO%a_$+Vk(PQ#UW'mS'sPOY%aYZ&aZr%ars&}st$,ztz%az{)c{!P%a!P!Q+_!Q![#Er![!c%a!c!}#Er!}#O%a#O#P&}#P#R%a#R#S#Er#S#T%a#T#o#Er#o${%a${$|#Er$|4w%a4w5b#Er5b5i%a5i6S#Er6S;'S%a;'S;=`-t<%lO%aV$-Ri(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!c%a!c!}$.p!}#O%a#O#P&}#P#R%a#R#S$.p#S#T%a#T#o$.p#o${%a${$|$.p$|4w%a4w5b$.p5b5i%a5i6S$.p6S;'S%a;'S;=`-t<%lO%aV$.yj(PQ'mS'sPOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q![$.p![!c%a!c!}$.p!}#O%a#O#P&}#P#R%a#R#S$.p#S#T%a#T#o$.p#o${%a${$|$.p$|4w%a4w5b$.p5b5i%a5i6S$.p6S;'S%a;'S;=`-t<%lO%a_$0t]zX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_$1va(dX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q!_%a!_!`Im!`#O%a#O#P&}#P#p%a#p#q$2{#q;'S%a;'S;=`-t<%lO%a_$3U](pX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_$4W]yX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a_$5Y](sX(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%aV$6[]'oP(PQ'mSOY%aYZ&aZr%ars&}sz%az{)c{!P%a!P!Q+_!Q#O%a#O#P&}#P;'S%a;'S;=`-t<%lO%a",
+  tokenizers: [closureParam, tpDelim, literalTokens, logicAnd, 0, 1, 2, 3],
+  topRules: { "SourceFile": [0, 8] },
+  specialized: [{ term: 311, get: (value) => spec_identifier[value] || -1 }],
+  tokenPrec: 18860
+});
+
+// node_modules/@lezer/cpp/dist/index.js
+var RawString2 = 1;
+var templateArgsEndFallback = 2;
+var MacroName = 3;
+var R = 82;
+var L = 76;
+var u = 117;
+var U = 85;
+var a3 = 97;
+var z = 122;
+var A = 65;
+var Z2 = 90;
+var Underscore = 95;
+var Zero2 = 48;
+var Quote2 = 34;
+var ParenL = 40;
+var ParenR = 41;
+var Space = 32;
+var GreaterThan2 = 62;
+var rawString = new ExternalTokenizer((input) => {
+  if (input.next == L || input.next == U) {
+    input.advance();
+  } else if (input.next == u) {
+    input.advance();
+    if (input.next == Zero2 + 8) input.advance();
+  }
+  if (input.next != R) return;
+  input.advance();
+  if (input.next != Quote2) return;
+  input.advance();
+  let marker = "";
+  while (input.next != ParenL) {
+    if (input.next == Space || input.next <= 13 || input.next == ParenR) return;
+    marker += String.fromCharCode(input.next);
+    input.advance();
+  }
+  input.advance();
+  for (; ; ) {
+    if (input.next < 0)
+      return input.acceptToken(RawString2);
+    if (input.next == ParenR) {
+      let match = true;
+      for (let i = 0; match && i < marker.length; i++)
+        if (input.peek(i + 1) != marker.charCodeAt(i)) match = false;
+      if (match && input.peek(marker.length + 1) == Quote2)
+        return input.acceptToken(RawString2, 2 + marker.length);
+    }
+    input.advance();
+  }
+});
+var fallback = new ExternalTokenizer((input) => {
+  if (input.next == GreaterThan2) {
+    if (input.peek(1) == GreaterThan2)
+      input.acceptToken(templateArgsEndFallback, 1);
+  } else {
+    let sawLetter = false, i = 0;
+    for (; ; i++) {
+      if (input.next >= A && input.next <= Z2) sawLetter = true;
+      else if (input.next >= a3 && input.next <= z) return;
+      else if (input.next != Underscore && !(input.next >= Zero2 && input.next <= Zero2 + 9)) break;
+      input.advance();
+    }
+    if (sawLetter && i > 1) input.acceptToken(MacroName);
+  }
+}, { extend: true });
+var cppHighlighting = styleTags({
+  "typedef struct union enum class typename decltype auto template operator friend noexcept namespace using requires concept import export module __attribute__ __declspec __based": tags.definitionKeyword,
+  "extern MsCallModifier MsPointerModifier extern static register thread_local inline const volatile restrict _Atomic mutable constexpr constinit consteval virtual explicit VirtualSpecifier Access": tags.modifier,
+  "if else switch for while do case default return break continue goto throw try catch": tags.controlKeyword,
+  "co_return co_yield co_await": tags.controlKeyword,
+  "new sizeof delete static_assert": tags.operatorKeyword,
+  "NULL nullptr": tags.null,
+  this: tags.self,
+  "True False": tags.bool,
+  "TypeSize PrimitiveType": tags.standard(tags.typeName),
+  TypeIdentifier: tags.typeName,
+  FieldIdentifier: tags.propertyName,
+  "CallExpression/FieldExpression/FieldIdentifier": tags.function(tags.propertyName),
+  "ModuleName/Identifier": tags.namespace,
+  "PartitionName": tags.labelName,
+  StatementIdentifier: tags.labelName,
+  "Identifier DestructorName": tags.variableName,
+  "CallExpression/Identifier": tags.function(tags.variableName),
+  "CallExpression/ScopedIdentifier/Identifier": tags.function(tags.variableName),
+  "FunctionDeclarator/Identifier FunctionDeclarator/DestructorName": tags.function(tags.definition(tags.variableName)),
+  NamespaceIdentifier: tags.namespace,
+  OperatorName: tags.operator,
+  ArithOp: tags.arithmeticOperator,
+  LogicOp: tags.logicOperator,
+  BitOp: tags.bitwiseOperator,
+  CompareOp: tags.compareOperator,
+  AssignOp: tags.definitionOperator,
+  UpdateOp: tags.updateOperator,
+  LineComment: tags.lineComment,
+  BlockComment: tags.blockComment,
+  Number: tags.number,
+  String: tags.string,
+  "RawString SystemLibString": tags.special(tags.string),
+  CharLiteral: tags.character,
+  EscapeSequence: tags.escape,
+  "UserDefinedLiteral/Identifier": tags.literal,
+  PreprocArg: tags.meta,
+  "PreprocDirectiveName #include #ifdef #ifndef #if #define #else #endif #elif": tags.processingInstruction,
+  MacroName: tags.special(tags.name),
+  "( )": tags.paren,
+  "[ ]": tags.squareBracket,
+  "{ }": tags.brace,
+  "< >": tags.angleBracket,
+  ". ->": tags.derefOperator,
+  ", ;": tags.separator
+});
+var spec_identifier2 = { __proto__: null, bool: 36, char: 36, int: 36, float: 36, double: 36, void: 36, size_t: 36, ssize_t: 36, intptr_t: 36, uintptr_t: 36, charptr_t: 36, int8_t: 36, int16_t: 36, int32_t: 36, int64_t: 36, uint8_t: 36, uint16_t: 36, uint32_t: 36, uint64_t: 36, char8_t: 36, char16_t: 36, char32_t: 36, char64_t: 36, const: 70, volatile: 72, restrict: 74, _Atomic: 76, mutable: 78, constexpr: 80, constinit: 82, consteval: 84, struct: 88, __declspec: 92, final: 148, override: 148, public: 152, private: 152, protected: 152, virtual: 154, extern: 160, static: 162, register: 164, inline: 166, thread_local: 168, __attribute__: 172, __based: 178, __restrict: 180, __uptr: 180, __sptr: 180, _unaligned: 180, __unaligned: 180, noexcept: 194, requires: 198, TRUE: 798, true: 798, FALSE: 800, false: 800, typename: 218, class: 220, template: 234, throw: 248, __cdecl: 256, __clrcall: 256, __stdcall: 256, __fastcall: 256, __thiscall: 256, __vectorcall: 256, try: 260, catch: 264, export: 282, import: 286, case: 296, default: 298, if: 308, else: 314, switch: 318, do: 322, while: 324, for: 330, return: 334, break: 338, continue: 342, goto: 346, co_return: 350, co_yield: 354, using: 362, typedef: 366, namespace: 380, new: 398, delete: 400, co_await: 402, concept: 406, enum: 410, static_assert: 414, friend: 422, union: 424, explicit: 430, operator: 444, module: 456, signed: 518, unsigned: 518, long: 518, short: 518, decltype: 528, auto: 530, sizeof: 566, NULL: 572, nullptr: 586, this: 588 };
+var spec_ = { __proto__: null, "<": 767 };
+var spec_templateArgsEnd = { __proto__: null, ">": 135 };
+var spec_scopedIdentifier = { __proto__: null, operator: 388, new: 576, delete: 582 };
+var parser2 = LRParser.deserialize({
+  version: 14,
+  states: "$<[Q!QQVOOP'gOUOOO([OWO'#CdO,UQUO'#CgO,`QUO'#FjO-vQbO'#CxO.XQUO'#CxO0WQUO'#KaO0_QUO'#CwO0jOpO'#DvO0rQ!dO'#D]OOQR'#JP'#JPO5[QVO'#GUO5iQUO'#JWOOQQ'#JW'#JWO8}QUO'#KtO<hQUO'#KtO?OQVO'#E^O?`QUO'#E^OOQQ'#Ed'#EdOOQQ'#Ee'#EeO?eQVO'#EfO@[QVO'#EiOBXQUO'#FPOByQUO'#FhOOQR'#Fj'#FjOCOQUO'#FjOOQR'#LX'#LXOOQR'#LW'#LWOEWQVO'#KWOF{QUO'#L_OGYQUO'#KxOGnQUO'#L_OH`QUO'#LaOOQR'#HU'#HUOOQR'#HV'#HVOOQR'#HW'#HWOOQR'#LT'#LTOOQR'#J`'#J`Q!QQVOOOHnQVO'#FOOIZQUO'#EhOIbQUOOOK^QVO'#HgOKnQUO'#HgONYQUO'#KxONdQUO'#KxOOQQ'#Kx'#KxO!!bQUO'#KxOOQQ'#Js'#JsO!!oQUO'#HxOOQQ'#Ka'#KaO!&aQUO'#KaO!&}QUO'#KWO!(}QVO'#I]O!(}QVO'#I`OCTQUO'#KWOOQQ'#Ip'#IpOOQQ'#KW'#KWO!-QQUO'#KaOOQR'#K`'#K`O!-XQUO'#DZO!/pQUO'#KuOOQQ'#Ku'#KuO!/wQUO'#KuO!0OQUO'#ETO!0TQUO'#EWO!0YQUO'#FRO8}QUO'#FPO!QQVO'#F^O!0_Q#vO'#F`O!0jQUO'#FkO!0rQUO'#FpO!0wQVO'#FrO!0rQUO'#FuO!3vQUO'#FvO!3{QVO'#FxO!4VQUO'#FzO!4[QUO'#F|O!4aQUO'#GOO!4fQVO'#GQO!(}QVO'#GSO!4mQUO'#GpO!4{QUO'#GYO!(}QVO'#FeO!6YQUO'#FeO!6_QVO'#G`O!6fQUO'#GaO!6qQUO'#GnO!6vQUO'#GrO!6{QUO'#GzO!7mQ&lO'#HiO!:pQUO'#GuO!;QQUO'#HXO!;]QUO'#HZO!;eQUO'#DXO!;eQUO'#HuO!;eQUO'#HvO!;|QUO'#HwO!<_QUO'#H|O!=SQUO'#H}O!>xQVO'#IbO!(}QVO'#IdO!?SQUO'#IgO!?ZQVO'#IjP!AQO!LQO'#CaP!A]{,UO'#CbP!6q{,UO'#CbP!Ah{7[O'#CbP!6q{,UO'#CbP!Am{,UO'#CbP!AxOSO'#IzPOOO)CEp)CEpOOOO'#I}'#I}O!BSOWO,59OOOQR,59O,59OO!(}QVO,59VOOQQ,59X,59XOOQR'#Do'#DoO!(}QVO,5;ROOQR,5<U,5<UO!B_QUO,59ZO!(}QVO,5>qOOQR'#IX'#IXOOQR'#IY'#IYOOQR'#IZ'#IZOOQR'#I['#I[O!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!D^QVO,5>zOOQQ,5?W,5?WO!FPQVO'#CjO!IxQUO'#CzOOQQ,59d,59dOOQQ,59c,59cOOQQ,5<},5<}O!JVQ&lO,5=mO!?SQUO,5?RO!LyQVO,5?UO!MQQbO,59dO!M]QVO'#FYOOQQ,5?P,5?PO!MmQVO,59WO!MtO`O,5:bO!MyQbO'#D^O!N[QbO'#KeO!NjQbO,59wO!NrQbO'#CxO# TQUO'#CxO# YQUO'#KaO# dQUO'#CwOOQR-E<}-E<}O# oQUO,5AvO# vQVO'#EfO@[QVO'#EiOBXQUO,5;kOOQR,5<p,5<pO#$oQUO'#KWO#$vQUO'#KWO!(}QVO'#IUO8}QUO,5;kO#%ZQ&lO'#HiO#(bQUO'#CtO#+VQbO'#CxO#+[QUO'#CwO#.xQUO'#KaOOQQ-E=U-E=UO#1]QUO,5A`O#1gQUO'#KaO#1qQUO,5A`OOQR,5Av,5AvOOQQ,5>l,5>lO#3uQUO'#CgO#4kQUO,5>pO#6^QUO'#IeOOQR'#JO'#JOO#6fQUO,5:xO#7SQUO,5:xO#7sQUO,5:xO#8hQUO'#CuO!0TQUO'#CmOOQQ'#JX'#JXO#7SQUO,5:xO#8pQUO,5;QO!4{QUO'#DOO#9yQUO,5;QO#:OQUO,5>QO#;[QUO'#DOO#;rQUO,5>{O#;wQUO'#LOO#=QQUO,5;TO#=YQVO,5;TO#=dQUO,5;TOOQQ,5;T,5;TO#?]QUO'#LdO#?dQUO,5>UO#?iQbO'#CxO#?tQUO'#GcO#?yQUO'#E^O#@jQUO,5;kO#ARQUO'#LUO#AZQUO,5;rOKnQUO'#HfOBXQUO'#HgO#A`QUO'#KxO!6qQUO'#HjO#BWQUO'#CuO!0wQVO,5<SOOQQ'#Cg'#CgOOQR'#Jj'#JjO#B]QVO,5=`OOQQ,5?Z,5?ZO#DfQbO'#CxO#DqQUO'#GcOOQQ'#Jk'#JkOOQQ-E=i-E=iOGYQUO,5AyOGnQUO,5AyO#DvQUO,5A{O#ERQUO'#G|OOQR,5Ay,5AyO#DvQUO,5AyO#E^QUO'#HOO#EfQUO,5A{OOQR,5A{,5A{OOQR,5A|,5A|O#EtQVO,5A|OOQR-E=^-E=^O#GnQVO,5;jOOQR,5;j,5;jO#IoQUO'#EjO#JtQUO'#EwO#KkQVO'#ExO#M}QUO'#EvO#NVQUO'#EyO$ UQUO'#EzOOQQ'#LR'#LRO$ {QUO,5;SO$#RQUO'#EvOOQQ,5;S,5;SO$$OQUO,5;SO$%qQUO,5:yO$([QVO,5>PO$(fQUO'#E[O$(sQUO,5>ROOQQ,5>S,5>SO$,aQVO'#C|OOQQ-E=q-E=qOOQQ,5>d,5>dOOQQ,59a,59aO$,kQUO,5>wO$.kQUO,5>zO!6qQUO,59uO$/OQUO,5;qO$/]QUO,5<{O!0TQUO,5:oOOQQ,5:r,5:rO$/hQUO,5;mO$/mQUO'#KtOBXQUO,5;kOOQR,5;x,5;xO$0^QUO'#FbO$0lQUO'#FbO$0qQUO,5;zO$4[QVO'#FmO!0wQVO,5<VO!0rQUO,5<VO!0YQUO,5<[O$4cQVO'#GUO$7_QUO,5<^O!0wQVO,5<aO$:uQVO,5<bO$;SQUO,5<dOOQR,5<d,5<dO$<]QUO,5<dOOQR,5<f,5<fOOQR,5<h,5<hOOQQ'#Fi'#FiO$<bQUO,5<jO$<gQUO,5<lOOQR,5<l,5<lO$=mQUO,5<nO$>sQUO'#L^O$>{QUO,5<rO$?WQUO,5=[O$?]QUO,5=[O!4{QUO,5<tO$?eQUO,5<tO$?yQUO,5<PO$APQVO,5<PO$CbQUO,5<zOOQR,5<z,5<zOOQR,5<{,5<{O$?]QUO,5<{O$DhQUO,5<{O$DsQUO,5=YO!(}QVO,5=^O!(}QVO,5=fO#NsQUO,5=mOOQQ,5>T,5>TO$FxQUO,5>TO$GSQUO,5>TO$GXQUO,5>TO$G^QUO,5>TO!6qQUO,5>TO$I[QUO'#KaO$IcQUO,5=oO$InQUO,5=aOKnQUO,5=oO$JhQUO,5=sOOQR,5=s,5=sO$JpQUO,5=sO$L{QVO'#H[OOQQ,5=u,5=uO!;`QUO,5=uO%#vQUO'#KqO%#}QUO'#KbO%$cQUO'#KqO%$mQUO'#DyO%%OQUO'#D|O%'{QUO'#KbOOQQ'#Kb'#KbO%)nQUO'#KbO%#}QUO'#KbO%)sQUO'#KbOOQQ,59s,59sOOQQ,5>a,5>aOOQQ,5>b,5>bO%){QUO'#HzO%*TQUO,5>cOOQQ,5>c,5>cO%-oQUO,5>cO%-zQUO,5>hO%1fQVO,5>iO%1mQUO,5>|O# vQVO'#EfO%4sQUO,5>|OOQQ,5>|,5>|O%5dQUO,5?OO%7hQUO,5?RO!<_QUO,5?RO%9dQUO,5?UO%=PQVO,5?UPOOO'#I|'#I|P%=WO!LQO,58{POOO,58{,58{P!Am{,UO,58|P%=c{,UO,58|P%=q{7[O,58|PO{O'#Jw'#JwP%>S{,UO'#LkPOOO'#Lk'#LkP%>Y{,UO'#LkPOOO,58|,58|POOO,5?f,5?fP%>_OSO,5?fOOOO-E<{-E<{OOQR1G.j1G.jO%>fQUO1G.qO%?lQUO1G0mOOQQ1G0m1G0mO%@xQUO'#CpO%CXQbO'#CxO%CdQUO'#CsO%CiQUO'#CsO%CnQUO1G.uO#BWQUO'#CrOOQQ1G.u1G.uO%EqQUO1G4]O%FwQUO1G4^O%HjQUO1G4^O%J]QUO1G4^O%LOQUO1G4^O%MqQUO1G4^O& dQUO1G4^O&#VQUO1G4^O&$xQUO1G4^O&&kQUO1G4^O&(^QUO1G4^O&*PQUO1G4^O&+rQUO'#KVO&,{QUO'#KVO&-TQUO,59UOOQQ,5=P,5=PO&/]QUO,5=PO&/gQUO,5=PO&/lQUO,5=PO&/qQUO,5=PO!6qQUO,5=PO#NsQUO1G3XO&/{QUO1G4mO!<_QUO1G4mO&1wQUO1G4pO&3jQVO1G4pOOQQ1G/O1G/OOOQQ1G.}1G.}OOQQ1G2i1G2iO!JVQ&lO1G3XO&3qQUO'#LVO@[QVO'#EiO&4zQUO'#F]OOQQ'#Jb'#JbO&5PQUO'#FZO&5[QUO'#LVO&5dQUO,5;tO&5iQUO1G.rOOQQ1G.r1G.rOOQR1G/|1G/|O&7[Q!dO'#JQO&7aQbO,59xO&9rQ!eO'#D`O&9yQ!dO'#JSO&:OQbO,5APO&:OQbO,5APOOQR1G/c1G/cO&:ZQbO1G/cO&:`Q&lO'#GeO&;^QbO,59dOOQR1G7b1G7bO#@jQUO1G1VO&;iQUO1G1^OBXQUO1G1VO&=zQUO'#CzO#+VQbO,59dO&AmQUO1G6zOOQR-E<|-E<|O&CPQUO1G0dO#6fQUO1G0dOOQQ-E=V-E=VO#7SQUO1G0dOOQQ1G0l1G0lO&CtQUO,59jOOQQ1G3l1G3lO&D[QUO,59jO&DrQUO,59jO!MmQVO1G4gO!(}QVO'#JZO&E^QUO,5AjOOQQ1G0o1G0oO!(}QVO1G0oO!6qQUO'#JpO&EfQUO,5BOOOQQ1G3p1G3pOOQR1G1V1G1VO&IcQVO'#FOO!MmQVO,5;sOOQQ,5;s,5;sOBXQUO'#JdO&K_QUO,5ApO&KgQVO'#E[OOQR1G1^1G1^O&NUQUO'#LdOOQR1G1n1G1nOOQR-E=h-E=hOOQR1G7e1G7eO#DvQUO1G7eOGYQUO1G7eO#DvQUO1G7gOOQR1G7g1G7gO&N^QUO'#G}O&NfQUO'#L`OOQQ,5=h,5=hO&NtQUO,5=jO&NyQUO,5=kOOQR1G7h1G7hO#EtQVO1G7hO' OQUO1G7hO'!UQVO,5=kOOQR1G1U1G1UO$/UQUO'#E]O'!zQUO'#E]OOQQ'#LQ'#LQO'#eQUO'#LPO'#pQUO,5;UO'#xQUO'#ElO'$]QUO'#ElO'$pQUO'#EtOOQQ'#J]'#J]O'$uQUO,5;cO'%lQUO,5;cO'&gQUO,5;dO''mQVO,5;dOOQQ,5;d,5;dO''wQVO,5;dO''mQVO,5;dO'(OQUO,5;bO'({QUO,5;eO')WQUO'#KwO')`QUO,5:vO')eQUO,5;fOOQQ1G0n1G0nOOQQ'#J^'#J^O'(OQUO,5;bO!4{QUO'#E}OOQQ,5;b,5;bO'*`QUO'#E`O',YQUO'#E{OHuQUO1G0nO',_QUO'#EbOOQQ'#JY'#JYO'-wQUO'#KyOOQQ'#Ky'#KyO'.qQUO1G0eO'/iQUO1G3kO'0oQVO1G3kOOQQ1G3k1G3kO'0yQVO1G3kO'1QQUO'#LgO'2^QUO'#K_O'2lQUO'#K^O'2wQUO,59hO'3PQUO1G/aO'3UQUO'#FPOOQR1G1]1G1]OOQR1G2g1G2gO$?]QUO1G2gO'3`QUO1G2gO'3kQUO1G0ZOOQR'#Ja'#JaO'3pQVO1G1XO'9iQUO'#FTO'9nQUO1G1VO!6qQUO'#JeO'9|QUO,5;|O$0lQUO,5;|OOQQ'#Fc'#FcOOQQ,5;|,5;|O':[QUO1G1fOOQR1G1f1G1fO':dQUO,5<XO$/UQUO'#FWOBXQUO'#FWO':kQUO,5<XO!(}QVO,5<XO':sQUO,5<XO':xQVO1G1qO!0wQVO1G1qOOQR1G1v1G1vO'@hQUO1G1xOOQR1G1{1G1{O'@mQUO1G1|OBXQUO1G2]O'AvQVO1G1|O'D[QUO1G1|O'DaQUO'#GWO8}QUO1G2]OOQR1G2O1G2OOOQR1G2U1G2UOOQR1G2W1G2WOOQR1G2Y1G2YO$?]QUO'#JiO'DfQUO,5AxO'DnQUO1G2^O!4{QUO1G2^OOQR1G2v1G2vO'DvQUO1G2vO$?eQUO1G2`OOQQ'#Cv'#CvO'D{QUO'#G[O'EvQUO'#G[O'E{QUO'#LYO'FZQUO'#G_OOQQ'#LZ'#LZO'FiQUO1G2`O'FnQVO1G1kO'IPQVO'#GUOBXQUO'#FWOOQR'#Jf'#JfO'FnQVO1G1kO'IZQUO'#FvOOQR1G2f1G2fO'I`QUO1G2gO'IeQUO'#JhO'3`QUO1G2gO!(}QVO1G2tO'ImQUO1G2xO'JvQUO1G3QO'K|QUO1G3XOOQQ1G3o1G3oO'LbQUO1G3oOOQR1G3Z1G3ZO'LgQUO'#KaO'3UQUO'#L[OGnQUO'#L_OOQR'#Gy'#GyO#DvQUO'#LaOOQR'#HQ'#HQO'LqQUO'#GvO'$pQUO'#GuOOQR1G2{1G2{O'MnQUO1G2{O'NeQUO1G3ZO'NpQUO1G3_O'NuQUO1G3_OOQR1G3_1G3_O'N}QUO'#H]OOQR'#H]'#H]O(!WQUO'#H]O!(}QVO'#H`O!(}QVO'#H_OOQR'#Lc'#LcO(!]QUO'#LcOOQR'#Jm'#JmO(!bQVO,5=vOOQQ,5=v,5=vO(!iQUO'#H^O(!qQUO'#HZOOQQ1G3a1G3aO(!{QUO,5@|OOQQ,5@|,5@|O%)nQUO,5@|O%)sQUO,5@|O%$mQUO,5:eO(&jQUO'#KrO(&xQUO'#KrOOQQ,5:e,5:eOOQQ'#JT'#JTO('TQUO'#D}O('_QUO'#KxOGnQUO'#L_O((ZQUO'#D}OOQQ'#Hp'#HpOOQQ'#Hr'#HrOOQQ'#Hs'#HsOOQQ'#Ks'#KsOOQQ'#JV'#JVO((eQUO,5:hOOQQ,5:h,5:hO()bQUO'#L_O()oQUO'#HtO(*VQUO,5@|O(*^QUO'#H{O(*iQUO'#LfO(*qQUO,5>fO(*vQUO'#LeOOQQ1G3}1G3}O(.mQUO1G3}O(.tQUO1G3}O(.{QUO1G4TO(0RQUO1G4TO(0WQUO,5BUO!6qQUO1G4hO!(}QVO'#IiOOQQ1G4m1G4mO(0]QUO1G4mO(2`QVO1G4pPOOO-E<z-E<zPOOO1G.g1G.gPOOO1G.h1G.hP!Am{,UO1G.hP(4`QUO'#LmP(4k{7[O1G.hPO{O-E=u-E=uPOOO,5BV,5BVP(4y{,UO,5BVPOOO1G5Q1G5QO!(}QVO7+$]O(5OQUO'#CzOOQQ,59_,59_O(5ZQbO,59dO(5fQbO,59_OOQQ,59^,59^OOQQ7+)w7+)wO!MmQVO'#JvO(5qQUO,5@qOOQQ1G.p1G.pOOQQ1G2k1G2kO(5yQUO1G2kO(6OQUO7+(sOOQQ7+*X7+*XO(8dQUO7+*XO(8kQUO7+*XO(2`QVO7+*[O#NsQUO7+(sO(8xQVO'#JcO(9]QUO,5AqO(9eQUO,5;vOOQQ'#Cp'#CpOOQQ,5;w,5;wO!(}QVO'#F[OOQQ-E=`-E=`O!MmQVO,5;uOOQQ1G1`1G1`OOQQ,5?l,5?lOOQQ-E=O-E=OOOQR'#Dg'#DgOOQR'#Di'#DiOOQR'#Dl'#DlO(:nQ!eO'#KfO(:uQMkO'#KfO(:|Q!eO'#KfOOQR'#Kf'#KfOOQR'#JR'#JRO(;TQ!eO,59zOOQQ,59z,59zO(;[QbO,5?nOOQQ-E=Q-E=QO(;jQbO1G6kOOQR7+$}7+$}OOQR7+&q7+&qOOQR7+&x7+&xO'9nQUO7+&qO(;uQUO7+&OO#6fQUO7+&OO(<jQUO1G/UO(=QQUO1G/UO(=lQUO7+*ROOQQ7+*V7+*VO(?_QUO,5?uOOQQ-E=X-E=XO(@hQUO7+&ZOOQQ,5@[,5@[OOQQ-E=n-E=nO(@mQUO'#LVO@[QVO'#EiO(AyQUO1G1_OOQQ1G1_1G1_O(CSQUO,5@OOOQQ,5@O,5@OOOQQ-E=b-E=bO(ChQUO'#KwOOQR7+-P7+-PO#DvQUO7+-POOQR7+-R7+-RO(CuQUO,5=iO#ERQUO'#JlO(DWQUO,5AzOOQR1G3U1G3UOOQR1G3V1G3VO(DfQUO7+-SOOQR7+-S7+-SO(F^QUO,5:wO(G{QUO'#EwO!(}QVO,5;VO(HnQUO,5:wO(HxQUO'#EpO(IZQUO'#EzOOQQ,5;Z,5;ZO#KkQVO'#ExO(IqQUO,5:wO(IxQUO'#EyO#GuQUO'#J[O(KbQUO,5AkOOQQ1G0p1G0pO(KmQUO,5;WO!<_QUO,5;^O(LWQUO,5;_O(LfQUO,5;WO(NxQUO,5;`OOQQ-E=Z-E=ZO) QQUO1G0}OOQQ1G1O1G1OO) {QUO1G1OO)#RQVO1G1OO)#YQVO1G1OO)#dQUO1G0|OOQQ1G0|1G0|OOQQ1G1P1G1PO)$aQUO'#JqO)$kQUO,5AcOOQQ1G0b1G0bOOQQ-E=[-E=[O)$sQUO,5;iO!<_QUO,5;iO)%pQVO,5:zO)%wQUO,5;gO$ {QUO7+&YOOQQ7+&Y7+&YO!(}QVO'#EfO)&OQUO,5:|OOQQ'#Kz'#KzOOQQ-E=W-E=WOOQQ,5Ae,5AeOOQQ'#Jn'#JnO))sQUO7+&PPOQQ7+&P7+&POOQQ7+)V7+)VO)*kQUO7+)VO)+qQVO7+)VOOQQ,5>m,5>mO$)hQVO'#JuO)+xQUO,5@xOOQQ1G/S1G/SOOQQ7+${7+${O),TQUO7+(RO),YQUO7+(ROOQR7+(R7+(RO$?]QUO7+(ROOQQ7+%u7+%uOOQR-E=_-E=_O!0YQUO,5;oOOQQ,5@P,5@POOQQ-E=c-E=cO$0lQUO1G1hOOQQ1G1h1G1hOOQR7+'Q7+'QOOQR1G1s1G1sOBXQUO,5;rO),vQUO,5<YO),}QUO1G1sO).WQUO1G1sO!0wQVO7+']O).]QVO7+']O)3{QUO7+'dO)4QQVO7+'hO)6fQUO7+'wO)6pQUO7+'hO)7vQVO7+'hOKnQUO7+'wO$?OQUO,5<rOOQQ,5@T,5@TOOQQ-E=g-E=gO!4{QUO7+'xO)7}QUO7+'xOOQR7+(b7+(bO)8SQUO7+'zO)8XQUO,5<vO'D{QUO,5<vO)9PQUO,5<vO'D{QUO,5<vOOQQ,5<w,5<wO)9bQVO,5<xO'FZQUO'#JgO)9lQUO,5AtO)9tQUO,5<yOOQR7+'z7+'zO):PQVO7+'VO)6iQUO'#LUOOQR-E=d-E=dO)<bQVO,5<bOOQQ,5@S,5@SO!6qQUO,5@SOOQQ-E=f-E=fO)>yQUO7+(`O)@PQUO7+(dO)@UQVO7+(dOOQQ7+(l7+(lOOQQ7+)Z7+)ZO)@^QUO'#KqO)@hQUO'#KqOOQR,5=b,5=bO)@uQUO,5=bO!;eQUO,5=bO!;eQUO,5=bO!;eQUO,5=bOOQR7+(g7+(gOOQR7+(u7+(uOOQR7+(y7+(yOOQR,5=w,5=wO)@zQUO,5=zO)BQQUO,5=yOOQR,5A},5A}OOQR-E=k-E=kOOQQ1G3b1G3bO)CWQUO,5=xO)C]QVO'#EfOOQQ1G6h1G6hO%)nQUO1G6hO%)sQUO1G6hOOQQ1G0P1G0POOQQ-E=R-E=RO)EtQUO,5A^O(&jQUO'#JUO)FPQUO,5A^O)FPQUO,5A^O)FXQUO,5:iO8}QUO,5:iOOQQ,5>],5>]O)FcQUO,5AyO)FjQUO'#EVO)GtQUO'#EVO)H_QUO,5:iO)HiQUO'#HlO)HiQUO'#HmOOQQ'#Kv'#KvO)IWQUO'#KvO!(}QVO'#HnOOQQ,5:i,5:iO)IxQUO,5:iO!MmQVO,5:iOOQQ-E=T-E=TOOQQ1G0S1G0SOOQQ,5>`,5>`O)I}QUO1G6hO!(}QVO,5>gO)MlQUO'#JtO)MwQUO,5BQOOQQ1G4Q1G4QO)NPQUO,5BPOOQQ,5BP,5BPOOQQ7+)i7+)iO*#nQUO7+)iOOQQ7+)o7+)oO*(mQVO1G7pO**oQUO7+*SO**tQUO,5?TO*+zQUO7+*[POOO7+$S7+$SP*-mQUO'#LnP*-uQUO,5BXP!Am{,UO7+$SPOOO1G7q1G7qO*-zQUO<<GwOOQQ1G.y1G.yOOQQ'#IT'#ITO*/mQUO,5@bOOQQ,5@b,5@bOOQQ-E=t-E=tOOQQ7+(V7+(VOOQQ<<Ms<<MsO*0vQUO<<MsO*2yQUO<<MvO*4lQUO<<L_O*5QQUO,5?}OOQQ,5?},5?}OOQQ-E=a-E=aOOQQ1G1b1G1bO*6ZQUO,5;vO*7aQUO1G1aOOQQ1G1a1G1aOOQR,5AQ,5AQO*8jQ!eO,5AQO*8qQMkO,5AQO*8xQ!eO,5AQOOQR-E=P-E=POOQQ1G/f1G/fO*9PQ!eO'#DwOOQQ1G5Y1G5YOOQR<<J]<<J]O*9WQUO<<IjO*9{QUO7+$pOOQQ<<Iu<<IuO(8xQVO,5;ROOQR<=!k<=!kOOQQ1G3T1G3TOOQQ,5@W,5@WOOQQ-E=j-E=jOOQR<=!n<=!nO*:xQUO1G0cO*;PQUO'#EzO*;aQUO1G0cO*;hQUO'#JOO*=OQUO1G0qO!(}QVO1G0qOOQQ,5;[,5;[OOQQ,5;],5;]OOQQ,5?v,5?vOOQQ-E=Y-E=YO!<_QUO1G0xO*>_QUO1G0xOOQQ1G0y1G0yO*>pQUO'#ElOOQQ1G0z1G0zOOQQ7+&j7+&jO*?UQUO7+&jO*@[QVO7+&jOOQQ7+&h7+&hOOQQ,5@],5@]OOQQ-E=o-E=oO*AWQUO1G1TO*AbQUO1G1TO*A{QUO1G0fOOQQ1G0f1G0fO*CRQUO'#LSO*CZQUO1G1ROOQQ<<It<<ItOOQQ'#Hb'#HbO',_QUO,5={OOQQ'#Hd'#HdO',_QUO,5=}OOQQ-E=l-E=lPOQQ<<Ik<<IkPOQQ-E=m-E=mOOQQ<<Lq<<LqO*C`QUO'#LiO*DlQUO'#LhOOQQ,5@a,5@aOOQQ-E=s-E=sOOQR<<Km<<KmO$?]QUO<<KmO*DzQUO<<KmOOQR1G1Z1G1ZOOQQ7+'S7+'SO!MmQVO1G1tO*EPQUO1G1tOOQR7+'_7+'_OOQR<<Jw<<JwO!0wQVO<<JwOOQR<<KO<<KOO*E[QUO<<KSO*FbQVO<<KSOKnQUO<<KcO!MmQVO<<KcO*FiQUO<<KSO!0wQVO<<KSO*GrQUO<<KSO*GwQUO<<KcO*HSQUO<<KdOOQR<<Kd<<KdOOQR<<Kf<<KfO*HXQUO1G2bO)8XQUO1G2bO'D{QUO1G2bO*HjQUO1G2dO*IpQVO1G2dOOQQ1G2d1G2dO*IzQVO1G2dO*JRQUO,5@ROOQQ-E=e-E=eOOQQ1G2e1G2eO*JaQUO1G1|O*KjQVO1G1|O*KqQUO1G1|OOQQ1G5n1G5nOOQR<<Kz<<KzOOQR<<LO<<LOO*KvQVO<<LOO*LRQUO<<LOOOQR1G2|1G2|O*LWQUO1G2|O*L_QUO1G3eOOQR1G3d1G3dOOQQ7+,S7+,SO%)nQUO7+,SO*LjQUO1G6xO*LjQUO1G6xO(&jQUO,5?pO*LrQUO,5?pOOQQ-E=S-E=SO*L}QUO1G0TOOQQ1G0T1G0TO*MXQUO1G0TO!MmQVO1G0TO*M^QUO1G0TOOQQ1G3w1G3wO*MhQUO,5:qO)FjQUO,5:qO*NUQUO,5:qO)FjQUO,5:qO$$TQUO,5:uO*NsQVO,5>VO)HiQUO'#JrO*N}QUO1G0TO+ `QVO1G0TOOQQ1G3u1G3uO+ gQUO,5>WO+ rQUO,5>XO+!aQUO,5>YO+#gQUO1G0TO%)sQUO7+,SO+$mQUO1G4ROOQQ,5@`,5@`OOQQ-E=r-E=rOOQQ<<MT<<MTOOQQ<<Mn<<MnO+%vQUO1G4oP+'yQUO'#JxP+(RQUO,5BYPO{O1G7s1G7sPOOO<<Gn<<GnOOQQANC_ANC_OOQR1G6l1G6lO+(ZQ!eO,5:cOOQQ,5:c,5:cO+(bQUO1G0mO+)nQUO7+&]O+*}QUO7+&dO++`QUO,5;WOOQQ<<JU<<JUO++nQUO7+&oOOQQ7+&Q7+&QO!4{QUO'#J_O+,iQUO,5AnOOQQ7+&m7+&mOOQQ1G3g1G3gO+,qQUO1G3iOOQQ,5>n,5>nO+0fQUOANAXOOQRANAXANAXO+0kQUO7+'`OOQRAN@cAN@cO+1wQVOAN@nO+2OQUOAN@nO!0wQVOAN@nO+3XQUOAN@nO+3^QUOAN@}O+3iQUOAN@}O+4oQUOAN@}OOQRAN@nAN@nO!MmQVOAN@}OOQRANAOANAOO+4tQUO7+'|O)8XQUO7+'|OOQQ7+(O7+(OO+5VQUO7+(OO+6]QVO7+(OO+6dQVO7+'hO+6kQUOANAjOOQR7+(h7+(hOOQR7+)P7+)PO+6pQUO7+)PO+6uQUO7+)POOQQ<= n<= nO+6}QUO7+,dO+7VQUO1G5[OOQQ1G5[1G5[O+7bQUO7+%oOOQQ7+%o7+%oO+7sQUO7+%oO+ `QVO7+%oOOQQ7+)a7+)aO+7xQUO7+%oO+9OQUO7+%oO!MmQVO7+%oO+9YQUO1G0]O*MhQUO1G0]O)FjQUO1G0]OOQQ1G0a1G0aO+9wQUO1G3qO+:}QVO1G3qOOQQ1G3q1G3qO+;XQVO1G3qO+;`QUO,5@^OOQQ-E=p-E=pOOQQ1G3r1G3rO%)nQUO<= nOOQQ7+*Z7+*ZPOQQ,5@d,5@dPOQQ-E=v-E=vOOQQ1G/}1G/}OOQQ,5?y,5?yOOQQ-E=]-E=]OOQRG26sG26sO+;wQUOG26YO!0wQVOG26YO+=QQUOG26YOOQRG26YG26YO!MmQVOG26iO!0wQVOG26iO+=VQUOG26iO+>]QUOG26iO+>bQUO<<KhOOQQ<<Kj<<KjOOQRG27UG27UOOQR<<Lk<<LkO+>sQUO<<LkOOQQ7+*v7+*vOOQQ<<IZ<<IZO+>xQUO<<IZO!MmQVO<<IZO+>}QUO<<IZO+@TQUO<<IZO+ `QVO<<IZOOQQ<<L{<<L{O+@fQUO7+%wO*MhQUO7+%wOOQQ7+)]7+)]O+ATQUO7+)]O+BZQVO7+)]OOQQANEYANEYO!0wQVOLD+tOOQRLD+tLD+tO+BbQUOLD,TO+ChQUOLD,TOOQRLD,TLD,TO!0wQVOLD,TOOQRANBVANBVOOQQAN>uAN>uO+CmQUOAN>uO+DsQUOAN>uO!MmQVOAN>uO+DxQUO<<IcOOQQ<<Lw<<LwOOQR!$( `!$( `O!0wQVO!$( oOOQR!$( o!$( oOOQQG24aG24aO+EgQUOG24aO+FmQUOG24aOOQR!)9EZ!)9EZOOQQLD){LD){O+FrQUO'#CgO(gQUO'#CgO+JoQUO'#CzO+M`QUO'#CzO!FZQUO'#CzO+NXQUO'#CzO+NlQUO'#CzO,$_QUO'#CzO,$oQUO'#CzO,$}QUO'#CzO,%[QbO,59dO,%gQbO,59dO,%rQbO,59dO,%}QbO'#CxO,&`QbO'#CxO,&qQbO'#CxO,'SQUO'#CgO,)gQUO'#CgO,)tQUO'#CgO,,lQUO'#CgO,/oQUO'#CgO,0PQUO'#CgO,1uQUO'#CgO,4uQUO'#CgO,5SQUO'#CgO,5^QUO,5:xO#?yQUO,5:xO#?yQUO,5:xO#=iQUO'#LdO,5zQbO'#CxO,6VQbO'#CxO,6bQbO'#CxO,6mQbO'#CxO#7SQUO'#E^O,6xQUO'#E^O,8VQUO'#HgO,8wQbO'#CxO,9SQbO'#CxO,9_QUO'#CwO,9dQUO'#CwO,9iQUO'#CpO,9wQbO,59dO,:SQbO,59dO,:_QbO,59dO,:jQbO,59dO,:uQbO,59dO,;QQbO,59dO,;]QbO,59dO,5^QUO1G0dO,;hQUO1G0dO#?yQUO1G0dO,6xQUO1G0dO,=uQUO'#KaO,>VQUO'#CzO,>eQbO,59dO,5^QUO7+&OO,;hQUO7+&OO,>pQUO'#EwO,?cQUO'#EzO,@SQUO'#E^O,@XQUO'#GcO,@^QUO'#CwO,@cQUO'#CxO,@hQUO'#CxO,@mQUO'#GcO,@rQUO'#CwO,@wQUO'#KaO,AeQUO'#KaO,AoQUO'#CwO,AzQUO'#CwO,BVQUO'#CwO,;hQUO,5:xO,6xQUO,5:xO,6xQUO,5:xO,BbQUO'#KaO,BuQbO'#CxO,CQQUO'#CsO,CVQUO'#E^",
+  stateData: ",C{~O(pOSSOSRPQVPQ'ePQ'gPQ'hPQ'iPQ'jPQ'kPQ'lPQ'mPQ(qPQ~O*cOS~OPmO]eOb!]Oe!POmTOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!VfO!X!XO!Y!WO!i!YO!opO!r!`O!s!aO!t!aO!u!bO!v!aO!x!cO!{!dO#V#QO#a#VO#b#TO#i#OO#p!xO#t!fO#v!eO$R!gO$T!hO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO${!tO$}!uO%U!yO%_#ZO%`#[O%a#YO%c!zO%e#UO%g!{O%l#SO%o!|O%v!}O%|#PO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(xRO)WYO)ZaO)]|O)^{O)`iO)a!ZO)cXO)ocO)pdO~OR#cOV#^O'e#_O'g#`O'h#aO'i#aO'j#bO'k#bO'l#`O'm#`O(q#]O~OX#eO(u#gO(w#eO~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX({ZX(|$]X(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)`ZX)aZX)qZX~O)`jX!UZX~P(gO]$PO!V#nO!X#}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO(}#mO)O#mO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO~Oe$TO%Y$UO'[$VO'_$WO)P$QO~Om$XO~O!T$YO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX~Om$XO~P.^Om$XO!g$[O)q$[O~OX$]O)d$]O~O!R$^O)V)XP)a)XP~OPmO]$gOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~Om$aO#t$nO(xRO~P0}O](_Xb'zXe(_Xm'zXm(_Xs'zXs(_Xt'zXt(_Xu'zXu(_Xv'zXv(_Xw'zXw(_Xx'zXx(_Xy'zXy(_Xz'zXz(_X|'zX!O'zX!V(_X!o(_X!r'zX!r(_X!s'zX!s(_X!t'zX!t(_X!u'zX!u(_X!v'zX!v(_X!x'zX!x(_X!{(_X#a'zX#b'zX%e'zX%l'zX%o(_X%v(_X&m'zX&r'zX&s'zX(x'zX(x(_X)Z(_X)](_X)^(_X~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO&r#WO&s$yO])hXe)hXm)hX!V)hX!{)hX%v)hX(x)hX)Z)hX)])hX)^)hX~O)`$xO~P:qOPmO]eOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO!|%TO(x$zO~P<oO)Z%UO~Ob!]Om$aO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x;XO~P<oOPmO]$gOb%SOm;UO!V$hO!W%aO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x;YO)Z%fO)]%kO)^%kO~O(|%oO~O)`#lO~O(x%pO](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OP%qO(vQO~PCTO]%jOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO%o!|O%v!}O)Z;jO)]|O)^|O~Om%tO!o%yO(x$zO~PEbO!TxO#v!eO(|%{O)q&OO])lX!V)lX~O]%jOe!POm%tO!V%mO!{!dO%v!}O(x$zO)Z;jO)]|O)^|O~O!TxO#v!eO)`&RO)q&SO~O!U&VO~P!QO]&[O!TxO!V&YO)Z&XO)]&]O)^&]O~Oq&WO~PHuO]&eO!V&dO~OPmO]eOe!PO!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO%v$oO(x$zO~PIjO]%jOe!POm;fO!V%mO!{!dO%v$oO(x$zO)Z;jO)]|O)^|O~Oq&hO](zX])lX!V(zX!V)lX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX[)lX!U(zX~O!g$[O)q$[O~PL`O!g(zX)q(zX~PL`O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!U(zX~O])lX!V)lX[)lX~PNnOb&jO&m!RO]&lXe&lXm&lXs&lXt&lXu&lXv&lXw&lXx&lXy&lXz&lX!O&lX!V&lX!r&lX!s&lX!t&lX!u&lX!v&lX!x&lX!{&lX%v&lX&r&lX&s&lX(x&lX)Z&lX)]&lX)^&lX)`&lX[&lX!T&lX!X&lX!Y&lX![&lX!^&lX!_&lX!a&lX!b&lX!e&lX!f&lX!h&lX({&lX(}&lX)O&lX)[&lX)_&lX)a&lX!g&lX)q&lX!W&lXQ&lX!d&lX(|&lX!U&lX#v&lX~Oq&hOm)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~P.^O!g$[O)q$[O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O])TXe)TXm)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~O]$PO~P!*tO]&nO~O])iXb)iXe)iXm)iXs)iXt)iXu)iXv)iXw)iXx)iXy)iXz)iX|)iX!O)iX!V)iX!o)iX!r)iX!s)iX!t)iX!u)iX!v)iX!x)iX!{)iX#a)iX#b)iX%e)iX%l)iX%o)iX%v)iX&m)iX&r)iX&s)iX(x)iX)Z)iX)])iX)^)iX~O(vQO~P!-^O%U&pO~P!-^O]&qO~O]$PO~O!TxO~O$W&yO(x%pO(|&xO~O]&zOx&|O~O]&zO~OPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#p!xO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O]'RO~O!T$YO)`'TO~P!(}O)`'VO~O)`'WO~O(x'XO~O)`'[O~P!(}Om;hO%U'aO%e'aO(x;ZO~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O(|'eO~O)`'gO~P!(}O!TxO(x%pO)q'iO~O(x%pO~O]'lO~O]'mOe%nXm%nX!V%nX!{%nX%v%nX(x%nX)Z%nX)]%nX)^%nX~O]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~P8}O]%jOb!TOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO)Z;jO)]|O)^|O~Om;iOq&WO%v$oO(x;[O~P!8mO(x%pO(|'yO)`'zO~O]&eO!T'|O~Om$qO!O!_O!T(TO!l(YO(x$pO(|(SO)WYO~Om$qO|(aO!T(^O#b(aO(x$pO~Ob!TOm$qO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O](cO~OPmOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)cXO)ocO)pdO~O](eO)a(fO~P!=XO]$PO~P!<_OPmO]$gOb%SOm;UO!V(lO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O(r(mO(s(mO(t(oO~OY(pO(vQO(x%pO~O'f(pO~OS(vO(q#]O*`(uO~O]$PO(p(yO~Q'nXX#eO(u({O(w#eO~Oe)VOm)QO&r#WO(x)PO~O!Y'Sa!['Sa!^'Sa!_'Sa!a'Sa!b'Sa!e'Sa!f'Sa!h'Sa({'Sa)Z'Sa)['Sa)]'Sa)^'Sa)_'Sa)`'Sa)a'Sa!g'Sa)q'Sa['Sa!W'Sa(|'Sa!U'SaQ'Sa!d'Sa~OPmOb%SOm;UO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO]'Sa!V'Sa!X'Sa(}'Sa)O'Sa~P!BmO!T$YO[(yP~P!(}O]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!ToX!VoX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX({%WX(}%WX)O%WX)ZoX)Z%WX)[%WX)]oX)]%WX)^oX)^%WX)_%WX)`%WX)a%WX)qnX[%WX~O)`oX[oX!U%WX~P!FZO])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~P8}OPmO]$gOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!V)qO~P!KVOe)tO%Y)uO)P$QO~O!T$YO!V)wO(})xO!U)yP~P!KVO!T$YO~P!(}O)b*PO~Om*QO]!QX!h!QX)V!QX)a!QX~O]*SO!h*TO)V)XX)a)XX~O)V*WO)a*XO~Oe$TO%Y*YO'[$VO'_$WO)P$QO~Om*ZO~Om*ZO[)TX~P.^Om*ZO!g$[O)q$[O~O)`*[O~P:qOPmO]$gOb!]Om$aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~Oq&hO~P!&}Oq&hO!W(zX(|(zXQ(zX!d(zX~PNnO]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~O]jXejXmhXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX!TjX!hjX)ajX)qjX[jX~O!ljX(|jX)`jX!XjX!YjX![jX!^jX!_jX!ajX!bjX!ejX!fjX({jX(}jX)OjX)[jX)_jX!gjX!WjXQjX!djX!UjX#vjX#TjX#VjX#pjXbjX|jX!ojX#ajX#bjX#ijX#tjX${jX%cjX%ejX%kjX%ljX%ojX&mjX)WjX~P#&XO)P*`O~Om*aO~O])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX!T)TX!X)TX!Y)TX![)TX!^)TX!_)TX!a)TX!b)TX!e)TX!f)TX!h)TX({)TX(})TX)O)TX)[)TX)_)TX)a)TX!g)TX)q)TX[)TX!W)TXQ)TX!d)TX(|)TX!U)TX#v)TX~Om*aO~P#+aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO])hae)ham)ha!V)ha!{)ha%v)ha(x)ha)Z)ha)])ha)^)haQ)ha!d)ha!h)ha)a)ha)q)ha[)ha!T)ha(|)ha)`)ha~O&r#WO&s$yO~P#/POq&hOm)TX~P#+aO&r)ha~P#/PO]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX[ZX~O!WZX(|ZX!UZXQZX!dZX~P#1xO]$PO!V#nO!X#}O(}#mO)O#mO~O!Y&xa![&xa!^&xa!_&xa!a&xa!b&xa!e&xa!f&xa!g&xa!h&xa({&xa)Z&xa)[&xa)]&xa)^&xa)_&xa)`&xa)a&xa)q&xa[&xa!W&xa(|&xa!U&xaQ&xa!d&xa~P#4YOm;rO!T$YO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PKnOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PKnO]&eO!V&dO[#Qa!T#Qa!h#Qa#v#Qa)`#Qa)q#QaQ#Qa!d#Qa(|#Qa~Oq&hO!T$YO~O[*hO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[*hO~O[*jO]&eO!V&dO~O]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~O[rXQrX!drX!hrX)arX)`rX~P#:ZO[*mO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W)rX~P#4YO!W*pO!h*qO~O!W*pO!h*qO~P!(}O!W*pO~Oq&hO!g$[O!h*rO)q$[O](zX!V(zX!W(zX!W*WX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)a(zX~O!h(zX~P#=iO!W*tO~Oe$TO%Y*YO)P:|O~Om;uO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PBXO]*{O!T*vO!V&dO!h*yO#v!eO)q*wO)`)xX~O!h*yO)`)xX~O)`*|O~Oq&hO])lX!T)lX!V)lX!h)lX#v)lX)`)lX)q)lX[)lXQ)lX!d)lX(|)lX~Oq&hO~OP%qO(vQO]%ha!V%ha!X%ha!Y%ha![%ha!^%ha!_%ha!a%ha!b%ha!e%ha!f%ha!h%ha(x%ha({%ha(}%ha)O%ha)Z%ha)[%ha)]%ha)^%ha)_%ha)`%ha)a%ha!g%ha)q%ha[%ha!W%ha(|%ha!U%haQ%ha!d%ha~Oe$TO%Y$UO)P:yO~Om;RO~O!TxO#v!eO)q&OO~Om<fO&r#WO(x;qO~O$Z+YO%`+ZO~O!TxO#v!eO)`+[O)q+]O~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO$Z+YO%_#ZO%`+_O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!U+`O~P!QOb!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a+fO#b+gO#i+hO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO)WYO~OQ)sP!d)sP~P#GuO]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO)Z&XO)]&]O)^&]O~O[#kX!T#kX#v#kX)`#kX)q#kXQ#kX!d#kX!h#kX)a#kX!x#kX(|#kX~P#IyOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!W+nO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z+oO)^$mO)a!ZO)cXO)ocO)pdO~O]&eO!V+pO~O]&[O!V&YO)WYO)Z&XO)]&]O)^&]O)a+sO[)kP~P8}O]&[O!V&YO)Z&XO)]&]O)^&]O~O[#nX!T#nX#v#nX)`#nX)q#nXQ#nX!d#nX!h#nX)a#nX!x#nX(|#nX~P#NsO!TxO])uX!V)uX~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O#T+{O#p+|O)O+yO)]+wO)^+wO~O]#jX!T#jX!V#jX[#jX#v#jX)`#jX)q#jXQ#jX!d#jX!h#jX)a#jX!x#jX(|#jX~P$!WO#V,OO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO])mP!T)mP!V)mP#v)mP(|)mP)q)mP[)mP!h)mP)`)mP~O!x)mPQ)mP!d)mP~P$$TOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)^$mO)a!ZO)cXO)ocO)pdO~O!W,VO)Z,WO~P$&OO)WYO)a+sO[)kP~P8}O]&eO!V&dO[&Za!T&Za!h&Za#v&Za)`&Za)q&ZaQ&Za!d&Za(|&Za~OPmO]$gOb!]Om;WOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;]O)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~OQ)QP!d)QP~P$)hO]$PO!V#nO(}#mO)O#mO!X'Pa!Y'Pa!['Pa!^'Pa!_'Pa!a'Pa!b'Pa!e'Pa!f'Pa!h'Pa({'Pa)Z'Pa)['Pa)]'Pa)^'Pa)_'Pa)`'Pa)a'Pa!g'Pa)q'Pa['Pa!W'Pa(|'Pa!U'PaQ'Pa!d'Pa~O]$PO!V#nO!X#}O(}#mO)O#mO~P!BmO!TxO#t!fO)WYO~P8}O!TxO(x%pO)q,aO~O#x,fO~OQ)hX!d)hX!h)hX)a)hX)q)hX[)hX!T)hX(|)hX)`)hX~P:qO(|,jO(},hO)W$UX)`$UX~O(x,kO~O)WYO)`,nO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O(x;^O~P$0yOPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O$h,xO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO$}!uO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O${-OO(x;XO)`,|O~P$7dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-QO)a$OO~P#4YO)`-QO~O)`-RO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-SO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-TO)a$OO~P#4YO!h-UO)`*QX~Oq&hO)WYO)q-XO~O)`-YO~Om;hO(x;ZO~O]-aO!{!dO&r#WO&s$yO(x-]O)Z-^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|-dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xa!o$Xa!{$Xa#i$Xa#p$Xa#t$Xa#v$Xa$R$Xa$T$Xa$Y$Xa$Z$Xa${$Xa%U$Xa%c$Xa%g$Xa%o$Xa%|$Xa(m$Xa)]$Xa!U$Xa$c$Xa~P$0yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-jO)a$OO~P#4YOm-lO!TxO)q,aO~O)q-nO~O]&]a!X&]a!Y&]a![&]a!^&]a!_&]a!a&]a!b&]a!e&]a!f&]a!h&]a({&]a(}&]a)O&]a)[&]a)]&]a)^&]a)_&]a)`&]a)a&]a!g&]a)q&]a[&]a!W&]a!T&]a#v&]a(|&]a!U&]aQ&]a!d&]a~O)Z-rO!V&]a~P$DxO[-rO~O!W-rO~O!V-sO)Z&]a~P$DxO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX~Om;xO~P$GhO]&eO!V&dO)`-tO~Om;mO!o-wO#V,OO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO!n.QO(x,kO~O)WYO)`.SO~OPmO]$gOb%SOm;UO!T.XO!V$hO!X!XO!Y!WO!i!YO#V.`O#a._O%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)O.WO)Z$mO)^$mO)`.UO)a!ZO)cXO)ocO)pdO~O!U.^O~P$JxO])eXe)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)`)eX[)eX!h)eX)a)eX!X)eX!Y)eX![)eX!^)eX!_)eX!a)eX!b)eX!e)eX!f)eX({)eX(})eX)O)eX)[)eX)_)eX!g)eX)q)eX!W)eXQ)eX!d)eX#T)eX#V)eX#p)eX#v)eXb)eX|)eX!o)eX#a)eX#b)eX#i)eX#t)eX${)eX%c)eX%e)eX%k)eX%l)eX%o)eX&m)eX)W)eX!U)eX~Om*aO~P$MSOm$qO!T(TO!l.eO(x$pO(|(SO)WYO~Oq&hOm)eX~P$MSOm$qO!n.jO!o.jO(x$pO)WYO~Om;nO!U.uO!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mO!T(TO!l.eO(|(SO])UXe)UXm)UXs)UXt)UXu)UXv)UXw)UXx)UXy)UXz)UX!O)UX!V)UX!r)UX!s)UX!t)UX!u)UX!v)UX!x)UX!{)UX%v)UX&r)UX&s)UX(x)UX)Z)UX)])UX)^)UX~O)`)UX[)UX!X)UX!Y)UX![)UX!^)UX!_)UX!a)UX!b)UX!e)UX!f)UX!h)UX({)UX(})UX)O)UX)[)UX)_)UX)a)UX!g)UX)q)UX!W)UXQ)UX!d)UX!U)UX#v)UX~P%%{O!T(TO~O!T(TO(|(SO~O(x%pO!U*YP~O!T(^O(|.|O]&kae&kam&kas&kat&kau&kav&kaw&kax&kay&kaz&ka!O&ka!V&ka!r&ka!s&ka!t&ka!u&ka!v&ka!x&ka!{&ka%v&ka&r&ka&s&ka(x&ka)Z&ka)]&ka)^&ka)`&ka[&ka!X&ka!Y&ka![&ka!^&ka!_&ka!a&ka!b&ka!e&ka!f&ka!h&ka({&ka(}&ka)O&ka)[&ka)_&ka)a&ka!g&ka)q&ka!W&kaQ&ka!d&ka!U&ka#v&ka~Om$qO!T(^O(x$pO~O&r#WO&s$yO]&pae&pam&pas&pat&pau&pav&paw&pax&pay&paz&pa!O&pa!V&pa!r&pa!s&pa!t&pa!u&pa!v&pa!x&pa!{&pa%v&pa(x&pa)Z&pa)]&pa)^&pa)`&pa[&pa!T&pa!X&pa!Y&pa![&pa!^&pa!_&pa!a&pa!b&pa!e&pa!f&pa!h&pa({&pa(}&pa)O&pa)[&pa)_&pa)a&pa!g&pa)q&pa!W&paQ&pa!d&pa(|&pa!U&pa#v&pa~O&s/RO~P!(}O!Y#sO![#tO!f#|O)Z#oO!^'Ua!_'Ua!a'Ua!b'Ua!e'Ua!h'Ua({'Ua)['Ua)]'Ua)^'Ua)_'Ua)`'Ua)a'Ua!g'Ua)q'Ua['Ua!W'Ua(|'Ua!U'UaQ'Ua!d'Ua~P#4YO!V'dX!X'dX!Y'dX!['dX!^'dX!_'dX!a'dX!b'dX!e'dX!f'dX!h'dX({'dX(}'dX)O'dX)Z'dX)['dX)]'dX)^'dX)_'dX)a'dX['dX~O]/TO)`'dX!g'dX)q'dX!W'dX(|'dX!U'dXQ'dX!d'dX~P%3`O!Y#sO![#tO!f#|O)Z#oO!^'Wa!_'Wa!a'Wa!b'Wa!e'Wa!h'Wa({'Wa)['Wa)]'Wa)^'Wa)_'Wa)`'Wa)a'Wa!g'Wa)q'Wa['Wa!W'Wa(|'Wa!U'WaQ'Wa!d'Wa~P#4YO]$PO!T$YO!V/UO&r#WO&s$yO~O!X'Za!Y'Za!['Za!^'Za!_'Za!a'Za!b'Za!e'Za!f'Za!h'Za({'Za(}'Za)O'Za)Z'Za)['Za)]'Za)^'Za)_'Za)`'Za)a'Za!g'Za)q'Za['Za!W'Za(|'Za!U'ZaQ'Za!d'Za~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^a)`'^a!g'^a)q'^a['^a!W'^a(|'^a!U'^aQ'^a!d'^a~P#4YOPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O!W/XO~P%;VO(r(mO(s(mO(t/ZO~OS(vO]$PO(q#]O*`(uO~OS(vO]/^O'f/]O(q#]O*`(uO~OS/bO(q#]O*`/aO~O]$PO~Q'na!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|/dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`#Zi[#Zi~P#4YO]dXmhXqdXqjX!VdX!XdX!YdX![dX!^dX!_dX!adX!bdX!edX!fdX!gdX!hdX({dX(}dX)OdX)ZdX)[dX)]dX)^dX)_dX)`dX)adX)qdX[dX!WdX(|dX!TdX#vdX!UdXQdX!ddX~Oe/fO%Y*YO)P/eO~Om/gO~Om/hO~Oq&hO]ci!Vci!Xci!Yci![ci!^ci!_ci!aci!bci!eci!fci!gci!hci({ci(}ci)Oci)Zci)[ci)]ci)^ci)_ci)`ci)aci)qci[ci!Wci(|ci!UciQci!dci~O!W/jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO![#tO)Z#oO!Y&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y&zi![&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)Z&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)]#pO)^#rO)_#jO!h&zi({&zi)[&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!a&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!f#|O)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO!h&zi({&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(yX~P#4YO!h/kO[(yX~O[/mO~O]%Xaq%Xa!X%Xa!Y%Xa![%Xa!^%Xa!_%Xa!a%Xa!b%Xa!e%Xa!f%Xa!h%Xa({%Xa(}%Xa)O%Xa)[%Xa)]%Xa)^%Xa)_%Xa)`%Xa)a%Xa!g%Xa)q%Xa[%Xa!W%Xa!T%Xa#v%Xa(|%Xa!U%XaQ%Xa!d%Xa~O)Z/nO!V%Xa~P&-YO[/nO~O!W/nO~O!V/oO)Z%Xa~P&-YO!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^i)`'^i!g'^i)q'^i['^i!W'^i(|'^i!U'^iQ'^i!d'^i~P#4YO!W/tO~P%;VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/vO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U)yX~P#4YO(x/yO~O!V/{O(})xO)q/}O~O!h/vO!U)yX~O!U0OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h`i({`i)``i!g`i)q`i[`i!W`i(|`i!U`iQ`i!d`i~P#4YO!R0PO~Om*QO]!Qa!h!Qa)V!Qa)a!Qa~OP0XO]0WOm0XO!R0XO!T0UO!V0VO!X0XO!Y0XO![0XO!^0XO!_0XO!a0XO!b0XO!e0XO!f0XO!g0XO!h0XO!i0XO(vQO(|0XO(}0XO)O0XO)Z0RO)[0SO)]0SO)^0TO)_#jO)`0XO)a0XO)cXO~O[0[O~P&7rO!R$^O~O!h*TO)V)Xa)a)Xa~O)V0`O~O])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~Oe)tO%Y*YO)P$QO~O)`0bO~O]oXeoXmnXqoXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX!ToX!hoX)aoX[oXQoX!doX~O!loX(|oX)`oX!XoX!YoX![oX!^oX!_oX!aoX!boX!eoX!foX({oX(}oX)OoX)[oX)_oX!goX)qoX!WoX!UoX#voX#ToX#VoX#poXboX|oX!ooX#aoX#boX#ioX#toX${oX%coX%eoX%koX%loX%ooX&moX)WoX~P&;nOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO~O])hie)him)hi!V)hi!{)hi%v)hi(x)hi)Z)hi)])hi)^)hiQ)hi!d)hi!h)hi)a)hi)q)hi[)hi!T)hi&r)hi(|)hi)`)hi~P&@lO]&eO!V&dO[#Qi!T#Qi!h#Qi#v#Qi)`#Qi)q#QiQ#Qi!d#Qi(|#Qi~O[raQra!dra!hra)ara)`ra~P#:ZO[raQra!dra!hra)ara)`ra~P#IyO]&eO!V+pO[raQra!dra!hra)ara)`ra~O!h*nO!W)ra~O!h*rO!W*Wa~OPmOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!X!XO!Y!WO!i!YO!s!aO!t!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)`iO)a!ZO)cXO)ocO)pdO~O]eOe!POmTO!T*vO!U&VO!V0pO!opO!r!`O!u!bO!{!dO#i#OO#p!xO#t!fO$R!gO$T!hO${!tO$}!uO%U!yO%c!zO%g!{O%o!|O%v!}O%|#PO(xRO(})xO)ZaO)]|O)^{O~P&EnO!h*yO)`)xa~OPmO]$gOb!]Om;WO|#RO!T$YO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[(yP[)kP~P&@lO!h*rO!W*WX~O]$PO!T$YO~O!h0{O!T*SX#v*SX)q*SX~O)`0}O~O)`1OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`1QO)a$OO~P#4YO)`1OO~P!?ZO]1[Oe!POm%dO!V1YO!{!dO%v$oO(x$zO)Z1SO)a1VO~O)]1WO)^1WO)q1TOQ#PX!d#PX!h#PX[#PX~P'!]O!h1]OQ)sX!d)sX~OQ1_O!d1_O~O)a1bO)q1aOQ#`X!d#`X!h#`X~P!<_O)a1bO)q1aOQ#`X!d#`X!h#`X~P!;eOq&WO~O[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~P#IyO]&eO!V+pO[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~O!W1gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W1gO)Z1iO~P$&OO!W1gO~P!(}O]#ja!T#ja!V#ja[#ja#v#ja)`#ja)q#jaQ#ja!d#ja!h#ja)a#ja!x#ja(|#ja~P$!WO[1mO]&eO!V+pO~O!h1nO[)kX~O[1pO~O]&eO!V+pO[#na!T#na#v#na)`#na)q#naQ#na!d#na!h#na)a#na!x#na(|#na~O]1tOs#SXt#SXu#SXv#SXw#SXx#SXy#SXz#SX!T#SX!V#SX#T#SX#p#SX)O#SX)]#SX)^#SX!l#SX!x#SX#V#SX#v#SX(|#SX)q#SX[#SX!h#SX)`#SXQ#SX!d#SX)a#SX~O]1uO~O]1xOm$qO!V$hO#V#QO(x$pO)ocO)pdO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO~O])mX!T)mX!V)mX!x)mX#v)mX(|)mX)q)mX[)mX!h)mX)`)mXQ)mX!d)mX~P',vO!x!cO]#Ri!T#Ri!V#Ri#v#Ri(|#Ri)q#Ri[#Ri!h#Ri)`#RiQ#Ri!d#Ri~O!W2QO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W2QO)Z2SO~P$&OO!W2QO~P!(}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*ZX!d*ZX!h*ZX~P#4YO)a2TOQ)RX!d)RX!h)RX~O!h2UOQ)QX!d)QX~OQ2WO!d2WO~O[2XO~O#t$nO)WYO~P8}Om-lO!TxO)q2]O~O[2^O~O#x,fOP#ui]#uib#uie#uim#uis#uit#uiu#uiv#uiw#uix#uiy#uiz#ui|#ui!O#ui!T#ui!V#ui!X#ui!Y#ui!i#ui!o#ui!r#ui!s#ui!t#ui!u#ui!v#ui!x#ui!{#ui#V#ui#a#ui#b#ui#i#ui#p#ui#t#ui#v#ui$R#ui$T#ui$Y#ui$Z#ui$`#ui$e#ui$g#ui$h#ui$k#ui$m#ui$o#ui$q#ui$s#ui$u#ui$w#ui${#ui$}#ui%U#ui%_#ui%`#ui%a#ui%c#ui%e#ui%g#ui%l#ui%o#ui%v#ui%|#ui&m#ui&r#ui&s#ui'Q#ui'R#ui'V#ui'Y#ui'a#ui'b#ui(m#ui(v#ui(x#ui)W#ui)Z#ui)]#ui)^#ui)`#ui)a#ui)c#ui)o#ui)p#ui!U#ui$c#ui!n#ui%k#ui~O]&eO~O]&eO!TxO!V&dO#v!eO~O(|2cO(},hO)W$Ua)`$Ua~O)WYO)`2eO~O[2fO~P,`O[2fO)`#lO~O[2fO~O$c2kOP$_i]$_ib$_ie$_im$_is$_it$_iu$_iv$_iw$_ix$_iy$_iz$_i|$_i!O$_i!T$_i!V$_i!X$_i!Y$_i!i$_i!o$_i!r$_i!s$_i!t$_i!u$_i!v$_i!x$_i!{$_i#V$_i#a$_i#b$_i#i$_i#p$_i#t$_i#v$_i$R$_i$T$_i$Y$_i$Z$_i$`$_i$e$_i$g$_i$h$_i$k$_i$m$_i$o$_i$q$_i$s$_i$u$_i$w$_i${$_i$}$_i%U$_i%_$_i%`$_i%a$_i%c$_i%e$_i%g$_i%l$_i%o$_i%v$_i%|$_i&m$_i&r$_i&s$_i'Q$_i'R$_i'V$_i'Y$_i'a$_i'b$_i(m$_i(v$_i(x$_i)W$_i)Z$_i)]$_i)^$_i)`$_i)a$_i)c$_i)o$_i)p$_i!U$_i~O]1xO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`2nO)a$OO~P#4YOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`2qO)a!ZO)cXO)ocO)pdO~P&@lO)`2nO~O(x-]O~O!h-UO)`*Qa~O)WYO)q2vO~O)`2xO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO(x-]O)Z-^O~O)Z2}O~O]&eO!V3PO!h3QO)`)|X~O]-aO!{!dO(x-]O)Z-^O~O)`3TO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xi!o$Xi!{$Xi#i$Xi#p$Xi#t$Xi#v$Xi$R$Xi$T$Xi$Y$Xi$Z$Xi${$Xi%U$Xi%c$Xi%g$Xi%o$Xi%|$Xi(m$Xi)]$Xi!U$Xi$c$Xi~P$0yOm;VO(x:xO~P0}O]3XO~O)`2[O~O!u3ZO(x%pO~O[3^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h3_O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[3`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO]&eO!V+pO!T%ui#v%ui)`%ui)q%ui~O!W3aO~Om;TO)`)TX~P$GhOb!TOm$qO|3gO#a#VO#b3fO#t!fO%e#UO%l3hO&m!RO&r#WO&s!TO(x$pO)WYO~P&@lOm;mO!o-wO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO]&eO!V&dO)`3jO~O)`3kO~O)WYO)`3kO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`3lO)a$OO~P#4YO)`3lO~O)`3oO~O!U3qO~P$JxOm$qO(x$pO~O]3sO!T'|O~P',bO!T(TO!l3vO(|(SO])Uae)Uam)Uas)Uat)Uau)Uav)Uaw)Uax)Uay)Uaz)Ua!O)Ua!V)Ua!r)Ua!s)Ua!t)Ua!u)Ua!v)Ua!x)Ua!{)Ua%v)Ua&r)Ua&s)Ua(x)Ua)Z)Ua)])Ua)^)Ua)`)Ua[)Ua!X)Ua!Y)Ua![)Ua!^)Ua!_)Ua!a)Ua!b)Ua!e)Ua!f)Ua!h)Ua({)Ua(})Ua)O)Ua)[)Ua)_)Ua)a)Ua!g)Ua)q)Ua!W)UaQ)Ua!d)Ua!U)Ua#v)Ua~Om$qO!n.jO!o.jO(x$pO~O!h3zO)a3|O!T)fX~O!o4OO)WYO~P8}O)`4PO~PGYO]4UOm)QO!T$YO!{!dO%v$oO&r#WO(x)PO(|4YO)Z4RO)]4VO)^4VO~O)`4ZO)q4]O~P('fOm;nO!U4_O!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mOm;nO%v!}O(x;`O~P!8mO(|4`O~Om$qO!T(TO(x$pO(|(SO)WYO~O!l3vO~P()tO)q4bO!U&oX!h&oX~O!h4cO!U*YX~O!U4eO~Ob4gOm$qO&m!RO(x$pO~O!T(^O]&kie&kim&kis&kit&kiu&kiv&kiw&kix&kiy&kiz&ki!O&ki!V&ki!r&ki!s&ki!t&ki!u&ki!v&ki!x&ki!{&ki%v&ki&r&ki&s&ki(x&ki)Z&ki)]&ki)^&ki)`&ki[&ki!X&ki!Y&ki![&ki!^&ki!_&ki!a&ki!b&ki!e&ki!f&ki!h&ki({&ki(}&ki)O&ki)[&ki)_&ki)a&ki!g&ki)q&ki!W&kiQ&ki!d&ki!U&ki#v&ki~O(|&ki~P(+UO(|.|O~P(+UO[4jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[4jO~O[4kO~O]$PO!T$YO!V'Zi!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~OPmOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)a!ZO)cXO)ocO)pdO]#]aq#]a!T#]a!V#]a)Z#]a)]#]a)^#]a~O(x%pO)a4pO[*bP~OS(vO'f4rO(q#]O*`(uO~O*`4sO~OmnXqoXq&wX~Oe4uO%Y*YO)P/eO~Oe4uO%Y*YO)P4vO~O!h/kO[(ya~O!W4zO~O]&eO!V+pO!T%uq#v%uq)`%uq)q%uq~O]$PO!T$YO!X'Zq!Y'Zq!['Zq!^'Zq!_'Zq!a'Zq!b'Zq!e'Zq!f'Zq!h'Zq({'Zq(}'Zq)O'Zq)Z'Zq)['Zq)]'Zq)^'Zq)_'Zq)`'Zq)a'Zq!g'Zq)q'Zq['Zq!W'Zq(|'Zq!U'ZqQ'Zq!d'Zq~O!V'Zq~P(6dO!V/UO&r#WO&s$yO~P(6dO!T$YO!V)wO(})xO!U(VX!h(VX~P!KVO!h/vO!U)ya~O!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!U5WO~P&7rO!W5WO~P&7rO[5WO~P&7rO[5]O~P&7rO]5^O!h'va)V'va)a'va~O!h*TO)V)Xi)a)Xi~O]&eO!V&dO[#Qq!T#Qq!h#Qq#v#Qq)`#Qq)q#QqQ#Qq!d#Qq(|#Qq~O[riQri!dri!hri)ari)`ri~P#IyO]&eO!V+pO[riQri!dri!hri)ari)`ri~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'Tq)`'Tq!g'Tq)q'Tq['Tq!W'Tq(|'Tq!U'TqQ'Tq!d'Tq~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W'}a!h'}a~P#4YO!W5cO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h5dO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO!U)yX~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h#{i)`#{i~P#4YO]*{O!T$YO!V&dO)q*wO!h(Wa)`(Wa~O!h1nO[)kX]'dX~P%3`O)a5fO!T%qa!h%qa#v%qa)q%qa~O!h0{O!T*Sa#v*Sa)q*Sa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`5iO)a$OO~P#4YO]1[Oe!POm;fO!V1YO!{!dO%v$oO(x$zO)Z<SO)]5kO)^5kO~OQ#Pa!d#Pa!h#Pa[#Pa~P(ElO]1[Oe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V1YO!{!dO!|%TO%v$oO(x$zOQ#kX!d#kX!h#kX[#kX~Om%dO)Z1SO)]<TO)^<TO~P(FnO]&eOQ#Pa!d#Pa!h#Pa[#Pa~O!V&dO)q5oO~P(H]O(x%pOQ#dX!d#dX!h#dX[#dX~O)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P'!]O!V+pO~P(H]O]1[Ob!TOe!POm;gO|#RO!V1YO!{!dO#a#VO#b#TO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO(x;[O)WYO)Z<SO)]5kO)^5kO)a+sO[)kP~P&@lO!h1]OQ)sa!d)sa~Oq&hO)q5tOQ#`am)TX!d#`a!h#`a)a)TX~P$GhO(x-]OQ#ga!d#ga!h#ga~Oq&hO)q5tOQ#`a])eXe)eXm)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!d#`a!h#`a!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)a)eX~O#a5wO#b5wO~O]&eO!V+pO[#ki!T#ki#v#ki)`#ki)q#kiQ#ki!d#ki!h#ki)a#ki!x#ki(|#ki~O!W5yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W5yO~P!(}O!W5yO)Z5{O~P$&OO]#ji!T#ji!V#ji[#ji#v#ji)`#ji)q#jiQ#ji!d#ji!h#ji)a#ji!x#ji(|#ji~P$!WO)WYO)a5}O~P8}O!h1nO[)ka~O&r#WO&s$yO!T#qa!x#qa#v#qa(|#qa)q#qa[#qa!h#qa)`#qaQ#qa!d#qa)a#qa~P#NsO[6SO~P!(}O[)vP~P!4{O)[6YO)]6WO]#Ua!T#Ua!V#Ua)Z#Ua)^#Uas#Uat#Uau#Uav#Uaw#Uax#Uay#Uaz#Ua!l#Ua!x#Ua#T#Ua#V#Ua#p#Ua#v#Ua(|#Ua)O#Ua)q#Uab#Uae#Uam#Ua|#Ua!O#Ua!o#Ua!r#Ua!s#Ua!t#Ua!u#Ua!v#Ua!{#Ua#a#Ua#b#Ua#i#Ua#t#Ua${#Ua%c#Ua%e#Ua%k#Ua%l#Ua%o#Ua%v#Ua&m#Ua&r#Ua&s#Ua(x#Ua)W#Ua)`#Ua[#Ua!h#UaQ#Ua!d#Ua~O!x!cO]#Rq!T#Rq!V#Rq#v#Rq(|#Rq)q#Rq[#Rq!h#Rq)`#RqQ#Rq!d#Rq~O!W6_O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W6_O~P!(}O!h2UOQ)Qa!d)Qa~O)`6dO~Om-lO!TxO)q6eO~O]*{O!T$YO!V&dO!h*yO)`)xX~O)q6iO~P),eO[6kO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[6kO~O$c6mOP$_q]$_qb$_qe$_qm$_qs$_qt$_qu$_qv$_qw$_qx$_qy$_qz$_q|$_q!O$_q!T$_q!V$_q!X$_q!Y$_q!i$_q!o$_q!r$_q!s$_q!t$_q!u$_q!v$_q!x$_q!{$_q#V$_q#a$_q#b$_q#i$_q#p$_q#t$_q#v$_q$R$_q$T$_q$Y$_q$Z$_q$`$_q$e$_q$g$_q$h$_q$k$_q$m$_q$o$_q$q$_q$s$_q$u$_q$w$_q${$_q$}$_q%U$_q%_$_q%`$_q%a$_q%c$_q%e$_q%g$_q%l$_q%o$_q%v$_q%|$_q&m$_q&r$_q&s$_q'Q$_q'R$_q'V$_q'Y$_q'a$_q'b$_q(m$_q(v$_q(x$_q)W$_q)Z$_q)]$_q)^$_q)`$_q)a$_q)c$_q)o$_q)p$_q!U$_q~O)`6nO~OPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`6pO)a!ZO)cXO)ocO)pdO~P&@lO(|6rO)q*wO~P),eO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`6pO)a$OO~P#4YO[6tO~P!(}O)`6xO~O)`6yO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO(x-]O)Z-^O~O]&eO!V3PO!h%Oa)`%Oa[%Oa~O!W7PO)Z7QO~P$&OO!h3QO)`)|a~O[7TO]&eO!V3PO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xq!o$Xq!{$Xq#i$Xq#p$Xq#t$Xq#v$Xq$R$Xq$T$Xq$Y$Xq$Z$Xq${$Xq%U$Xq%c$Xq%g$Xq%o$Xq%|$Xq(m$Xq)]$Xq!U$Xq$c$Xq~P$0yOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)WYO)Z$mO)^$mO)`7VO)a!ZO)cXO)ocO)pdO~P&@lO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`7YO)a$OO~P#4YO)`7ZO~OP7[O(vQO~Om*aO)`)eX~P$GhOq&hOm)TX)`)eX~P$GhO)`7^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&Sa~P#4YO!U7`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO)`7aO~OPmO]$gOb!]Om;WO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[)kP~P&@lO!h3zO)a7eO!T)fa~O!h3zO!T)fa~O)`7jO)q7lO~P('fO)`7nO~PGYO]4UOm)QOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~O)Z7rO~O]&eO!T*vO!V7tO!h7uO#v!eO(|4YO~O)`7jO)q7wO~P)GyO]4UOm)QO!{!dO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~Oq&hO])jX!T)jX!V)jX!h)jX#v)jX(|)jX)`)jX)q)jX[)jX~O)`7jO~O!T(TO!l7}O(|(SO])Uie)Uim)Uis)Uit)Uiu)Uiv)Uiw)Uix)Uiy)Uiz)Ui!O)Ui!V)Ui!r)Ui!s)Ui!t)Ui!u)Ui!v)Ui!x)Ui!{)Ui%v)Ui&r)Ui&s)Ui(x)Ui)Z)Ui)])Ui)^)Ui)`)Ui[)Ui!X)Ui!Y)Ui![)Ui!^)Ui!_)Ui!a)Ui!b)Ui!e)Ui!f)Ui!h)Ui({)Ui(})Ui)O)Ui)[)Ui)_)Ui)a)Ui!g)Ui)q)Ui!W)UiQ)Ui!d)Ui!U)Ui#v)Ui~O(x%pO!U(hX!h(hX~O!h4cO!U*Ya~Oq&hO]*Xae*Xam*Xas*Xat*Xau*Xav*Xaw*Xax*Xay*Xaz*Xa!O*Xa!T*Xa!V*Xa!r*Xa!s*Xa!t*Xa!u*Xa!v*Xa!x*Xa!{*Xa%v*Xa&r*Xa&s*Xa(x*Xa)Z*Xa)]*Xa)^*Xa)`*Xa[*Xa!X*Xa!Y*Xa![*Xa!^*Xa!_*Xa!a*Xa!b*Xa!e*Xa!f*Xa!h*Xa({*Xa(}*Xa)O*Xa)[*Xa)_*Xa)a*Xa!g*Xa)q*Xa!W*XaQ*Xa!d*Xa(|*Xa!U*Xa#v*Xa~O!T(^O]&kqe&kqm&kqs&kqt&kqu&kqv&kqw&kqx&kqy&kqz&kq!O&kq!V&kq!r&kq!s&kq!t&kq!u&kq!v&kq!x&kq!{&kq%v&kq&r&kq&s&kq(x&kq)Z&kq)]&kq)^&kq)`&kq[&kq!X&kq!Y&kq![&kq!^&kq!_&kq!a&kq!b&kq!e&kq!f&kq!h&kq({&kq(}&kq)O&kq)[&kq)_&kq)a&kq!g&kq)q&kq!W&kqQ&kq!d&kq(|&kq!U&kq#v&kq~OPmOb%SOm;UO!T$YO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO~O]*^i!V*^i!X*^i!Y*^i![*^i!^*^i!_*^i!a*^i!b*^i!e*^i!f*^i!h*^i({*^i(}*^i)O*^i)Z*^i)[*^i)]*^i)^*^i)_*^i)`*^i)a*^i!g*^i)q*^i[*^i!W*^i(|*^i!U*^iQ*^i!d*^i~P*'YO[8SO~O!W8TO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^q)`'^q!g'^q)q'^q['^q!W'^q(|'^q!U'^qQ'^q!d'^q~P#4YO!h8UO[*bX~O[8WO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h_y)`_y!g_y)q_y[_y!W_y(|_y!U_yQ_y!d_y~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(ja!h(ja~P#4YO]$PO!T$YO!V'Zy!X'Zy!Y'Zy!['Zy!^'Zy!_'Zy!a'Zy!b'Zy!e'Zy!f'Zy!h'Zy({'Zy(}'Zy)O'Zy)Z'Zy)['Zy)]'Zy)^'Zy)_'Zy)`'Zy)a'Zy!g'Zy)q'Zy['Zy!W'Zy(|'Zy!U'ZyQ'Zy!d'Zy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^y)`'^y!g'^y)q'^y['^y!W'^y(|'^y!U'^yQ'^y!d'^y~P#4YO]&eO!V+pO!T%uy#v%uy)`%uy)q%uy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va!h(Va~P#4YO!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U#}i!h#}i~P#4YO!U8ZO~P&7rO!W8ZO~P&7rO[8ZO~P&7rO[8]O~P&7rO]&eO!V&dO[#Qy!T#Qy!h#Qy#v#Qy)`#Qy)q#QyQ#Qy!d#Qy(|#Qy~O]&eO!V+pO[rqQrq!drq!hrq)arq)`rq~O]&eOQ#Pi!d#Pi!h#Pi[#Pi~O!V+pO~P*:gOQ#nX!d#nX!h#nX[#nX~P(ElO!V&dO~P*:gOQ(PX](PXe'rXm'rXs(PXt(PXu(PXv(PXw(PXx(PXy(PXz(PX!V(PX!d(PX!h(PX!{'rX%v'rX(x'rX)Z(PX)](PX)^(PX[(PX~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_i!d#_i!h#_i[#_i~P#4YO&r#WO&s$yOQ#fi!d#fi!h#fi~O(x-]O)a1bO)q1aOQ#`X!d#`X!h#`X~O!W8bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8bO~P!(}O!T#qi!x#qi#v#qi(|#qi)q#qi[#qi!h#qi)`#qiQ#qi!d#qi)a#qi~O]&eO!V+pO~P*@cO]&[O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~P*@cO[8dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!h8eO[)vX~O[8gO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*]X!d*]X!h*]X~P#4YO)a8jOQ*[X!d*[X!h*[X~O)`8lO~O[$bi!h#{a)`#{a~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`8oO)a$OO~P#4YO[8qO~P!(}O[8qO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[8qO~O]&eO!V&dO(|8wO~O)`8xO~O]&eO!V3PO!h%Oi)`%Oi[%Oi~O!W8{O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8{O)Z8}O~P$&OO!W8{O~P!(}O]&eO!V3PO!h(Za)`(Za~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9OO)a$OO~P#4YO)`2qO~P!(}O)`9OO~OP%qO[9PO(vQO~O[9PO~O)`9QO~P%%{O#T9TO)O.WO)`9RO~O!h3zO!T)fi~O)a9XO!T'xa!h'xa~O)`9ZO)q9]O~P)GyO)`9ZO~O)`9ZO)q9aO~P('fOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P)HiO]&eO!V7tO!T!ya!h!ya#v!ya(|!ya)`!ya)q!ya[!ya~O!W9hO)Z9iO~P$&OO!T$YO!h7uO(|4YO)`9ZO)q9aO~O!T$YO~P#EtO[9lO]&eO!V7tO~O]&eO!V7tO!T&aa!h&aa#v&aa(|&aa)`&aa)q&aa[&aa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&ba~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9ZO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U&oi!h&oi~P#4YO!V/UO]']i!T']i!X']i!Y']i![']i!^']i!_']i!a']i!b']i!e']i!f']i!h']i({']i(}']i)O']i)Z']i)[']i)]']i)^']i)_']i)`']i)a']i!g']i)q']i[']i!W']i(|']i!U']iQ']i!d']i~O(x%pO)a9oO~O!h8UO[*ba~O[9qO~P&7rO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va)`#Zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_q!d#_q!h#_q[#_q~P#4YO&r#WO&s$yOQ#fq!d#fq!h#fq~O)q5tOQ#`a!d#`a!h#`a~O]&eO!V+pO!T#qq!x#qq#v#qq(|#qq)q#qq[#qq!h#qq)`#qqQ#qq!d#qq)a#qq~O!h8eO[)va~O)]6WO]&Vi!T&Vi!V&Vi)Z&Vi)[&Vi)^&Vis&Vit&Viu&Viv&Viw&Vix&Viy&Viz&Vi!l&Vi!x&Vi#T&Vi#V&Vi#p&Vi#v&Vi(|&Vi)O&Vi)q&Vib&Vie&Vim&Vi|&Vi!O&Vi!o&Vi!r&Vi!s&Vi!t&Vi!u&Vi!v&Vi!{&Vi#a&Vi#b&Vi#i&Vi#t&Vi${&Vi%c&Vi%e&Vi%k&Vi%l&Vi%o&Vi%v&Vi&m&Vi&r&Vi&s&Vi(x&Vi)W&Vi)`&Vi[&Vi!h&ViQ&Vi!d&Vi~O)`9tO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[$bq!h#{i)`#{i~P#4YO[9vO~P!(}O[9vO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9vO~O]&eO!V&dO(|9yO~O[9zO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9zO~O]&eO!V3PO!h%Oq)`%Oq[%Oq~O!W:OO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:OO~P!(}O)`6pO~P!(}O)`:PO~O)`:QO~O)O.WO)`:QO~O!h3zO!T)fq~O)a:SO!T'xi!h'xi~O!T$YO!h7uO(|4YO)`:TO)q:VO~O)`:TO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:TO)a$OO~P#4YO)`:TO)q:YO~P)GyO]&eO!V7tO!T!yi!h!yi#v!yi(|!yi)`!yi)q!yi[!yi~O!W:^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:^O)Z:`O~P$&OO!W:^O~P!(}O]&eO!V7tO!T(fa!h(fa(|(fa)`(fa)q(fa~O[:bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:bO~O[:gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:gO~O]&eO!V3PO!h%Oy)`%Oy[%Oy~O)`:hO~O)`:iO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:iO)a$OO~P#4YO!T$YO!h7uO(|4YO)`:iO)q:lO~O]&eO!V7tO!T!yq!h!yq#v!yq(|!yq)`!yq)q!yq[!yq~O!W:nO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:nO~P!(}O[:pO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:pO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:rO)a$OO~P#4YO)`:rO~O]&eO!V7tO!T!yy!h!yy#v!yy(|!yy)`!yy)q!yy[!yy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:vO)a$OO~P#4YO)`:vO~O]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(|$]X(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX~O]%WXmnXqoXq%WX!ToX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX[%WXQ%WX!d%WX~O)`%WX!W%WX(|%WX!U%WX~P+HoO]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX[oX[%WX!hoX)aoX~O)`oX)qoX~P+KPO]%WXmnXqoXq%WX!V%WX!h%WXQ%WX!d%WX[%WX~O!T%WX#v%WX)`%WX)q%WX(|%WX~P+MjOQoXQ%WX!ToX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!doX!d%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX~P+KPO]oX]%WXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX~O!ToX(|oX)`oX)qoX~P,!bOmnXqoX!h%WX)`%WX~OeoX!VoX)`%WX~P,!bOe)tO%Y)uO)P:yO~Oe)tO%Y)uO)P;OO~Oe)tO%Y)uO)P:zO~Oe$TO%Y*YO'[$VO'_$WO)P:yO~Oe$TO%Y*YO'[$VO'_$WO)P:{O~Oe$TO%Y*YO'[$VO'_$WO)P:}O~O[jX]jXsjXtjXujXvjXwjXxjXyjXzjX!VjX&rjX&sjX)ZjX)]jX)^jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX~P#1xO]ZXmhXqZXqjX!VZX!hZX)`ZX)qZX~O!TZX#vZX(|ZX~P,({OmhXqjX!hZX)WjX)`ZX)qjX~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX[ZX[jX!hjX)ajX)qjX~O)`ZX~P,*YO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!hjX&rjX&sjX({ZX(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)aZX)ajX)qZX~OQZXQjX!dZX!djX~P,,sO]jXejXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX~P#1xO[ZX[jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX)qjX~P,,sO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX)`jX~O!TjX(|jX)qjX~P,2uOejX!VjX~P,2uOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PBXOe$TO%Y*YO)P:yO~Oe$TO%Y*YO)P:zO~Oe$TO%Y*YO)P;PO~Oe$TO%Y*YO)P;QO~O]%jOe!POm%dOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!{!dO!|%TO%v$oO(x$zO)Z;kO)];lO)^;lO~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x$zO)Z;kO)];lO)^;lO~Oe$TO%Y$UO)P:zO~Oe$TO%Y$UO)P;OO~Om;TO~Om;SO~O]dXmhXqjX!TdX~Oe)tO%Y*YO)P:yO~Oe)tO%Y*YO)P:zO~Oe)tO%Y*YO)P:{O~Oe)tO%Y*YO)P:|O~Oe)tO%Y*YO)P:}O~Oe)tO%Y*YO)P;PO~Oe)tO%Y*YO)P;QO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P,8VO])TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)q)TX~Om;SO!T)TX(|)TX)`)TX~P,<UO]&wXmnXqoX!T&wX~Oe4uO%Y*YO)P<OO~Om;fO)Z<SO)]5kO)^5kO~P(FnOe!POm%dO!{!dO%v$oO(x$zO~O]1[O!V1YO)Z1SO)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P,?QO)Z;dO~Om;rO~Om;sO~Om;tO~Om;vO~Om;wO~Om;xO~Om;vO!T$YOQ)TX!d)TX!h)TX)a)TX[)TX)q)TX~P$GhOm;tO!T$YO~P$GhOm;rO!g$[O)q$[O~Om;tO!g$[O)q$[O~Om;vO!g$[O)q$[O~Om;sO[)TX!h)TX)a)TX)q)TX~P$GhOe/fO%Y*YO)P<OO~Om<PO~O)Z<dO~OV'e'h'i'g(v)c!R(xS(q%Z!Y!['je%[!i'R!f]'f*c'k(}!^!_'l'm'l~",
+  goto: "%8g*cPPPPP*d*qP*tPP.jPP5P8Q8Q;[P;[>fP?P?c?wFpMq!&v!-_P!4Y!4}!5rP!6^PPPPPPPP!6wP!8aP!9r!;[P!;bPPPPPP!;eP!;ePP!;ePP!;qPPPPPP!=s!AZP!A^PP!Az!BoPPPPP!BsP?S!DUPP?S!F]!H^!Hl!JR!KrP!K}P!L^!L^# n#$}#&e#)q#,{!H^#-VPP!H^#-^#-d#-V#-V#-gP#-k#.Y#.Y#.Y#.Y!KrP#.s#/U#1kP#2PP#3lP#3p#3x#4m#4x#7W#7`#7`#3pP#3pP#7g#7mP#7wPP#8d#9R#9s#8dP#:e#:qP#8dP#8dPP#8d#8dP#8dP#8dP#8dP#8dP#8dP#8dP#:t#7w#;bP#;wP#<^#<^#<^#<^#<k#3pP#=R#BO#BmPPPPPPPP#CeP#CsP#CsP#DP#G^#;mPP#Cm#GpP#HT#H`#Hf#Hf#Cm#I[P#3p#3p#3p#3p#3pP!L^#Iv#I}#I}#I}#JR# h#J]# h#Ja!Hl!Hl!Hl#Jd#N|!Hl?S?S?S$%u!Bo!Bo!Bo!Bo!Bo!Bo!6w!6w!6w$&YP$'u$(T!6w$(ZPP!6w$*i$*l#C[$*o;[8Q$-u$/p$1a$3P8QPP8Q$4s8QP8Q8QP8QP$7y8QP8QPP8Q$8VPPPPPPPPP*qP$;_$;e$;k$>S$@Y$@`$@v$AQ$A]$Al$Ar$CQ$DP$DW$D_$De$Dm$Dw$D}$EY$E`$Ei$Eq$E|$FS$F^$Fd$Fn$Ft$F{$G[$Gb$GhP$Gn$Gv$G}$H]$Iy$JP$JV$J^$JjPPPPPPPPPPPP$Jp$JtPPPPP%#v$*i%#y%'R%)ZPP%)h%)kPPPPPPPPPP%)w%*z%+Q%+U%,{%.Y%.{%/S%1c%1iPPP%1s%2O%2R%2X%3`%3c%3m%3w%3{%5P%5r%5x#CeP%6c%6i%6y%6|%7^%7j%7n%7t%7z$*i$*l$*l%7}%8QP%8a%8dQ#dPa(s#b(p(q(r(t/]/_4rR#dP'`mO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pU%qm%r7[Q&o!`Q(p#^d0X*S0U0V0W0Z5X5Y5Z5^8[R7[3_b}Oaewx{!g&U*v&v$k[!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}1T1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pS%bf0p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS%sm!YS&w!h#PS'^!t'aQ'j!yQ'k!zQ(p#aQ(q#^Q(r#_Q*}%mQ,]&nQ,b&pQ-k'iQ-r'tS.y(^4cQ/n)lQ0m*rQ2Y,aQ2a,hQ2t-UQ3Y-lQ4l/TQ4p/^Q5p1VQ6f2]Q7X3ZQ8k6eQ9o8UR;e1Y$|#iS!]${%S%V%]&l&m'S'Z']'d'f(d(h(k(|(})W)X)Y)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:sQ&r!dQ(j#ZQ(x#cQ)o$V[*x%g*]0s2h2o3VQ,c&qQ/V(iQ/](qQ/c(yS/q)n/WQ0z+VS4{/r/sR8Y4|'a![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p'a!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ)T#mS+V%{0{Q/z)xk4X.n3}4R4U4V7m7o7p7r7u9c9d:]Q)V#mk4W.n3}4R4U4V7m7o7p7r7u9c9d:]l)U#m.n3}4R4U4V7m7o7p7r7u9c9d:]T+V%{0{[UOwx!g&U*vW$b[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.v&|<Vaf{|!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%O%P%U%_%j%o&S&Y&d&{'O'Q'l'm'x'|(c(l)q)w*e*g*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0e0p1R1T1Y1i1j1t1x2S2k2q2r3P4Y4]4b4k5d5k5o5{6i6m6p6q6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p;j<SQ<W1[d<X&z'R'e,|-d-e-h2n3U3XW<Y&h*{2U3s^<Z!t'a'i,a-U2]6eQ<[#OT<g%{0{[VOwx!g&U*vW$c[e$g(eQ$r.|!j$s_!f!u!}#V#Z$U$V$n%W&W&[&e&o'b(j)o)u+a+f+y,^,p-P-X-v.k1]1a1n1s1u2v4O5t8e&^$|af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.mQ'u#O|(P#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fl)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S-u'w.OQ3b-{U;}(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<S^<Z!t'a'i,a-U2]6eW<]&h*{2U3sd<^&z'R'e,|-d-e-h2n3U3XQ<e1[T<g%{0{!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!v$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$S%ngnp|#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dQ'_!tz(R#R#S#T#U(Q(S(X(a,O._.`.f.g.x3f3g3h3z6X6Z7ff-b'c-[-^-a2z2{2}3Q6{6|8zQ1`+fQ1c+gQ2s-OQ3c-{Q4f.|Q5v1bR8a5w!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!x$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+f+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$U%ngnp|!t#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d|(R#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fQ3c-{R4f.|[WOwx!g&U*vW$d[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<SQ<W1[^<Z!t'a'i,a-U2]6eQ<[#O&^<_af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pd<`&z'R'e,|-d-e-h2n3U3XW<a&h*{2U3sT<g%{0{p$RT$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)r$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<Pp$ST$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)s$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<P^&g}!O$k$l%b%l;ed&k!U$v%R%n'_(R1`1c3c4fV/i)T)U4XS%[e$gQ,Y&hQ/S(eQ2w-XQ6T1uQ6a2UQ6w2vR9r8e#}!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8e#[^O[_`wx!f!g!}#O$U$f$n$u$w&U&W&[&e&o&t&z'R'e'w(T)u*b*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4O_(X#R#S#T+g3f3g3h#}ZO[wx!g!k#R#S#T%o&U&W&[&e&o&y&z&{'O'Q'R'_'e'w'{(Q(S(T(X*v*{+a+g,^,m,p,v-W-d-e-h-v-{.O.R.f.k.t.x1[1]1n2k2s3U3X3f3g3h3s6m6t8q9v9z:b:g:pQ$_YR0]*TR*V$_e0X*S0U0V0W0Z5X5Y5Z5^8[$f#{S%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)_)`)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:se0X*S0U0V0W0Z5X5Y5Z5^8['`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pe0X*S0U0V0W0Z5X5Y5Z5^8[R5_0]^(W#R#S#T+g3f3g3hY.d(Q(U(X(Y7_U3u.b.e.xS7c3v4aR9m7}^(V#R#S#T+g3f3g3h[.c(Q(U(W(X(Y7_W3t.b.d.e.xU7b3u3v4aS9U7c7}R:a9mT.r(T.td]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OQ%vnT1},S2O!jbOaenpwx{|!g#O%O%P%U%j%y&U'w'x(T*e*g*v-w.O.m.t.v0e1R1[2r5k6q;j<Sf-_'c-[-^-a2z2{2}3Q6{6|8zj4S.n3}4R4U4V7m7o7p7r7u9c9d:]r<Ug$i%f%k&u*_*y,q,{-f2g;b;c;d;y;{<Qi<h+b1S1W;k;l;z;|<R<T<b<c<d!O&`y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<Tz&cz%Q%Y%g&f'v*]*d,g.P0c0d0s1U2h2o3V5a5l6v8sS(O#Q.`n+q&Z*l+k+r+u-q/p0g1Z1f5O5b5j6P8cQ2`,f^3O-`2|3S6z7R8y9}e7s4T7i7q7y7z9`9b9j:[:mS+c&W1]Y+s&[&e*{1[3sR5}1n#w!POaegnpwx{|!g#O$i%O%P%U%f%j%k%y&U&u'w'x(T*_*e*g*v*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d`oOwx!g&U'w*v.O#U!Paeg{|#O$i%O%P%U%f%j%k&u'x*_*e*g*y+b,q,{-f0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dU%xnp-wQ+S%yS.l(T.tT4Q.m.vW+w&`+q+x1kV,P&c,Q7sQ+}&bU,P&c,Q7sQ.O'wT.Z'|.]'`![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'W!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pW1z,O.`6X6ZR2m,x!WjO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pY%Xe$g(e1x3sQ'U!nS)O#k5dQ,r&zQ,}'RS.V'|.]Q2j,sQ6u2qQ7W3XQ8r6pR9w8o'W![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'ayO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,O,U,W,s,v,|-d-e-h-n.W.X.].`/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6X6Z6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ&byS'w#O-|R1d+hS+c&W1]R5x1dQ1X+bR5q1WR1X+bT+c&W1]z&^%Z&X&[&]'n)m*i*k+b+j/u0f1R1S1W1[1r5k6Q<S<TQ&_yR1v+}!P&^y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<TQ+z&`S,R&c7sS1l+q+xQ1|,QR5|1k!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pS%|o.lS&Qq-yQ&ayQ&s!eQ'h!yQ*u%gU+Q%x%}4QS+U%z&PQ+v&_Q,_&oS,`&p'jQ,w&}S0a*],gS0w+R+SQ0y+TQ1w+}S2[,b-mQ5`0cQ5e0xQ6V1vQ6d2ZQ6g2`Q7x4TQ9^7iR:Z9`[uOwx!g&U*vQ,_&oQ-}'wQ3d-{R3i.OxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eS%|o.lS&Qq-yQ*u%gU+Q%x%}4QS+U%z&PS0a*],gS0w+R+SQ0y+TQ5`0cQ5e0xQ7x4TQ9^7iR:Z9`T,d&s,e]uOwx!g&U*v[uOwx!g&U*vQ,_&oQ,s&zQ,|'RW-g'e-d-h3UQ-}'wQ3d-{Q3i.OR7V3X[%hg$i,q,{-f2gR0t*y^$ZV!U$c$|%R<]<^Q'U!nS)e$P*{S){$Y*vQ*O$[Y*x%g*]0s2o3VQ/V(iS/q)n/WS0i*m4kS0r*w6iQ0z+VQ4[.nQ4x/kS4{/r/sS5Q/v5dQ5V/}Q6j2hU7k3}4T4]Q8Y4|Q8u6rY9[7i7l7m7v7wQ9|8wW:U9Y9]9`9aQ:e9yU:k:V:X:YR:t:lS){$Y*vT5Q/v5dZ)y$Y)z*v/v5dQ&y!hR'{#PS,l&x'yQ2d,jR6h2cxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pV$j['O-e!XkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:p!WhO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR'Y!q!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR,s&zQ&{!iQ&}!jQ'Q!lR,v&|R,t&zxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pX-g'e-d-h3U[uOwx!g&U*vQ-P'RQ-}'wS.r(T.tR3i.O[uOwx!g&U*vQ-P'RW-g'e-d-h3UT.r(T.tg-b'c-[-^-a2z2{2}3Q6{6|8zylOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pb!OOaewx{!g&U*v&|$l[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS'^!t'aQ-k'iQ2Y,aQ2t-UQ6f2]R8k6ej$TT$a%d%t;U;V;W;f;g;h;i;m;ni)t$X*Z;R;S;T;r;s;t;u;v;w;xj$TT$a%d%t;U;V;W;f;g;h;i;m;nh)t$X*Z;R;S;T;r;s;t;u;v;w;xS/f)Q<fV4u/g/h<P[uOwx!g&U*vQ-}'wR3i.O[uOwx!g&U*vT.r(T.t'`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pR7]3_[uOwx!g&U*vQ-}'wS.r(T.tR3i.O[pOwx!g&U*vQ%ynS-w'w.OT.m(T.tS%}o.lS+R%x4QR0x+SQ+W%{R5g0{S%|o.lS&Qq-yU+Q%x%}4QS+U%z&PS0w+R+SQ0y+TQ5e0xQ7x4TQ9^7iR:Z9``qOwx!g&U(T*v.tS%zn-wU&Pp.m.vQ+T%yT-y'w.OS'}#Q.`R.a(OT.Y'|.]S.Z'|.]Q9S7`R:R9TT6X1y8iR6Z1y#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&}![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&|![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pk4W.n3}4R4U4V7m7o7p7r7u9c9d:]Q4[.nS7k3}4TU9[7i7m7vS:U9Y9`R:k:X#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR4g.|Q(`#US.}(_(aS4h/O/PR8R4iQ.z(^R8P4c#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8ep$y`$f$u%Z&t'c(b(i)n*i-[/s1r5u6Q8`q)S#m%{.n0{3}4R4U4V7m7o7p7r7u9c9d:]R,Z&hR6b2U'X!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$q#tS%V%]'S'Z']'d'f(d(h(k(|(})W)X)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$]#uS%V%]'S'Z']'d'f(k(|(})W)[)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$Z#vS%V%]'S'Z']'d'f(k(|(})W)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$c#yS%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s'X![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ/W(iQ/r)nQ4|/sR9n8T']![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ(n#]R/Y(nQ#fQR(z#fU%Oa;j<Sb%We$g&h(e-X1u2U2v8eQ'b!u!Q*c%O%W'b*e*k+m,U0e0f1j2z6{7O7o8z9c9g:];b;y;z<Q<R<bS*e%P%UQ*k%ZS+m&Y1YQ,U&dQ0e*gQ0f*iQ1j+pQ2z-^S6{2{2}Q7O3PQ7o4RQ8z6|S9c7p7rQ9g7tQ:]9dQ;b%fS;y;c;dS;z<c<dQ<Q;{Q<R;|T<b1S;k[[Owx!g&U*vl$e['O(Q+a,^,m,p-W-e-v.R.f.k.xl'O!k%o&{'Q,v2k6m6t8q9v9z:b:g:p^(Q#R#S#T+g3f3g3h`+a&W&[&e*{1[1]1n3sS,^&o-{Q,m&yU,p&z'R3XS-W'_2sW-e'e-d-h3US-v'w.OQ.R'{Q.f(SS.k(T.tR.x(XQ*R$^R0Q*RQ0Z*SQ5X0UQ5Y0VQ5Z0WY5[0Z5X5Y5Z8[R8[5^Q*U$_S0^*U0_R0_*VS.g(S.fS3x.g7fR7f3zQ3{.hS7d3y3|U7h3{7d9VR9V7eQ.t(TR4^.t!|_O[wx!f!g!}#O$U$n&U&W&[&e&o&z'R'e'w(T)u*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4OU$t_$w*bU$w`$f&tR*b$uU%Pa;j<Sd*f%P*g2{6|7p9d;c;{;|<cQ*g%UQ2{-^Q6|2}Q7p4RQ9d7rQ;c%fQ;{;dQ;|<dT<c1S;kS,Q&c7sR1{,QS*o%]/xR0k*oQ1^+dR5s1^U+j&X1S<SR1e+jQ+x&`Q1k+qT1q+x1kQ8f6TR9s8fQwOS&Tw&UT&Ux*vQ,e&sR2_,eW)z$Y*v/v5dR/|)zU/w)v){0oR5R/w[*z%g%h*]2h2o3VR0u*zQ,i&wR2b,iQ-h'eQ3U-dT3W-h3UQ3R-`R7S3RQ-m'jQ2Z,bT3[-m2ZQ-V'^R2u-VS%rm7[R+P%rdnOwx!g&U'w(T*v.O.tR%wnQ0|+WR5h0|Q.]'|R3p.]Q2O,SR6[2OU*s%b*};eR0n*sS1o+s0vR6O1oQ7v4TQ9Y7iU9k7v9Y:XR:X9`$O!SO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v.|1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR&i!SQ4d.zR8Q4dQ2V,ZR6c2VS/l)d)eR4y/l^(t#b(p(q(r/]/_4rR/`(tQ8V4pR9p8VT)f$P*{!USO[wx!g!k%o&U&{'O'Q'e,v-d-e-h2k3U6m6t8q9v9z:b:g:pj${a{$m%_+o,W1i2S5{7Q8}9i:`Y%Ve$g(e1x3sY%]f$h(l)q*qQ&l!WQ&m!XQ'S!nQ'Z!rQ']!sQ'd!vQ'f!xQ(d#XQ(h#YS(k#[+_Q(|#hQ(}#kQ)W#nQ)X#sQ)Y#tQ)Z#uQ)[#vQ)]#wQ)^#xQ)_#yQ)`#zQ)a#{Q)b#|Q)c#}S)d$P*{Q)p$WQ)v$YQ)}$[Q+^&SS+l&Y1YQ,T&dQ,X&hQ,o&zQ,z'RQ-o'lQ-p'mS.T'|.]Q/Q(cS/x)w0pS0h*m4kQ0j*nQ0o*vQ0q*wQ1P+]S1h+m+pQ2R,UQ2i,sS2p,|7VQ3]-nQ3m.WQ3n.XQ4m/UQ4n/XQ4t/dQ4w/kQ4}/tQ5P/vQ5T/{Q5U/}Q5n1TQ5z1jQ6R1tQ6`2US6o2n9OQ6s2qQ6}3PQ7U3XQ7{4YQ7|4]Q8O4bQ8^5dQ8_5oQ8m6iQ8p6pQ8t6rQ8|7OS9_7l7wQ9f7tQ9u8oQ9{8wS:W9]9aQ:_9gQ:d9yS:j:V:YR:s:lR,[&hd]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4O#r$}ae!u$g%O%P%U%W%Z%f&Y&d&h'b(e*e*g*i*k+m+p,U-X-^0e0f1Y1j1u2U2v2z2{2}3P4R6{6|7O7o7p7r7t8e8z9c9d9g:];b;c;d;j;k;y;z;{;|<Q<R<b<c<dQ%vnS+i&X+jW+w&`+q+x1kU,P&c,Q7sQ1s+yT5m1S<S``Owx!g&U'w*v.OS$f[-vQ$u_b%Ze$g&h(e-X1u2U2v8e!h&t!f!}#O$U$n&W&[&e&o&z'R'e(T)u*{+a,^,p,|-P-d-e-h-{.k.t.v1[1]1n2n3U3X3s4OQ'c!uS(b#V+fQ(i#ZS)n$V(jQ*i%WQ-['bQ/s)oQ1r+yQ5u1aQ6Q1sR8`5tS(Z#R3gS([#S3hV(]#T+g3fR$`Ye0Y*S0U0V0W0Z5X5Y5Z5^8[W(U#R#S#T+gQ(_#US.b(Q(XS.h(S.fQ/P(aW1z,O.`6X6ZQ3e-{Q3r._Q3y.gQ4a.xU7_3f3g3hQ7g3zR9W7fQ.i(SR3w.fT.s(T.tdgOwx!g&U&o'w*v-{.OU$i[,^-vQ&u!fQ'n!}Q'x#OQ)m$UQ*_$n`+b&W&[&e*{1[1]1n3sQ,q&zQ,{'RY-f'e-d-h3U3XS.n(T.tQ/u)uQ1R+aS2g,p-eS2r,|-PS3}.k.vQ6q2nR7m4Od]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OR%vnQ4T.nQ7i3}Q7q4RQ7y4UQ7z4VQ9`7mU9b7o7p7rQ9j7uS:[9c9dR:m:]Z+t&[&e*{1[3spzOnpwx!g%y&U'w(T*v-w.O.m.t.v[%Qa%f1S;j;k<SU%Ye%j1[Q%gg^&f{|%k1W5k;l<TQ'v#OQ*]$ib*d%O%P%U;b;c;d<b<c<dQ,g&uQ.P'xQ0c*_[0d*e*g;y;z;{;|Q0s*yQ1U+bQ2h,qQ2o,{S3V-f2gU5a0e<Q<RQ5l1RQ6v2rR8s6qQ,S&cR9e7sS1y,O.`Q8h6XR8i6Z[%`f$h(l)q)w0pR0l*qR+e&WQ+d&WR5r1]S&Zy+}Q*l%ZU+k&X1S<SS+r&[1[W+u&]1W5k<TQ-q'nQ/p)mS0g*i*kQ1Z+bQ1f+jQ5O/uQ5b0fQ5j1RQ6P1rR8c6QR6U1uYvOwx&U*vR&v!gW%ig,q,{-fT*^$i2gT)|$Y*v[uOwx!g&U*vQ'P!kQ+O%oQ,u&{Q,y'QQ2l,vQ6l2kQ8n6mQ8v6tQ9x8qQ:c9vQ:f9zQ:o:bQ:q:gR:u:pxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eX-g'e-d-h3UQ-c'cR2y-[S-`'c-[Q2|-^Q3S-aU6z2z2{2}Q7R3QS8y6{6|R9}8zQ'`!tR-Z'a[rOwx!g&U*vS-x'w.OT.o(T.tR+X%{[sOwx!g&U*vS-z'w.OT.p(T.t[tOwx!g&U*vT.q(T.tT.['|.]X%cf%m0p1YQ/O(_R4i/PR.{(^R(g#XQ(w#bU/[(p(q(rS4o/]/_R8X4rR/_(rR4q/^",
+  nodeNames: "⚠ RawString > MacroName LineComment BlockComment PreprocDirective #include String EscapeSequence SystemLibString Identifier ) ( ArgumentList ConditionalExpression AssignmentExpression CallExpression PrimitiveType FieldExpression FieldIdentifier DestructorName TemplateMethod ScopedFieldIdentifier NamespaceIdentifier TemplateType TypeIdentifier ScopedTypeIdentifier ScopedNamespaceIdentifier :: NamespaceIdentifier TypeIdentifier TemplateArgumentList < TypeDescriptor const volatile restrict _Atomic mutable constexpr constinit consteval StructSpecifier struct MsDeclspecModifier __declspec Attribute AttributeName Identifier AttributeArgs { } [ ] UpdateOp ArithOp ArithOp ArithOp LogicOp BitOp BitOp BitOp CompareOp CompareOp CompareOp > CompareOp BitOp UpdateOp , Number CharLiteral AttributeArgs VirtualSpecifier BaseClassClause Access virtual FieldDeclarationList FieldDeclaration extern static register inline thread_local AttributeSpecifier __attribute__ PointerDeclarator MsBasedModifier __based MsPointerModifier FunctionDeclarator ParameterList ParameterDeclaration PointerDeclarator FunctionDeclarator Noexcept noexcept RequiresClause requires True False ParenthesizedExpression CommaExpression LambdaExpression LambdaCaptureSpecifier TemplateParameterList OptionalParameterDeclaration TypeParameterDeclaration typename class VariadicParameterDeclaration VariadicDeclarator ReferenceDeclarator OptionalTypeParameterDeclaration VariadicTypeParameterDeclaration TemplateTemplateParameterDeclaration template AbstractFunctionDeclarator AbstractPointerDeclarator AbstractArrayDeclarator AbstractParenthesizedDeclarator AbstractReferenceDeclarator ThrowSpecifier throw TrailingReturnType CompoundStatement FunctionDefinition MsCallModifier TryStatement try CatchClause catch LinkageSpecification Declaration InitDeclarator InitializerList InitializerPair SubscriptDesignator FieldDesignator ExportDeclaration export ImportDeclaration import ModuleName PartitionName HeaderName CaseStatement case default LabeledStatement StatementIdentifier ExpressionStatement IfStatement if ConditionClause Declaration else SwitchStatement switch DoStatement do while WhileStatement ForStatement for ReturnStatement return BreakStatement break ContinueStatement continue GotoStatement goto CoReturnStatement co_return CoYieldStatement co_yield AttributeStatement ForRangeLoop AliasDeclaration using TypeDefinition typedef PointerDeclarator FunctionDeclarator ArrayDeclarator ParenthesizedDeclarator ThrowStatement NamespaceDefinition namespace ScopedIdentifier Identifier OperatorName operator ArithOp BitOp CompareOp LogicOp new delete co_await ConceptDefinition concept UsingDeclaration enum StaticAssertDeclaration static_assert ConcatenatedString TemplateDeclaration FriendDeclaration friend union FunctionDefinition ExplicitFunctionSpecifier explicit FieldInitializerList FieldInitializer DefaultMethodClause DeleteMethodClause FunctionDefinition OperatorCast operator TemplateInstantiation FunctionDefinition FunctionDefinition Declaration ModuleDeclaration module RequiresExpression RequirementList SimpleRequirement TypeRequirement CompoundRequirement ReturnTypeRequirement ConstraintConjuction LogicOp ConstraintDisjunction LogicOp ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator TemplateFunction OperatorName StructuredBindingDeclarator ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator BitfieldClause FunctionDefinition FunctionDefinition Declaration FunctionDefinition Declaration AccessSpecifier UnionSpecifier ClassSpecifier EnumSpecifier SizedTypeSpecifier TypeSize EnumeratorList Enumerator DependentType Decltype decltype auto PlaceholderTypeSpecifier ParameterPackExpansion ParameterPackExpansion FieldIdentifier PointerExpression SubscriptExpression BinaryExpression ArithOp LogicOp LogicOp BitOp UnaryExpression LogicOp BitOp UpdateExpression CastExpression SizeofExpression sizeof CoAwaitExpression CompoundLiteralExpression NULL NewExpression new NewDeclarator DeleteExpression delete ParameterPackExpansion nullptr this UserDefinedLiteral ParamPack #define PreprocArg #if #ifdef #ifndef #else #endif #elif PreprocDirectiveName Macro Program",
+  maxTerm: 433,
+  nodeProps: [
+    ["group", -35, 1, 8, 11, 15, 16, 17, 19, 71, 72, 100, 101, 102, 104, 191, 208, 229, 242, 243, 270, 271, 272, 277, 280, 281, 282, 284, 285, 286, 287, 290, 292, 293, 294, 295, 296, "Expression", -13, 18, 25, 26, 27, 43, 255, 256, 257, 258, 262, 263, 265, 266, "Type", -19, 126, 129, 147, 150, 152, 153, 158, 160, 163, 164, 166, 168, 170, 172, 174, 176, 178, 179, 188, "Statement"],
+    ["isolate", -4, 4, 5, 8, 10, ""],
+    ["openedBy", 12, "(", 52, "{", 54, "["],
+    ["closedBy", 13, ")", 51, "}", 53, "]"]
+  ],
+  propSources: [cppHighlighting],
+  skippedNodes: [0, 3, 4, 5, 6, 7, 10, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 308, 349, 350],
+  repeatNodeCount: 43,
+  tokenData: "&AbMfR!UOX$eXY/]YZ5gZ]$e]^1g^p$epq/]qr5}rs8Zst:Ttu$euv!AWvw!Cbwx!Eqxy!Flyz!Gmz{!Hn{|!Iw|}!LX}!O!MY!O!P# m!P!Q#8a!Q!R#@T!R![$'k![!]$@f!]!^$Bn!^!_$Co!_!`%C`!`!a%Dg!a!b%HP!b!c$e!c!n%IQ!n!o%Jl!o!w%IQ!w!x%Jl!x!}%IQ!}#O%Mx#O#P& }#P#Q&3[#Q#R&5a#R#S%IQ#S#T$e#T#i%IQ#i#j&6j#j#o%IQ#o#p&8[#p#q&9]#q#r&;o#r#s&<p#s;'S$e;'S;=`/V<%lO$e,j$n[)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,f%kY)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d,U&`W'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U&{TOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,U'_P;=`<%l&Z,U'gZ'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U(_X'f,UOY&ZYZ&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,f)P])d`OY%dYZ&ZZw%dwx&Zxz%dz{)x{!P%d!P!Q)x!Q#O%d#O#P&Z#P;'S%d;'S;=`*g<%lO%d`)}U)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x`*dP;=`<%l)x,f*jP;=`<%l%d,Y*tY(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m,Y+i](wSOY*mYZ&ZZr*mrs&Zsz*mz{,b{!P*m!P!Q,b!Q#O*m#O#P&Z#P;'S*m;'S;=`-P<%lO*mS,gU(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,bS,|P;=`<%l,b,Y-SP;=`<%l*m,j-^_)d`(wSOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{.]{!P$e!P!Q.]!Q#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$ed.dX)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]d/SP;=`<%l.],j/YP;=`<%l$eMf/jb)d`(wS(p<`'f,U*c1pOX$eXY/]YZ0rZ]$e]^1g^p$epq/]qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$e<`0wT(p<`XY0rYZ0r]^0rpq0r#O#P1W<`1ZQYZ0r]^1a<`1dPYZ0rGz1rb)d`(wS(p<`'f,UOX$eXY1gYZ0rZ]$e]^1g^p$epq1gqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$eGf3PZ'f,UOY&ZYZ3rZ]&Z]^4u^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGf3y^(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGf4zX'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZMQ5nT*`1p(p<`XY0rYZ0r]^0rpq0r#O#P1WF`6[^%^#t'QQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`7e[%]#t!a8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eKz8f[)d`(uS(v=j'f,UOY%dZr%drs9[sw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d/[9eY*P#t)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dGz:^h)d`(wS'f,UOX$eXY:TZp$epq:Tqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!};x!}#O$e#O#P'b#P#T$e#T#W;x#W#X=`#X#YFz#Y#];x#]#^!)O#^#o;x#o;'S$e;'S;=`/V<%lO$eGz<Tc)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz=ke)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y>|#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz?Xe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z@j#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz@ue)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^BW#^#o;x#o;'S$e;'S;=`/V<%lO$eGzBce)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#b;x#b#cCt#c#o;x#o;'S$e;'S;=`/V<%lO$eGzDPe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#YEb#Y#o;x#o;'S$e;'S;=`/V<%lO$eGzEoc)d`(wS'e<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzGVg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#aHn#a#b;x#b#c!!n#c#o;x#o;'S$e;'S;=`/V<%lO$eGzHyg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^Jb#^#g;x#g#hMh#h#o;x#o;'S$e;'S;=`/V<%lO$eGzJme)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#ZLO#Z#o;x#o;'S$e;'S;=`/V<%lO$eGzL]c)d`(wS'f,U'l<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzMse)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y! U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz! cc)d`(wS'j<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!!ye)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!$[#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!$ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^!%x#^#o;x#o;'S$e;'S;=`/V<%lO$eGz!&Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!'f#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!'sc)d`(wS'f,U'k<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!)Zg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!*r#Z#b;x#b#c!7l#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!+Pg)d`(wS'g<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!,h#X#b;x#b#c!1[#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!,se)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!.U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!.ae)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!/r#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!0Pc)d`(wS'h<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!1ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!2x#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!3Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!4f#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!4qe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!6S#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!6ac)d`(wS'i<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!7we)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#V;x#V#W!9Y#W#o;x#o;'S$e;'S;=`/V<%lO$eGz!9ee)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#a!:v#a#o;x#o;'S$e;'S;=`/V<%lO$eGz!;Re)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#i;x#i#j!<d#j#o;x#o;'S$e;'S;=`/V<%lO$eGz!<oe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!>Q#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!>]e)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!?n#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!?{c)d`(wSV<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eF`!Ae^)d`(wS%Z#t![8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Bl[!g:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Co_)^8O)d`(wS%[#t'f,UOY$eZr$ers%dsv$evw!Dnwx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!D{[)]8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCb!E|Y)bW(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mLS!Fw[)d`(wS]Kn'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^!Gx[[r)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!H{^)Z8O)d`(wS%Z#t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!JU`)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|!KW|!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Kc[)d`!X:t(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr!Ld[!h8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Mga)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx}$e}!O!KW!O!P$e!P!Q-V!Q!_$e!_!`!Ba!`!a!Nl!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Nw[)O:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr# x^)d`(wS'f,U(}8OOY$eZr$ers%dsw$ewx*mx!O$e!O!P#!t!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#!}])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P##v!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#$R[)a8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj#%So)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#'Tx!P$e!P!Q-V!Q![#$w![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY#'[Z(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#'}![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#(Wo(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#'Tx!P*m!P!Q+d!Q![#'}![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#*bm(wS!i8O'f,UOY*mZr*mrs&Zs{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#,d_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#-c![!c*m!c!i#-c!i#O*m#O#P'b#P#T*m#T#Z#-c#Z;'S*m;'S;=`-P<%lO*mCY#-lk(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#,]x!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#/jf(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q!h*m!h!i#/a!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#Y*m#Y#Z#/a#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#1Zo)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#3ea)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#4j![!c$e!c!i#4j!i#O$e#O#P'b#P#T$e#T#Z#4j#Z;'S$e;'S;=`/V<%lO$eCj#4uk)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#,]x!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#6uh)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!h$e!h!i#6j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#Y$e#Y#Z#6j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eMf#8la)d`(wS%Z#t![8OOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{#9q{!P$e!P!Q#:g!Q!_$e!_!`!Ba!`#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$eMf#9zX)d`(wS(qMQOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]Mf#:pY)d`(wSSMQOY#:gZr#:grs#;`sw#:gwx#?Wx#O#:g#O#P#<h#P;'S#:g;'S;=`#?}<%lO#:gMb#;gW)d`SMQOY#;`Zw#;`wx#<Px#O#;`#O#P#<h#P;'S#;`;'S;=`#?Q<%lO#;`MQ#<UUSMQOY#<PZ#O#<P#O#P#<h#P;'S#<P;'S;=`#>z<%lO#<PMQ#<mUSMQOY#<PZ#O#<P#O#P#=P#P;'S#<P;'S;=`#>z<%lO#<PMQ#=UYSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c#f#<P#f#g#=t#g;'S#<P;'S;=`#>z<%lO#<PMQ#=yUSMQOY#<PZ#O#<P#O#P#>]#P;'S#<P;'S;=`#>z<%lO#<PMQ#>bWSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c;'S#<P;'S;=`#>z<%lO#<PMQ#>}P;=`<%l#<PMb#?TP;=`<%l#;`MU#?_W(wSSMQOY#?WZr#?Wrs#<Ps#O#?W#O#P#<h#P;'S#?W;'S;=`#?w<%lO#?WMU#?zP;=`<%l#?WMf#@QP;=`<%l#:gCj#@`t)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$)z#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$<_#m;'S$e;'S;=`/V<%lO$eCY#BwZ(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#Cj![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#Csp(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Bpx!O*m!O!P#Ew!P!Q+d!Q![#Cj![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#FQo(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#H[q(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#Jj_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!i#HR!i#O*m#O#P'b#P#T*m#T#Z#HR#Z;'S*m;'S;=`-P<%lO*mCY#Kru(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#Nbq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$!tq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$%Wu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$'vp)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$*T_)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$,U!R![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$+]])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$,at)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$.q#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eCj$.z])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$/|a)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$1^r)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY$3o_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![$4n![!c*m!c!i$4n!i#O*m#O#P'b#P#T*m#T#Z$4n#Z;'S*m;'S;=`-P<%lO*mCY$4wr(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx!O*m!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY$7[u(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx{*m{|#,]|}*m}!O#,]!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj$9zu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx{$e{|#3[|}$e}!O#3[!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$<hc)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$=s!R![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$>Ov)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#U$1R#U#V$1R#V#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eGz$@q^(|9b)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$e![!]$Am!]#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eFh$Ax[m:|)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$By[)`8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eM^$C|aq8O%]#t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!^$ER!^!_%=a!_!`%?z!`!a%B_!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER3h$E[_)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER!b$F^TO!`$FZ!`!a$Fm!a;'S$FZ;'S;=`$Fr<%lO$FZ!b$FrO$W!b!b$FuP;=`<%l$FZ3d$GP])d`'f,UOY$FxYZ$FZZw$Fxwx$Gxx!P$Fx!P!Q%0n!Q!`$Fx!`!a%3]!a#O$Fx#O#P%.w#P;'S$Fx;'S;=`%4W<%lO$Fx3S$G}Z'f,UOY$GxYZ$FZZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S$Hs]OY$GxYZ$IlZz$Gxz{$Mo{!P$Gx!P!Q$Mo!Q!`$Gx!`!a%$S!a#O$Gx#O#P%$u#P;'S$Gx;'S;=`%0h<%lO$Gx-h$IqZ'f,UOY$IlYZ$FZZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$JgXOz$Ilz{$FZ{!P$Il!P!Q$FZ!Q!`$Il!`!a$KS!a;'S$Il;'S;=`$Ks<%lO$Il-h$KZW$W!b'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z-h$KvP;=`<%l$Il-h$LO]'f,UOY$IlYZ$IlZ]$Il]^$Lw^!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$L|Z'f,UOY$IlYZ$IlZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il'|$MrXOY$MoYZ$FZZ!`$Mo!`!a$N_!a#O$Mo#O#P$Nf#P;'S$Mo;'S;=`%#|<%lO$Mo'|$NfO$W!bY&j'|$NiUO!`$Mo!`!a$N{!a;'S$Mo;'S;=`%#^;=`<%l% j<%lO$Mo'|% QW$W!bOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j% mWOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j%![OY&j&j%!_RO;'S% j;'S;=`%!h;=`O% j&j%!kXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l% j<%lO% j&j%#ZP;=`<%l% j'|%#aXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Mo<%lO% j'|%$PP;=`<%l$Mo3S%$]W$W!bY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z3S%$z['f,UOY$GxYZ$MoZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%%wY$W!b'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%&lY'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%'_]OY%&gYZ&ZZz%&gz{% j{!P%&g!P!Q% j!Q!`%&g!`!a%(W!a#O%&g#O#P%(w#P;'S%&g;'S;=`%,{<%lO%&g1p%(_WY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z1p%(|Y'f,UOY%&gYZ% jZ!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%)q]'f,UOY%&gYZ&ZZ]%&g]^%*j^!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%*oZ'f,UOY%&gYZ&ZZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%+g['f,UOY%&gYZ%&gZ]%&g]^%*j^!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%,`XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l%&g<%lO% j1p%-OP;=`<%l%&g3S%-W]'f,UOY$GxYZ$IlZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.UZ'f,UOY$GxYZ$IlZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.|^'f,UOY$GxYZ$GxZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%/{XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Gx<%lO% j3S%0kP;=`<%l$Gx3d%0s_)d`OY$FxYZ$IlZw$Fxwx$Gxxz$Fxz{%1r{!P$Fx!P!Q%1r!Q!`$Fx!`!a%3]!a#O$Fx#O#P%$u#P;'S$Fx;'S;=`%4W<%lO$Fx(^%1wZ)d`OY%1rYZ$FZZw%1rwx$Mox!`%1r!`!a%2j!a#O%1r#O#P$Nf#P;'S%1r;'S;=`%3V<%lO%1r(^%2sU$W!bY&j)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x(^%3YP;=`<%l%1r3d%3hY$W!bY&j)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d3d%4ZP;=`<%l$Fx3W%4e](wS'f,UOY%4^YZ$FZZr%4^rs$Gxs!P%4^!P!Q%5^!Q!`%4^!`!a%7{!a#O%4^#O#P%.w#P;'S%4^;'S;=`%8v<%lO%4^3W%5c_(wSOY%4^YZ$IlZr%4^rs$Gxsz%4^z{%6b{!P%4^!P!Q%6b!Q!`%4^!`!a%7{!a#O%4^#O#P%$u#P;'S%4^;'S;=`%8v<%lO%4^(Q%6gZ(wSOY%6bYZ$FZZr%6brs$Mos!`%6b!`!a%7Y!a#O%6b#O#P$Nf#P;'S%6b;'S;=`%7u<%lO%6b(Q%7cU$W!bY&j(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,b(Q%7xP;=`<%l%6b3W%8WY$W!bY&j(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m3W%8yP;=`<%l%4^3h%9Ta)d`(wSOY$ERYZ$IlZr$ERrs$Fxsw$ERwx%4^xz$ERz{%:Y{!P$ER!P!Q%:Y!Q!`$ER!`!a%<W!a#O$ER#O#P%$u#P;'S$ER;'S;=`%=Z<%lO$ER(b%:a])d`(wSOY%:YYZ$FZZr%:Yrs%1rsw%:Ywx%6bx!`%:Y!`!a%;Y!a#O%:Y#O#P$Nf#P;'S%:Y;'S;=`%<Q<%lO%:Y(b%;eX$W!bY&j)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.](b%<TP;=`<%l%:Y3h%<e[$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e3h%=^P;=`<%l$ERM^%=n`)d`(wS%[#t!f8O'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!_$ER!_!`%>p!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%>{_!g:t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%@X_%]#t!b8O)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%AW!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%Ai[%]#t!b8O$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e2U%Bj[Y&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Ck^)q#v)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Dt_%]#t)d`(wS!d8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`%Es!`!a%Fv!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%FQ[%]#t!b8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%GT^)d`(wS%[#t!f8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,l%H[[({Q)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf%Iac)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eMf%J{c)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eIQ%LaY)d`(v=j'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dCY%MYY(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mF`%NT]!V:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!}$e!}#O%N|#O#P'b#P;'S$e;'S;=`/V<%lO$e,l& X[)WQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eGz&!Sb'f,UOY&#[YZ&#{Z]&#[]^&%Q^!P&#[!P!Q&%t!Q![&&Y![!w&#[!w!x&'p!x#O&#[#O#P&/`#P#i&#[#i#j&+h#j#l&#[#l#m&0Y#m;'S&#[;'S;=`&3U<%lO&#[,j&#cWXd'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGz&$U^Xd(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGz&%XXXd'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&%yTXdOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,j&&aXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&&|![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'TXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'u]'f,UOY&ZZ!P&Z!P!Q&x!Q![&(n![!c&Z!c!i&(n!i#O&Z#O#P'b#P#T&Z#T#Z&(n#Z;'S&Z;'S;=`'[<%lO&Z,j&(s]'f,UOY&ZZ!P&Z!P!Q&x!Q![&)l![!c&Z!c!i&)l!i#O&Z#O#P'b#P#T&Z#T#Z&)l#Z;'S&Z;'S;=`'[<%lO&Z,j&)q]'f,UOY&ZZ!P&Z!P!Q&x!Q![&*j![!c&Z!c!i&*j!i#O&Z#O#P'b#P#T&Z#T#Z&*j#Z;'S&Z;'S;=`'[<%lO&Z,j&*o]'f,UOY&ZZ!P&Z!P!Q&x!Q![&+h![!c&Z!c!i&+h!i#O&Z#O#P'b#P#T&Z#T#Z&+h#Z;'S&Z;'S;=`'[<%lO&Z,j&+m]'f,UOY&ZZ!P&Z!P!Q&x!Q![&,f![!c&Z!c!i&,f!i#O&Z#O#P'b#P#T&Z#T#Z&,f#Z;'S&Z;'S;=`'[<%lO&Z,j&,k]'f,UOY&ZZ!P&Z!P!Q&x!Q![&-d![!c&Z!c!i&-d!i#O&Z#O#P'b#P#T&Z#T#Z&-d#Z;'S&Z;'S;=`'[<%lO&Z,j&-i]'f,UOY&ZZ!P&Z!P!Q&x!Q![&.b![!c&Z!c!i&.b!i#O&Z#O#P'b#P#T&Z#T#Z&.b#Z;'S&Z;'S;=`'[<%lO&Z,j&.g]'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![!c&Z!c!i&#[!i#O&Z#O#P'b#P#T&Z#T#Z&#[#Z;'S&Z;'S;=`'[<%lO&Z,j&/gZXd'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&0_]'f,UOY&ZZ!P&Z!P!Q&x!Q![&1W![!c&Z!c!i&1W!i#O&Z#O#P'b#P#T&Z#T#Z&1W#Z;'S&Z;'S;=`'[<%lO&Z,j&1]]'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&2]]Xd'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&3XP;=`<%l&#[Cr&3g]!W7^)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P#Q&4`#Q;'S$e;'S;=`/V<%lO$e-d&4k[)Vx)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&5n^)d`(wS%[#t'f,U!_8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf&6ye)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q!Y%IQ!Y!Z%Jl!Z![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eCj&8g[!T8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&9j`)d`(wS%[#t'f,U!^8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P#p$e#p#q&:l#q;'S$e;'S;=`/V<%lO$eF`&:y[)[8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^&;z[!Ur)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e/j&<}e)d`(wS%[#t'RQ'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&>ie)d`(wS'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&@Vc)d`(wSeY'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![&?z![!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e",
+  tokenizers: [rawString, fallback, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, new LocalTokenGroup("j~RQYZXz{^~^O(s~~aP!P!Qd~iO(t~~", 25, 356)],
+  topRules: { "Program": [0, 307] },
+  dynamicPrecedences: { "17": 1, "65": 1, "87": 1, "94": 1, "119": 1, "184": 1, "187": -10, "240": -10, "241": 1, "244": -1, "246": -10, "247": 1, "262": -1, "267": 2, "268": 2, "306": -10, "371": 3, "425": 1, "426": 3, "427": 1, "428": 1 },
+  specialized: [{ term: 362, get: (value) => spec_identifier2[value] || -1 }, { term: 33, get: (value) => spec_[value] || -1 }, { term: 66, get: (value) => spec_templateArgsEnd[value] || -1 }, { term: 369, get: (value) => spec_scopedIdentifier[value] || -1 }],
+  tokenPrec: 24852
+});
+
+// src/definition-search.ts
 var import_obsidian19 = require("obsidian");
+function coversCall(ref, call) {
+  return sameRevision(ref, call) && ref.path === call.path && ref.start <= call.start && ref.end >= call.end;
+}
+function header(text, node) {
+  return text.slice(node.from, node.getChild("DeclarationList")?.from ?? node.to).trim().replace(/\s+/g, " ");
+}
+function sourceDefinitions(ref, lines, name3) {
+  const text = lines.join("\n"), rust = /\.rs$/i.test(ref.path);
+  if (!text.includes(name3)) return [];
+  const tree = (rust ? parser : parser2).parse(text), results = [];
+  const starts = [0];
+  for (let i = 0; i < lines.length - 1; i++) starts.push(starts[i] + lines[i].length + 1);
+  const line = (offset) => {
+    let lo = 0, hi = starts.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (starts[mid] <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  tree.iterate({ enter(cursor) {
+    if (rust ? cursor.name !== "FunctionItem" : cursor.name !== "FunctionDefinition" && cursor.name !== "Declaration") return;
+    const node = cursor.node;
+    let id, owner = "";
+    if (rust) {
+      id = node.getChild("BoundIdentifier");
+      const container = node.parent?.parent;
+      if (container && ["TraitItem", "ImplItem"].includes(container.name)) owner = header(text, container);
+    } else {
+      if (node.parent?.name !== "Program") return;
+      let item = node;
+      while (item.getChild("PointerDeclarator")) item = item.getChild("PointerDeclarator");
+      id = item.getChild("FunctionDeclarator")?.getChild("Identifier") ?? null;
+    }
+    if (!id || text.slice(id.from, id.to).replace(/^r#/, "") !== name3) return;
+    const body = node.getChild(rust ? "Block" : "CompoundStatement");
+    if (body ? text[body.to - 1] !== "}" : text[node.to - 1] !== ";") return;
+    const start2 = line(node.from), end2 = line(node.to - 1);
+    results.push({
+      ref: fileRange(ref, start2, end2),
+      owner,
+      declaration: !body,
+      preview: lines.slice(start2 - 1, Math.min(end2, start2 + 8)).join("\n").slice(0, 1400)
+    });
+  } });
+  return results;
+}
+function receiverHint(lines, call, name3) {
+  if (!/\.rs$/i.test(call.path) || !/^\w+$/.test(name3)) return;
+  const expr = lines.slice(call.start - 1, call.end).join(" ");
+  const field = new RegExp("\\bself\\s*\\.\\s*(\\w+)\\s*\\.\\s*" + name3 + "\\s*\\(").exec(expr)?.[1];
+  if (!field) return;
+  const text = lines.join("\n"), types = /* @__PURE__ */ new Set();
+  parser.parse(text).iterate({ enter(cursor) {
+    if (cursor.name !== "FieldDeclaration") return;
+    const node = cursor.node, id = node.getChild("FieldIdentifier");
+    if (!id || text.slice(id.from, id.to) !== field) return;
+    const type2 = text.slice(id.to, node.to);
+    const match = /\bdyn\s+([\w:]+)/.exec(type2) ?? /:\s*(?:&\s*)?([\w:]+)/.exec(type2);
+    if (match) types.add(match[1].split("::").pop());
+  } });
+  if (types.size !== 1) return;
+  const type = [...types][0];
+  const crate = new RegExp("^\\s*use\\s+(\\w+)::" + type + "\\s*;", "m").exec(text)?.[1];
+  return { type, crate: crate || field };
+}
+function sourceFile(call, path) {
+  if (path.includes("\\") || /[\x00-\x1f]/.test(path)) return;
+  const base = call.url.split("/blob/")[0] + "/blob/" + call.sha + "/";
+  return parseRef(base + path.split("/").map(encodeURIComponent).join("/") + "#L1") ?? void 0;
+}
+async function githubTree(call) {
+  const response = await (0, import_obsidian19.requestUrl)({ url: "https://api.github.com/repos/" + call.repo + "/git/trees/" + call.sha + "?recursive=1", throw: false });
+  if (response.status !== 200) throw Error("GitHub 目录请求失败（HTTP " + response.status + "）");
+  const data = JSON.parse(response.text);
+  const paths = data.tree.filter((row) => row.type === "blob" && typeof row.path === "string" && row.size <= 1024 * 1024).map((row) => row.path);
+  return { paths, warning: data.truncated ? "GitHub 返回的文件列表不完整。" : "" };
+}
+async function definitionPlan(store, call, name3, known, filter = "") {
+  if (!/^[A-Za-z_]\w*$/.test(name3)) throw Error("请输入函数名，例如 save_vm。");
+  const map = store.local?.mapping(call.repo), internal = call.repo.startsWith("local:");
+  if (internal && !map) throw Error("请先绑定本机 Git 仓库。");
+  const rust = /\.rs$/i.test(call.path);
+  const lines = await store.get(call).catch(() => []);
+  const hint = receiverHint(lines, call, name3);
+  const dir = call.path.slice(0, call.path.lastIndexOf("/") + 1);
+  const includes = new Set(lines.flatMap((s) => s.match(/^\s*#\s*include\s*[<"]([^>"]+)/)?.[1] ?? []));
+  const related = /* @__PURE__ */ new Set();
+  if (!rust) for (const file2 of includes) {
+    for (const base of [dir, "include/", ""]) {
+      related.add(base + file2);
+      related.add(base + file2.replace(/\.h$/, ".c"));
+    }
+  }
+  let paths, warning = "", source = "本地 Git";
+  if (map) {
+    try {
+      paths = await gitDefinitionFiles(call, map, name3);
+    } catch (e) {
+      if (internal || !map.fallback) throw e;
+    }
+  }
+  if (!paths) {
+    source = "GitHub";
+    try {
+      ({ paths, warning } = await githubTree(call));
+    } catch (e) {
+      warning = (e instanceof Error ? e.message : "无法读取 GitHub 目录") + "，仅检查已知路径。";
+      paths = [...related];
+      const prefix3 = call.path.match(/^((?:.*\/)?crates\/).+\/src\//)?.[1];
+      if (prefix3 && hint?.crate && !["self", "crate", "super"].includes(hint.crate)) {
+        const dir2 = prefix3 + hint.crate + "/src/", lib = sourceFile(call, dir2 + "lib.rs");
+        if (lib) {
+          paths.push(lib.path);
+          const root2 = await store.get(lib).catch(() => []);
+          for (const match of root2.join("\n").matchAll(/^\s*pub\s+mod\s+(\w+)\s*;/gm)) {
+            paths.push(dir2 + match[1] + "/mod.rs", dir2 + match[1] + ".rs");
+          }
+        }
+      }
+    }
+  }
+  const knownSet = new Set(known);
+  const score = (path) => {
+    if (knownSet.has(path)) return 0;
+    if (hint && path.split("/").includes(hint.crate)) return /\/(mod|lib)\.rs$/.test(path) ? 1 : 2;
+    if (related.has(path)) return 2;
+    if (path.startsWith(dir) && !path.slice(dir.length).includes("/")) return 3;
+    if (path.includes(name3.split("_")[0])) return 5;
+    return 6;
+  };
+  const files = [.../* @__PURE__ */ new Set([...known, ...paths])].filter((path) => path !== call.path && path.includes(filter) && (rust ? /\.rs$/i : /\.[ch]$/i).test(path)).map((path) => ({ path, rank: score(path) })).sort((a4, b) => a4.rank - b.rank).map((x) => x.path);
+  const results = call.path.includes(filter) ? sourceDefinitions(call, lines, name3).filter((hit) => !coversCall(hit.ref, call)) : [];
+  let done = 0, failed = lines.length ? 0 : 1;
+  return {
+    source,
+    hint,
+    results,
+    warning,
+    total: files.length,
+    get done() {
+      return done;
+    },
+    get failed() {
+      return failed;
+    },
+    async more(active, progress) {
+      let next = done;
+      const limit = Math.min(files.length, done + (source === "GitHub" ? 24 : 64));
+      const worker = async () => {
+        while (next < limit && active()) {
+          const ref = sourceFile(call, files[next++]);
+          if (ref) try {
+            const content2 = await store.get(ref);
+            if (!active()) return;
+            results.push(...sourceDefinitions(ref, content2, name3));
+          } catch {
+            failed++;
+          }
+          done++;
+          progress();
+        }
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
+    }
+  };
+}
+
+// src/definition-picker.ts
+function definitionReview(host, call) {
+  const row = host.createEl("label", { cls: "co-range-confirm co-recursion" });
+  const box = row.createEl("input", { type: "checkbox" }), caption = row.createSpan();
+  let last = "";
+  row.hidden = true;
+  return (ref, title = "", path = "", submit = false) => {
+    const key3 = ref && coversCall(ref, call.ref) ? JSON.stringify([ref.url, title, path]) : "";
+    if (key3 !== last) {
+      box.checked = false;
+      last = key3;
+    }
+    row.hidden = !key3;
+    if (!key3 || !ref) return true;
+    caption.textContent = "目标 " + title + " " + label(ref) + " 包含调用点 " + call.title + " " + label(call.ref) + "。我确认要关联到外层函数（例如递归调用）。";
+    if (submit && !box.checked) {
+      new import_obsidian20.Notice("目标包含调用点，请核对后勾选确认，或选择其他定义。");
+      box.focus();
+    }
+    return box.checked;
+  };
+}
+function definitionPicker(root2, store, call, notes2, choose, live) {
+  const tools = root2.createDiv("co-repo-tools");
+  const query = tools.createEl("input", { type: "text", cls: "co-repo-name", attr: { "aria-label": "查找函数名", placeholder: "函数名" } });
+  const symbol = (title) => title.match(/([A-Za-z_]\w*)\s*(?:\([^()]*\))?\s*$/)?.[1];
+  query.value = symbol(call.title) ?? "";
+  const filter = tools.createEl("input", { type: "text", cls: "co-repo-filter", attr: { "aria-label": "限定源码路径", placeholder: "路径包含（可选）" } });
+  const start2 = tools.createEl("button", { type: "button", cls: "co-repo-search", text: "查找仓库定义" });
+  const status = root2.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
+  const list = root2.createDiv("co-repo-results");
+  const more = root2.createEl("button", { type: "button", cls: "co-repo-more", text: "继续查找" });
+  let generation = 0;
+  const reset = () => {
+    generation++;
+    list.empty();
+    more.hidden = true;
+    const local = store.local?.mapping(call.ref.repo);
+    status.textContent = call.ref.repo + " · " + call.ref.sha.slice(0, 8) + " · " + (local ? local.fallback ? "优先本地 Git，允许回退 GitHub" : "仅本地 Git" : call.ref.repo.startsWith("local:") ? "请绑定本机 Git 仓库" : "GitHub · 可在「配置本机 Git 仓库与编辑器」绑定本地目录");
+  };
+  reset();
+  query.oninput = filter.oninput = reset;
+  query.onkeydown = filter.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      start2.click();
+    }
+  };
+  start2.onclick = async () => {
+    const name3 = query.value.trim().replace(/\(\)$/, ""), token = ++generation;
+    const active = () => live() && generation === token;
+    list.empty();
+    more.hidden = true;
+    status.textContent = "正在查找 " + name3 + "()…";
+    try {
+      const available = (await notes2()).filter((n) => sameRevision(n.entry.ref, call.ref));
+      if (!active()) return;
+      const known = available.filter((n) => symbol(n.entry.title) === name3).map((n) => n.entry.ref.path);
+      const plan = await definitionPlan(store, call.ref, name3, known, filter.value.trim());
+      const draw = () => {
+        list.empty();
+        const groups = /* @__PURE__ */ new Map();
+        const rows = plan.results.map((hit) => {
+          const matches = available.filter((n) => identicalRange(n.entry.ref, hit.ref));
+          const related = plan.hint && new RegExp("\\b(?:impl|trait)\\s+" + plan.hint.type + "\\b").test(hit.owner);
+          const group = hit.declaration ? "声明" : plan.hint ? related ? plan.hint.type + " 的实现" : "其他同名定义" : "函数定义";
+          const rank2 = hit.declaration ? 2 : !plan.hint || related ? 0 : 1;
+          return { hit, matches, group, rank: rank2 };
+        }).sort((a4, b) => a4.rank - b.rank || b.matches.length - a4.matches.length || a4.hit.ref.path.localeCompare(b.hit.ref.path));
+        for (const { hit, matches, group } of rows) {
+          let section = groups.get(group);
+          if (!section) {
+            section = list.createDiv();
+            section.createEl("strong", { text: group });
+            groups.set(group, section);
+          }
+          const row = section.createDiv("co-repo-hit");
+          const detail = row.createEl("details");
+          detail.createEl("summary", { text: (hit.owner || name3 + "()") + " · " + hit.ref.path + " " + label(hit.ref) });
+          detail.createEl("pre", { text: hit.preview + (hit.ref.end - hit.ref.start >= 9 ? "\n…" : "") });
+          for (const node of matches) {
+            const reuse = row.createEl("button", { type: "button", text: "复用 " + node.entry.title, cls: "co-repo-reuse" });
+            reuse.title = node.path;
+            reuse.onclick = () => choose(hit.ref, node);
+          }
+          if (!matches.length) row.createEl("button", { type: "button", text: "选择源码", cls: "co-repo-pick" }).onclick = () => choose(hit.ref);
+        }
+      };
+      const batch = async () => {
+        if (!active()) return;
+        more.hidden = true;
+        const progress = () => {
+          if (active()) status.textContent = plan.source + " · 已检查 " + plan.done + "/" + plan.total + " 个其他文件";
+        };
+        progress();
+        await plan.more(active, progress);
+        if (!active()) return;
+        draw();
+        more.hidden = plan.done >= plan.total;
+        status.textContent = plan.source + " · " + call.ref.sha.slice(0, 8) + " · " + plan.results.length + " 个候选 · 已检查 " + plan.done + "/" + plan.total + " 个其他文件" + (plan.failed ? " · " + plan.failed + " 个路径读取失败" : "") + "。" + plan.warning + " 展开查看源码，选好后点「继续」。";
+      };
+      more.onclick = () => void batch();
+      await batch();
+    } catch (e) {
+      if (active()) status.textContent = e instanceof Error ? e.message : "无法查找仓库定义。";
+    }
+  };
+}
+
+// src/definitions.ts
+var import_obsidian21 = require("obsidian");
 function filePath(view) {
-  return view.state.field(import_obsidian19.editorInfoField, false)?.file?.path || "";
+  return view.state.field(import_obsidian21.editorInfoField, false)?.file?.path || "";
 }
 var canDefine = definitionNode;
 async function editorForFile(app, file2, source) {
@@ -10667,7 +15231,7 @@ async function resolveTarget(app, source, target) {
   return { view, entry };
 }
 var DefinitionModal = class extends CodeOutlineModal {
-  constructor(host, store, call, entries, apply, index, view, navigate) {
+  constructor(host, store, call, entries, apply, index, view, navigate, proposed) {
     super(host);
     this.host = host;
     this.store = store;
@@ -10677,6 +15241,7 @@ var DefinitionModal = class extends CodeOutlineModal {
     this.index = index;
     this.view = view;
     this.navigate = navigate;
+    this.proposed = proposed;
     this.live = false;
   }
   onOpen() {
@@ -10692,18 +15257,24 @@ var DefinitionModal = class extends CodeOutlineModal {
     select.createEl("option", { text: "选择本篇笔记中的函数或旧版节点" }).value = "";
     for (const entry of this.entries) {
       if (!canDefine(entry) || entry.id === call.id) continue;
-      select.createEl("option", { text: entry.title + " · " + entry.ref.path + " " + label(entry.ref) + " · " + entry.id }).value = entry.id;
+      const warning = coversCall(entry.ref, call.ref) ? "（包含调用点）" : "";
+      select.createEl("option", { text: entry.title + warning + " · " + entry.ref.path + " " + label(entry.ref) + " · " + entry.id }).value = entry.id;
     }
     const input = root2.createEl("label", { text: "源码永久链接或 Obsidian 块引用" }).createEl("input", { type: "text", cls: "co-definition-input" });
     input.placeholder = "https://github.com/…#L123 或 [[VFS#^co-001]]";
     const info = root2.createDiv({ cls: "co-parent-help" });
     const suggestions = root2.createDiv("co-ref-actions");
+    const review = definitionReview(root2, call);
     let candidates = [];
     let picked;
     const update = () => {
       const ref = parseRef(input.value.trim());
+      const link = targetParts(/^\[\[([^\]|]+)/.exec(input.value.trim())?.[1] || "");
+      const path = link?.file ? this.host.metadataCache?.getFirstLinkpathDest(link.file, this.view ? filePath(this.view) : "")?.path : this.view ? filePath(this.view) : "";
+      const chosen = picked ?? (link ? candidates.find((n) => n.path === path && n.entry.id === link.id) : void 0);
+      review(chosen?.entry.ref, chosen?.entry.title, chosen ? chosen.path + "#" + chosen.entry.id : "");
       suggestions.empty();
-      const same = candidates.filter((n) => ref ? identicalRange(n.entry.ref, ref) : n.entry.title === call.title && n.entry.ref.repo.toLowerCase() === call.ref.repo.toLowerCase() && n.entry.ref.sha === call.ref.sha);
+      const same = candidates.filter((n) => !coversCall(n.entry.ref, call.ref) && (ref ? identicalRange(n.entry.ref, ref) : n.entry.title === call.title && n.entry.ref.repo.toLowerCase() === call.ref.repo.toLowerCase() && n.entry.ref.sha === call.ref.sha));
       if (same.length && (!input.value || ref) && this.index && this.view) {
         suggestions.createSpan({ text: ref ? "相同源码范围" : "同版本同名候选" });
         for (const n of same.slice(0, 6)) {
@@ -10719,7 +15290,7 @@ var DefinitionModal = class extends CodeOutlineModal {
           };
         }
       }
-      info.textContent = ref ? "将预览 " + ref.path + " " + label(ref) + "，确认后新增函数定义节点。" : "复用已有节点时，所有调用点共用同一份分析。";
+      info.textContent = ref ? "将预览 " + ref.path + " " + label(ref) + "，确认后新增函数定义节点。" : chosen ? "将关联 " + chosen.entry.title + " · " + chosen.entry.ref.path + " " + label(chosen.entry.ref) : "复用已有节点时，所有调用点共用同一份分析。";
     };
     input.oninput = () => {
       picked = void 0;
@@ -10734,13 +15305,30 @@ var DefinitionModal = class extends CodeOutlineModal {
     update();
     if (this.index && this.view) {
       const index = this.index, view = this.view;
-      void index.refresh(view).then((snapshot) => {
+      const ready = index.refresh(view).then((snapshot) => {
         if (!this.live) return;
         candidates = snapshot.nodes.filter((n) => !n.duplicateId && canDefine(n.entry) && !(n.path === filePath(view) && n.entry.id === call.id));
         update();
       }).catch(() => {
         if (this.live) info.textContent = "无法读取已有定义，请重试。";
       });
+      const choose = (ref, node) => {
+        const target = node && index.target(node, filePath(view));
+        if (node && !target) {
+          new import_obsidian21.Notice("无法建立可靠的笔记块引用，请检查笔记路径。");
+          return;
+        }
+        picked = node;
+        select.value = "";
+        input.value = target ? "[[" + target + "]]" : ref.url;
+        update();
+      };
+      if (this.proposed) choose(this.proposed.entry.ref, this.proposed);
+      if (supportsStructure(call.ref.path))
+        definitionPicker(root2, this.store, call, async () => {
+          await ready;
+          return candidates;
+        }, choose, () => this.live);
       const browse = root2.createEl("button", { type: "button", cls: "co-global-definition", text: "在所有笔记中查找已有定义" });
       browse.onclick = () => {
         const draft = parseRef(input.value.trim());
@@ -10786,10 +15374,10 @@ var DefinitionModal = class extends CodeOutlineModal {
         lookup.disabled = true;
         const previous = input.value;
         try {
-          const name2 = /^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(call.title)?.[1];
+          const name3 = /^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(call.title)?.[1];
           const lines = await this.store.get(call.ref);
           if (!this.live || input.value !== previous) return;
-          const found = name2 ? localFunctions(lines, name2, call.ref.path) : [];
+          const found = name3 ? localFunctions(lines, name3, call.ref.path) : [];
           if (found.length !== 1) {
             info.textContent = "未找到唯一、明确的同文件定义。请粘贴永久链接或选择已有节点。";
             return;
@@ -10817,14 +15405,14 @@ var DefinitionModal = class extends CodeOutlineModal {
       const target = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts2 = target && targetParts(target);
       if (!target || !parts2) {
-        new import_obsidian19.Notice("请粘贴完整永久链接或带块 ID 的双链。");
+        new import_obsidian21.Notice("请粘贴完整永久链接或带块 ID 的双链。");
         return;
       }
       if (!this.view || !this.index) return;
       const from = filePath(this.view);
       const path = parts2.file ? this.host.metadataCache?.getFirstLinkpathDest(parts2.file, from)?.path : from;
       if (!path) {
-        new import_obsidian19.Notice("没有找到关联笔记，请重新选择。");
+        new import_obsidian21.Notice("没有找到关联笔记，请重新选择。");
         return;
       }
       confirm.disabled = true;
@@ -10839,9 +15427,10 @@ var DefinitionModal = class extends CodeOutlineModal {
         if (!dest || !canDefine(dest.entry)) throw Error("请选择已存在的定义节点。");
         if (picked && (picked.path !== dest.path || picked.entry.id !== dest.entry.id || picked.entry.ref.url !== dest.entry.ref.url))
           throw Error("选择的定义已变化，请重新选择。");
+        if (!review(dest.entry.ref, dest.entry.title, dest.path + "#" + dest.entry.id, true)) return;
         submit({ type: "existing", target });
       } catch (e) {
-        if (this.live) new import_obsidian19.Notice(String(e));
+        if (this.live) new import_obsidian21.Notice(String(e));
       } finally {
         confirm.disabled = false;
       }
@@ -10861,13 +15450,13 @@ var DefinitionModal = class extends CodeOutlineModal {
 };
 
 // src/proof.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 var ProofModal = class extends CodeOutlineModal {
-  constructor(app, store, ref, heading3, note2 = "") {
+  constructor(app, store, ref, heading4, note2 = "") {
     super(app);
     this.store = store;
     this.ref = ref;
-    this.heading = heading3;
+    this.heading = heading4;
     this.note = note2;
   }
   onOpen() {
@@ -10876,7 +15465,7 @@ var ProofModal = class extends CodeOutlineModal {
     box.createEl("h3", { text: this.heading });
     box.createDiv({ text: this.note });
     box.createEl("code", { text: this.ref.url });
-    box.createEl("button", { text: "复制位置" }).onclick = () => void navigator.clipboard.writeText(this.ref.url).catch((e) => new import_obsidian20.Notice(String(e)));
+    box.createEl("button", { text: "复制位置" }).onclick = () => void navigator.clipboard.writeText(this.ref.url).catch((e) => new import_obsidian22.Notice(String(e)));
     this.dispose = renderPreview(box.createDiv("co-proof-body"), this.ref, this.store);
   }
   onClose() {
@@ -10912,7 +15501,7 @@ var CandidateReview = class extends CodeOutlineModal {
     this.load();
   }
   load(id) {
-    void this.draw(id).catch((e) => new import_obsidian21.Notice(String(e), 9e3));
+    void this.draw(id).catch((e) => new import_obsidian23.Notice(String(e), 9e3));
   }
   // Live editors and cached file stamps can both hide external edits. Check
   // only the notes involved in this decision, without saving other editors.
@@ -11047,7 +15636,7 @@ var CandidateReview = class extends CodeOutlineModal {
         draft.checked = check.checked = false;
       };
       controls.createEl("button", { text: "查看依据" }).onclick = () => {
-        if (!draft.evidence) return new import_obsidian21.Notice("请先配对赋值依据。");
+        if (!draft.evidence) return new import_obsidian23.Notice("请先配对赋值依据。");
         const ref = batch.items[+draft.evidence].ref;
         new ProofModal(this.app, this.store, ref, location(ref)).open();
       };
@@ -11165,7 +15754,7 @@ var CandidateReview = class extends CodeOutlineModal {
           if (choices.length && origin2) await verify2(await writingIntent(batch, origin2, choices, catalog, results, proofHash));
         }
         await delivery.save(next);
-        new import_obsidian21.Notice(next.state + " · " + batch.id);
+        new import_obsidian23.Notice(next.state + " · " + batch.id);
         if (live()) this.load(batch.id);
       } catch (e) {
         status.textContent = String(e) + (dispatched ? " 写入已发出，请重新核对回执。" : "");
@@ -11182,7 +15771,7 @@ var CandidateReview = class extends CodeOutlineModal {
 };
 
 // src/organize.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 var Favorites = class {
   constructor(app) {
     this.key = "favorites:" + noteScope(app, "nodes");
@@ -11211,7 +15800,7 @@ var Favorites = class {
       if (this.session || !window.localStorage) throw Error();
       writeState(window.localStorage, this.key, JSON.stringify(list));
     } catch {
-      new import_obsidian22.Notice("本机存储不可用，收藏更改只在本次会话有效。");
+      new import_obsidian24.Notice("本机存储不可用，收藏更改只在本次会话有效。");
       this.session = list;
     }
     this.onChange?.();
@@ -11219,7 +15808,7 @@ var Favorites = class {
   toggle(node) {
     const old = this.read().find((f) => f.path === node.path && f.id === node.entry.id && f.url === node.entry.ref.url);
     this.replace(old, old ? void 0 : node);
-    new import_obsidian22.Notice(old ? "已取消收藏" : "已收藏 · " + node.entry.title);
+    new import_obsidian24.Notice(old ? "已取消收藏" : "已收藏 · " + node.entry.title);
   }
 };
 var FavoritesModal = class extends CodeOutlineModal {
@@ -11266,7 +15855,7 @@ var FavoritesModal = class extends CodeOutlineModal {
         const item = row.createEl("button", { cls: "co-index-result", text: node ? [node.entry.title, statusLabel(node.entry.status), node.path, node.entry.note].filter(Boolean).join(" · ") : f.path + "#^" + f.id + " · " + error });
         item.disabled = !node;
         item.title = f.url;
-        item.onclick = () => void this.visit(node).then(() => this.close(), (e) => new import_obsidian22.Notice(String(e)));
+        item.onclick = () => void this.visit(node).then(() => this.close(), (e) => new import_obsidian24.Notice(String(e)));
         if (!node) row.createEl("button", { text: "修复" }).onclick = () => {
           new IndexModal(this.host, "重新选择收藏目标", this.load, async (target) => {
             const fresh = await this.load();
@@ -11281,7 +15870,7 @@ var FavoritesModal = class extends CodeOutlineModal {
             this.favorites.replace(f);
             render();
           } catch (e) {
-            new import_obsidian22.Notice(String(e));
+            new import_obsidian24.Notice(String(e));
           }
         };
       }
@@ -11291,7 +15880,7 @@ var FavoritesModal = class extends CodeOutlineModal {
     void this.load().then((s) => {
       snapshot = s;
       render();
-    }).catch((e) => new import_obsidian22.Notice(String(e)));
+    }).catch((e) => new import_obsidian24.Notice(String(e)));
   }
 };
 function batchEdit(tree, ids2, status, parent) {
@@ -11369,14 +15958,14 @@ var BatchModal = class extends CodeOutlineModal {
         const plan = batchEdit(this.tree, ids2, status.value, parent.value);
         if (this.apply(plan)) this.close();
       } catch (e) {
-        new import_obsidian22.Notice(String(e));
+        new import_obsidian24.Notice(String(e));
       }
     };
   }
 };
 
 // src/structure-graph-view.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 
 // src/structure-graph.ts
 var structural = ["内嵌", "指针", "保护", "依赖"];
@@ -11390,7 +15979,7 @@ var StructureGraph = class {
     for (const n of nodes) {
       const d = valid2(n);
       if (!d || !d.field) continue;
-      const parent = catalog.ancestors(n).find((a3) => declaration(a3.entry));
+      const parent = catalog.ancestors(n).find((a4) => declaration(a4.entry));
       const type = parent && valid2(parent);
       if (!parent || !type || type.field || type.name !== d.name || !contains(parent.entry.ref, n.entry.ref)) continue;
       this.owners.set(n, parent);
@@ -11433,7 +16022,7 @@ var StructureGraph = class {
 };
 
 // src/structure-graph-view.ts
-var name = (n) => declaration(n.entry).qualified;
+var name2 = (n) => declaration(n.entry).qualified;
 var StructureGraphView = class extends CodeOutlineModal {
   constructor(app, model, start2, store, check, warning, reload) {
     super(app);
@@ -11451,7 +16040,7 @@ var StructureGraphView = class extends CodeOutlineModal {
   onOpen() {
     const root2 = this.contentEl, g2 = this.model;
     root2.addClass("co-modal", "co-reading-map", "co-structure");
-    root2.createEl("h2", { text: "结构关系 · " + name(this.start) });
+    root2.createEl("h2", { text: "结构关系 · " + name2(this.start) });
     if (this.warning) root2.createDiv({ text: this.warning });
     if (g2.problems.length) {
       const issues = root2.createEl("details");
@@ -11459,7 +16048,7 @@ var StructureGraphView = class extends CodeOutlineModal {
       for (const text of g2.problems) issues.createDiv({ text });
     }
     const bar = root2.createDiv("co-flex");
-    bar.createEl("button", { text: "重新检查" }).onclick = () => void this.reload().then(() => this.close(), (e) => new import_obsidian23.Notice(String(e)));
+    bar.createEl("button", { text: "重新检查" }).onclick = () => void this.reload().then(() => this.close(), (e) => new import_obsidian25.Notice(String(e)));
     const filter = (title, options) => {
       const select = bar.createEl("select", { attr: { "aria-label": title } });
       for (const text of options) select.createEl("option", { text }).value = text;
@@ -11511,7 +16100,7 @@ var StructureGraphView = class extends CodeOutlineModal {
     const links = root2.createDiv("co-graph-links");
     const guard2 = (fn2) => void this.check().then((c) => {
       if (root2.isConnected) fn2(c);
-    }).catch((e) => new import_obsidian23.Notice(String(e)));
+    }).catch((e) => new import_obsidian25.Notice(String(e)));
     let lines = () => {
     };
     const draw = () => {
@@ -11531,13 +16120,13 @@ var StructureGraphView = class extends CodeOutlineModal {
         cards.set(n, card);
         card.tabIndex = 0;
         const title = card.createDiv("co-graph-grip");
-        title.textContent = (declaration(n.entry)?.field ? "独立字段 " : "struct ") + name(n) + " · " + n.entry.ref.sha.slice(0, 8);
+        title.textContent = (declaration(n.entry)?.field ? "独立字段 " : "struct ") + name2(n) + " · " + n.entry.ref.sha.slice(0, 8);
         title.title = n.path + " · " + n.entry.ref.url;
         const buttons = card.createDiv("co-flex");
         const expand = (el, m) => {
           const whole = expanded2.has(n), open = expanded2.has(m) || whole && !excluded.has(m);
           const text = open ? "收起" : "展开";
-          const b = el.createEl("button", { text, attr: { "aria-label": text + " " + name(m), "aria-expanded": String(open) } });
+          const b = el.createEl("button", { text, attr: { "aria-label": text + " " + name2(m), "aria-expanded": String(open) } });
           b.onclick = () => {
             if (m === n) {
               for (const field of g2.fields.get(n) ?? []) {
@@ -11562,15 +16151,15 @@ var StructureGraphView = class extends CodeOutlineModal {
           if (m === this.start) target.addClass("mod-cta");
           target.onclick = () => guard2((c) => {
             const fresh = c.current(m);
-            if (declaration(fresh.entry)?.qualified !== name(m)) throw Error("声明已改绑，请重新选择。");
-            new ProofModal(this.app, this.store, m.entry.ref, name(m) + " · " + label(m.entry.ref), fresh.entry.note).open();
+            if (declaration(fresh.entry)?.qualified !== name2(m)) throw Error("声明已改绑，请重新选择。");
+            new ProofModal(this.app, this.store, m.entry.ref, name2(m) + " · " + label(m.entry.ref), fresh.entry.note).open();
           });
         };
         declarationLink(buttons, n, "声明 " + label(n.entry.ref));
         for (const field of g2.fields.get(n) ?? []) {
           const row = card.createDiv("co-flex co-graph-field");
           expand(row, field);
-          declarationLink(row, field, "成员 · " + name(field));
+          declarationLink(row, field, "成员 · " + name2(field));
         }
         if (list) {
           card.style.marginLeft = Math.min(6, depth) * 0.75 + "em";
@@ -11595,27 +16184,27 @@ var StructureGraphView = class extends CodeOutlineModal {
         if (list) return;
         svg.replaceChildren();
         for (const { from, to } of edges) {
-          const a3 = cards.get(from), b = cards.get(to);
-          const sign = a3.offsetLeft <= b.offsetLeft ? 1 : -1;
-          const ax = a3.offsetLeft + (sign > 0 ? a3.offsetWidth : 0), ay = a3.offsetTop + a3.offsetHeight / 2;
+          const a4 = cards.get(from), b = cards.get(to);
+          const sign = a4.offsetLeft <= b.offsetLeft ? 1 : -1;
+          const ax = a4.offsetLeft + (sign > 0 ? a4.offsetWidth : 0), ay = a4.offsetTop + a4.offsetHeight / 2;
           const bx = b.offsetLeft + (sign > 0 ? 0 : b.offsetWidth), by = b.offsetTop + b.offsetHeight / 2;
           const path = svg.createSvg("path");
-          path.setAttribute("d", a3 === b ? "M" + ax + " " + (ay - 22) + " c54 -24 54 42 0 22 l9 -7 m-9 7 l10 2" : "M" + ax + " " + ay + " C" + (ax + 40 * sign) + " " + ay + " " + (bx - 40 * sign) + " " + by + " " + bx + " " + by + " l" + -8 * sign + " -5 m" + 8 * sign + " 5 l" + -8 * sign + " 5");
+          path.setAttribute("d", a4 === b ? "M" + ax + " " + (ay - 22) + " c54 -24 54 42 0 22 l9 -7 m-9 7 l10 2" : "M" + ax + " " + ay + " C" + (ax + 40 * sign) + " " + ay + " " + (bx - 40 * sign) + " " + by + " " + bx + " " + by + " l" + -8 * sign + " -5 m" + 8 * sign + " 5 l" + -8 * sign + " 5");
         }
       };
       links.createEl("h3", { text: "关系与依据 · " + edges.length });
       for (const { source, target, record: r, from, to } of edges) {
         const item = links.createDiv("co-flex");
         const revision2 = sameRevision(source.entry.ref, target.entry.ref) ? "" : " · 跨版本 " + source.entry.ref.sha.slice(0, 8) + " / " + target.entry.ref.sha.slice(0, 8);
-        const title = name(source) + " —" + r.kind + "→ " + name(target) + (from === to ? " ↻" : "") + revision2;
+        const title = name2(source) + " —" + r.kind + "→ " + name2(target) + (from === to ? " ↻" : "") + revision2;
         item.createDiv({ text: title + " · " + r.condition });
         const show = (proof) => guard2((c) => {
-          const a3 = c.current(source), b = c.current(target);
-          if (declaration(a3.entry)?.qualified !== name(source) || declaration(b.entry)?.qualified !== name(target))
+          const a4 = c.current(source), b = c.current(target);
+          if (declaration(a4.entry)?.qualified !== name2(source) || declaration(b.entry)?.qualified !== name2(target))
             throw Error("声明已改绑，请重新检查。");
-          const count = relations(a3.entry.detail).filter((row) => row.raw === r.raw).length;
+          const count = relations(a4.entry.detail).filter((row) => row.raw === r.raw).length;
           if (count > 1) throw Error("关系记录重复，请在来源中修复。");
-          if (!count || c.lookup(r.link, a3.path) !== b) throw Error("关系或证据已变化，请重新检查。");
+          if (!count || c.lookup(r.link, a4.path) !== b) throw Error("关系或证据已变化，请重新检查。");
           new ProofModal(this.app, this.store, proof ? r.evidence : fileRange(source.entry.ref, r.line, r.line), title, r.condition).open();
         });
         item.createEl("button", { text: "来源 L" + r.line }).onclick = () => show(false);
@@ -11635,10 +16224,10 @@ var StructureGraphView = class extends CodeOutlineModal {
       e.preventDefault();
       const el = e.currentTarget;
       el.setPointerCapture(e.pointerId);
-      let a3 = e.clientX, b = e.clientY;
+      let a4 = e.clientX, b = e.clientY;
       el.onpointermove = (m) => {
-        move(m.clientX - a3, m.clientY - b);
-        a3 = m.clientX;
+        move(m.clientX - a4, m.clientY - b);
+        a4 = m.clientX;
         b = m.clientY;
       };
       el.onlostpointercapture = () => {
@@ -11658,20 +16247,20 @@ var StructureGraphView = class extends CodeOutlineModal {
 };
 
 // src/relation-modal.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 
 // src/field-type.ts
-function typeName(text) {
+function typeName2(text) {
   const base = text.replace(/\[[\w\s]*\]/g, " ").replace(/\*/g, " ").replace(/\b(?:const|volatile|restrict|__rcu|__user|__percpu|__iomem)\b/g, " ").trim();
   return /^(?:(?:struct|union|enum|class|interface)\s+)?([A-Za-z_]\w*)$/.exec(base)?.[1];
 }
-function localStructure(lines, ref, name2) {
+function localStructure(lines, ref, name3) {
   const scan = scanC(lines), matches = /* @__PURE__ */ new Map();
-  const header = new RegExp("\\bstruct\\s+" + name2 + "\\s*(?:\\{|$)");
+  const header2 = new RegExp("\\bstruct\\s+" + name3 + "\\s*(?:\\{|$)");
   for (const [i, line] of scan.clean.entries()) {
-    if (!header.test(line)) continue;
+    if (!header2.test(line)) continue;
     const found = scanDeclarations(lines, fileRange(ref, i + 1, i + 1), scan).structure;
-    if (found?.name === name2) matches.set(found.root.url, found.root);
+    if (found?.name === name3) matches.set(found.root.url, found.root);
   }
   if (matches.size === 1) return matches.values().next().value;
 }
@@ -11687,7 +16276,7 @@ async function fieldTypeTargets(app, store, snapshot, field, inferred) {
   if (broken) throw Error("字段的" + broken.record.kind + "关系已失效，请在「源码关系」中修复。" + broken.error);
   const linked = choices.filter((n) => links.some((r) => r.target === n));
   const explicit = e.fieldType || inferred;
-  const named = explicit && typeName(explicit);
+  const named = explicit && typeName2(explicit);
   if (linked.length) {
     const exact = linked.filter((n) => declaration(n.entry)?.name === named);
     if (exact.length) return { nodes: exact, name: named };
@@ -11703,24 +16292,24 @@ async function fieldTypeTargets(app, store, snapshot, field, inferred) {
   };
   let type = explicit;
   if (!type && e.ref.url !== parent.ref.url) {
-    const content = await load();
-    if (content) type = fieldDescription(e, content).type;
+    const content2 = await load();
+    if (content2) type = fieldDescription(e, content2).type;
   }
-  const name2 = type && typeName(type);
-  const matches = name2 ? choices.filter((n) => declaration(n.entry)?.name === name2) : [];
-  if (matches.length) return { nodes: matches, name: name2 };
-  if (name2 && !snapshot.failed.length) {
-    const content = /\.(?:c|h)$/i.test(e.ref.path) ? await load() : void 0;
-    const local = content && localStructure(content, e.ref, name2);
-    if (local) return { nodes: [], name: name2, local };
+  const name3 = type && typeName2(type);
+  const matches = name3 ? choices.filter((n) => declaration(n.entry)?.name === name3) : [];
+  if (matches.length) return { nodes: matches, name: name3 };
+  if (name3 && !snapshot.failed.length) {
+    const content2 = /\.(?:c|h)$/i.test(e.ref.path) ? await load() : void 0;
+    const local = content2 && localStructure(content2, e.ref, name3);
+    if (local) return { nodes: [], name: name3, local };
   }
-  return { nodes: choices, name: name2, search: true };
+  return { nodes: choices, name: name3, search: true };
 }
 
 // src/relation-picker.ts
 function relationPicker(form, source, nodes, kind, changed2, inferred) {
   const e = source.entry, field = declaration(e)?.field;
-  const hint = typeName(e.fieldType || inferred || e.title);
+  const hint = typeName2(e.fieldType || inferred || e.title);
   const input = form.createEl("label", { text: "搜索目标节点" }).createEl("input", { type: "search" });
   input.placeholder = "输入名称、源码路径或行号";
   const info = form.createDiv("co-relation-info");
@@ -11739,15 +16328,15 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
     const pool = symbol ? available.filter((n) => n.entry.kind === symbol && (all || sameRevision(n.entry.ref, e.ref))) : narrow ? definitions3 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
     const matches = narrow ? pool.filter((n) => {
       const text = [declaration(n.entry)?.name, n.entry.title, sourceLabel(n), n.entry.id].join(" ").toLowerCase();
-      return terms.every((t) => text.includes(t));
+      return terms.every((t2) => text.includes(t2));
     }) : searchNodes(pool, q2);
     const ranked2 = matches.map((n) => {
-      const d = declaration(n.entry), title = n.entry.title.toLowerCase(), name2 = d?.qualified.toLowerCase() || title;
+      const d = declaration(n.entry), title = n.entry.title.toLowerCase(), name3 = d?.qualified.toLowerCase() || title;
       const same = sameRevision(n.entry.ref, e.ref);
       const exact = narrow && !!hint && d?.name === hint;
-      const rank2 = (q2 && (name2 === q2 || title === q2) ? 32 : q2 && (name2.startsWith(q2) || title.startsWith(q2)) ? 16 : 0) + (exact ? 8 : 0) + (same ? 4 : 0) + (n.entry.ref.path === e.ref.path ? 2 : 0) + (d?.field === "" ? 1 : 0);
+      const rank2 = (q2 && (name3 === q2 || title === q2) ? 32 : q2 && (name3.startsWith(q2) || title.startsWith(q2)) ? 16 : 0) + (exact ? 8 : 0) + (same ? 4 : 0) + (n.entry.ref.path === e.ref.path ? 2 : 0) + (d?.field === "" ? 1 : 0);
       return { n, d, exact, same, rank: rank2 };
-    }).sort((a3, b) => Number(b.n === choice2) - Number(a3.n === choice2) || b.rank - a3.rank);
+    }).sort((a4, b) => Number(b.n === choice2) - Number(a4.n === choice2) || b.rank - a4.rank);
     const preferred = !q2 && limit === pageSize ? ranked2.filter((r) => r.exact) : [];
     const shown = (preferred.length ? preferred : ranked2).slice(0, limit);
     const range = symbol ? (all ? "所有版本的" : "同仓库、同提交的") + kinds[symbol].label : narrow ? "同仓库、同提交的类型定义" : "可选目标";
@@ -11833,7 +16422,7 @@ var RelationModal = class extends CodeOutlineModal {
   onOpen() {
     this.live = true;
     this.contentEl.addClass("co-modal", "co-access-modal", "co-relations", "co-reading-map");
-    void this.draw().catch((e) => new import_obsidian24.Notice(String(e)));
+    void this.draw().catch((e) => new import_obsidian26.Notice(String(e)));
   }
   async snapshot() {
     const { nodes, failed, conflicts } = await this.index.refresh(this.view);
@@ -11918,11 +16507,11 @@ var RelationModal = class extends CodeOutlineModal {
     extra.createEl("button", { text: "预览依据" }).onclick = () => {
       const ref = parseRef(proof.value.trim());
       if (ref) show(ref);
-      else new import_obsidian24.Notice("请填写有效永久链接。");
+      else new import_obsidian26.Notice("请填写有效永久链接。");
     };
     save.onclick = async () => {
       const target = picker.target();
-      if (!target) return new import_obsidian24.Notice("请选择目标节点。");
+      if (!target) return new import_obsidian26.Notice("请选择目标节点。");
       saving = true;
       save.disabled = true;
       try {
@@ -11943,13 +16532,13 @@ var RelationModal = class extends CodeOutlineModal {
         if (!link) throw Error("目标链接无法唯一解析。");
         if (this.commit(editRelation(source, prior, { input, target: current, link }))) this.close();
       } catch (err) {
-        new import_obsidian24.Notice(String(err));
+        new import_obsidian26.Notice(String(err));
       } finally {
         saving = false;
         save.disabled = !picker.target();
       }
     };
-    if (decl) root2.createEl("button", { text: "展开关系图" }).onclick = () => void graphView().catch((e2) => new import_obsidian24.Notice(String(e2)));
+    if (decl) root2.createEl("button", { text: "展开关系图" }).onclick = () => void graphView().catch((e2) => new import_obsidian26.Notice(String(e2)));
     const graph = root2.createDiv("co-map-graph");
     const incoming = graph.createDiv("co-map-in"), center = graph.createDiv("co-map-center"), outgoing = graph.createDiv("co-map-out");
     incoming.createEl("h3", { text: "指向本节点" });
@@ -11966,7 +16555,7 @@ var RelationModal = class extends CodeOutlineModal {
       const b = item.createEl("button", { cls: "co-map-node", text: r.kind + " · " + (dest?.entry.title || r.link) });
       b.disabled = !!error;
       const symbol = !!symbolTarget(r.kind) || r.kind === "宏定义";
-      b.onclick = () => void this.visit(dest, !own && symbol ? r.line : void 0).then(() => this.close(), (e2) => new import_obsidian24.Notice(String(e2)));
+      b.onclick = () => void this.visit(dest, !own && symbol ? r.line : void 0).then(() => this.close(), (e2) => new import_obsidian26.Notice(String(e2)));
       item.createDiv({ text: error || r.condition + (!sameRevision(from.entry.ref, target.entry.ref) ? " · 跨版本" : "") });
       if (!own && symbol) item.createDiv({ text: from.entry.ref.repo + " · " + from.entry.ref.path + " · " + from.entry.ref.sha.slice(0, 8) });
       if (!error) item.createEl("button", { text: "来源 L" + r.line }).onclick = () => show(fileRange(from.entry.ref, r.line, r.line));
@@ -11987,7 +16576,7 @@ var RelationModal = class extends CodeOutlineModal {
       item.createEl("button", { text: "解除", cls: "co-relation-remove" }).onclick = () => {
         void this.snapshot().then(({ source: fresh }) => {
           if (this.live && this.commit(editRelation(fresh, r))) this.close();
-        }).catch((err) => new import_obsidian24.Notice(String(err)));
+        }).catch((err) => new import_obsidian26.Notice(String(err)));
       };
     }
     const empty2 = !incoming.querySelector("button") && !outgoing.querySelector("button");
@@ -12006,7 +16595,7 @@ var RelationModal = class extends CodeOutlineModal {
 };
 
 // src/reading-map.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 var ReadingMap = class extends CodeOutlineModal {
   constructor(host, view, index, current, pick, store, resume) {
     super(host);
@@ -12048,7 +16637,7 @@ var ReadingMap = class extends CodeOutlineModal {
         await this.pick(n, line, state2);
         if (this.live) this.close();
       } catch (e) {
-        if (this.live) new import_obsidian25.Notice(String(e));
+        if (this.live) new import_obsidian27.Notice(String(e));
       } finally {
         this.busy = false;
       }
@@ -12067,13 +16656,13 @@ var ReadingMap = class extends CodeOutlineModal {
       toggle2(false);
       const matches = new Set(searchNodes(nodes, search.value));
       status.textContent = matches.size + " / " + nodes.length + " 个节点";
-      let heading3 = "", lastBlock = "";
+      let heading4 = "", lastBlock = "";
       for (const [i, row] of rows.entries()) {
-        if (row.first) heading3 = headings.get(row.entry.from) || row.entry.title;
+        if (row.first) heading4 = headings.get(row.entry.from) || row.entry.title;
         const n = nodes[i];
         if (!matches.has(n)) continue;
         if (lastBlock !== row.block) {
-          result.createEl("h3", { text: heading3 });
+          result.createEl("h3", { text: heading4 });
           lastBlock = row.block;
         }
         const b = result.createEl("button", { type: "button", cls: "co-map-item" });
@@ -12112,7 +16701,7 @@ var ReadingMap = class extends CodeOutlineModal {
             const selected = catalog.current({ path, entry: this.current });
             state.center = selected.entry.kind === "function" ? selected : caller(catalog, selected);
           } catch (e) {
-            new import_obsidian25.Notice(String(e));
+            new import_obsidian27.Notice(String(e));
           }
         }
         this.dispose = drawTree(result, status, state, catalog, snap, () => tree.click(), async (branch2, n, l, proof) => {
@@ -12210,10 +16799,10 @@ var ReadingMap = class extends CodeOutlineModal {
 };
 
 // src/link-report.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/note-links.ts
-var import_obsidian26 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 var import_commands = require("@codemirror/commands");
 var GroupModal = class extends CodeOutlineModal {
   constructor(app, view, tree, entry) {
@@ -12239,11 +16828,11 @@ var GroupModal = class extends CodeOutlineModal {
       const other = tree.byId.get(select.value)?.entry;
       const group = other && groupId(other) || allocateId(new Set(tree.byId.keys()));
       if (tree.nodes.some((n) => n.entry.id !== entry.id && groupId(n.entry) === group && n.entry.ref.sha === entry.ref.sha)) {
-        new import_obsidian26.Notice("该组已有同一提交的分析。");
+        new import_obsidian28.Notice("该组已有同一提交的分析。");
         return;
       }
       if (view.state.readOnly || !view.dom.isConnected || view.state.doc.toString() !== tree.text) {
-        new import_obsidian26.Notice("笔记已变化");
+        new import_obsidian28.Notice("笔记已变化");
         return;
       }
       const members2 = other ? [entry, other] : [entry];
@@ -12260,7 +16849,7 @@ var GroupModal = class extends CodeOutlineModal {
         view.dispatch({ changes, selection: { anchor: next.byId.get(entry.id).entry.from }, annotations: import_commands.isolateHistory.of("full") });
         this.close();
       } catch (e) {
-        new import_obsidian26.Notice(String(e));
+        new import_obsidian28.Notice(String(e));
       }
     };
   }
@@ -12337,7 +16926,7 @@ var LinkReader = class extends CodeOutlineModal {
       details.createEl("summary", { text: e.title + "  " + e.note });
       details.createDiv({ cls: "co-parent-help", text: file2 + " · " + e.ref.sha.slice(0, 8) + " · " + label(e.ref) });
       const open = details.createEl("button", { text: "打开原分析" });
-      open.onclick = () => void this.openNode({ path: file2, entry: e }).then(() => this.close(), (e2) => new import_obsidian26.Notice(String(e2)));
+      open.onclick = () => void this.openNode({ path: file2, entry: e }).then(() => this.close(), (e2) => new import_obsidian28.Notice(String(e2)));
       details.ontoggle = () => {
         if (!details.open || details.dataset.ready) return;
         details.dataset.ready = "1";
@@ -12405,10 +16994,10 @@ function linkLocation(app, root2, l) {
   b.onclick = () => {
     const file2 = app.vault.getFileByPath(l.source);
     if (!file2) {
-      new import_obsidian27.Notice("笔记已移动，请重新检查。");
+      new import_obsidian29.Notice("笔记已移动，请重新检查。");
       return;
     }
-    void app.workspace.getLeaf("tab").openFile(file2, { active: true, eState: { line: l.line - 1 } }).catch((e) => new import_obsidian27.Notice(String(e)));
+    void app.workspace.getLeaf("tab").openFile(file2, { active: true, eState: { line: l.line - 1 } }).catch((e) => new import_obsidian29.Notice(String(e)));
   };
   return b;
 }
@@ -12464,7 +17053,7 @@ var BrokenLinksModal = class extends CodeOutlineModal {
               if (token === this.token) void this.load(body);
             }, l.kind === "调用点");
           } catch (e) {
-            new import_obsidian27.Notice(String(e));
+            new import_obsidian29.Notice(String(e));
           }
         };
       }
@@ -12504,7 +17093,7 @@ function verifyLinkInsert(text, pos, insert) {
 }
 
 // src/excerpt-modal.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 
 // src/reference-canvas.ts
 function noteReferences(text, from, to) {
@@ -12627,20 +17216,20 @@ function extendCanvas(raw, flow2) {
 // src/excerpt-modal.ts
 function outputPath(app, source, format) {
   const canvas = format === "canvas";
-  const name2 = source.replace(/\.md$/i, "") + (canvas ? " - 源码流程图" : " - 流程总结");
+  const name3 = source.replace(/\.md$/i, "") + (canvas ? " - 源码流程图" : " - 流程总结");
   const ext = canvas ? ".canvas" : ".md";
-  let path = name2 + ext;
-  for (let i = 2; app.vault.getAbstractFileByPath?.(path); i++) path = name2 + " " + i + ext;
+  let path = name3 + ext;
+  for (let i = 2; app.vault.getAbstractFileByPath?.(path); i++) path = name3 + " " + i + ext;
   return path;
 }
-async function saveExcerptFile(app, path, content) {
+async function saveExcerptFile(app, path, content2) {
   const canvas = path.endsWith(".canvas");
-  const file2 = await app.vault.create(path, content);
+  const file2 = await app.vault.create(path, content2);
   return async () => {
     try {
       await app.workspace.getLeaf("tab").openFile(file2, { active: true });
     } catch {
-      new import_obsidian28.Notice("已保存 " + path + (canvas ? "，请启用 Obsidian 白板核心插件后打开。" : "，请在文件列表中打开。"), 9e3);
+      new import_obsidian30.Notice("已保存 " + path + (canvas ? "，请启用 Obsidian 白板核心插件后打开。" : "，请在文件列表中打开。"), 9e3);
     }
   };
 }
@@ -12700,7 +17289,7 @@ var ExcerptModal = class extends CodeOutlineModal {
           const checked = session.replacement(i, node, latest);
           if (JSON.stringify(checked) !== JSON.stringify(candidate)) throw Error("来源已变化，请重新选择。");
           session.replace(i, checked);
-        }).catch((e) => new import_obsidian28.Notice(String(e))).finally(() => {
+        }).catch((e) => new import_obsidian30.Notice(String(e))).finally(() => {
           this.busy = false;
         });
       });
@@ -12715,7 +17304,7 @@ var ExcerptModal = class extends CodeOutlineModal {
     const live = () => this.live && token === this.generation && revision2 === session.revision;
     const valid2 = () => live() && !this.busy;
     const catalog = await this.load().catch((e) => {
-      if (live()) new import_obsidian28.Notice(String(e));
+      if (live()) new import_obsidian30.Notice(String(e));
     });
     if (!live()) return;
     if (!catalog) {
@@ -12755,10 +17344,10 @@ var ExcerptModal = class extends CodeOutlineModal {
     for (const [i, { node, item, depth, label: relation3, context, error }] of rows.entries()) {
       const row = list.createDiv("co-excerpt-row");
       row.style.setProperty("--step-depth", String(Math.min(4, depth)));
-      const heading3 = row.createDiv("co-ref-actions");
-      heading3.createEl("strong", { text: i + 1 + ". " + (node?.entry.title || item.lastTitle || item.node.id) });
+      const heading4 = row.createDiv("co-ref-actions");
+      heading4.createEl("strong", { text: i + 1 + ". " + (node?.entry.title || item.lastTitle || item.node.id) });
       for (const [text, by] of [["上移", -1], ["下移", 1], ["移除", 0]]) {
-        const b = heading3.createEl("button", { type: "button", text, attr: { "aria-label": text + "第 " + (i + 1) + " 步" } });
+        const b = heading4.createEl("button", { type: "button", text, attr: { "aria-label": text + "第 " + (i + 1) + " 步" } });
         b.disabled = i + by < 0 || i + by >= rows.length;
         b.onclick = () => change(() => {
           this.focusStep = { index: by ? i + by : Math.min(i, rows.length - 2), action: text };
@@ -12767,7 +17356,7 @@ var ExcerptModal = class extends CodeOutlineModal {
         });
       }
       if (error && basket && options) {
-        const repair = heading3.createEl("button", { text: "重新选择", attr: { "aria-label": "重新选择第 " + (i + 1) + " 步" } });
+        const repair = heading4.createEl("button", { text: "重新选择", attr: { "aria-label": "重新选择第 " + (i + 1) + " 步" } });
         repair.onclick = () => {
           if (valid2()) this.repair(i, basket, options.index, valid2);
         };
@@ -12817,7 +17406,7 @@ var ExcerptModal = class extends CodeOutlineModal {
         const snapshot = await this.load(), current = session.review(snapshot);
         if (!live()) return;
         if (current.length !== rows.length || current.some((r, i) => r.error || r.depth !== rows[i].depth || r.label !== rows[i].label || r.context !== rows[i].context || r.node?.entry.title !== rows[i].node?.entry.title || r.node?.entry.note !== rows[i].node?.entry.note)) {
-          new import_obsidian28.Notice("节点或调用关系已变化，请核对摘录。");
+          new import_obsidian30.Notice("节点或调用关系已变化，请核对摘录。");
           await this.render();
           return;
         }
@@ -12837,7 +17426,7 @@ var ExcerptModal = class extends CodeOutlineModal {
           const merged = extendCanvas(before, canvasData(snapshot, steps.map((r) => r.node)));
           if (!approved) {
             if (!merged.nodes) {
-              new import_obsidian28.Notice("白板已包含全部步骤，文件未改动。");
+              new import_obsidian30.Notice("白板已包含全部步骤，文件未改动。");
               return;
             }
             const panel = this.confirm("向 " + path + " 追加 " + merged.nodes + " 张卡片、" + merged.edges + " 条连线。保留原有文字、位置和连线，不删除旧步骤。", "确认追加", () => {
@@ -12854,22 +17443,22 @@ var ExcerptModal = class extends CodeOutlineModal {
               throw Error("白板已打开或内容有变化，请重新预览。");
             return merged.text;
           });
-          new import_obsidian28.Notice("已追加 " + merged.nodes + " 张卡片 · " + path);
+          new import_obsidian30.Notice("已追加 " + merged.nodes + " 张卡片 · " + path);
           if (this.live) this.close();
         } else if (format === "copy") {
           await navigator.clipboard.writeText(flowText(steps));
           if (this.live) {
-            new import_obsidian28.Notice("已复制摘录，请粘贴到专题笔记空行。");
+            new import_obsidian30.Notice("已复制摘录，请粘贴到专题笔记空行。");
             this.close();
           }
         } else {
           if (paths[format] !== outputPath(this.host, source, format)) {
-            new import_obsidian28.Notice("目标文件已存在，请核对新路径。");
+            new import_obsidian30.Notice("目标文件已存在，请核对新路径。");
             await this.render();
             return;
           }
-          const content = format === "canvas" ? JSON.stringify(canvasData(snapshot, steps.map((r) => r.node)), null, 2) : flowText(steps) + "\n\n";
-          const open = await saveExcerptFile(this.host, paths[format], content);
+          const content2 = format === "canvas" ? JSON.stringify(canvasData(snapshot, steps.map((r) => r.node)), null, 2) : flowText(steps) + "\n\n";
+          const open = await saveExcerptFile(this.host, paths[format], content2);
           if (this.live) {
             this.close();
             options?.finishReader();
@@ -12878,7 +17467,7 @@ var ExcerptModal = class extends CodeOutlineModal {
         }
       } catch (e) {
         const error = { append: "未能追加白板", canvas: "未能创建白板", summary: "未能新建总结笔记", copy: "未能复制", insert: "未能插入" };
-        if (this.live) new import_obsidian28.Notice(error[format] + "，已保留选择。" + String(e));
+        if (this.live) new import_obsidian30.Notice(error[format] + "，已保留选择。" + String(e));
       } finally {
         this.busy = false;
         for (const button5 of buttons) button5.disabled = false;
@@ -12943,12 +17532,12 @@ async function previewReferences(app, path, links, load) {
     new ExcerptModal(app, new Excerpt(nodes), load, () => {
     }, { path }).open();
   } catch (e) {
-    new import_obsidian28.Notice(e instanceof Error ? e.message : String(e));
+    new import_obsidian30.Notice(e instanceof Error ? e.message : String(e));
   }
 }
 
 // src/lifecycle-view.ts
-var import_obsidian29 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 function lifeForm(root2, records, rows) {
   const panel = root2.createEl("details");
   panel.open = !!records.length;
@@ -12962,8 +17551,8 @@ function lifeForm(root2, records, rows) {
     const match = record && matchLife(record, rows);
     select.createEl("option", { text: record && !match ? "待复核 · 请选择新的访问" : "选择已记录访问" }).value = "";
     rows.forEach((r, i) => {
-      const a3 = r.access;
-      const opt = select.createEl("option", { text: "L" + a3.line + " · " + a3.operation + " " + a3.object + " · " + a3.qualified + " " + (r.error ?? "") });
+      const a4 = r.access;
+      const opt = select.createEl("option", { text: "L" + a4.line + " · " + a4.operation + " " + a4.object + " · " + a4.qualified + " " + (r.error ?? "") });
       opt.disabled = !!r.error || !r.target;
       opt.value = String(i);
       if (r === match) opt.selected = true;
@@ -13014,7 +17603,7 @@ var LifeView = class extends CodeOutlineModal {
     this.contentEl.empty();
   }
   onOpen() {
-    void this.draw().catch((e) => new import_obsidian29.Notice(String(e)));
+    void this.draw().catch((e) => new import_obsidian31.Notice(String(e)));
   }
   async snapshot() {
     const { nodes, failed, conflicts } = await this.index.refresh();
@@ -13051,7 +17640,7 @@ var LifeView = class extends CodeOutlineModal {
             this.step(i);
             this.close();
           } catch (e) {
-            new import_obsidian29.Notice(String(e));
+            new import_obsidian31.Notice(String(e));
           }
         };
         if (life?.error) title.createDiv({ text: life.error });
@@ -13083,7 +17672,7 @@ var LifeView = class extends CodeOutlineModal {
               const ref = field ? fresh.target.entry.ref : fileRange(fresh.source.entry.ref, r.line, r.line);
               new ProofModal(this.app, this.store, ref, r.alias + " · " + r.qualified, fresh.access.note).open();
             };
-            for (const field of [false, true]) td.createEl("button", { text: field ? r.qualified : "L" + r.line }).onclick = () => void open(field).catch((e) => new import_obsidian29.Notice(String(e)));
+            for (const field of [false, true]) td.createEl("button", { text: field ? r.qualified : "L" + r.line }).onclick = () => void open(field).catch((e) => new import_obsidian31.Notice(String(e)));
           }
         }
       }
@@ -13107,7 +17696,7 @@ var LifeView = class extends CodeOutlineModal {
         catalog = c;
         render();
       }
-    }).catch((e) => new import_obsidian29.Notice(String(e)));
+    }).catch((e) => new import_obsidian31.Notice(String(e)));
     resize();
     if (typeof ResizeObserver !== "undefined") {
       this.observer = new ResizeObserver(resize);
@@ -13118,7 +17707,7 @@ var LifeView = class extends CodeOutlineModal {
 };
 
 // src/flow-edit.ts
-var import_obsidian30 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 var import_commands2 = require("@codemirror/commands");
 var FlowDraft = class {
   constructor(text, block, catalog, path) {
@@ -13146,10 +17735,10 @@ var FlowDraft = class {
   move(i, dir) {
     const j2 = this.sibling(i, dir);
     if (j2 < 0) return i;
-    const a3 = Math.min(i, j2), b = Math.max(i, j2), end2 = this.end(b);
+    const a4 = Math.min(i, j2), b = Math.max(i, j2), end2 = this.end(b);
     const last = this.rows.splice(b, end2 - b);
-    this.rows.splice(a3, 0, ...last);
-    return dir === -1 ? a3 : a3 + last.length;
+    this.rows.splice(a4, 0, ...last);
+    return dir === -1 ? a4 : a4 + last.length;
   }
   remove(i, group) {
     const end2 = this.end(i);
@@ -13242,7 +17831,7 @@ var FlowEditModal = class extends CodeOutlineModal {
         view.dispatch({ changes, annotations: import_commands2.isolateHistory.of("full") });
       this.close();
     } catch (e) {
-      if (this.live) new import_obsidian30.Notice(e instanceof Error ? e.message : String(e));
+      if (this.live) new import_obsidian32.Notice(e instanceof Error ? e.message : String(e));
     } finally {
       this.busy = false;
     }
@@ -13304,13 +17893,13 @@ var FlowEditModal = class extends CodeOutlineModal {
 };
 
 // src/reference-view.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 var import_state3 = require("@codemirror/state");
 var import_view2 = require("@codemirror/view");
 
 // src/flow-context.ts
 var import_commands3 = require("@codemirror/commands");
-var import_obsidian31 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 var FlowContextModal = class extends CodeOutlineModal {
   constructor(host, view, block, index, title, vault, catalog) {
     super(host);
@@ -13367,7 +17956,7 @@ var FlowContextModal = class extends CodeOutlineModal {
     save.disabled = !!life?.error;
     save.onclick = async () => {
       if (!view.dom.isConnected || view.state.readOnly || filePath(view) !== path || !view.state.doc.eq(doc)) {
-        new import_obsidian31.Notice("总结笔记已变化或不可编辑。请复制草稿，重新打开注解。");
+        new import_obsidian33.Notice("总结笔记已变化或不可编辑。请复制草稿，重新打开注解。");
         return;
       }
       try {
@@ -13389,7 +17978,7 @@ var FlowContextModal = class extends CodeOutlineModal {
         }
         this.close();
       } catch (e) {
-        new import_obsidian31.Notice(e instanceof Error ? e.message : String(e));
+        new import_obsidian33.Notice(e instanceof Error ? e.message : String(e));
       } finally {
         save.disabled = !!life?.error;
       }
@@ -13459,8 +18048,8 @@ var ReferenceView = class {
   extension() {
     const cache = /* @__PURE__ */ new WeakMap();
     const render = (state) => {
-      const path = state.field(import_obsidian32.editorInfoField, false)?.file?.path;
-      if (!path || !state.field(import_obsidian32.editorLivePreviewField, false)) return import_view2.Decoration.none;
+      const path = state.field(import_obsidian34.editorInfoField, false)?.file?.path;
+      if (!path || !state.field(import_obsidian34.editorLivePreviewField, false)) return import_view2.Decoration.none;
       let blocks = cache.get(state.doc);
       if (!blocks) {
         blocks = parseReferences(state.doc.toString());
@@ -13475,7 +18064,7 @@ var ReferenceView = class {
     };
     return import_state3.StateField.define({
       create: render,
-      update: (value, tr2) => tr2.docChanged || tr2.selection || tr2.state.field(import_obsidian32.editorInfoField, false)?.file?.path !== tr2.startState.field(import_obsidian32.editorInfoField, false)?.file?.path || tr2.state.field(import_obsidian32.editorLivePreviewField, false) !== tr2.startState.field(import_obsidian32.editorLivePreviewField, false) ? render(tr2.state) : value,
+      update: (value, tr2) => tr2.docChanged || tr2.selection || tr2.state.field(import_obsidian34.editorInfoField, false)?.file?.path !== tr2.startState.field(import_obsidian34.editorInfoField, false)?.file?.path || tr2.state.field(import_obsidian34.editorLivePreviewField, false) !== tr2.startState.field(import_obsidian34.editorLivePreviewField, false) ? render(tr2.state) : value,
       provide: (f) => import_view2.EditorView.decorations.from(f)
     });
   }
@@ -13497,7 +18086,7 @@ var ReferenceView = class {
     const start2 = lines[section.lineStart] ?? 0, end2 = lines[section.lineEnd + 1] ?? text.length;
     const inline2 = cached.blocks.filter((r) => r.kind === "inline" && r.from >= start2 && r.to <= end2);
     if (inline2.length) {
-      const anchors = Array.from(el.querySelectorAll("a.internal-link[data-href]")).filter((a3) => !a3.closest("code,pre,.internal-embed,.co-reference"));
+      const anchors = Array.from(el.querySelectorAll("a.internal-link[data-href]")).filter((a4) => !a4.closest("code,pre,.internal-embed,.co-reference"));
       const links = wikiLinks(text.slice(start2, end2)).filter((l) => text[start2 + l.from - 1] !== "!");
       const byOffset = new Map(inline2.map((r) => [r.from, r]));
       const counts = /* @__PURE__ */ new Map();
@@ -13508,7 +18097,7 @@ var ReferenceView = class {
         seen.set(link.link, i + 1);
         const ref = byOffset.get(start2 + link.from);
         if (!ref) continue;
-        const matches = anchors.filter((a3) => a3.getAttribute("data-href") === link.link);
+        const matches = anchors.filter((a4) => a4.getAttribute("data-href") === link.link);
         if (matches.length !== counts.get(link.link)) continue;
         const root2 = createSpan();
         matches[i].replaceWith(root2);
@@ -13539,8 +18128,8 @@ var ReferenceView = class {
           if (items.length !== expected.length || quotes.length !== expected.filter(Boolean).length || items.some((li, i) => expected[i] !== owners.has(li))) return false;
         }
         const links = copy.querySelectorAll("a.internal-link[data-href]");
-        if (links.length !== block.links.length || !Array.from(links).every((a3, i) => a3.getAttribute("data-href") === block.links[i].link)) return false;
-        copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach((a3) => a3.remove());
+        if (links.length !== block.links.length || !Array.from(links).every((a4, i) => a4.getAttribute("data-href") === block.links[i].link)) return false;
+        copy.querySelectorAll("a.internal-link,.list-bullet,.list-collapse-indicator").forEach((a4) => a4.remove());
         return !copy.textContent?.trim() && !copy.querySelector("img,code,button,.internal-embed");
       });
       if (matches.length !== group.length) continue;
@@ -13554,7 +18143,7 @@ var ReferenceView = class {
   }
   attach(el, ctx, block, text) {
     const dispose = () => this.remove(el);
-    ctx.addChild(new class extends import_obsidian32.MarkdownRenderChild {
+    ctx.addChild(new class extends import_obsidian34.MarkdownRenderChild {
       onunload() {
         dispose();
       }
@@ -13592,7 +18181,7 @@ var ReferenceView = class {
         const catalog = new ReferenceCatalog(this.app, nodes);
         for (const m of this.mounts.values()) this.draw(m, catalog);
       } catch (e) {
-        if (generation === this.generation) new import_obsidian32.Notice("无法刷新源码引用 · " + String(e));
+        if (generation === this.generation) new import_obsidian34.Notice("无法刷新源码引用 · " + String(e));
       }
     }, this.pendingMount ? 0 : delay);
   }
@@ -13603,7 +18192,7 @@ var ReferenceView = class {
       if (!source || !source.dom.isConnected || filePath(source) !== m.path || source.state.readOnly || source.state.sliceDoc(m.block.from, m.block.to) !== m.raw) throw Error("原文已变化，请重新打开。");
       repairLink(this.app, this.index, source, source.state.doc.toString(), link, () => this.changed(0));
     } catch (e) {
-      new import_obsidian32.Notice(String(e));
+      new import_obsidian34.Notice(String(e));
     }
   }
   draw(m, catalog) {
@@ -13668,7 +18257,7 @@ var ReferenceView = class {
     const tools = el.createDiv("co-ref-tools");
     const edit = (index, title = "") => {
       if (!view || !this.mounts.has(el) || !view.dom.isConnected || view.state.readOnly || filePath(view) !== m.path || view.state.sliceDoc(block.from, block.to) !== m.raw) {
-        new import_obsidian32.Notice("摘录已变化或不可编辑，请重新打开。");
+        new import_obsidian34.Notice("摘录已变化或不可编辑，请重新打开。");
         return;
       }
       new FlowContextModal(this.app, view, block, index, title, this.index, catalog).open();
@@ -13690,12 +18279,12 @@ var ReferenceView = class {
     }).open());
     if (view && writable) button2(tools, "编辑步骤", () => {
       if (block.links.some((l) => l.context?.life?.error)) {
-        new import_obsidian32.Notice("有损坏或未知的对象标记，流程仅可读取。");
+        new import_obsidian34.Notice("有损坏或未知的对象标记，流程仅可读取。");
         return;
       }
       if (this.editor) return;
       if (!this.mounts.has(el) || !view.dom.isConnected || view.state.readOnly || filePath(view) !== m.path || view.state.sliceDoc(block.from, block.to) !== m.raw) {
-        new import_obsidian32.Notice("摘录已变化，请重新打开。");
+        new import_obsidian34.Notice("摘录已变化，请重新打开。");
         return;
       }
       this.editor = new FlowEditModal(this.app, view, block, catalog, this.index, this.basket(), this.revision, () => {
@@ -13720,17 +18309,17 @@ var ReferenceView = class {
       const node = nodes[i], row = group.createDiv("co-ref-step");
       row.style.setProperty("--step-depth", String(Math.min(4, link.depth)));
       row.createSpan({ cls: "co-ref-number", text: String(i + 1) });
-      const content = row.createDiv("co-ref-step-body");
-      const header = content.createDiv("co-ref-step-head");
-      header.createDiv({ cls: "co-ref-relation", text: labels[i] });
+      const content2 = row.createDiv("co-ref-step-body");
+      const header2 = content2.createDiv("co-ref-step-head");
+      header2.createDiv({ cls: "co-ref-relation", text: labels[i] });
       if (writable) {
         const title = node?.entry.title || link.alias.slice(1) || link.link;
-        const annotate = button2(header, link.context ? "编辑注解" : "＋ 注解", () => edit(i, title), "co-ref-annotate");
+        const annotate = button2(header2, link.context ? "编辑注解" : "＋ 注解", () => edit(i, title), "co-ref-annotate");
         annotate.setAttribute("aria-label", "第 " + (i + 1) + " 步后" + (link.context ? "编辑" : "添加") + "本文注解");
       }
-      const step = content.createEl("details");
-      if (link.context?.life?.error) content.createDiv({ text: link.context.life.error });
-      if (link.context?.markdown) renderer.markdown(content.createDiv("co-ref-local"), link.context.markdown);
+      const step = content2.createEl("details");
+      if (link.context?.life?.error) content2.createDiv({ text: link.context.life.error });
+      if (link.context?.markdown) renderer.markdown(content2.createDiv("co-ref-local"), link.context.markdown);
       if (!node) {
         step.open = true;
         step.createEl("summary", { text: link.alias.slice(1) || link.link });
@@ -13753,15 +18342,15 @@ var ReferenceView = class {
   card(m, parent, link, node, catalog) {
     const body = parent.createDiv("co-ref-card");
     if (!node) {
-      const a3 = body.createEl("a", { cls: "internal-link", text: link.alias.slice(1) || link.link, attr: { "data-href": link.link, href: link.link } });
-      a3.onclick = (ev) => {
+      const a4 = body.createEl("a", { cls: "internal-link", text: link.alias.slice(1) || link.link, attr: { "data-href": link.link, href: link.link } });
+      a4.onclick = (ev) => {
         ev.preventDefault();
         void this.app.workspace.openLinkText(link.link, m.path, true);
       };
       button2(body, "修复失效引用", () => void this.repair(m, link));
       return;
     }
-    const open = (n) => void this.open(n, m.view).catch((e2) => new import_obsidian32.Notice(String(e2)));
+    const open = (n) => void this.open(n, m.view).catch((e2) => new import_obsidian34.Notice(String(e2)));
     const e = node.entry, fields = catalog.accesses(node), definition2 = catalog.definition(node);
     const title = button2(body, e.title, () => open(node), "co-ref-title");
     title.title = "打开原分析 · " + node.path;
@@ -13811,7 +18400,7 @@ var ReferenceView = class {
       openField: (raw) => {
         const row = fields.find((r) => r.access.raw === raw);
         if (row?.target && !row.error) open(row.target);
-        else new import_obsidian32.Notice(row?.error || "关联字段已失效");
+        else new import_obsidian34.Notice(row?.error || "关联字段已失效");
       }
     }));
     const prose = proseEditor(e.detail).prose.trim();
@@ -13819,8 +18408,8 @@ var ReferenceView = class {
       host.createDiv({ cls: "co-ref-prose", text: prose });
     });
     if (fields.length) panel("关联字段 " + fields.length, (host) => {
-      for (const { access: a3, target, error } of fields) {
-        const text = ["L" + a3.line, a3.operation, a3.object, a3.qualified, a3.note, error].filter(Boolean).join(" · ");
+      for (const { access: a4, target, error } of fields) {
+        const text = ["L" + a4.line, a4.operation, a4.object, a4.qualified, a4.note, error].filter(Boolean).join(" · ");
         if (target && !error) button2(host, text, () => open(target), "co-ref-field");
         else host.createDiv({ text });
       }
@@ -13833,14 +18422,14 @@ var ReferenceView = class {
 };
 
 // src/reference-insert.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 var import_commands4 = require("@codemirror/commands");
 async function copyCard(node) {
   try {
     await navigator.clipboard.writeText(cardText(node));
-    new import_obsidian33.Notice("已复制行内节点，粘贴到正文后可点击展开。");
+    new import_obsidian35.Notice("已复制行内节点，粘贴到正文后可点击展开。");
   } catch (e) {
-    new import_obsidian33.Notice(e instanceof Error ? e.message : "无法访问剪贴板");
+    new import_obsidian35.Notice(e instanceof Error ? e.message : "无法访问剪贴板");
   }
 }
 var InsertPreview = class extends CodeOutlineModal {
@@ -13870,7 +18459,7 @@ var InsertPreview = class extends CodeOutlineModal {
           await this.insert(card, () => this.live);
           if (this.live) this.close();
         } catch (e2) {
-          if (this.live) new import_obsidian33.Notice(String(e2));
+          if (this.live) new import_obsidian35.Notice(String(e2));
         } finally {
           busy = false;
         }
@@ -13887,7 +18476,7 @@ function insertReference(app, index, view, active) {
   const { doc, selection } = view.state, pos = selection.main.head, path = filePath(view);
   const text = doc.toString();
   if (!path || selection.ranges.length !== 1 || !selection.main.empty || !inProse(text, pos)) {
-    new import_obsidian33.Notice("请将单个光标放在笔记正文中。");
+    new import_obsidian35.Notice("请将单个光标放在笔记正文中。");
     return;
   }
   let catalog;
@@ -13911,7 +18500,7 @@ function insertReference(app, index, view, active) {
 function basketTarget(app, inReader) {
   if (inReader) return { hint: "请回到总结笔记，在正文空行运行「打开摘录篮」后插入。" };
   const active = () => {
-    const md = app.workspace.getActiveViewOfType(import_obsidian33.MarkdownView);
+    const md = app.workspace.getActiveViewOfType(import_obsidian35.MarkdownView);
     return md?.getMode() === "source" ? md.editor.cm : void 0;
   };
   const view = active();
@@ -13947,8 +18536,8 @@ function basketTarget(app, inReader) {
 
 // src/field-access-modal.ts
 var import_commands5 = require("@codemirror/commands");
-var import_obsidian34 = require("obsidian");
-var message = (err) => new import_obsidian34.Notice(err instanceof Error ? err.message : String(err));
+var import_obsidian36 = require("obsidian");
+var message = (err) => new import_obsidian36.Notice(err instanceof Error ? err.message : String(err));
 var option = (el, text, value) => el.createEl("option", { text }).value = value;
 function button3(el, text, run, cls = "") {
   const b = el.createEl("button", { type: "button", text, cls });
@@ -14043,11 +18632,11 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const matches = all.filter((r) => (!op.value || op.value === r.access.operation) && [r.owner.entry.title, r.source.entry.title, r.source.entry.ref.path, r.access.object, r.access.note].join(" ").toLowerCase().includes(query.value.trim().toLowerCase()));
       if (lifecycle.checked) {
         const order = ["初始化", "读取", "校验", "写入", "释放", "其他"];
-        matches.sort((a3, b) => order.indexOf(a3.access.operation) - order.indexOf(b.access.operation));
+        matches.sort((a4, b) => order.indexOf(a4.access.operation) - order.indexOf(b.access.operation));
       }
       count.textContent = "仅统计本库明确记录的访问 · " + matches.length + " / " + all.length + " · " + target.entry.ref.sha.slice(0, 8);
       for (const r of matches) {
-        const a3 = r.access;
+        const a4 = r.access;
         if (this.actions.excerpt) {
           const add2 = list.createEl("label", { text: "加入摘录篮 " }).createEl("input", { type: "checkbox" });
           add2.onchange = async () => {
@@ -14065,11 +18654,11 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
         }
         const b = button3(list, "", () => {
           this.filters = { lifecycle: lifecycle.checked, query: query.value, op: op.value, version: version2.value, scroll: list.scrollTop };
-          void this.jump(r.source, a3.line);
+          void this.jump(r.source, a4.line);
         }, "co-index-result");
-        b.createEl("strong", { text: [a3.operation, a3.object, r.owner.entry.title].filter(Boolean).join(" · ") });
-        b.createSpan({ cls: "co-index-meta", text: r.source.entry.ref.path + " L" + a3.line + (r.source === r.owner ? "" : " · " + r.source.entry.title) });
-        if (a3.note) b.createSpan({ text: a3.note });
+        b.createEl("strong", { text: [a4.operation, a4.object, r.owner.entry.title].filter(Boolean).join(" · ") });
+        b.createSpan({ cls: "co-index-meta", text: r.source.entry.ref.path + " L" + a4.line + (r.source === r.owner ? "" : " · " + r.source.entry.title) });
+        if (a4.note) b.createSpan({ text: a4.note });
       }
       if (!matches.length) list.createDiv({ cls: "co-parent-help", text: all.length ? "没有符合筛选的访问。" : "在函数源码上选行，点击「关联字段」开始记录。" });
     };
@@ -14089,7 +18678,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       revert.textContent = "撤销";
       revert.onclick = () => {
         if (!view.dom.isConnected || view.state.doc !== after || view.state.readOnly || !(0, import_commands5.undo)(view)) {
-          new import_obsidian34.Notice("笔记已变化，请在原笔记中撤销。");
+          new import_obsidian36.Notice("笔记已变化，请在原笔记中撤销。");
           return;
         }
         revert.disabled = true;
@@ -14097,7 +18686,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       };
       fragment.append(revert);
     }
-    new import_obsidian34.Notice(fragment, 8e3);
+    new import_obsidian36.Notice(fragment, 8e3);
   }
   forward(root2, nodes, rows) {
     const { entry, path } = this.node;
@@ -14159,17 +18748,17 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const create = button3(controls, "从声明归档…", () => {
         const ref = parseRef(query.value.trim());
         if (!ref || !sameRevision(ref, source.ref)) {
-          new import_obsidian34.Notice("请粘贴同仓库、同提交的字段声明永久链接。");
+          new import_obsidian36.Notice("请粘贴同仓库、同提交的字段声明永久链接。");
           return;
         }
         this.actions.create(ref, (n) => {
           if (!this.live || !editor.contains(query)) return;
           if (!declaration(n.entry)?.field) {
-            new import_obsidian34.Notice("已归档，请选择具体字段后关联。");
+            new import_obsidian36.Notice("已归档，请选择具体字段后关联。");
             return;
           }
           query.value = declaration(n.entry).qualified;
-          if (!nodes.some((t) => t.path === n.path && t.entry.id === n.entry.id)) nodes.push(n);
+          if (!nodes.some((t2) => t2.path === n.path && t2.entry.id === n.entry.id)) nodes.push(n);
           render(n);
           info.textContent = "字段已保存至 " + n.path + "，确认下方关联后写入来源。";
         });
@@ -14229,10 +18818,10 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       }
       if (selected) button3(editor, "保留待处理选区", () => {
         if (!write2(pendingKey, [selected, ...other(selected)])) {
-          new import_obsidian34.Notice("本机存储不可用，选区未保存。");
+          new import_obsidian36.Notice("本机存储不可用，选区未保存。");
           return;
         }
-        new import_obsidian34.Notice("已保存在本机，重新打开此节点的字段关联即可继续。");
+        new import_obsidian36.Notice("已保存在本机，重新打开此节点的字段关联即可继续。");
         this.close();
       }, "co-keep-access");
       render(prior && rows.find((r) => r.access === prior && !r.error)?.target, !!initial);
@@ -14240,7 +18829,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const save = button3(controls, prior ? "更新关联" : "保存关联", () => void saveAccess(), "mod-cta co-access-save");
       const saveAccess = async () => {
         if (!candidates.value) {
-          new import_obsidian34.Notice("请选择字段。");
+          new import_obsidian36.Notice("请选择字段。");
           return;
         }
         const chosen = choices[Number(candidates.value)];
@@ -14296,19 +18885,19 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       edit();
     }
     for (const r of focus ? [focus] : rows) {
-      const a3 = r.access, row = list.createDiv({ cls: "co-index-result-row" });
+      const a4 = r.access, row = list.createDiv({ cls: "co-index-result-row" });
       const dest = button3(row, "", () => {
         if (r.target && !r.error) void this.jump(r.target);
       }, "co-index-result");
-      dest.createEl("strong", { text: [a3.operation, a3.object, a3.qualified, "L" + a3.line].filter(Boolean).join(" · ") });
+      dest.createEl("strong", { text: [a4.operation, a4.object, a4.qualified, "L" + a4.line].filter(Boolean).join(" · ") });
       if (r.error) {
         dest.disabled = true;
-        dest.createSpan({ text: "待修复 · " + r.error + " · " + (a3.link || "链接格式异常") });
+        dest.createSpan({ text: "待修复 · " + r.error + " · " + (a4.link || "链接格式异常") });
       }
-      if (a3.note) dest.createSpan({ text: a3.note });
-      button3(row, r.error ? "修复" : "编辑", () => edit(a3), "co-access-edit");
+      if (a4.note) dest.createSpan({ text: a4.note });
+      button3(row, r.error ? "修复" : "编辑", () => edit(a4), "co-access-edit");
       const remove = button3(row, "解除", () => {
-        if (this.actions.commit(this.node, editAccess(this.node, rows, a3))) this.close();
+        if (this.actions.commit(this.node, editAccess(this.node, rows, a4))) this.close();
       }, "co-access-unlink");
       remove.title = "只解除这条关联，可撤销";
     }
@@ -14352,19 +18941,19 @@ function versionCandidates(oldRef, newRef, oldLines, newLines, title) {
     if (!found.has(key3)) found.set(key3, { ...r, reason });
   };
   for (const r of exactRanges(snippet(oldLines, oldRef), newLines, { start: 1, end: newLines.length })) add2(r, "原选区文本完全相同");
-  let name2 = /^\s*([A-Za-z_]\w*)\s*\(.*\)\s*$/.exec(title)?.[1];
+  let name3 = /^\s*([A-Za-z_]\w*)\s*\(.*\)\s*$/.exec(title)?.[1];
   if (supportsStructure(oldRef.path)) {
     const scan = scanSource(oldLines, oldRef.path), fn2 = scan.functionAt(oldRef.start);
     if (fn2 && fn2.start === oldRef.start && fn2.close.line === oldRef.end) {
-      const header = scan.clean.slice(fn2.start - 1, fn2.open.line - 1).concat(scan.clean[fn2.open.line - 1].slice(0, fn2.open.column)).join(" ");
-      const inferred = /\.rs$/i.test(oldRef.path) ? /\bfn\s+([a-zA-Z_]\w*)/.exec(header)?.[1] : /\b([a-zA-Z_]\w*)\s*\(/.exec(header)?.[1];
-      if (inferred) name2 = inferred;
+      const header2 = scan.clean.slice(fn2.start - 1, fn2.open.line - 1).concat(scan.clean[fn2.open.line - 1].slice(0, fn2.open.column)).join(" ");
+      const inferred = /\.rs$/i.test(oldRef.path) ? /\bfn\s+([a-zA-Z_]\w*)/.exec(header2)?.[1] : /\b([a-zA-Z_]\w*)\s*\(/.exec(header2)?.[1];
+      if (inferred) name3 = inferred;
     }
   }
-  if (name2 && supportsStructure(newRef.path) && supportsStructure(oldRef.path)) {
-    const old = localFunctions(oldLines, name2, oldRef.path);
+  if (name3 && supportsStructure(newRef.path) && supportsStructure(oldRef.path)) {
+    const old = localFunctions(oldLines, name3, oldRef.path);
     if (old.some((r) => r.start === oldRef.start && r.end === oldRef.end))
-      for (const r of localFunctions(newLines, name2, newRef.path)) add2(r, "同名函数（需核对实现和所属类型）");
+      for (const r of localFunctions(newLines, name3, newRef.path)) add2(r, "同名函数（需核对实现和所属类型）");
   }
   return [...found.values()].slice(0, MAX_CANDIDATES);
 }
@@ -14397,8 +18986,8 @@ function mapLine(line, oldLines, newLines, oldRange, newRange) {
   if (line > oldRange.start && line < oldRange.end) {
     const unique = (n) => {
       const pattern = [oldLines[n - 1]];
-      const a3 = exactRanges(pattern, oldLines, oldRange), b = exactRanges(pattern, newLines, newRange);
-      return a3.length === 1 && b.length === 1 ? b[0].start : void 0;
+      const a4 = exactRanges(pattern, oldLines, oldRange), b = exactRanges(pattern, newLines, newRange);
+      return a4.length === 1 && b.length === 1 ? b[0].start : void 0;
     };
     const before = unique(line - 1), after = unique(line + 1);
     if (before !== void 0 && after !== void 0 && after > before) {
@@ -14409,26 +18998,26 @@ function mapLine(line, oldLines, newLines, oldRange, newRange) {
   return { kind: "missing", candidates: [] };
 }
 function versionDiff(oldRef, newRef, oldLines, newLines) {
-  const a3 = snippet(oldLines, oldRef), b = snippet(newLines, newRef);
-  if (!a3.length || !b.length) throw Error("选区超出源码范围。");
+  const a4 = snippet(oldLines, oldRef), b = snippet(newLines, newRef);
+  if (!a4.length || !b.length) throw Error("选区超出源码范围。");
   const rows = [];
-  const pushA = (i2) => rows.push({ kind: "remove", old: oldRef.start + i2, text: a3[i2] });
+  const pushA = (i2) => rows.push({ kind: "remove", old: oldRef.start + i2, text: a4[i2] });
   const pushB = (j3) => rows.push({ kind: "add", next: newRef.start + j3, text: b[j3] });
-  if ((a3.length + 1) * (b.length + 1) > 15e5) {
-    a3.forEach((_2, i2) => pushA(i2));
+  if ((a4.length + 1) * (b.length + 1) > 15e5) {
+    a4.forEach((_2, i2) => pushA(i2));
     b.forEach((_2, j3) => pushB(j3));
     return { rows, coarse: true };
   }
-  const cols = b.length + 1, dp = new Uint32Array((a3.length + 1) * cols);
-  for (let i2 = a3.length - 1; i2 >= 0; i2--) for (let j3 = b.length - 1; j3 >= 0; j3--)
-    dp[i2 * cols + j3] = a3[i2] === b[j3] ? 1 + dp[(i2 + 1) * cols + j3 + 1] : Math.max(dp[(i2 + 1) * cols + j3], dp[i2 * cols + j3 + 1]);
+  const cols = b.length + 1, dp = new Uint32Array((a4.length + 1) * cols);
+  for (let i2 = a4.length - 1; i2 >= 0; i2--) for (let j3 = b.length - 1; j3 >= 0; j3--)
+    dp[i2 * cols + j3] = a4[i2] === b[j3] ? 1 + dp[(i2 + 1) * cols + j3 + 1] : Math.max(dp[(i2 + 1) * cols + j3], dp[i2 * cols + j3 + 1]);
   let i = 0, j2 = 0;
-  while (i < a3.length || j2 < b.length) {
-    if (i < a3.length && j2 < b.length && a3[i] === b[j2]) {
-      rows.push({ kind: "same", old: oldRef.start + i, next: newRef.start + j2, text: a3[i] });
+  while (i < a4.length || j2 < b.length) {
+    if (i < a4.length && j2 < b.length && a4[i] === b[j2]) {
+      rows.push({ kind: "same", old: oldRef.start + i, next: newRef.start + j2, text: a4[i] });
       i++;
       j2++;
-    } else if (i < a3.length && (j2 === b.length || dp[(i + 1) * cols + j2] >= dp[i * cols + j2 + 1])) pushA(i++);
+    } else if (i < a4.length && (j2 === b.length || dp[(i + 1) * cols + j2] >= dp[i * cols + j2 + 1])) pushA(i++);
     else pushB(j2++);
   }
   return { rows, coarse: false };
@@ -14475,16 +19064,16 @@ function prepareCopy(tree, id, choices, alias, used, changedStatus) {
     const insert = clean.replace(/\^co-[a-zA-Z0-9-]+(\s*)$/, "^" + nextId + "$1") + (split < 0 ? "" : serialized.slice(split));
     return { from: e.from - root2.entry.from, to: e.to - root2.entry.from, insert };
   });
-  const content = applyText(exported.text, changes);
+  const content2 = applyText(exported.text, changes);
   const allocated = new Set(ids2.values());
-  for (const match of content.matchAll(/\s\^([a-zA-Z0-9-]+)[ \t]*$/gm))
+  for (const match of content2.matchAll(/\s\^([a-zA-Z0-9-]+)[ \t]*$/gm))
     if (!allocated.has(match[1])) throw Error("子树正文包含其他块 ID，请先单独整理后迁移。");
   const title = root2.entry.title + " · " + (alias || choices[0].ref.sha.slice(0, 8));
-  const { change } = tree.insertSubtree(content, root2.entry.indent, title);
+  const { change } = tree.insertSubtree(content2, root2.entry.indent, title);
   function verify2(next, parents) {
     for (const [i, n] of exported.nodes.entries()) {
       const c = choices[i], id2 = ids2.get(n.entry.id), copy = next.byId.get(id2), parent = n === root2 ? "" : ids2.get(n.parent.entry.id);
-      if (!copy || copy.entry.unsafeMetadata || (copy.parent?.entry.id || "") !== parent || copy.entry.ref.url !== c.ref.url || copy.entry.title !== n.entry.title || copy.entry.note !== n.entry.note || copy.entry.detail !== n.entry.detail || copy.entry.kind !== n.entry.kind || copy.entry.target !== n.entry.target || styleMarker(copy.entry.style) !== styleMarker(n.entry.style) || copy.entry.status !== (c.changed ? changedStatus : n.entry.status) || JSON.stringify(copy.entry.unknownMetadata) !== JSON.stringify(n.entry.unknownMetadata.filter((t) => !isReuse(t))) || !sameNotes(copy.entry.lineNotes, c.notes))
+      if (!copy || copy.entry.unsafeMetadata || (copy.parent?.entry.id || "") !== parent || copy.entry.ref.url !== c.ref.url || copy.entry.title !== n.entry.title || copy.entry.note !== n.entry.note || copy.entry.detail !== n.entry.detail || copy.entry.kind !== n.entry.kind || copy.entry.target !== n.entry.target || styleMarker(copy.entry.style) !== styleMarker(n.entry.style) || copy.entry.status !== (c.changed ? changedStatus : n.entry.status) || JSON.stringify(copy.entry.unknownMetadata) !== JSON.stringify(n.entry.unknownMetadata.filter((t2) => !isReuse(t2))) || !sameNotes(copy.entry.lineNotes, c.notes))
         throw Error("复制后节点校验失败：" + n.entry.title);
       parents.set(id2, parent);
     }
@@ -14511,16 +19100,16 @@ function definitions2(lines, path) {
   const { pairs, clean } = scanSource(lines, path);
   for (const p of pairs) {
     if (!p.functionBody) continue;
-    const header = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
-    const name2 = "name" in p && typeof p.name === "string" ? p.name : /\b([A-Za-z_]\w*)\s*\(/.exec(header)?.[1];
-    if (!name2) continue;
-    if (!result.has(name2)) result.set(name2, []);
-    result.get(name2).push({ start: p.uncertain ? 0 : p.start, end: p.close.line });
+    const header2 = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
+    const name3 = "name" in p && typeof p.name === "string" ? p.name : /\b([A-Za-z_]\w*)\s*\(/.exec(header2)?.[1];
+    if (!name3) continue;
+    if (!result.has(name3)) result.set(name3, []);
+    result.get(name3).push({ start: p.uncertain ? 0 : p.start, end: p.close.line });
   }
   return result;
 }
-function equal(a3, b, old, next) {
-  return a3.end - a3.start === b.end - b.start && old.slice(a3.start - 1, a3.end).every((s, i) => s === next[b.start + i - 1]);
+function equal(a4, b, old, next) {
+  return a4.end - a4.start === b.end - b.start && old.slice(a4.start - 1, a4.end).every((s, i) => s === next[b.start + i - 1]);
 }
 function migrate(tree, entry, original, target, old, next) {
   const mapped = /* @__PURE__ */ new Map();
@@ -14542,9 +19131,9 @@ function migrate(tree, entry, original, target, old, next) {
             if (m.kind === "exact") return m.line;
             if (m.kind === "changed" && m.candidates.length === 1) return m.candidates[0];
           };
-          const a3 = locate(e.ref.start), b = locate(e.ref.end);
-          if (!a3 || !b || b < a3) throw Error(e.title + " 边界不明确");
-          ref = fileRange(target, a3, b);
+          const a4 = locate(e.ref.start), b = locate(e.ref.end);
+          if (!a4 || !b || b < a4) throw Error(e.title + " 边界不明确");
+          ref = fileRange(target, a4, b);
         }
       }
     }
@@ -14564,7 +19153,7 @@ function planFile(tree, source, target, old, next, known = []) {
     throw Error("请选择同一仓库、同一路径的另一个提交。");
   const before = definitions2(old, source.path), after = definitions2(next, target.path);
   const names = /* @__PURE__ */ new Map();
-  for (const [name2, ranges] of before) if (ranges.length === 1) names.set(ranges[0].start + ":" + ranges[0].end, name2);
+  for (const [name3, ranges] of before) if (ranges.length === 1) names.set(ranges[0].start + ":" + ranges[0].end, name3);
   const roots = sourceGroups(tree).find((g2) => sameFile(source, g2[0].from)) || [];
   const existing = /* @__PURE__ */ new Set(), groups = /* @__PURE__ */ new Set();
   for (const e of [...tree.nodes.map((n) => n.entry), ...known]) {
@@ -14578,9 +19167,9 @@ function planFile(tree, source, target, old, next, known = []) {
   }
   const rows = roots.map(({ entry, from: original }) => {
     const row = { entry, from: original, kind: "manual", reason: "原函数范围或名称不唯一", choices: [] };
-    const name2 = names.get(original.start + ":" + original.end);
-    if (!name2) return row;
-    const matches = after.get(name2);
+    const name3 = names.get(original.start + ":" + original.end);
+    if (!name3) return row;
+    const matches = after.get(name3);
     if (matches?.length !== 1 || !matches[0].start) return { ...row, reason: matches ? "目标定义不唯一或结构不确定" : "未找到同名定义" };
     const ref = row.target = fileRange(target, matches[0].start, matches[0].end);
     if (existing.has(ref.start + ":" + ref.end) || groups.has(groupId(entry) || ""))
@@ -14704,7 +19293,7 @@ var FileVersionModal = class extends CodeOutlineModal {
         const controls = result.createDiv({ cls: "co-file-actions" });
         const selects = [];
         const refresh = () => {
-          const count = (a3) => picks.filter((p) => p.action === a3).length;
+          const count = (a4) => picks.filter((p) => p.action === a4).length;
           summary.textContent = "共享 " + count("share") + " · 独立副本 " + count("copy") + " · 跳过 " + count("skip");
           save.disabled = count("skip") === picks.length;
           selects.forEach((s, i) => s.value = picks[i].action);
@@ -14829,7 +19418,7 @@ var SharedReader = class extends CodeOutlineModal {
 };
 
 // src/entry-paths.ts
-var import_obsidian35 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/knowledge-search.ts
 var identity2 = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
@@ -14880,7 +19469,7 @@ function searchRecord(node, business) {
   };
 }
 function rank(record, terms, priority) {
-  const { name: name2, offset, lower, short, initials } = record;
+  const { name: name3, offset, lower, short, initials } = record;
   const positions = [];
   let score = 0, excerpt = "";
   for (const term of terms) {
@@ -14891,7 +19480,7 @@ function rank(record, terms, priority) {
       continue;
     }
     if (index !== -1) {
-      score = Math.max(score, term === name2 || term === lower ? 0 : index === offset || index === 0 ? 1 : 2);
+      score = Math.max(score, term === name3 || term === lower ? 0 : index === offset || index === 0 ? 1 : 2);
       for (let i = 0; i < term.length; i++) positions.push(index + i);
       continue;
     }
@@ -14936,7 +19525,7 @@ function ranked(records, terms, favorites, recent) {
     const hit = rank(record, terms, favorites.has(record.id) ? 0 : order.get(record.id) ?? recent.length + 1);
     if (hit) hits.push(hit);
   }
-  return hits.sort((a3, b) => a3.score - b.score || a3.priority - b.priority || compare(a3.record.file, b.record.file) || a3.record.node.entry.ref.start - b.record.node.entry.ref.start || compare(a3.record.node.path, b.record.node.path));
+  return hits.sort((a4, b) => a4.score - b.score || a4.priority - b.priority || compare(a4.record.file, b.record.file) || a4.record.node.entry.ref.start - b.record.node.entry.ref.start || compare(a4.record.node.path, b.record.node.path));
 }
 function highlight(el, text, positions) {
   if (!positions.length) {
@@ -15137,7 +19726,7 @@ var EntrySearch = class {
       this.groups.get(root2).routes.push(route);
       count++;
     }
-    const groups = [...this.groups.values()].sort((a3, b) => Number(this.manual.has(b.root)) - Number(this.manual.has(a3.root)) || a3.routes[0].edges.length - b.routes[0].edges.length || compare(a3.root.entry.ref.path, b.root.entry.ref.path) || a3.root.entry.ref.start - b.root.entry.ref.start || compare(nodeKey(a3.root), nodeKey(b.root)));
+    const groups = [...this.groups.values()].sort((a4, b) => Number(this.manual.has(b.root)) - Number(this.manual.has(a4.root)) || a4.routes[0].edges.length - b.routes[0].edges.length || compare(a4.root.entry.ref.path, b.root.entry.ref.path) || a4.root.entry.ref.start - b.root.entry.ref.start || compare(nodeKey(a4.root), nodeKey(b.root)));
     return { groups, partial, cycle: this.cycle, blocked: [...this.blocked] };
   }
 };
@@ -15163,8 +19752,8 @@ var EntryService = class {
     this.key = "reading-entries:" + noteScope(app, "library");
     try {
       const entries = JSON.parse(readState(window.localStorage, this.key) || "[]");
-      for (const { path, id, url, name: name2 } of entries) {
-        if ([path, id, url, name2].every((s) => typeof s === "string")) this.marks.set(JSON.stringify([path, id, url]), name2);
+      for (const { path, id, url, name: name3 } of entries) {
+        if ([path, id, url, name3].every((s) => typeof s === "string")) this.marks.set(JSON.stringify([path, id, url]), name3);
       }
     } catch {
       this.temporary = true;
@@ -15192,12 +19781,12 @@ var EntryService = class {
   save() {
     try {
       if (this.temporary || !window.localStorage) throw Error();
-      writeState(window.localStorage, this.key, JSON.stringify([...this.marks].map(([key3, name2]) => {
+      writeState(window.localStorage, this.key, JSON.stringify([...this.marks].map(([key3, name3]) => {
         const [path, id, url] = JSON.parse(key3);
-        return { path, id, url, name: name2 };
+        return { path, id, url, name: name3 };
       })));
     } catch {
-      new import_obsidian35.Notice("本机入口存储不可用，修改仅在本次会话有效。");
+      new import_obsidian37.Notice("本机入口存储不可用，修改仅在本次会话有效。");
     }
     this.listeners.forEach((f) => f());
   }
@@ -15205,7 +19794,7 @@ var EntryService = class {
     this.marks.delete(id);
     this.save();
   }
-  async set(node, name2, old, valid2 = () => true) {
+  async set(node, name3, old, valid2 = () => true) {
     definition(node);
     const graph = await this.fresh();
     if (!valid2()) return;
@@ -15214,7 +19803,7 @@ var EntryService = class {
       if (!this.marks.has(old) || this.marks.has(id)) throw Error("入口已变化或目标已有标记，请重新选择。");
       this.marks.delete(old);
     }
-    this.marks.set(id, name2.trim());
+    this.marks.set(id, name3.trim());
     this.save();
   }
   repair(id) {
@@ -15390,8 +19979,8 @@ var EntryPaths = class extends CodeOutlineModal {
   draw(g2, node, selected) {
     const host = this.contentEl, service = this.service, id = identity2(node), manual = g2.manual.has(node);
     const info = g2.info(node), incoming = g2.incoming.get(node) ?? [];
-    const heading3 = host.createEl("h2", { text: (this.menu ? "节点操作" : "追溯入口") + " · " + node.entry.title });
-    heading3.title = node.entry.ref.url;
+    const heading4 = host.createEl("h2", { text: (this.menu ? "节点操作" : "追溯入口") + " · " + node.entry.title });
+    heading4.title = node.entry.ref.url;
     host.createDiv({ cls: "co-parent-help", text: [
       service.marks.get(id),
       location2(node),
@@ -15436,8 +20025,8 @@ var EntryPaths = class extends CodeOutlineModal {
       results.createDiv({ cls: "co-parent-help", text: "按当前版本已记录的调用关系推测" });
       for (const { root: root2, routes } of page.groups) {
         const group = results.createDiv("co-entry-group");
-        const name2 = service.marks.get(identity2(root2));
-        group.createEl("strong", { text: [g2.role(root2), name2, root2.entry.title, page.partial ? "已列 " + routes.length + " 条" : routes.length + " 条路径"].filter(Boolean).join(" · ") });
+        const name3 = service.marks.get(identity2(root2));
+        group.createEl("strong", { text: [g2.role(root2), name3, root2.entry.title, page.partial ? "已列 " + routes.length + " 条" : routes.length + " 条路径"].filter(Boolean).join(" · ") });
         group.createDiv({ cls: "co-parent-help", text: location2(root2) });
         const route = (r) => ({ ...r, selected });
         button4(group, "从入口阅读", () => this.go(
@@ -15472,7 +20061,7 @@ var EntryPaths = class extends CodeOutlineModal {
 };
 
 // src/knowledge.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 var KNOWLEDGE_VIEW = "code-outline-knowledge";
 function branch() {
   return { children: /* @__PURE__ */ new Map(), groups: /* @__PURE__ */ new Map(), count: 0 };
@@ -15519,7 +20108,7 @@ function outlineOwners(nodes) {
 }
 var iconButton = (host, icon, title, action) => {
   const b = host.createEl("button", { type: "button", cls: "clickable-icon", attr: { title, "aria-label": title } });
-  (0, import_obsidian36.setIcon)(b, icon);
+  (0, import_obsidian38.setIcon)(b, icon);
   b.onclick = action;
   return b;
 };
@@ -15771,7 +20360,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       if (flag) {
         glyph.textContent = manual ? "⚑" : "⚐";
         glyph.setAttribute("aria-label", g2.role(node));
-      } else (0, import_obsidian36.setIcon)(glyph, icon);
+      } else (0, import_obsidian38.setIcon)(glyph, icon);
     }
     const body = b.createSpan("co-k-body");
     highlight(body.createSpan("co-k-text"), title, hit?.positions || []);
@@ -15797,7 +20386,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       const status = statusLabel(e.status);
       b.createSpan({ cls: "co-k-state", attr: { title: status, "aria-label": status, "data-status": e.status } });
     }
-    b.onclick = () => void this.library.open(node).catch((err) => new import_obsidian36.Notice(String(err)));
+    b.onclick = () => void this.library.open(node).catch((err) => new import_obsidian38.Notice(String(err)));
     if (this.source && (e.kind === "function" || e.kind === "call")) {
       const info = g2.info(node), fn2 = e.kind === "function";
       const summary = fn2 ? [g2.role(node), info.up + " 个调用函数", info.down + " 个下游", ...info.issues].join(" · ") : "调用现场 L" + e.ref.start;
@@ -15827,7 +20416,7 @@ var _KnowledgePanel = class _KnowledgePanel {
         try {
           await this.library.toggleFavorite(node);
         } catch (err) {
-          new import_obsidian36.Notice(String(err));
+          new import_obsidian38.Notice(String(err));
         } finally {
           star.disabled = false;
         }
@@ -15842,10 +20431,10 @@ var _KnowledgePanel = class _KnowledgePanel {
     host.addClass("co-k-entries");
     const sections2 = graph.sections();
     const marked = new Set([...graph.manual].map(identity2));
-    for (const [id, name2] of service.marks) if (!marked.has(id)) {
+    for (const [id, name3] of service.marks) if (!marked.has(id)) {
       const [path, block, url] = JSON.parse(id);
       const row = host.createDiv("co-k-row");
-      row.createSpan({ cls: "co-k-label", text: "失效入口 · " + (name2 || block) + " · " + path, attr: { title: path + "#^" + block + "\n" + url } });
+      row.createSpan({ cls: "co-k-label", text: "失效入口 · " + (name3 || block) + " · " + path, attr: { title: path + "#^" + block + "\n" + url } });
       iconButton(row, "link", "重新绑定入口", () => service.repair(id));
       iconButton(row, "x", "移除失效入口", () => service.remove(id));
     }
@@ -15860,7 +20449,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       const last = route.edges.at(-1);
       if (last) {
         const line = last.record?.line ?? last.site.entry.ref.start;
-        const go = (to, line2) => void service.visit(to, route, line2).catch((e) => new import_obsidian36.Notice(String(e)));
+        const go = (to, line2) => void service.visit(to, route, line2).catch((e) => new import_obsidian38.Notice(String(e)));
         b.onclick = () => go(node);
         const site = row.createEl("button", { type: "button", cls: "co-k-trace co-k-site" });
         if (back) site.createSpan({ text: "循环" });
@@ -15883,7 +20472,7 @@ var _KnowledgePanel = class _KnowledgePanel {
         const open = this.expand.get(key3) === true;
         children.hidden = !open;
         toggle2.setAttribute("aria-expanded", String(open));
-        (0, import_obsidian36.setIcon)(toggle2, open ? "chevron-down" : "chevron-right");
+        (0, import_obsidian38.setIcon)(toggle2, open ? "chevron-down" : "chevron-right");
         if (!open || children.childElementCount) return;
         let limit = 0;
         const more = children.createEl("button", { cls: "co-k-more" });
@@ -15931,8 +20520,8 @@ var _KnowledgePanel = class _KnowledgePanel {
   folder(parent, key3, title, icon, count, defaultOpen, fill, full = title, force = false) {
     const d = parent.createEl("details");
     const summary = d.createEl("summary");
-    (0, import_obsidian36.setIcon)(summary.createSpan({ cls: "co-k-chevron" }), "chevron-right");
-    (0, import_obsidian36.setIcon)(summary.createSpan({ cls: "co-k-glyph" }), icon);
+    (0, import_obsidian38.setIcon)(summary.createSpan({ cls: "co-k-chevron" }), "chevron-right");
+    (0, import_obsidian38.setIcon)(summary.createSpan({ cls: "co-k-glyph" }), icon);
     summary.createSpan({ cls: "co-k-label", text: title });
     summary.createSpan({ cls: "co-k-count", text: String(count) });
     summary.title = full;
@@ -15964,9 +20553,9 @@ var _KnowledgePanel = class _KnowledgePanel {
     const flat = this.layout === "list";
     const root2 = target && (this.owners.get(target) || target);
     const targetPath = root2 && fileKey(root2);
-    const entries = [...branch2.children].sort(([a3], [b]) => compare(a3, b));
-    const draw = ([name2, child]) => {
-      const path = [...parts2, name2], chain = [name2];
+    const entries = [...branch2.children].sort(([a4], [b]) => compare(a4, b));
+    const draw = ([name3, child]) => {
+      const path = [...parts2, name3], chain = [name3];
       let next = child;
       while (!flat && parts2.length && !next.groups.size && next.children.size === 1) {
         const [part, only] = next.children.entries().next().value;
@@ -15976,7 +20565,7 @@ var _KnowledgePanel = class _KnowledgePanel {
         next = only;
       }
       const full = path.join("/");
-      const title = flat ? this.labels.get(name2) : chain.length > 3 ? name2 + "/…/" + chain.at(-1) : chain.join("/");
+      const title = flat ? this.labels.get(name3) : chain.length > 3 ? name3 + "/…/" + chain.at(-1) : chain.join("/");
       const key3 = this.scope + "/" + JSON.stringify(path);
       const icon = flat || next.groups.size ? "file-code" : !parts2.length ? "library" : "folder";
       const force = targetPath === full || !!targetPath?.startsWith(full + "/");
@@ -15996,12 +20585,12 @@ var _KnowledgePanel = class _KnowledgePanel {
       parent,
       entries,
       draw,
-      entries.findIndex(([name2]) => name2 === targetPath),
+      entries.findIndex(([name3]) => name3 === targetPath),
       this.scope + "/files",
       ([, file2]) => Math.min(80, file2.count)
     );
     else entries.forEach(draw);
-    const groups = [...branch2.groups].sort(([, a3], [, b]) => a3[0].entry.ref.start - b[0].entry.ref.start);
+    const groups = [...branch2.groups].sort(([, a4], [, b]) => a4[0].entry.ref.start - b[0].entry.ref.start);
     const render = (host, owner, versionOnly = false) => {
       const hits = matching.get(owner);
       const children = hits.filter((n) => n !== owner);
@@ -16069,7 +20658,7 @@ var _KnowledgePanel = class _KnowledgePanel {
             try {
               this.library.favorites.replace({ path, id: block, url });
             } catch (err) {
-              new import_obsidian36.Notice(String(err));
+              new import_obsidian38.Notice(String(err));
             }
           });
         }
@@ -16093,7 +20682,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     }
     const reason = !id ? "本次会话尚未打开节点" : !node || node.duplicateId ? "节点已变化或块 ID 重复，请重新查找" : this.version && this.version !== revision(node) ? "请在版本选择器中选择 " + node.entry.ref.repo + " · " + node.entry.ref.sha.slice(0, 8) : !matchesWork(node.entry, this.status, node.linkError) ? "请移除状态筛选" : this.kind && nodeKind(node) !== this.kind ? "请移除类型筛选" : "";
     if (reason) {
-      if (explicit) new import_obsidian36.Notice(reason);
+      if (explicit) new import_obsidian38.Notice(reason);
       this.render();
       return;
     }
@@ -16168,12 +20757,12 @@ var _KnowledgePanel = class _KnowledgePanel {
       pending: base.filter((n) => matchesWork(n.entry, "pending", n.linkError)),
       question: base.filter((n) => n.entry.status === "question")
     };
-    for (const [name2, text] of [["tree", "源码"], ["topics", "专题"], ["recent", "最近"], ["pending", "待办"], ["question", "疑问"]]) {
-      const b = this.filters.createEl("button", { type: "button", text: text + " " + (name2 === "topics" ? topics.size : views[name2].length) });
-      b.dataset.mode = name2;
-      b.setAttribute("aria-pressed", String(this.mode === name2));
+    for (const [name3, text] of [["tree", "源码"], ["topics", "专题"], ["recent", "最近"], ["pending", "待办"], ["question", "疑问"]]) {
+      const b = this.filters.createEl("button", { type: "button", text: text + " " + (name3 === "topics" ? topics.size : views[name3].length) });
+      b.dataset.mode = name3;
+      b.setAttribute("aria-pressed", String(this.mode === name3));
       b.onclick = () => {
-        this.mode = name2;
+        this.mode = name3;
         this.selected = 0;
         this.render();
       };
@@ -16182,7 +20771,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const failed = this.snapshot.failed.length;
     if (this.mode === "topics") {
       this.message.textContent = (failed ? failed + " 篇读取失败 · " : "") + (topics.size ? topics.size + " 篇引用笔记" : "在正文中引用源码节点后，笔记会在这里显示。");
-      for (const [path, links] of [...topics].sort(([a3], [b]) => compare(a3, b))) {
+      for (const [path, links] of [...topics].sort(([a4], [b]) => compare(a4, b))) {
         this.folder(result, "topic:" + path, path, "book-open", links.length, searching || topics.size === 1, (body) => {
           const open = body.createEl("button", { text: "打开专题笔记", cls: "co-k-node" });
           open.onclick = () => this.library.openTopic(path);
@@ -16256,19 +20845,19 @@ var KnowledgeLibrary = class {
     } catch {
     }
   }
-  preference(name2) {
-    if (!this.preferences.has(name2)) {
+  preference(name3) {
+    if (!this.preferences.has(name3)) {
       try {
-        this.preferences.set(name2, readState(window.localStorage, "nav:" + name2 + ":" + this.key) || "");
+        this.preferences.set(name3, readState(window.localStorage, "nav:" + name3 + ":" + this.key) || "");
       } catch {
       }
     }
-    return this.preferences.get(name2);
+    return this.preferences.get(name3);
   }
-  save(name2, value) {
-    this.preferences.set(name2, value);
+  save(name3, value) {
+    this.preferences.set(name3, value);
     try {
-      writeState(window.localStorage, "nav:" + name2 + ":" + this.key, value);
+      writeState(window.localStorage, "nav:" + name3 + ":" + this.key, value);
     } catch {
     }
   }
@@ -16297,10 +20886,10 @@ var KnowledgeLibrary = class {
   openTopic(path) {
     const file2 = this.app.vault.getFileByPath(path);
     if (!file2) {
-      new import_obsidian36.Notice("专题笔记已移动，请刷新索引。");
+      new import_obsidian38.Notice("专题笔记已移动，请刷新索引。");
       return;
     }
-    void this.app.workspace.getLeaf("tab").openFile(file2).catch((e) => new import_obsidian36.Notice(String(e)));
+    void this.app.workspace.getLeaf("tab").openFile(file2).catch((e) => new import_obsidian38.Notice(String(e)));
   }
   review(path) {
     new BrokenLinksModal(this.app, this.index, () => this.changed(), path).open();
@@ -16320,7 +20909,7 @@ var KnowledgeLibrary = class {
     this.panels.forEach((panel) => panel.schedule());
   }
   create(leaf) {
-    return new class extends import_obsidian36.ItemView {
+    return new class extends import_obsidian38.ItemView {
       constructor(leaf2, library) {
         super(leaf2);
         this.library = library;
@@ -16361,7 +20950,7 @@ var KnowledgeLibrary = class {
 };
 
 // src/editor-bridge.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 function missing(error) {
   return !!error && typeof error === "object" && "code" in error && error.code === "ENOENT";
 }
@@ -16436,7 +21025,7 @@ var EditorBridge = class {
   restore() {
     try {
       const id = readState(window.localStorage, this.key);
-      if (id) void this.start(id).catch((e) => new import_obsidian37.Notice(String(e)));
+      if (id) void this.start(id).catch((e) => new import_obsidian39.Notice(String(e)));
     } catch {
     }
   }
@@ -16447,9 +21036,9 @@ var EditorBridge = class {
     await this.start(id);
     try {
       await navigator.clipboard.writeText(this.folder);
-      new import_obsidian37.Notice("已启用本机 Vim 联动，目录已复制。");
+      new import_obsidian39.Notice("已启用本机 Vim 联动，目录已复制。");
     } catch {
-      new import_obsidian37.Notice("Vim 联动目录：" + this.folder, 15e3);
+      new import_obsidian39.Notice("Vim 联动目录：" + this.folder, 15e3);
     }
   }
   changed() {
@@ -16470,7 +21059,7 @@ var EditorBridge = class {
     if (dir) await this.fs.unlink(dir + "/index.json").catch((e) => {
       if (!missing(e)) throw e;
     });
-    new import_obsidian37.Notice("已停止 Vim 联动。未处理的草稿保留在 " + dir);
+    new import_obsidian39.Notice("已停止 Vim 联动。未处理的草稿保留在 " + dir);
   }
   async jump(local, ref) {
     const dir = this.folder;
@@ -16504,12 +21093,12 @@ var EditorBridge = class {
     const dir = this.folder;
     if (!dir) throw Error("请先启用本机 Vim 联动。");
     const list = [];
-    for (const name2 of (await this.fs.readdir(dir)).sort()) {
-      if (!/^relation-.*\.json$/.test(name2)) continue;
+    for (const name3 of (await this.fs.readdir(dir)).sort()) {
+      if (!/^relation-.*\.json$/.test(name3)) continue;
       try {
-        const path = dir + "/" + name2;
+        const path = dir + "/" + name3;
         if ((await this.fs.stat(path)).size > 65536) throw Error("候选超过 64 KiB，请拆批。");
-        const raw = await this.fs.readFile(path, "utf8"), batch = decodeCandidates(name2, raw);
+        const raw = await this.fs.readFile(path, "utf8"), batch = decodeCandidates(name3, raw);
         const signature = await fingerprint2(JSON.stringify(batch));
         const read2 = () => this.fs.readFile(path + ".ack", "utf8").catch((e) => {
           if (missing(e)) return "";
@@ -16551,7 +21140,7 @@ var EditorBridge = class {
         };
         list.push({ batch, receipt, save, active });
       } catch (e) {
-        new import_obsidian37.Notice(name2 + " · " + String(e), 1e4);
+        new import_obsidian39.Notice(name3 + " · " + String(e), 1e4);
       }
     }
     return list;
@@ -16569,16 +21158,16 @@ var EditorBridge = class {
     try {
       const names = new Set(await this.fs.readdir(dir));
       const requests = new Set(Array.from(names).filter((n) => /^note-[a-zA-Z0-9-]+\.json(?:\.working)?$/.test(n)).map((n) => n.replace(/\.working$/, "")).sort());
-      for (const name2 of Array.from(requests).slice(0, 8)) {
+      for (const name3 of Array.from(requests).slice(0, 8)) {
         if (dir !== this.folder) return;
-        const file2 = dir + "/" + name2, claimed = file2 + ".working";
-        if (names.has(name2 + ".done") || names.has(name2 + ".review") || names.has(name2 + ".working")) {
-          if (names.has(name2)) {
-            const prior = await this.fs.readFile(file2 + (names.has(name2 + ".done") ? ".done" : names.has(name2 + ".review") ? ".review" : ".working"), "utf8");
+        const file2 = dir + "/" + name3, claimed = file2 + ".working";
+        if (names.has(name3 + ".done") || names.has(name3 + ".review") || names.has(name3 + ".working")) {
+          if (names.has(name3)) {
+            const prior = await this.fs.readFile(file2 + (names.has(name3 + ".done") ? ".done" : names.has(name3 + ".review") ? ".review" : ".working"), "utf8");
             if (prior === await this.fs.readFile(file2, "utf8")) await this.fs.unlink(file2);
             else await this.fs.rename(file2, dir + "/note-" + crypto.randomUUID() + ".json.review");
           }
-          if (!names.has(name2 + ".working")) continue;
+          if (!names.has(name3 + ".working")) continue;
         } else await this.fs.rename(file2, claimed);
         try {
           const draft = decodeDraft(await this.fs.readFile(claimed, "utf8"));
@@ -16587,7 +21176,7 @@ var EditorBridge = class {
         } catch (e) {
           if (this.folder !== dir) return;
           await this.fs.rename(claimed, file2 + ".review");
-          new import_obsidian37.Notice("Vim 草稿已保留，请运行「处理 Vim 草稿」。" + String(e), 9e3);
+          new import_obsidian39.Notice("Vim 草稿已保留，请运行「处理 Vim 草稿」。" + String(e), 9e3);
         }
       }
       if (!this.dirty || dir !== this.folder) return;
@@ -16600,30 +21189,30 @@ var EditorBridge = class {
       else await this.fs.unlink(temp);
     } catch (e) {
       this.stop();
-      new import_obsidian37.Notice("本次 Vim 联动已停止：" + String(e));
+      new import_obsidian39.Notice("本次 Vim 联动已停止：" + String(e));
     } finally {
       this.busy = false;
     }
   }
   async retry() {
     if (!this.folder || this.busy) {
-      new import_obsidian37.Notice("请先启用 Vim 联动或稍后重试。");
+      new import_obsidian39.Notice("请先启用 Vim 联动或稍后重试。");
       return;
     }
     const dir = this.folder;
-    const name2 = (await this.fs.readdir(dir)).sort().find((n) => /^note-[a-zA-Z0-9-]+\.json\.review$/.test(n));
-    if (!name2) {
-      new import_obsidian37.Notice("没有待确认的草稿。");
+    const name3 = (await this.fs.readdir(dir)).sort().find((n) => /^note-[a-zA-Z0-9-]+\.json\.review$/.test(n));
+    if (!name3) {
+      new import_obsidian39.Notice("没有待确认的草稿。");
       return;
     }
-    const file2 = dir + "/" + name2;
+    const file2 = dir + "/" + name3;
     const draft = decodeDraft(await this.fs.readFile(file2, "utf8"));
-    this.review(draft, () => void this.complete(file2.slice(0, -7), file2).catch((e) => new import_obsidian37.Notice(String(e))));
+    this.review(draft, () => void this.complete(file2.slice(0, -7), file2).catch((e) => new import_obsidian39.Notice(String(e))));
   }
 };
 
 // src/archive-service.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian40 = require("obsidian");
 var import_commands6 = require("@codemirror/commands");
 var ArchiveService = class {
   constructor(app, store, index, manual) {
@@ -16635,9 +21224,9 @@ var ArchiveService = class {
   }
   pref(key3, next) {
     try {
-      const name2 = "archive:" + noteScope(this.app, key3);
-      if (next !== void 0) writeState(window.localStorage, name2, next);
-      return readState(window.localStorage, name2);
+      const name3 = "archive:" + noteScope(this.app, key3);
+      if (next !== void 0) writeState(window.localStorage, name3, next);
+      return readState(window.localStorage, name3);
     } catch {
       return null;
     }
@@ -16684,17 +21273,17 @@ var ArchiveService = class {
     const preferred = enclosing2.length ? enclosing2 : paths;
     const other = snapshot.nodes.filter((n) => identicalRange(n.entry.ref, ref) && !paths.includes(n.path));
     const base = folder || this.folder(ref);
-    const fallback = archivePath(ref, base);
+    const fallback2 = archivePath(ref, base);
     const chosen = selected && paths.includes(selected) ? selected : void 0;
-    const path = chosen || (folder ? fallback : preferred[0] || fallback);
-    if (path === fallback && snapshot.nodes.some((n) => managed(n.entry) && n.path.startsWith(base + "/") && n.entry.ref.repo.toLowerCase() !== ref.repo.toLowerCase())) throw Error("目录已用于另一个仓库，可改为 Code/" + ref.repo);
+    const path = chosen || (folder ? fallback2 : preferred[0] || fallback2);
+    if (path === fallback2 && snapshot.nodes.some((n) => managed(n.entry) && n.path.startsWith(base + "/") && n.entry.ref.repo.toLowerCase() !== ref.repo.toLowerCase())) throw Error("目录已用于另一个仓库，可改为 Code/" + ref.repo);
     if (path.split("/").some((s) => s.startsWith(".") || /[#|[\]]/.test(s))) throw Error("该笔记路径无法安全引用。");
     await this.folders(path);
     const file2 = this.app.vault.getFileByPath(path);
-    const content = this.open(path)?.editor.state.doc.toString() ?? (file2 ? await this.app.vault.read(file2) : "");
+    const content2 = this.open(path)?.editor.state.doc.toString() ?? (file2 ? await this.app.vault.read(file2) : "");
     let analysis;
     try {
-      analysis = inspectArchive(content, ref, lines, this.manual(path));
+      analysis = inspectArchive(content2, ref, lines, this.manual(path));
     } catch (e) {
       throw Error(path + "\n" + (e instanceof Error ? e.message : String(e)));
     }
@@ -16750,12 +21339,12 @@ function archiveNotice(node, open, retry) {
     message2.append(b);
   };
   action("打开归档", open);
-  action("复制引用", () => void navigator.clipboard.writeText(blockLink(node.path, node.entry)).catch(() => new import_obsidian38.Notice("复制失败")));
+  action("复制引用", () => void navigator.clipboard.writeText(blockLink(node.path, node.entry)).catch(() => new import_obsidian40.Notice("复制失败")));
   if (retry) action("重试插入", retry);
-  new import_obsidian38.Notice(message2, retry ? 3e4 : 8e3);
+  new import_obsidian40.Notice(message2, retry ? 3e4 : 8e3);
 }
 async function retryLink(app, node) {
-  const view = app.workspace.getActiveViewOfType(import_obsidian38.MarkdownView);
+  const view = app.workspace.getActiveViewOfType(import_obsidian40.MarkdownView);
   const file2 = app.vault.getFileByPath(node.path);
   if (!view || view.getMode() !== "source" || !file2 || view.file === file2) throw Error("请在目标专题笔记的空白行重试。");
   const cm = view.editor.cm;
@@ -16767,7 +21356,7 @@ async function retryLink(app, node) {
   checkBlockId(text, node.path, node.entry.id);
   if (!parseEntries(text).some((e) => e.id === node.entry.id && e.ref.url === node.entry.ref.url))
     throw Error("引用目标已变化，请重新查找。");
-  if (app.workspace.getActiveViewOfType(import_obsidian38.MarkdownView) !== view || view.getMode() !== "source" || !cm.dom.isConnected || filePath(cm) !== path || cm.state.readOnly || cm.state.doc !== doc || !cm.state.selection.eq(selection) || app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path)?.path !== node.path)
+  if (app.workspace.getActiveViewOfType(import_obsidian40.MarkdownView) !== view || view.getMode() !== "source" || !cm.dom.isConnected || filePath(cm) !== path || cm.state.readOnly || cm.state.doc !== doc || !cm.state.selection.eq(selection) || app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path)?.path !== node.path)
     throw Error("当前位置不可写或引用目标不明确。");
   const insert = blockLink(node.path, node.entry);
   verifyLinkInsert(doc.toString(), pos, insert);
@@ -16775,21 +21364,21 @@ async function retryLink(app, node) {
 }
 
 // src/declaration-picker.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian41 = require("obsidian");
 function parseRange2(ref, text) {
   const match = /^L?(\d+)(?:\s*[-–]\s*L?(\d+))?$/i.exec(text.trim());
   if (!match) throw Error("请输入行号或范围，例如 12 或 12-36。");
   return fileRange(ref, Number(match[1]), Number(match[2] || match[1]));
 }
-function declarationPicker(host, a3, update, promote = false) {
-  const { declarations, structure, ref, lines } = a3;
+function declarationPicker(host, a4, update, promote = false) {
+  const { declarations, structure, ref, lines } = a4;
   const panel = host.createDiv({ cls: "co-declaration" });
   const select = panel.createEl("label", { text: "归档对象" }).createEl("select", { cls: "co-archive-member" });
   const option2 = (text, value) => select.createEl("option", { text }).value = value;
-  if (declarations.length > 1 || a3.stored.length) option2("请选择具体成员…", "");
+  if (declarations.length > 1 || a4.stored.length) option2("请选择具体成员…", "");
   for (const [i, d] of declarations.entries())
     option2("struct " + d.name + (d.field ? "." + d.field : "") + " · " + label(d.ref), String(i));
-  for (const [i, d] of a3.stored.entries())
+  for (const [i, d] of a4.stored.entries())
     option2("复用 struct " + d.name + (d.field ? "." + d.field : "") + " · " + label(d.ref), "saved-" + i);
   if (!promote) {
     if (!structure) option2("沿用节点类型 · 无法定位时待归类", "normal");
@@ -16803,10 +21392,10 @@ function declarationPicker(host, a3, update, promote = false) {
     el.placeholder = placeholder;
     return el;
   };
-  const name2 = input("结构体名", structure?.name || "", "dentry");
+  const name3 = input("结构体名", structure?.name || "", "dentry");
   const root2 = input("结构体范围", label(structure?.root || ref), "12-36");
   if (promote) {
-    name2.disabled = true;
+    name3.disabled = true;
     root2.disabled = true;
   }
   const field = input(promote ? "字段路径" : "字段路径 · 留空记录结构体", "", "d_u.d_alias");
@@ -16819,7 +21408,7 @@ function declarationPicker(host, a3, update, promote = false) {
     const key3 = select.value;
     if (!key3) throw Error("请先选择具体成员。");
     if (key3.startsWith("saved-")) {
-      const d = a3.stored[Number(key3.slice(6))];
+      const d = a4.stored[Number(key3.slice(6))];
       return { choice: { manual: d }, selected: d };
     }
     if (key3 === "normal") return { choice: {} };
@@ -16828,7 +21417,7 @@ function declarationPicker(host, a3, update, promote = false) {
       const owner = parseRange2(ref, root2.value);
       const path = field.value.trim() || void 0;
       if (promote && !path) throw Error("请指定要提升的字段。");
-      const d = { name: name2.value.trim(), root: owner, field: path, ref: path ? parseRange2(ref, range.value) : owner };
+      const d = { name: name3.value.trim(), root: owner, field: path, ref: path ? parseRange2(ref, range.value) : owner };
       return { choice: { manual: d }, selected: d };
     }
     const selected = declarations[Number(key3)];
@@ -16844,7 +21433,7 @@ function declarationPicker(host, a3, update, promote = false) {
         update();
         return;
       }
-      const { existing } = matchDeclaration(a3, d);
+      const { existing } = matchDeclaration(a4, d);
       update(d.field || "struct " + d.name, d);
       summary.textContent = "struct " + d.name + " " + label(d.root) + (d.field ? "  ›  " + d.field + " " + label(d.ref) : "") + (existing ? "\n已有记录 · " + existing.title + "，新说明将追加到详情" : "");
       if (lines) {
@@ -16880,7 +21469,7 @@ var PromoteFieldModal = class extends CodeOutlineModal {
       try {
         if (this.save(read2().choice)) this.close();
       } catch (e) {
-        new import_obsidian39.Notice(String(e));
+        new import_obsidian41.Notice(String(e));
       }
     };
   }
@@ -16890,7 +21479,7 @@ var PromoteFieldModal = class extends CodeOutlineModal {
 };
 
 // src/version-modal.ts
-var import_obsidian40 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 var VersionModal = class extends CodeOutlineModal {
   constructor(app, store, nodes, save, batch, initial = "") {
     super(app, "version");
@@ -17115,7 +21704,7 @@ var VersionModal = class extends CodeOutlineModal {
       try {
         if (this.save(choose())) this.close();
       } catch (e) {
-        new import_obsidian40.Notice(e instanceof Error ? e.message : String(e));
+        new import_obsidian42.Notice(e instanceof Error ? e.message : String(e));
       }
     };
     check();
@@ -17217,9 +21806,9 @@ var TransferService = class {
     this.busy = true;
     try {
       const current = await this.snapshot(source);
-      const equal2 = (a3, b) => a3.size === b.size && [...a3].every(([path, text]) => b.get(path) === text);
+      const equal2 = (a4, b) => a4.size === b.size && [...a4].every(([path, text]) => b.get(path) === text);
       if (!equal2(current, preview)) throw Error("预览后笔记库内容已变化，请重新生成预览。");
-      const assigned = [...plan.idMap].filter(([a3, b]) => a3 !== b).map(([, b]) => b);
+      const assigned = [...plan.idMap].filter(([a4, b]) => a4 !== b).map(([, b]) => b);
       const verified = planTransfer(current, plan.choice, this.resolve, () => {
         const next = assigned.shift();
         if (!next) throw Error("块 ID 分配已变化，请重新预览。");
@@ -17372,7 +21961,7 @@ var SplitOutlineModal = class extends CodeOutlineModal {
 };
 
 // src/transfer-modal.ts
-var import_obsidian41 = require("obsidian");
+var import_obsidian43 = require("obsidian");
 var TransferModal = class extends CodeOutlineModal {
   constructor(app, view, entry, service, mode = "copy", completed = () => {
   }) {
@@ -17419,9 +22008,9 @@ var TransferModal = class extends CodeOutlineModal {
       clearPlan();
       anchor.empty();
       anchor.createEl("option", { text: "新建独立大纲（笔记末尾）" }).value = "";
-      const content = snapshot?.get(dest.value);
-      if (content === void 0) return;
-      const tree = new OutlineTree(content);
+      const content2 = snapshot?.get(dest.value);
+      if (content2 === void 0) return;
+      const tree = new OutlineTree(content2);
       for (const n of tree.nodes) {
         if (n.entry.unsafeMetadata) continue;
         if (n.block === n.entry.id) anchor.createEl("option", { text: "追加到大纲顶层 · " + n.entry.title }).value = "top:" + n.entry.id;
@@ -17471,7 +22060,7 @@ var TransferModal = class extends CodeOutlineModal {
         summary.createDiv({ cls: "co-transfer-headline", text: `${plan.nodes} 个节点 · ${plan.references} 处链接调整 · ${plan.edits.length} 篇笔记写入` });
         summary.createDiv({ text: "目标：" + plan.choice.destination + " · 根节点 ID " + plan.idMap.get(this.entry.id) });
         for (const edit of plan.edits) summary.createDiv({ cls: "co-transfer-file", text: edit.path });
-        const changed2 = [...plan.idMap].filter(([a3, b]) => a3 !== b);
+        const changed2 = [...plan.idMap].filter(([a4, b]) => a4 !== b);
         if (changed2.length) {
           const details = summary.createEl("details");
           details.createEl("summary", { text: `${changed2.length} 个块 ID 将重新分配` });
@@ -17494,12 +22083,12 @@ var TransferModal = class extends CodeOutlineModal {
         const result = await this.service.run(plan, snapshot, this.view);
         if (!result.ok) {
           const message2 = result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") + "。请勿重启插件，先运行「恢复上次跨笔记转移」。" : "");
-          new import_obsidian41.Notice(message2, 15e3);
+          new import_obsidian43.Notice(message2, 15e3);
           if (this.live) status.textContent = message2;
           clearPlan();
           return;
         }
-        new import_obsidian41.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
+        new import_obsidian43.Notice((plan.choice.mode === "move" ? "已移动" : "已复制") + ` ${plan.nodes} 个节点到 ${plan.choice.destination}。可用「恢复上次跨笔记转移」撤销。`, 1e4);
         this.completed();
         if (this.live) this.close();
       } catch (e) {
@@ -17540,11 +22129,11 @@ function fieldHover(host, list, renderer, edit) {
     release = void 0;
   };
   list.addEventListener("scroll", close);
-  const bind = (row, name2, entry, caption, summary) => {
+  const bind = (row, name3, entry, caption, summary) => {
     row.addClass("co-declaration-row");
     if (summary) {
       const text = summary.replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/(`+|\*\*|~~)(.+?)\1/g, "$2");
-      name2.createSpan({ cls: "co-field-summary", text });
+      name3.createSpan({ cls: "co-field-summary", text });
     }
     const trigger = row.createEl("button", { type: "button", cls: "co-field-trigger", attr: {
       "aria-label": "查看详情 · " + caption + " · " + statusLabel(entry.status),
@@ -17561,8 +22150,8 @@ function fieldHover(host, list, renderer, edit) {
     const head = panel.createDiv("co-field-head");
     head.createEl("strong", { text: caption });
     if (caption !== entry.title) head.createSpan({ text: entry.title });
-    const meta = panel.createDiv("co-field-meta");
-    meta.createDiv({ text: entry.ref.path + " · " + label(entry.ref) });
+    const meta2 = panel.createDiv("co-field-meta");
+    meta2.createDiv({ text: entry.ref.path + " · " + label(entry.ref) });
     const notes2 = panel.createDiv("co-field-notes");
     const links = panel.createDiv("co-field-links");
     const tools = panel.createDiv("co-reader-item-tools");
@@ -17646,7 +22235,7 @@ function fieldHover(host, list, renderer, edit) {
         edit(entry);
       }
     };
-    return { head, meta, links, tools };
+    return { head, meta: meta2, links, tools };
   };
   return { bind, dispose: () => {
     close();
@@ -17655,7 +22244,7 @@ function fieldHover(host, list, renderer, edit) {
 }
 
 // src/comparison.ts
-var import_obsidian42 = require("obsidian");
+var import_obsidian44 = require("obsidian");
 var import_commands8 = require("@codemirror/commands");
 var ComparisonPane = class {
   constructor(app, host, destination2, store, actions) {
@@ -17696,9 +22285,9 @@ var ComparisonPane = class {
     const head = host.createDiv({ cls: "co-compare-heading" });
     const title = head.createDiv({ cls: "co-compare-title", text: this.entry.title });
     const controls = head.createDiv({ cls: "co-compare-controls" });
-    const button5 = (name2, icon, run) => {
-      const b = controls.createEl("button", { type: "button", cls: "co-reader-control", attr: { title: name2, "aria-label": name2 } });
-      (0, import_obsidian42.setIcon)(b, icon);
+    const button5 = (name3, icon, run) => {
+      const b = controls.createEl("button", { type: "button", cls: "co-reader-control", attr: { title: name3, "aria-label": name3 } });
+      (0, import_obsidian44.setIcon)(b, icon);
       b.onclick = run;
       return b;
     };
@@ -17747,7 +22336,7 @@ var ComparisonPane = class {
     const children = descendants(rows, at2, localDefinitions(rows, () => snapshot));
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
-      new import_obsidian42.Notice("对照笔记已变化，请重新选择后保存。");
+      new import_obsidian44.Notice("对照笔记已变化，请重新选择后保存。");
       return false;
     };
     this.dispose = renderPreview(body, entry.ref, this.store, void 0, () => this.actions.edit(this.view, entry), {
@@ -17793,11 +22382,11 @@ var ComparisonPane = class {
 };
 
 // src/reader.ts
-var import_obsidian43 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 var import_commands9 = require("@codemirror/commands");
 function control(host, icon, title, run) {
   const b = host.createEl("button", { type: "button", cls: "co-reader-control", attr: { title, "aria-label": title } });
-  (0, import_obsidian43.setIcon)(b, icon);
+  (0, import_obsidian45.setIcon)(b, icon);
   b.onclick = run;
   return b;
 }
@@ -17848,14 +22437,14 @@ var FunctionReader = class extends CodeOutlineModal {
       box.empty();
       if (box.hidden) return;
       const route = this.route;
-      const name2 = route && service.marks.get(identity2(route.root));
-      box.createEl("strong", { text: route ? "入口路径 · 已选路线" + (name2 ? " · " + name2 : "") : "入口路径 · 尚未选择路线" });
+      const name3 = route && service.marks.get(identity2(route.root));
+      box.createEl("strong", { text: route ? "入口路径 · 已选路线" + (name3 ? " · " + name3 : "") : "入口路径 · 尚未选择路线" });
       const choose = box.createEl("button", { text: route ? "选择其他路径" : "选择路径", type: "button" });
       choose.onclick = () => service.show(this.routeTarget ?? current, choose);
       if (route) {
         drawRoute(box.createDiv(), route, (n, line) => {
           const token = ++this.navigationId, guard2 = service.guard();
-          void service.visit(n, route, line, () => this.live && this.navigationId === token && guard2()).catch((e) => new import_obsidian43.Notice(String(e) + " 请重新选择路径。"));
+          void service.visit(n, route, line, () => this.live && this.navigationId === token && guard2()).catch((e) => new import_obsidian45.Notice(String(e) + " 请重新选择路径。"));
         }, current);
         if (!box.querySelector("[aria-current]")) box.createSpan({ text: "当前位置 · " + current.entry.title });
       }
@@ -18174,7 +22763,7 @@ var FunctionReader = class extends CodeOutlineModal {
     try {
       dest = this.checked(prior);
     } catch (e) {
-      new import_obsidian43.Notice(String(e));
+      new import_obsidian45.Notice(String(e));
       return;
     }
     if (arrival) this.ahead = [];
@@ -18205,7 +22794,7 @@ var FunctionReader = class extends CodeOutlineModal {
     } catch (e) {
       this.ahead = [];
       this.updateButtons();
-      new import_obsidian43.Notice(String(e));
+      new import_obsidian45.Notice(String(e));
     }
   }
   openAccess(dest, focus, line, restoreList) {
@@ -18250,13 +22839,13 @@ var FunctionReader = class extends CodeOutlineModal {
       const dest = call.kind === "call" ? await resolveTarget(this.hostApp, this.view, call.target) : { view: this.view, entry: call };
       if (!this.live || token !== this.navigationId || this.view.state.doc.toString() !== snapshot) return;
       if (call.kind === "call" && dest.view === this.view && dest.entry.id === this.root.id)
-        new import_obsidian43.Notice("已定位到当前定义 " + dest.entry.title + "。如需修改，请在调用点选择「更改定义关联」。");
+        new import_obsidian45.Notice("已定位到当前定义 " + dest.entry.title + "。如需修改，请在调用点选择「更改定义关联」。");
       this.openDestination(dest, call.kind === "call" ? {
         call: { path: this.file, entry: call },
         definition: { path: filePath(dest.view), entry: dest.entry }
       } : void 0);
     } catch (error) {
-      if (this.live && token === this.navigationId) new import_obsidian43.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
+      if (this.live && token === this.navigationId) new import_obsidian45.Notice(error instanceof Error ? error.message : "无法进入函数定义，请检查关联。");
     }
   }
   navigationGuard() {
@@ -18393,7 +22982,7 @@ var FunctionReader = class extends CodeOutlineModal {
     const rows = rowsFor(parseEntries(this.snapshot));
     const at2 = rows.findIndex((r) => r.entry.id === this.root.id);
     if (at2 < 0) {
-      new import_obsidian43.Notice("阅读节点已移除，已返回笔记。");
+      new import_obsidian45.Notice("阅读节点已移除，已返回笔记。");
       this.close();
       return;
     }
@@ -18479,13 +23068,13 @@ var FunctionReader = class extends CodeOutlineModal {
     let expandAll;
     const changeGroup = (fields, rename = false) => {
       const snapshot = this.snapshot, view = this.view;
-      new FieldGroupModal(this.hostApp, layout.fields, fields, rename, (name2) => {
+      new FieldGroupModal(this.hostApp, layout.fields, fields, rename, (name3) => {
         if (!this.live || this.view !== view || this.root.id !== outline.id || view.state.doc.toString() !== snapshot) {
-          new import_obsidian43.Notice("笔记已变化，请重新打开分组。");
+          new import_obsidian45.Notice("笔记已变化，请重新打开分组。");
           return false;
         }
-        if (!this.actions.group?.(fields, name2)) return false;
-        this.closedGroups.delete(name2);
+        if (!this.actions.group?.(fields, name3)) return false;
+        this.closedGroups.delete(name3);
         return true;
       }).open();
     };
@@ -18630,21 +23219,21 @@ var FunctionReader = class extends CodeOutlineModal {
         } else line.createSpan({ cls: "co-reader-dot" });
         const body = line.createDiv({ cls: "co-reader-caption" });
         const decl = declaration(entry);
-        const heading3 = layout ? body : body.createDiv({ cls: "co-reader-headline" });
-        const name2 = heading3.createEl("button", { type: "button", cls: "co-reader-name" });
-        const title = name2.createSpan();
+        const heading4 = layout ? body : body.createDiv({ cls: "co-reader-headline" });
+        const name3 = heading4.createEl("button", { type: "button", cls: "co-reader-name" });
+        const title = name3.createSpan();
         if (icon !== "none" && (layout || entry.kind !== "block" || icon !== "layers")) {
           const symbol = title.createSpan();
           if (icon === "square-function") symbol.addClass("co-reader-symbol");
-          (0, import_obsidian43.setIcon)(symbol, icon);
+          (0, import_obsidian45.setIcon)(symbol, icon);
         }
-        const caption = layout && decl?.field || entry.title;
+        const caption = layout && decl?.field || row.displayTitle || entry.title;
         title.createSpan({ text: caption });
         const precise = layout && decl?.field && entry.ref.url !== outline.ref.url && sourceLines.length && contains(root2.ref, entry.ref);
         const description = precise ? fieldDescription(entry, sourceLines) : void 0;
         const summary = entry.note || (entry.title !== caption ? entry.title : entry.fieldType || description?.type);
-        const card = decl && hover?.bind(line, name2, entry, caption, summary);
-        const headline = card?.head ?? heading3;
+        const card = decl && hover?.bind(line, name3, entry, caption, summary);
+        const headline = card?.head ?? heading4;
         const render = (cls, text, owner = entry) => {
           const brief = cls === "co-reader-note";
           const wrap = brief ? body.createDiv("co-reader-brief") : body;
@@ -18661,17 +23250,17 @@ var FunctionReader = class extends CodeOutlineModal {
           if (!layout) {
             badge.setAttribute("aria-label", badge.title || statusLabel(entry.status));
             badge.empty();
-            (0, import_obsidian43.setIcon)(badge, analysisStatuses[entry.status].icon);
+            (0, import_obsidian45.setIcon)(badge, analysisStatuses[entry.status].icon);
           }
           if (this.actions.status) badge.onclick = () => this.actions.status?.(entry);
         }
         if (site?.note) render("co-reader-note", site.note, site);
         if (!card && entry.note) render("co-reader-note", entry.note);
-        name2.title = entry.ref.path + " " + label(entry.ref);
+        name3.title = entry.ref.path + " " + label(entry.ref);
         const parent = row.parent && this.byId.get(row.parent);
         const outside = parent && !contains(parent.ref, entry.ref);
         if (layout && !card && outside) {
-          name2.createSpan({ cls: "co-reader-outside", text: "↗ " + label(entry.ref), attr: { title: name2.title } });
+          name3.createSpan({ cls: "co-reader-outside", text: "↗ " + label(entry.ref), attr: { title: name3.title } });
         }
         if (!layout && decl?.field) renderFieldType(headline, entry, this.actions.typeJump, void 0, this.actions.relations);
         if (card && decl?.field) {
@@ -18685,8 +23274,8 @@ var FunctionReader = class extends CodeOutlineModal {
             };
             line.onmouseenter = () => preview(true);
             line.onmouseleave = () => preview(false);
-            name2.onfocus = () => preview(true);
-            name2.onblur = () => preview(false);
+            name3.onfocus = () => preview(true);
+            name3.onblur = () => preview(false);
           }
           if (this.actions.group) {
             const b = card.links.createEl("button", { type: "button", cls: "co-group-assign", text: entry.fieldGroup || "＋ 分组" });
@@ -18694,25 +23283,25 @@ var FunctionReader = class extends CodeOutlineModal {
             b.onclick = () => changeGroup([entry]);
           }
         }
-        if (card) name2.removeAttribute("title");
-        else if (decl) name2.title = "struct " + decl.qualified + " · " + name2.title;
-        else if (kind) name2.title = kinds[kind].label + " · " + name2.title;
-        if (site) name2.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
-        name2.onclick = () => {
+        if (card) name3.removeAttribute("title");
+        else if (decl) name3.title = "struct " + decl.qualified + " · " + name3.title;
+        else if (kind) name3.title = kinds[kind].label + " · " + name3.title;
+        if (site) name3.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
+        name3.onclick = () => {
           if (entry.kind === "call" && (layout || entry.target)) void this.follow(entry);
           else show(entry);
         };
         const call = site ?? (entry.kind === "call" ? entry : void 0);
         const tail = layout ? line : line.createDiv("co-reader-tail");
         if (!layout && (outside || kind === "function" || kind === "call")) {
-          tail.createSpan({ cls: "co-reader-range", text: label(entry.ref), attr: { title: name2.title } });
+          tail.createSpan({ cls: "co-reader-range", text: label(entry.ref), attr: { title: name3.title } });
         }
         const buttons = card?.tools ?? (layout ? line : tail.createDiv("co-reader-buttons"));
         if (call) {
           const action = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
           const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action, "aria-label": action } });
           if (layout) go.textContent = action;
-          else (0, import_obsidian43.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
+          else (0, import_obsidian45.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
           go.onclick = () => void this.follow(call);
         }
         const isRoot = entry.id === root2.id;
@@ -18766,14 +23355,14 @@ var FunctionReader = class extends CodeOutlineModal {
         if (this.actions.access && (!decl || decl.field)) {
           const records = accesses(entry.detail);
           if (decl || records.length) {
-            const names = [...new Set(records.map((a3) => a3.qualified))];
+            const names = [...new Set(records.map((a4) => a4.qualified))];
             const short = names[0]?.split(".").at(-1) || "字段";
             const link = (card?.links ?? headline).createEl("button", {
               type: "button",
               cls: "co-call-target co-access-open",
               text: decl ? "已记录访问" : short + (names.length > 1 ? " +" + (names.length - 1) : "")
             });
-            link.setAttribute("aria-description", records.map((a3) => "L" + a3.line + " " + a3.operation + " " + a3.qualified).join("\n"));
+            link.setAttribute("aria-description", records.map((a4) => "L" + a4.line + " " + a4.operation + " " + a4.qualified).join("\n"));
             link.title = (decl ? "已记录访问 " : "关联字段 ") + entry.title;
             link.onclick = () => this.actions.access?.(entry);
           } else control(actions, "list-plus", "关联字段 " + entry.title, () => this.actions.access?.(entry));
@@ -18821,7 +23410,7 @@ var FunctionReader = class extends CodeOutlineModal {
     }
     const fresh = () => {
       if (this.view.state.doc.toString() === this.snapshot && !this.view.state.readOnly) return true;
-      new import_obsidian43.Notice("笔记已变化，请重新确认后保存。");
+      new import_obsidian45.Notice("笔记已变化，请重新确认后保存。");
       return false;
     };
     this.dispose = renderPreview(this.source, root2.ref, this.store, void 0, () => this.actions.edit(root2), {
@@ -18916,7 +23505,7 @@ var FunctionReader = class extends CodeOutlineModal {
 };
 
 // src/main.ts
-var import_obsidian46 = require("obsidian");
+var import_obsidian48 = require("obsidian");
 var import_view3 = require("@codemirror/view");
 var import_state5 = require("@codemirror/state");
 var import_commands10 = require("@codemirror/commands");
@@ -18995,7 +23584,7 @@ function structureEditor(form, initial) {
     return { panel, update: () => {
     }, read: () => ({ fieldType: type.value.trim() }) };
   }
-  const name2 = input(panel.createEl("label", { text: "结构名" }), "co-struct-name", "结构名", "留空使用标题中的标识符，如 dentry");
+  const name3 = input(panel.createEl("label", { text: "结构名" }), "co-struct-name", "结构名", "留空使用标题中的标识符，如 dentry");
   const prior = initial.existingFields || [];
   if (prior.length) panel.createDiv({ cls: "co-parent-help", text: "已定义 " + prior.join("、") + "。编辑或删除请打开对应字段节点。" });
   const rows = panel.createDiv("co-field-drafts");
@@ -19022,15 +23611,15 @@ function structureEditor(form, initial) {
   const update = (enabled, selected) => {
     owner = existing || selected;
     panel.hidden = !enabled || !!owner?.field;
-    if (!name2.readOnly) manualName = name2.value;
-    name2.value = owner?.name ?? manualName;
-    name2.readOnly = !!owner;
+    if (!name3.readOnly) manualName = name3.value;
+    name3.value = owner?.name ?? manualName;
+    name3.readOnly = !!owner;
   };
   const read2 = (ref, title) => {
     if (panel.hidden) return {};
-    const identifier = name2.value.trim() || /^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(title)?.[1];
+    const identifier = name3.value.trim() || /^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(title)?.[1];
     if (!identifier) {
-      name2.focus();
+      name3.focus();
       throw Error("请填写结构名，例如 dentry。标题可以使用中文。");
     }
     const declaration2 = owner || { name: identifier, root: ref, ref };
@@ -19056,7 +23645,7 @@ function structureEditor(form, initial) {
 }
 
 // src/archive-panel.ts
-var import_obsidian44 = require("obsidian");
+var import_obsidian46 = require("obsidian");
 function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   const { service, source } = ctx;
   const panel = form.createDiv({ cls: "co-archive" });
@@ -19137,10 +23726,10 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
         option2(duplicate, "另存为独立节点", "new");
       }
       if (!fn2 && !parents.length && /\.(c|h)$/i.test(r.path) && (!p.offline || p.analysis.stored.length)) {
-        pick = declarationPicker(options, p.analysis, (name2, selected2) => {
-          typeRow.hidden = !!name2;
-          if (duplicateRow) duplicateRow.hidden = !!name2;
-          suggest(name2, selected2);
+        pick = declarationPicker(options, p.analysis, (name3, selected2) => {
+          typeRow.hidden = !!name3;
+          if (duplicateRow) duplicateRow.hidden = !!name3;
+          suggest(name3, selected2);
         });
       }
       if (parents.length) {
@@ -19176,11 +23765,11 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
   }, save: async (value, again) => {
     if (busy) return;
     if (!plan || plan.analysis.ref.url !== value.ref.url) {
-      new import_obsidian44.Notice(previewError || "请等待归档预览完成。");
+      new import_obsidian46.Notice(previewError || "请等待归档预览完成。");
       return;
     }
     if (plan.ambiguous) {
-      new import_obsidian44.Notice("请选择目标笔记。");
+      new import_obsidian46.Notice("请选择目标笔记。");
       return;
     }
     busy = true;
@@ -19199,7 +23788,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
       close();
       ctx.done(node, link, again, reopen);
     } catch (e) {
-      new import_obsidian44.Notice(String(e));
+      new import_obsidian46.Notice(String(e));
     } finally {
       busy = false;
       form.inert = false;
@@ -19208,9 +23797,9 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest) {
 }
 
 // src/modal.ts
-var import_obsidian45 = require("obsidian");
+var import_obsidian47 = require("obsidian");
 var OutlineModal = class extends CodeOutlineModal {
-  constructor(app, store, initial, editing, parents, saveValue, remove, newBlock = false, descendants2 = [], defining = false, findDuplicates, archive, split) {
+  constructor(app, store, initial, editing, parents, saveValue, remove, newBlock = false, descendants2 = [], defining, findDuplicates, archive, split) {
     super(app);
     this.store = store;
     this.initial = initial;
@@ -19236,7 +23825,7 @@ var OutlineModal = class extends CodeOutlineModal {
   }
   sameNote() {
     if (!this.origin || filePath(this.origin) === this.path) return true;
-    new import_obsidian45.Notice("原笔记已切换，请回到原笔记后再保存。");
+    new import_obsidian47.Notice("原笔记已切换，请回到原笔记后再保存。");
     return false;
   }
   finish() {
@@ -19247,13 +23836,13 @@ var OutlineModal = class extends CodeOutlineModal {
     this.alive = true;
     this.modalEl.addClass("co-dialog-editor");
     const root2 = this.contentEl.createDiv("co-modal co-node-editor");
-    const header = root2.createDiv("co-editor-header");
+    const header2 = root2.createDiv("co-editor-header");
     const caption = this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码";
-    header.createEl("h2", { text: caption });
-    const popout = header.createEl("button", { type: "button", cls: "co-editor-popout", attr: { title: "在独立窗口继续编辑，返回原页查看代码" } });
-    (0, import_obsidian45.setIcon)(popout, "external-link");
+    header2.createEl("h2", { text: caption });
+    const popout = header2.createEl("button", { type: "button", cls: "co-editor-popout", attr: { title: "在独立窗口继续编辑，返回原页查看代码" } });
+    (0, import_obsidian47.setIcon)(popout, "external-link");
     popout.createSpan({ text: "独立窗口" });
-    const focus = header.createEl("button", { type: "button", cls: "co-editor-focus", text: "专注写作", attr: { "aria-pressed": "false" } });
+    const focus = header2.createEl("button", { type: "button", cls: "co-editor-focus", text: "专注写作", attr: { "aria-pressed": "false" } });
     const form = root2.createEl("form", { cls: "co-node-form" });
     const body = form.createDiv("co-editor-body");
     const source = body.createDiv("co-editor-source");
@@ -19310,7 +23899,7 @@ var OutlineModal = class extends CodeOutlineModal {
     const typeRow = fields.createDiv({ cls: "co-type-row" });
     typeRow.createSpan({ text: "节点类型" });
     const type = kindSelector(typeRow, kind, "co-type");
-    type.disabled = this.defining || !!this.initial.declaration;
+    type.disabled = !!this.defining || !!this.initial.declaration;
     if (this.editing && this.initial.declaration) {
       url.readOnly = true;
       const d = this.initial.declaration;
@@ -19362,7 +23951,7 @@ var OutlineModal = class extends CodeOutlineModal {
         option2.dataset.group = kind2;
         option2.setAttribute("aria-pressed", String(style[kind2] === key3));
         if (kind2 === "color") option2.createSpan({ cls: "co-swatch" }).dataset.color = key3;
-        else (0, import_obsidian45.setIcon)(option2, key3 === "none" ? "minus" : key3);
+        else (0, import_obsidian47.setIcon)(option2, key3 === "none" ? "minus" : key3);
         option2.onclick = () => {
           Object.assign(style, { [kind2]: key3 });
           group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === option2)));
@@ -19451,7 +24040,9 @@ var OutlineModal = class extends CodeOutlineModal {
     const confirmBox = confirmRange.createEl("input", { type: "checkbox" });
     confirmRange.createSpan({ text: "确认调整范围。下列子节点将保留原链接和层级。" });
     const affected = fields.createDiv({ cls: "co-parent-help" });
+    const recursion = this.defining && definitionReview(fields, this.defining);
     const review = (next) => {
+      recursion?.(next ?? void 0);
       const previous = this.initial.ref;
       const excluded = previous && next ? this.descendants.filter((e) => contains(previous, e.ref) && !contains(next, e.ref)) : [];
       diff.textContent = previous && next && previous.url !== next.url ? "范围变化  " + label(previous) + " → " + label(next) : "";
@@ -19467,8 +24058,8 @@ var OutlineModal = class extends CodeOutlineModal {
     let declarationTitle, sourceTitle = "", selectedLines = [];
     const refreshTitle = () => {
       if (this.manualTitle) return;
-      const name2 = kind && definitionName(kind, selectedLines);
-      title.value = declarationTitle || name2 || sourceTitle;
+      const name3 = kind && definitionName(kind, selectedLines);
+      title.value = declarationTitle || name3 || sourceTitle;
     };
     if (this.archive) {
       const local = [...form.querySelectorAll(".co-parent-path,.co-duplicate-hint")];
@@ -19476,10 +24067,10 @@ var OutlineModal = class extends CodeOutlineModal {
         const row = input?.closest(".co-form-field");
         if (row) local.push(row);
       }
-      this.routing = archivePanel(form, this.archive, () => parseRef(url.value.trim()), local, !!this.archive.source, () => this.finish(), (name2, selected) => {
+      this.routing = archivePanel(form, this.archive, () => parseRef(url.value.trim()), local, !!this.archive.source, () => this.finish(), (name3, selected) => {
         archiveDeclaration = selected;
         updateStructure();
-        declarationTitle = name2;
+        declarationTitle = name3;
         refreshTitle();
       });
     }
@@ -19513,12 +24104,12 @@ var OutlineModal = class extends CodeOutlineModal {
         notes: notes2,
         selectRange: (next, whole) => {
           if (this.editing && this.initial.declaration) {
-            new import_obsidian45.Notice("声明范围固定，可添加普通子节点记录局部源码。");
+            new import_obsidian47.Notice("声明范围固定，可添加普通子节点记录局部源码。");
             return false;
           }
           if (parseRef(url.value.trim())?.url !== current) return false;
           if (!compatible(next)) {
-            new import_obsidian45.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
+            new import_obsidian47.Notice("选区将排除行批注 " + [...notes2.keys()].filter((n) => !canAttach(next, n, noteSource)).map((n) => "L" + n).join("、") + "，未更改范围。");
             return false;
           }
           if (whole && !kind) updateKind("function");
@@ -19534,7 +24125,7 @@ var OutlineModal = class extends CodeOutlineModal {
             try {
               encodeAnnotation(parseRef(current), line, text);
             } catch (e) {
-              new import_obsidian45.Notice(String(e));
+              new import_obsidian47.Notice(String(e));
               return false;
             }
             noteSource = current;
@@ -19578,24 +24169,25 @@ var OutlineModal = class extends CodeOutlineModal {
       if (!this.routing?.active() && !this.sameNote()) return;
       const ref = parseRef(url.value.trim());
       if (!ref) {
-        new import_obsidian45.Notice("请输入包含完整提交 SHA 和行号的源码链接");
+        new import_obsidian47.Notice("请输入包含完整提交 SHA 和行号的源码链接");
         url.focus();
         return;
       }
       const draft = preview.querySelector(".co-line-input");
       if (draft?.value.trim()) {
-        new import_obsidian45.Notice("请先保存或取消行批注，再保存节点。");
+        new import_obsidian47.Notice("请先保存或取消行批注，再保存节点。");
         draft.focus();
         return;
       }
       if (!compatible(ref)) {
-        new import_obsidian45.Notice("新链接不包含原行批注，未保存修改。");
+        new import_obsidian47.Notice("新链接不包含原行批注，未保存修改。");
         return;
       }
       if (this.previewUrl !== ref.url) updatePreview();
       review(ref);
+      if (recursion && !recursion(ref, "", "", true)) return;
       if (!confirmRange.hidden && !confirmBox.checked) {
-        new import_obsidian45.Notice("请确认范围外的子节点。");
+        new import_obsidian47.Notice("请确认范围外的子节点。");
         confirmBox.focus();
         return;
       }
@@ -19603,17 +24195,17 @@ var OutlineModal = class extends CodeOutlineModal {
       try {
         structureValue = structure.read(ref, title.value.trim());
       } catch (e) {
-        new import_obsidian45.Notice(e instanceof Error ? e.message : String(e));
+        new import_obsidian47.Notice(e instanceof Error ? e.message : String(e));
         return;
       }
       if (!title.value.trim() && structureValue.declaration) title.value = structureValue.declaration.name;
       if (!this.routing?.active() && !title.value.trim()) {
-        new import_obsidian45.Notice("请填写标题");
+        new import_obsidian47.Notice("请填写标题");
         title.focus();
         return;
       }
       if (/<!-- co-(?:style|type|status) /.test(note2.value) || /^\s*<!-- \/?co-detail -->\s*$/m.test(detail.value)) {
-        new import_obsidian45.Notice("注释中包含插件保留的格式标记。");
+        new import_obsidian47.Notice("注释中包含插件保留的格式标记。");
         return;
       }
       const value = {
@@ -19724,7 +24316,7 @@ var DeleteModal = class extends CodeOutlineModal {
     } else hint.textContent = "这个节点没有子节点。";
     confirm.onclick = () => {
       if (this.preview && revision2 !== this.revision?.()) {
-        new import_obsidian45.Notice("笔记有变化，请重新核对引用。");
+        new import_obsidian47.Notice("笔记有变化，请重新核对引用。");
         load();
         return;
       }
@@ -19806,7 +24398,7 @@ function freshId(used) {
   } while (used.has(id));
   return id;
 }
-var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
+var CodeOutlinePlugin = class extends import_obsidian48.Plugin {
   constructor() {
     super(...arguments);
     this.noteRevision = 0;
@@ -19855,9 +24447,9 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     this.registerView?.(EDITOR_VIEW, editorView);
     this.registerView?.(ANNOTATION_VIEW, annotationView);
     this.registerView?.(KNOWLEDGE_VIEW, (leaf) => this.library.create(leaf));
-    const showLibrary = () => void this.library.show().catch((e) => new import_obsidian46.Notice(String(e)));
+    const showLibrary = () => void this.library.show().catch((e) => new import_obsidian48.Notice(String(e)));
     this.addCommand({ id: "knowledge-library", name: "打开源码知识库", callback: showLibrary });
-    this.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void this.library.show(true).catch((e) => new import_obsidian46.Notice(String(e))) });
+    this.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void this.library.show(true).catch((e) => new import_obsidian48.Notice(String(e))) });
     this.addRibbonIcon("library", "打开源码知识库", showLibrary);
     const invalidate = (path) => {
       if (/\.md$/i.test(path)) this.noteRevision++;
@@ -19881,7 +24473,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     this.bridge = new EditorBridge(this.app, this.index, this.archives, (draft, done) => this.archiveOnly(void 0, draft, done));
     const local = this.store.local = new LocalGit(this.app);
     this.addCommand({ id: "local-git", name: "配置本机 Git 仓库与编辑器", callback: () => new GitSettings(this.app, local).open() });
-    this.store.openEditor = (ref) => void this.bridge.jump(local, ref).then((result) => new import_obsidian46.Notice(result), (error) => {
+    this.store.openEditor = (ref) => void this.bridge.jump(local, ref).then((result) => new import_obsidian48.Notice(result), (error) => {
       const message2 = createFragment();
       message2.append(String(error) + " ");
       const copy = createEl("button");
@@ -19889,13 +24481,13 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       copy.onclick = async () => {
         try {
           await navigator.clipboard.writeText(ref.url);
-          new import_obsidian46.Notice("已复制永久链接。");
+          new import_obsidian48.Notice("已复制永久链接。");
         } catch {
-          new import_obsidian46.Notice(ref.url, 15e3);
+          new import_obsidian48.Notice(ref.url, 15e3);
         }
       };
       message2.append(copy);
-      new import_obsidian46.Notice(message2, 15e3);
+      new import_obsidian48.Notice(message2, 15e3);
     });
     this.app.workspace.onLayoutReady?.(() => this.bridge.restore());
     this.addCommand({ id: "review-candidates", name: "审核编辑器候选", callback: () => new CandidateReview(
@@ -19906,19 +24498,19 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       (ref, kind, done) => this.archiveOnly(void 0, { ref, kind }, done),
       (view, source, detail) => this.writeCandidates(view, source, detail)
     ).open() });
-    for (const [id, name2, action] of [
+    for (const [id, name3, action] of [
       ["enable-vim", "启用本机 Vim 联动并复制目录", () => this.bridge.enable()],
       ["disable-vim", "停用本机 Vim 联动并清除索引", () => this.bridge.disable()],
       ["review-vim", "处理 Vim 草稿", () => this.bridge.retry()]
-    ]) this.addCommand({ id, name: name2, callback: () => void action().catch((e) => new import_obsidian46.Notice(String(e))) });
+    ]) this.addCommand({ id, name: name3, callback: () => void action().catch((e) => new import_obsidian48.Notice(String(e))) });
     this.registerObsidianProtocolHandler?.("code-outline", (data) => {
       const ref = parseRef(data.url || "");
       if (!ref) {
-        new import_obsidian46.Notice("请输入带提交 SHA 和行号的源码永久链接。");
+        new import_obsidian48.Notice("请输入带提交 SHA 和行号的源码永久链接。");
         return;
       }
       if (data.mode === "record") this.archiveOnly(void 0, { ref, note: (data.note || "").replace(/[\r\n]/g, " ") });
-      else if (data.mode === "jump") void this.jumpSource(ref).catch((e) => new import_obsidian46.Notice(String(e)));
+      else if (data.mode === "jump") void this.jumpSource(ref).catch((e) => new import_obsidian48.Notice(String(e)));
       else this.lookupSource(ref, data.mode);
     });
     this.addCommand({ id: "read-note-links", name: "阅读本篇引用流程", callback: () => {
@@ -19926,7 +24518,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (view) this.noteLinks(view);
     } });
     this.addCommand({ id: "archive-source", name: "按源码归档", callback: () => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian46.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian48.MarkdownView);
       const view = md?.getMode() === "source" ? md.editor.cm : void 0;
       this.archiveOnly(view);
     } });
@@ -19969,7 +24561,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       }),
       import_view3.EditorView.domEventHandlers({
         paste: (event, view) => {
-          if (!view.state.field(import_obsidian46.editorLivePreviewField, false)) return false;
+          if (!view.state.field(import_obsidian48.editorLivePreviewField, false)) return false;
           const selection = view.state.selection;
           if (selection.ranges.length !== 1 || !selection.main.empty) return false;
           const line = view.state.doc.lineAt(selection.main.head);
@@ -19985,14 +24577,14 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     ]);
     this.registerMarkdownPostProcessor((el, ctx) => this.refs.reading(el, ctx));
     const active = () => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian46.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian48.MarkdownView);
       const view = md && md.editor.cm;
       if (!view) {
-        new import_obsidian46.Notice("请先打开 Markdown 笔记");
+        new import_obsidian48.Notice("请先打开 Markdown 笔记");
         return;
       }
       if (md?.getMode() !== "source" || view.state.readOnly) {
-        new import_obsidian46.Notice("请先切换到编辑视图");
+        new import_obsidian48.Notice("请先切换到编辑视图");
         return;
       }
       return view;
@@ -20006,12 +24598,12 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (!view) return;
       const { doc, selection } = view.state, path = filePath(view);
       if (!path || selection.ranges.length !== 1) {
-        new import_obsidian46.Notice("请在一篇笔记中选择一段正文。");
+        new import_obsidian48.Notice("请在一篇笔记中选择一段正文。");
         return;
       }
       const range = selection.main;
       if (selectionOnly && range.empty) {
-        new import_obsidian46.Notice("选区已变化，请重新选择。");
+        new import_obsidian48.Notice("选区已变化，请重新选择。");
         return;
       }
       const links = noteReferences(doc.toString(), range.empty ? 0 : range.from, range.empty ? doc.length : range.to);
@@ -20030,14 +24622,14 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const view = active();
       if (view) this.add(view);
     };
-    for (const [id, name2, action] of [
+    for (const [id, name3, action] of [
       ["collapse-source", "收起全部源码", "hideSource"],
       ["collapse-tree", "折叠到顶层", "fold"],
       ["expand-tree", "展开全部层级", "expand"],
       ["show-details", "显示全部详细注释", "details"],
       ["hide-details", "收起全部详细注释", "hideDetails"]
     ]) {
-      this.addCommand({ id, name: name2, callback: () => active()?.dispatch({ effects: allRows.of(action) }) });
+      this.addCommand({ id, name: name3, callback: () => active()?.dispatch({ effects: allRows.of(action) }) });
     }
     this.addCommand({ id: "new-outline", name: "新建独立大纲", callback: () => {
       const view = active();
@@ -20045,7 +24637,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     } });
     this.addCommand({ id: "check-format", name: "检查笔记格式版本", callback: () => {
       const view = active();
-      if (view) new import_obsidian46.Notice(this.tree(view).formatReport(), 1e4);
+      if (view) new import_obsidian48.Notice(this.tree(view).formatReport(), 1e4);
     } });
     const openReader = (resume) => {
       const view = active();
@@ -20054,13 +24646,13 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const pos = view.state.selection.main.head;
       const last = resume && readingState(this.app, view).last();
       const previous = last && tree.byId.get(last);
-      if (last && !previous) new import_obsidian46.Notice("上次阅读的节点已移除，回到光标附近。");
+      if (last && !previous) new import_obsidian48.Notice("上次阅读的节点已移除，回到光标附近。");
       const node = previous || tree.nodes.find((n) => n.entry.from <= pos && n.entry.to >= pos) || tree.nodes.find((n) => n.entry.from >= pos) || tree.nodes.at(-1);
       if (node) this.read(view, node.entry);
-      else new import_obsidian46.Notice("请先添加源码节点。");
+      else new import_obsidian48.Notice("请先添加源码节点。");
     };
     const search = (pending2) => {
-      const md = this.app.workspace.getActiveViewOfType(import_obsidian46.MarkdownView);
+      const md = this.app.workspace.getActiveViewOfType(import_obsidian48.MarkdownView);
       const view = md?.editor?.cm;
       const title = (pending2 ? "全局分析进度" : "全库源码节点搜索") + (this.library.version ? " · " + this.library.version.slice(-40, -32) : "");
       const resolve2 = async (node) => {
@@ -20112,7 +24704,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       this.index.clear();
       this.bridge.changed();
       this.library.changed();
-      void this.index.refresh().then((s) => new import_obsidian46.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian46.Notice("索引重建失败"));
+      void this.index.refresh().then((s) => new import_obsidian48.Notice(`已索引 ${s.nodes.length} 个源码节点${s.failed.length ? `，${s.failed.length} 篇读取失败` : ""}`), () => new import_obsidian48.Notice("索引重建失败"));
     } });
     this.addCommand({ id: "transfer-subtree", name: "复制或移动当前源码子树到其他笔记", callback: () => {
       const view = active();
@@ -20120,7 +24712,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const pos = view.state.selection.main.head;
       const node = this.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
       if (!node) {
-        new import_obsidian46.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
+        new import_obsidian48.Notice("请将光标放在源码节点上，或使用节点的右键菜单。");
         return;
       }
       this.transfer(view, node.entry);
@@ -20136,13 +24728,13 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (!view) return;
       const pos = view.state.selection.main.head, node = this.tree(view).nodes.find((n) => n.entry.from <= pos && pos <= n.entry.to);
       if (node) this.version(view, node.entry);
-      else new import_obsidian46.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
+      else new import_obsidian48.Notice("请将光标放在源码节点上，或使用节点的版本对比按钮。");
     } });
     this.addCommand({ id: "recover-transfer", name: "恢复上次跨笔记转移", callback: () => {
       void this.transfers.recover().then((result) => {
         this.index.clear();
-        new import_obsidian46.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
-      }, (e) => new import_obsidian46.Notice(e instanceof Error ? e.message : String(e), 1e4));
+        new import_obsidian48.Notice(result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") : ""), 1e4);
+      }, (e) => new import_obsidian48.Notice(e instanceof Error ? e.message : String(e), 1e4));
     } });
     this.addCommand({ id: "analysis-map", name: "打开分析目录与调用关系", callback: () => {
       if (this.reader) return this.overview(this.reader.view, this.reader.currentEntry());
@@ -20157,7 +24749,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     this.addCommand({ id: "resume-vault-reader", name: "继续全库上次阅读", callback: async () => {
       const last = lastReading(this.app);
       if (!last) {
-        new import_obsidian46.Notice("本库暂无阅读记录。");
+        new import_obsidian48.Notice("本库暂无阅读记录。");
         return;
       }
       const previous = this.reader;
@@ -20167,13 +24759,13 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         if (dest.entry.ref.url !== last.url) throw Error("上次阅读的源码已变化，请重新选择。");
         this.read(dest.view, dest.entry);
       } catch (e) {
-        new import_obsidian46.Notice(String(e));
+        new import_obsidian48.Notice(String(e));
       }
     } });
     this.addRibbonIcon("list-tree", "添加源码", open);
     this.addCommand({ id: "add-source", name: "添加源码", callback: open });
     this.addCommand({ id: "clear-source-cache", name: "清除源码缓存", callback: () => {
-      void this.store.clear().then(() => new import_obsidian46.Notice("源码缓存已清除"), () => new import_obsidian46.Notice("本地缓存清除失败，请重试"));
+      void this.store.clear().then(() => new import_obsidian48.Notice("源码缓存已清除"), () => new import_obsidian48.Notice("本地缓存清除失败，请重试"));
     } });
   }
   async duplicates(view, ref) {
@@ -20184,7 +24776,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const snapshot = withReuse({ nodes: this.tree(view).nodes.map(({ entry }) => ({ entry, path })), failed: [] });
     const selected = snapshot.nodes.find((n) => n.shared && n.entry.id === id && n.entry.ref.sha === sha);
     if (!selected || url && selected.entry.ref.url !== url) {
-      new import_obsidian46.Notice("共享版本已变化，请重新查找。");
+      new import_obsidian48.Notice("共享版本已变化，请重新查找。");
       return;
     }
     const nodes = snapshot.nodes.filter((n) => n.shared?.root === selected.shared.root && n.entry.ref.sha === sha);
@@ -20192,7 +24784,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     new SharedReader(this.app, this.store, nodes, id, (node, copy) => {
       const entry = this.tree(view).byId.get(node.entry.id)?.entry;
       if (!view.dom.isConnected || path !== filePath(view) || !entry || entry.ref.url !== node.shared?.origin.url) {
-        new import_obsidian46.Notice("原分析已变化，请重新打开。");
+        new import_obsidian48.Notice("原分析已变化，请重新打开。");
         return;
       }
       if (copy) return void copyCard({ path, entry });
@@ -20274,18 +24866,18 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     });
     modal.open();
   }
-  linkDefinition(view, entry, refresh) {
+  linkDefinition(view, entry, refresh, proposed) {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.kind !== "call" || n.entry.ref.url !== entry.ref.url || n.entry.target !== entry.target) {
-      new import_obsidian46.Notice("调用点已变化，请重新选择。");
+      new import_obsidian48.Notice("调用点已变化，请重新选择。");
       return;
     }
     const call = n.entry, parentId = n.parent?.entry.id || "", path = filePath(view);
     const link = (target) => tree.edit(n, { ...call, target, parentId });
     new DefinitionModal(this.app, this.store, call, tree.nodes.map((n2) => n2.entry), (action) => {
       if (filePath(view) !== path) {
-        new import_obsidian46.Notice("笔记已切换，请重新打开。");
+        new import_obsidian48.Notice("笔记已切换，请重新打开。");
         return false;
       }
       if (!this.unchanged(view, tree.text)) return false;
@@ -20298,18 +24890,18 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const initial = { ref: action.ref, parentId: call.id, title: call.title, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map() };
       new OutlineModal(this.app, this.store, initial, false, tree.parents(void 0, n.block), (value) => {
         if (value.kind !== "function") {
-          new import_obsidian46.Notice("请保持节点类型为函数定义。");
+          new import_obsidian48.Notice("请保持节点类型为函数定义。");
           return false;
         }
         const id = freshId(tree.byId);
         const saved = this.placed(view, value, this.commit(view, tree, () => [...link("#^" + id), ...tree.add(value, id, line, n)], id, value.parentId, void 0, true));
         if (saved) refresh?.();
         return saved;
-      }, void 0, false, [], true, (ref) => this.duplicates(view, ref)).openFor(view);
+      }, void 0, false, [], call, (ref) => this.duplicates(view, ref)).openFor(view);
       return true;
     }, this.index, view, () => {
-      if (this.unchanged(view, tree.text)) void this.deep(view, call).catch((e) => new import_obsidian46.Notice(String(e)));
-    }).open();
+      if (this.unchanged(view, tree.text)) void this.deep(view, call).catch((e) => new import_obsidian48.Notice(String(e)));
+    }, proposed).open();
   }
   overview(view, current, state) {
     const reader = this.reader;
@@ -20346,7 +24938,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       entries: this.library.entries,
       orders: this.orders,
       excerpts: { basket: this.basket, open: this.openBasket },
-      group: (fields, name2) => {
+      group: (fields, name3) => {
         const view2 = reader.view, tree = this.tree(view2);
         const parentId = tree.byId.get(fields[0].id)?.parent?.entry.id;
         if (!parentId) return false;
@@ -20354,7 +24946,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
           const n = tree.byId.get(e.id);
           if (!n || n.parent?.entry.id !== parentId || !declaration(n.entry)?.field || n.entry.ref.url !== e.ref.url)
             throw Error("字段归属已变化，请重新打开分组。");
-          return tree.edit(n, { ...n.entry, fieldGroup: name2, parentId });
+          return tree.edit(n, { ...n.entry, fieldGroup: name3, parentId });
         }), fields[0].id, parentId, void 0, true);
       },
       favorite: (entry2) => void this.favorite(reader.view, entry2),
@@ -20396,7 +24988,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   }
   unchanged(view, snapshot) {
     if (view.dom.isConnected && !view.state.readOnly && view.state.doc.toString() === snapshot) return true;
-    new import_obsidian46.Notice("笔记已变化，请重新打开后再保存");
+    new import_obsidian48.Notice("笔记已变化，请重新打开后再保存");
     return false;
   }
   commit(view, tree, build, id, parentId, deleting, keepPosition = false, reassigned, form) {
@@ -20437,7 +25029,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       });
       return true;
     } catch (err) {
-      new import_obsidian46.Notice(err instanceof Error ? err.message : "未能更新大纲");
+      new import_obsidian48.Notice(err instanceof Error ? err.message : "未能更新大纲");
       return false;
     }
   }
@@ -20445,11 +25037,11 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url || !sameFile(n.entry.ref, draft.ref) || !this.unchanged(view, tree.text)) {
-      new import_obsidian46.Notice("源码节点已变化，请重新选择。");
+      new import_obsidian48.Notice("源码节点已变化，请重新选择。");
       return false;
     }
     if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type|status) /.test(draft.note)) {
-      new import_obsidian46.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
+      new import_obsidian48.Notice("请填写单行标题和简注，避免使用保留的样式标记。");
       return false;
     }
     const used = new Map(tree.byId);
@@ -20464,7 +25056,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         const plan = tree.split(n, draft, allocate);
         return this.commit(view, tree, () => plan.changes, entry.id, sibling, void 0, false, plan.parents);
       } catch (e) {
-        new import_obsidian46.Notice(e instanceof Error ? e.message : "拆分失败");
+        new import_obsidian48.Notice(e instanceof Error ? e.message : "拆分失败");
         return false;
       }
     }
@@ -20474,7 +25066,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     if (draft.mode === "child") {
       const parent = tree.byId.get(parentId);
       if (!parent || parent.index < n.index || parent.index > n.index + n.count || !contains(parent.entry.ref, draft.ref)) {
-        new import_obsidian46.Notice("父节点范围已改变，请重新选择。");
+        new import_obsidian48.Notice("父节点范围已改变，请重新选择。");
         return false;
       }
     }
@@ -20492,7 +25084,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       }, id, value.parentId, void 0, true, void 0, value));
       this.placed(view, value, saved);
       if (saved && this.reader?.view === view && !this.reader.includesNode(value.parentId))
-        new import_obsidian46.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
+        new import_obsidian48.Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
       if (saved && again) {
         const next = this.tree(view).byId.get(id);
         window.setTimeout(() => {
@@ -20519,7 +25111,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         this.index.clear();
         this.library.changed();
         this.bridge.changed();
-        new import_obsidian46.Notice("迁移完成，可一次撤销。打开源码知识库切换版本。");
+        new import_obsidian48.Notice("迁移完成，可一次撤销。打开源码知识库切换版本。");
         return true;
       },
       manual: (e, sha) => this.version(view, e, sha)
@@ -20535,18 +25127,18 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         const saved = this.commit(view, tree, () => [plan.change], plan.id, "", void 0, true, plan.parents);
         if (saved) {
           this.index.clear();
-          new import_obsidian46.Notice("已新建迁移大纲，原分析保持不变。");
+          new import_obsidian48.Notice("已新建迁移大纲，原分析保持不变。");
         }
         return saved;
       }, (input) => this.migrateFile(view, entry, input), initial).open();
     } catch (e) {
-      new import_obsidian46.Notice(e instanceof Error ? e.message : String(e));
+      new import_obsidian48.Notice(e instanceof Error ? e.message : String(e));
     }
   }
   changeStatus(view, entry, after) {
     const tree = this.tree(view), node = tree.byId.get(entry.id);
     if (!node || node.entry.ref.url !== entry.ref.url || node.entry.status !== entry.status) {
-      new import_obsidian46.Notice("节点状态已变化，请重新选择。");
+      new import_obsidian48.Notice("节点状态已变化，请重新选择。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
@@ -20561,7 +25153,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.ref.url !== entry.ref.url || n.entry.lineNotes.get(line) !== entry.lineNotes.get(line)) {
-      new import_obsidian46.Notice("批注已变化，请重新展开源码。");
+      new import_obsidian48.Notice("批注已变化，请重新展开源码。");
       return false;
     }
     const lineNotes = new Map(n.entry.lineNotes);
@@ -20582,7 +25174,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const path = filePath(view);
     return { tree, save: (id, title) => {
       if (filePath(view) !== path) {
-        new import_obsidian46.Notice("笔记已切换，请重新打开。");
+        new import_obsidian48.Notice("笔记已切换，请重新打开。");
         return false;
       }
       return this.commit(view, tree, () => tree.splitOutline(id, title), id, "");
@@ -20590,7 +25182,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   }
   transfer(view, entry) {
     if (this.transfers.running || this.transfers.needsRecovery) {
-      new import_obsidian46.Notice("请先完成正在执行的操作或恢复上次转移。");
+      new import_obsidian48.Notice("请先完成正在执行的操作或恢复上次转移。");
       return;
     }
     new TransferModal(this.app, view, entry, this.transfers, "copy", () => this.index.clear()).open();
@@ -20626,7 +25218,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (mode === "references") this.noteLinks(void 0, current);
       else if (mode === "copy") {
         await navigator.clipboard.writeText(blockLink(current.path, current.entry));
-        new import_obsidian46.Notice("已复制节点引用");
+        new import_obsidian48.Notice("已复制节点引用");
       } else await this.openIndexed(current);
     }).open();
   }
@@ -20638,9 +25230,9 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       await this.read(view, entry).follow(entry);
       return;
     }
-    const name2 = /^([a-zA-Z_]\w*)(?:\(\))?$/.exec(entry.title)?.[1];
+    const name3 = /^([a-zA-Z_]\w*)(?:\(\))?$/.exec(entry.title)?.[1];
     const lines = await this.store.get(entry.ref).catch(() => []);
-    const found = name2 ? localFunctions(lines, name2, entry.ref.path) : [];
+    const found = name3 ? localFunctions(lines, name3, entry.ref.path) : [];
     const ref = found.length === 1 ? fileRange(entry.ref, found[0].start, found[0].end) : void 0;
     const snapshot = await this.index.refresh(view);
     const definitions3 = snapshot.nodes.filter((n) => n.entry.kind === "function" && (ref ? identicalRange(n.entry.ref, ref) : n.entry.ref.repo === entry.ref.repo && n.entry.ref.sha === entry.ref.sha && n.entry.title === entry.title));
@@ -20649,9 +25241,10 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const target = filePath(view) === node.path ? "#^" + node.entry.id : this.index.target(node, filePath(view));
       if (node.duplicateId || !target || node.entry.kind !== "function" || !n || n.entry.kind !== "call" || n.entry.target || n.entry.ref.url !== entry.ref.url)
         throw Error("无法自动关联，请在调用点选择已有定义。");
+      if (coversCall(node.entry.ref, n.entry.ref)) return this.linkDefinition(view, n.entry, void 0, node);
       const parentId = n.parent?.entry.id || "";
       if (this.commit(view, tree, () => tree.edit(n, { ...n.entry, parentId, target }), entry.id, parentId, void 0, true))
-        void this.openIndexed(node, view, this.reader).catch((e) => new import_obsidian46.Notice(String(e)));
+        void this.openIndexed(node, view, this.reader).catch((e) => new import_obsidian48.Notice(String(e)));
     };
     if (definitions3.length) {
       new IndexModal(this.app, "关联并进入已有定义", async () => ({ ...snapshot, nodes: definitions3 }), async (choice2) => {
@@ -20659,12 +25252,12 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       }, "", true).open();
       return;
     }
-    if (!ref) new import_obsidian46.Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
+    if (!ref) new import_obsidian48.Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
     this.archiveOnly(void 0, { ref, title: entry.title, kind: "function" }, (node) => {
       try {
         connect(node);
       } catch (e) {
-        new import_obsidian46.Notice(String(e));
+        new import_obsidian48.Notice(String(e));
       }
     });
   }
@@ -20674,7 +25267,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const node = new ReferenceCatalog(this.app, snapshot.nodes, snapshot.failed).current({ path, entry });
       this.favorites.toggle(node);
     } catch (e) {
-      new import_obsidian46.Notice(String(e));
+      new import_obsidian48.Notice(String(e));
     }
   }
   writeCandidates(view, source, detail) {
@@ -20686,7 +25279,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   relations(view, entry, inferred, selection) {
     const path = filePath(view), tree = this.tree(view), node = tree.byId.get(entry.id);
     if (!path || !node || entry.ref.url !== node.entry.ref.url || node.entry.detail !== entry.detail) {
-      new import_obsidian46.Notice("请重新选择来源。");
+      new import_obsidian48.Notice("请重新选择来源。");
       return;
     }
     const parentId = node.parent?.entry.id || "";
@@ -20698,12 +25291,12 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         const current = catalog.current({ path, entry });
         const row = relationIndex([current], catalog).find((r) => r.record.raw === selection);
         if (!row?.target || row.error) {
-          new import_obsidian46.Notice(row?.error || "引用已变化，请重新选择。");
+          new import_obsidian48.Notice(row?.error || "引用已变化，请重新选择。");
           this.relations(view, entry);
           return;
         }
         await this.openIndexed(row.target, view, reader);
-      }).catch((e) => new import_obsidian46.Notice(String(e)));
+      }).catch((e) => new import_obsidian48.Notice(String(e)));
       return;
     }
     new RelationModal(
@@ -20727,7 +25320,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (!current()) return;
       const result = await fieldTypeTargets(this.app, this.store, snapshot, { path, entry }, inferred);
       if (!current()) return;
-      const { nodes, name: name2 } = result;
+      const { nodes, name: name3 } = result;
       const visit = async (target) => {
         if (!current()) throw Error("来源已变化，请重新点击字段类型。");
         const dest = await resolveIndexedNode(this.app, target.path, target.entry.id, view);
@@ -20738,20 +25331,20 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         (reader || this.read(view, entry)).openDestination(dest);
       };
       if (result.local) {
-        new ProofModal(this.app, this.store, result.local, "类型定义 · " + name2, "同一源码文件中的声明，尚未归档。").open();
+        new ProofModal(this.app, this.store, result.local, "类型定义 · " + name3, "同一源码文件中的声明，尚未归档。").open();
       } else if (!result.search && !result.confirm && nodes.length === 1 && !snapshot.failed.length) {
         await visit(nodes[0]);
       } else if (!nodes.length) {
-        new import_obsidian46.Notice(snapshot.failed.length ? "索引不完整，请检查笔记后重试。" : "未找到同仓库、同提交的类型定义，请先归档数据结构。");
+        new import_obsidian48.Notice(snapshot.failed.length ? "索引不完整，请检查笔记后重试。" : "未找到同仓库、同提交的类型定义，请先归档数据结构。");
       } else {
-        const title = result.search ? "查找类型定义 · " + (name2 || entry.title) : "选择类型定义 · " + name2;
+        const title = result.search ? "查找类型定义 · " + (name3 || entry.title) : "选择类型定义 · " + name3;
         const hint = result.confirm ? "已记录的关系与字段类型名称不同，请核对目标。" : result.search ? "未找到明确的定义。可修改搜索词，或先用「按源码归档」记录该版本的类型定义。" : "请核对定义所在的文件和行号。";
-        new IndexModal(this.app, title, async () => ({ ...snapshot, nodes }), visit, result.search ? name2 : "", false, void 0, void 0, void 0, {
+        new IndexModal(this.app, title, async () => ({ ...snapshot, nodes }), visit, result.search ? name3 : "", false, void 0, void 0, void 0, {
           header: (box) => box.createDiv({ cls: "co-parent-help", text: hint })
         }).open();
       }
     } catch (error) {
-      if (current()) new import_obsidian46.Notice(error instanceof Error ? error.message : "无法打开类型定义。");
+      if (current()) new import_obsidian48.Notice(error instanceof Error ? error.message : "无法打开类型定义。");
     }
   }
   async visitAccess(view, current, target, line, back) {
@@ -20772,24 +25365,24 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   fieldAccess(view, entry, selection) {
     const path = filePath(view);
     if (!path) {
-      new import_obsidian46.Notice("请先保存来源笔记。");
+      new import_obsidian48.Notice("请先保存来源笔记。");
       return;
     }
     const current = this.tree(view).byId.get(entry.id)?.entry;
     if (!current || current.ref.url !== entry.ref.url || current.detail !== entry.detail) {
-      new import_obsidian46.Notice("节点已变化，请重新选择。");
+      new import_obsidian48.Notice("节点已变化，请重新选择。");
       return;
     }
     new FieldAccessModal(this.app, view, this.index, { entry: current, path }, {
       excerpt: (n) => {
         if (!this.basket.status(n).checked && !this.basket.toggle(n)) return;
-        new import_obsidian46.Notice("已加入来源步骤 · " + n.entry.title + "，在专题注解中选择访问。");
+        new import_obsidian48.Notice("已加入来源步骤 · " + n.entry.title + "，在专题注解中选择访问。");
       },
       create: (ref, done) => this.archiveOnly(void 0, { ref }, done),
       commit: (source, detail) => {
         const tree = this.tree(view), node = tree.byId.get(entry.id);
         if (filePath(view) !== path || !node || node.entry.ref.url !== source.entry.ref.url || node.entry.detail !== source.entry.detail) {
-          new import_obsidian46.Notice("来源已变化，未覆盖原笔记。请重新打开关联窗口。");
+          new import_obsidian48.Notice("来源已变化，未覆盖原笔记。请重新打开关联窗口。");
           return false;
         }
         if (detail === node.entry.detail) return true;
@@ -20806,16 +25399,16 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const analysis = inspectArchive(tree.text, ref, lines, void 0, entry.id);
     const root2 = analysis.tree.byId.get(entry.id);
     if (!root2 || !contains(entry.ref, ref)) throw Error("请在结构体定义范围内选择字段。");
-    const name2 = declaration(entry).name;
-    analysis.structure = { name: name2, root: entry.ref };
-    const belongs = (d) => !!d.field && d.root.url === entry.ref.url && d.name === name2;
+    const name3 = declaration(entry).name;
+    analysis.structure = { name: name3, root: entry.ref };
+    const belongs = (d) => !!d.field && d.root.url === entry.ref.url && d.name === name3;
     analysis.declarations = analysis.declarations.filter(belongs);
     analysis.stored = analysis.stored.filter(belongs);
     const save = (choice2) => {
       const draft = { ref, note: note2, title: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" };
       const result = archiveEdit(analysis, draft, choice2);
       if (!result.changes.length) {
-        new import_obsidian46.Notice("该字段已记录。");
+        new import_obsidian48.Notice("该字段已记录。");
         return true;
       }
       const lineNotes = new Map(entry.lineNotes);
@@ -20828,7 +25421,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   order(view, entry, request, root2) {
     const tree = this.tree(view), n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.entry.ref.url !== entry.ref.url) {
-      new import_obsidian46.Notice("节点已变化，请重新选择。");
+      new import_obsidian48.Notice("节点已变化，请重新选择。");
       return;
     }
     try {
@@ -20850,7 +25443,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
         case "copyCard":
           return void copyCard({ path: filePath(view), entry: n.entry });
         case "copyLink":
-          return void navigator.clipboard.writeText(blockLink(filePath(view), n.entry)).then(() => new import_obsidian46.Notice("已复制节点引用"), () => new import_obsidian46.Notice("无法访问剪贴板"));
+          return void navigator.clipboard.writeText(blockLink(filePath(view), n.entry)).then(() => new import_obsidian48.Notice("已复制节点引用"), () => new import_obsidian48.Notice("无法访问剪贴板"));
         case "access":
           return this.fieldAccess(view, n.entry);
         case "incoming":
@@ -20867,7 +25460,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
           const line = request.line, lineNotes = new Map(n.entry.lineNotes), note2 = lineNotes.get(line);
           if (note2 !== entry.lineNotes.get(line) || !note2 && request.type === "promote") throw Error("批注已变化。");
           if (declaration(n.entry)?.field === "")
-            return void this.promoteField(view, tree, n.entry, line, note2 || "").catch((e) => new import_obsidian46.Notice(String(e)));
+            return void this.promoteField(view, tree, n.entry, line, note2 || "").catch((e) => new import_obsidian48.Notice(String(e)));
           if (request.type === "field" || !note2) throw Error("请选择结构体中的字段声明。");
           lineNotes.delete(line);
           const id = freshId(tree.byId);
@@ -20886,7 +25479,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
           const changes = tree.sortChildren(n);
           if (!changes.length || this.commit(view, tree, () => changes, entry.id, n.parent?.entry.id || "", void 0, true)) {
             this.orders.manual(view, entry.id, false);
-            new import_obsidian46.Notice("子节点已按源码行号整理，后续按行号插入。");
+            new import_obsidian48.Notice("子节点已按源码行号整理，后续按行号插入。");
           }
           return;
         }
@@ -20904,14 +25497,14 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       const host = reader?.contentEl || view.dom;
       window.setTimeout(() => host.querySelector('.co-grip[data-order-id="' + entry.id + '"]')?.focus({ preventScroll: true }), 0);
     } catch (err) {
-      new import_obsidian46.Notice(err instanceof Error ? err.message : "调整顺序失败");
+      new import_obsidian48.Notice(err instanceof Error ? err.message : "调整顺序失败");
     }
   }
   edit(view, entry, placement) {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian46.Notice("节点已变化，请重新打开");
+      new import_obsidian48.Notice("节点已变化，请重新打开");
       return;
     }
     const { ref, title, note: note2, detail, id, lineNotes, style, kind, target, status } = n.entry;
@@ -20937,7 +25530,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from) {
-      new import_obsidian46.Notice("节点已变化，请重新打开");
+      new import_obsidian48.Notice("节点已变化，请重新打开");
       return;
     }
     const path = filePath(view);
@@ -20955,7 +25548,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const notes2 = tree.nodes.slice(n.index, n.index + n.count + 1).reduce((sum, node) => sum + node.entry.lineNotes.size, 0);
     new DeleteModal(this.app, n.entry.title, n.count, (subtree) => {
       if (filePath(view) !== path) {
-        new import_obsidian46.Notice("笔记已切换，请重新打开。");
+        new import_obsidian48.Notice("笔记已切换，请重新打开。");
         return false;
       }
       return this.commit(view, tree, () => tree.remove(n, subtree), entry.id, "", subtree ? "subtree" : "only");
@@ -20965,7 +25558,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const tree = this.tree(view);
     const n = tree.byId.get(entry.id);
     if (!n || n.entry.from !== entry.from || n.block !== entry.id) {
-      new import_obsidian46.Notice("大纲已变化，请重新选择。");
+      new import_obsidian48.Notice("大纲已变化，请重新选择。");
       return;
     }
     new OutlineTitleModal(
@@ -20976,7 +25569,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   }
   archiveOnly(view, initial = {}, after) {
     const ctx = this.archiveContext(view, true, after);
-    new OutlineModal(this.app, this.store, initial, false, [], () => false, void 0, true, [], false, void 0, ctx).openFor(view);
+    new OutlineModal(this.app, this.store, initial, false, [], () => false, void 0, true, [], void 0, void 0, ctx).openFor(view);
   }
   archiveContext(view, only = false, after) {
     const doc = view?.state.doc, pos = view?.state.selection.main.head ?? 0;
@@ -20984,7 +25577,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const source = view && line && !view.state.readOnly && !line.text.trim() && view.state.selection.main.empty && view.state.selection.ranges.length === 1 && inProse(doc.toString(), pos) ? view : void 0;
     const selection = source?.state.selection;
     return { service: this.archives, source, only, done: (node, link, again, reopen) => {
-      const open = () => void this.openIndexed(node, view).catch((e) => new import_obsidian46.Notice(String(e)));
+      const open = () => void this.openIndexed(node, view).catch((e) => new import_obsidian48.Notice(String(e)));
       let failed = false;
       if (view && view.dom.isConnected && filePath(view) === node.path) {
         const n = this.tree(view).byId.get(node.entry.id);
@@ -20997,7 +25590,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       if (link && source && node.path !== path) {
         try {
           const workspace = this.app.workspace;
-          const active = workspace.getActiveViewOfType(import_obsidian46.MarkdownView)?.editor?.cm;
+          const active = workspace.getActiveViewOfType(import_obsidian48.MarkdownView)?.editor?.cm;
           if (active !== source && workspace.activeLeaf?.view.getViewType() !== EDITOR_VIEW || !selection || !source.state.selection.eq(selection) || !source.dom.isConnected || source.state.doc !== doc || source.state.readOnly || filePath(source) !== path)
             throw Error("原笔记已变化");
           const resolved = this.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path);
@@ -21009,7 +25602,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
           failed = true;
         }
       }
-      archiveNotice(node, open, failed ? () => void retryLink(this.app, node).catch((e) => new import_obsidian46.Notice(String(e))) : void 0);
+      archiveNotice(node, open, failed ? () => void retryLink(this.app, node).catch((e) => new import_obsidian48.Notice(String(e))) : void 0);
       if (reopen && !after) open();
       after?.(node);
       if (again && !failed) window.setTimeout(() => this.archiveOnly(source), 0);
@@ -21019,18 +25612,18 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
     const tree = this.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number - 1)) {
-      new import_obsidian46.Notice("请在代码块或属性之外插入源码");
+      new import_obsidian48.Notice("请在代码块或属性之外插入源码");
       return;
     }
     const marker = !after && tree.blocked(line.from);
     const first = separate && marker && marker.supported ? marker.first : void 0;
     if (marker && first === void 0) {
-      new import_obsidian46.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
+      new import_obsidian48.Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");
       return;
     }
     const target = after ? tree.byId.get(after.id) : !pastedUrl ? tree.nodes.find((n) => n.entry.from === first || n.entry.from <= line.from && n.entry.to >= line.from) : void 0;
     if (after && target?.entry.from !== after.from) {
-      new import_obsidian46.Notice("节点已变化，请重新添加");
+      new import_obsidian48.Notice("节点已变化，请重新添加");
       return;
     }
     const ref = pastedUrl ? parseRef(pastedUrl) : null;
@@ -21059,7 +25652,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
       void 0,
       separate || !block,
       [],
-      false,
+      void 0,
       (ref2) => this.duplicates(view, ref2),
       !after && preferredParent === void 0 ? this.archiveContext(view) : void 0,
       separate && preferredParent === "" && tree.nodes.length ? this.splitContext(view, tree) : void 0
@@ -21067,6 +25660,7 @@ var CodeOutlinePlugin = class extends import_obsidian46.Plugin {
   }
 };
 /*!
+marked
 # License information
 
 ## Contribution License Agreement
@@ -21111,5 +25705,120 @@ Redistribution and use in source and binary forms, with or without modification,
 * Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 This software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.
+
+@lezer/common
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+@lezer/highlight
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+@lezer/lr
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+@lezer/cpp
+MIT License
+
+Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+@lezer/rust
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 */
