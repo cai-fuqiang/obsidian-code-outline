@@ -741,11 +741,15 @@ var width = (s) => {
 
 // src/analysis-state.ts
 var analysisStatuses = {
-  todo: { label: "待分析", icon: "circle" },
-  review: { label: "待复审", icon: "git-compare" },
-  doing: { label: "分析中", icon: "clock" },
-  question: { label: "有疑问", icon: "circle-help" },
-  done: { label: "已理解", icon: "check-circle" }
+  draft: { label: "待整理", icon: "inbox", hint: "临时笔记，稍后整理", pending: true },
+  supplement: { label: "待补充", icon: "file-plus", hint: "还缺示例或细节", pending: true },
+  verify: { label: "待验证", icon: "flask-conical", hint: "已有猜测，需要验证", pending: true },
+  review: { label: "待复审", icon: "git-compare", hint: "重新核对已有结论", pending: true },
+  todo: { label: "待分析", icon: "circle", hint: "留待之后阅读", pending: true },
+  doing: { label: "分析中", icon: "clock", hint: "正在梳理代码逻辑", pending: true },
+  question: { label: "有疑问", icon: "circle-help", hint: "还有问题没想明白", pending: true },
+  done: { label: "已理解", icon: "check-circle", hint: "已弄清代码逻辑", pending: false },
+  organized: { label: "已整理", icon: "folder-check", hint: "笔记已整理完毕", pending: false }
 };
 function isAnalysisStatus(value) {
   return Object.hasOwn(analysisStatuses, value);
@@ -764,12 +768,12 @@ function matchesWork(node, filter, error) {
   const unlinked = node.kind === "call" && !node.target && !node.implementations;
   if (filter === "unlinked") return unlinked;
   if (filter === "unset") return !node.status;
-  if (filter === "pending") return !!error || unlinked || !!node.status && node.status !== "done";
+  if (filter === "pending") return !!error || unlinked || !!node.status && analysisStatuses[node.status].pending;
   return node.status === filter;
 }
 function fillStatusSelect(select, status) {
   select.createEl("option", { text: "未标记" }).value = "";
-  for (const [id, item] of Object.entries(analysisStatuses)) select.createEl("option", { text: item.label }).value = id;
+  for (const [id, item] of Object.entries(analysisStatuses)) select.createEl("option", { text: item.label, attr: { title: item.hint } }).value = id;
   select.value = status || "";
 }
 function styleStatus(el, status) {
@@ -3258,7 +3262,7 @@ function annotationHover(root, code, tools, rows, tree, renderer) {
   const entries = new Map(tools.children.map((e) => [e.id, e]));
   const trigger = (node) => {
     const el = node;
-    if (!el?.closest || el.closest(".co-embedded-actions,.co-call-target,.co-embedded-note a")) return null;
+    if (!el?.closest || el.closest(".co-embedded-actions,button.co-embedded-status,.co-call-target,.co-embedded-note a")) return null;
     return el.closest(".co-embedded,.co-line-note-text,.co-track");
   };
   let card, anchor;
@@ -6166,7 +6170,14 @@ function embedChildren(code, actions, tools, folded, busy, rows, render) {
     } else {
       caption.textContent = child.title.trim() || label(ref);
     }
-    if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
+    if (tools.status) {
+      const badge = button(chip, "", () => tools.status?.(child), "co-embedded-status");
+      badge.title = child.status ? "修改分析状态 · " + statusLabel(child.status) : "设置分析状态";
+      badge.setAttribute("aria-label", badge.title + " " + label(ref));
+      badge.ondblclick = (e) => e.stopPropagation();
+      if (child.status) styleStatus(badge, child.status);
+      else (0, import_obsidian13.setIcon)(badge, "list-checks");
+    } else if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
     if (prose) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
       (0, import_obsidian13.setIcon)(indicator, "text");
@@ -7451,6 +7462,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
             toggleLayout: () => change("inline"),
             tree: { closed: this.collapsed, expand: (ids2) => view.dispatch({ effects: revealParents.of([entry.id, ...ids2]) }) },
             edit: (child) => edit(child, view),
+            status: status ? (child) => status(child, view) : void 0,
             addField: orders ? (line) => orders.addField(view, entry, line) : void 0,
             access: access ? (e, selection) => access(e, view, selection) : void 0,
             follow: definition2 ? (child) => definition2(entry, view, child, false) : void 0,
@@ -14334,7 +14346,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     this.options = root.createDiv("co-k-selects");
     this.options.hidden = true;
     const status = this.options.createEl("select", { attr: { "aria-label": "分析状态" } });
-    for (const [value, text] of [["all", "全部状态"], ["todo", "待分析"], ["review", "待复审"], ["doing", "分析中"], ["question", "有疑问"], ["done", "已理解"], ["unlinked", "未关联调用"], ["broken", "失效调用"], ["unset", "未标记"]])
+    for (const [value, text] of [["all", "全部状态"], ...Object.entries(analysisStatuses).map(([id, item]) => [id, item.label]), ["unlinked", "未关联调用"], ["broken", "失效调用"], ["unset", "未标记"]])
       status.createEl("option", { text }).value = value;
     status.onchange = () => {
       this.status = status.value;
@@ -16507,6 +16519,9 @@ var ComparisonPane = class {
         toggleLayout: () => {
         },
         edit: (child) => this.actions.edit(this.view, child),
+        status: this.actions.status ? (child) => {
+          if (fresh()) this.actions.status?.(this.view, child);
+        } : void 0,
         locate: (child) => this.nav?.jump(child.ref.start, child.ref.end, false),
         apply: (draft, more, position) => {
           this.state = position;
@@ -17594,6 +17609,7 @@ var FunctionReader = class extends CodeOutlineModal {
         access: this.actions.access,
         locate: show,
         edit: this.actions.edit,
+        status: this.actions.status,
         follow: (e) => void this.follow(e),
         apply: (draft, more, position) => {
           this.state = position;
@@ -18497,16 +18513,19 @@ var StatusModal = class extends CodeOutlineModal {
     root.createEl("h2", { text: "分析状态 · " + this.title });
     const list = root.createDiv({ cls: "co-status-choices" });
     const choice2 = (status) => {
-      const button5 = list.createEl("button", { type: "button", cls: "co-status-choice", text: status ? analysisStatuses[status].label : "未标记" });
-      if (status) styleStatus(button5, status);
+      const button5 = list.createEl("button", { type: "button", cls: "co-status-choice" });
+      const badge = button5.createSpan();
+      if (status) styleStatus(badge, status);
+      else badge.textContent = "未标记";
+      button5.createEl("small", { text: status ? analysisStatuses[status].hint : "清除当前状态" });
       button5.dataset.value = status || "";
       button5.setAttribute("aria-pressed", String(this.current === status));
       button5.onclick = () => {
         if (this.apply(status)) this.close();
       };
     };
-    choice2();
     for (const status of Object.keys(analysisStatuses)) choice2(status);
+    choice2();
   }
   onClose() {
     this.contentEl.empty();

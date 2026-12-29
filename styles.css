@@ -181,9 +181,12 @@
 .co-modal .co-form-field[hidden] {display:none}
 
 .co-analysis-status { --co-status-color:var(--text-muted); display:inline-flex;align-items:center;white-space:nowrap;flex:none;font-size:.76em;line-height:1.35;padding:.15em .4em;border-radius:4px;color:var(--co-status-color);background:color-mix(in srgb,var(--co-status-color) 12%,transparent); }
+.co-analysis-status[data-status=draft] { --co-status-color:var(--color-purple,#8755c7); }
+.co-analysis-status[data-status=supplement] { --co-status-color:var(--color-pink,#bc4386); }
+.co-analysis-status[data-status=verify] { --co-status-color:var(--color-cyan,#108493); }
 .co-analysis-status[data-status=doing] { --co-status-color:var(--color-blue,#4376c5); }
 .co-analysis-status[data-status=question] { --co-status-color:var(--color-orange,#c47e26); }
-.co-analysis-status[data-status=done] { --co-status-color:var(--color-green,#289667); }
+.co-analysis-status[data-status=organized], .co-analysis-status[data-status=done] { --co-status-color:var(--color-green,#289667); }
 .co-entry button.co-analysis-status {color:var(--co-status-color);padding:.15em .4em;font-size:.76em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);}
 
 /* Keep the reading columns steady as editing affordances appear. */
@@ -561,6 +564,11 @@
 .co-preview .co-detail-excerpt {display:inline-block;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .co-preview .co-embedded-icon,.co-preview .co-embedded-info {display:inline-flex;align-self:center;flex:none}
 .co-preview .co-embedded-status {align-self:center;font-size:.82em}
+.co-preview .co-embedded button.co-embedded-status {flex:none;padding:.18em .3em}
+.co-preview .co-embedded button.co-embedded-status.co-analysis-status {
+  color:var(--co-status-color);font-size:.82em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);
+}
+.co-preview .co-embedded button.co-embedded-status:hover {outline:1px solid currentColor}
 .co-preview .co-embedded-info {opacity:.8}
 .co-preview [data-annotation-mode=simple] :is(.co-kind-icon,.co-embedded-info,.co-embedded-status) {display:none}
 .co-preview [data-annotation-mode=detailed] .co-embedded:not([hidden]),
@@ -830,8 +838,16 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-transfer-summary:not(:empty) { padding:10px; border:1px solid var(--background-modifier-border); border-radius:8px; max-height:35vh; overflow:auto; }
 .co-transfer-headline { font-weight:600; }
 .co-transfer-file { font-size:var(--font-ui-small); color:var(--text-muted); }
-.co-status-choices {display:flex;flex-wrap:wrap;gap:8px;}
-.co-status-choices .co-status-choice {height:auto;padding:.5em .8em;font-size:1em;}
+.co-status-modal h2 {overflow-wrap:anywhere}
+.co-status-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.co-status-choices .co-status-choice {
+  display:flex;flex-direction:column;align-items:flex-start;gap:.25em;
+  height:auto;padding:.55em .7em;font-size:1em;white-space:normal;text-align:left;line-height:1.4;
+  color:var(--co-fg);background:var(--co-sub);border:1px solid var(--co-line);box-shadow:none;cursor:pointer;
+}
+.co-status-choices .co-status-choice:hover {background:var(--co-hover)}
+.co-status-choice > span {font-size:.95em;font-weight:600}
+.co-status-choice small {font-size:.82em;color:var(--co-soft)}
 .co-status-choice[aria-pressed=true] {outline:2px solid var(--interactive-accent);outline-offset:1px;}
 .modal.co-dialog-status {width:min(440px,94vw);}
 .co-index-modal .co-index-work-filter {width:100%;margin-bottom:8px;}
@@ -1454,6 +1470,10 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-knowledge .co-k-state {width:6px; height:6px; border-radius:50%; background:var(--text-faint); flex:none;}
 .co-knowledge .co-k-state[data-status="question"] {background:var(--color-red);}
 .co-knowledge .co-k-state[data-status="review"] {background:var(--color-orange);}
+.co-knowledge .co-k-state[data-status="draft"] {background:var(--color-purple);}
+.co-knowledge .co-k-state[data-status="supplement"] {background:var(--color-pink);}
+.co-knowledge .co-k-state[data-status="verify"] {background:var(--color-cyan);}
+.co-knowledge .co-k-state[data-status="organized"],
 .co-knowledge .co-k-state[data-status="done"] {background:var(--color-green);}
 .co-knowledge .co-k-state[data-status="doing"] {background:var(--color-blue);}
 .co-knowledge button.co-k-node[aria-current="true"] {
