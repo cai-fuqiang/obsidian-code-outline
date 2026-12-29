@@ -209,7 +209,7 @@ export function outlineExtension(
         const fold=button(heading,"co-group-toggle","",this.groupClosed?"展开大纲":"收起大纲",()=>change("group"));
         setIcon(fold,this.groupClosed?"chevron-right":"chevron-down");
         fold.setAttribute("aria-expanded",String(!this.groupClosed));
-        const name=heading.createSpan({cls:"co-outline-title",text:this.groupTitle});
+        const name=heading.createSpan({cls:"co-outline-title",text:this.groupTitle===entry.title?shortRustTitle(entry)||this.groupTitle:this.groupTitle});
         name.title=this.groupTitle;
         if (rename) {
           const editName=()=>rename(entry,view,this.groupTitle);

@@ -44,6 +44,9 @@ export class ClassConversionModal extends CodeOutlineModal{
       if(correct)options.createDiv({cls:"co-parent-help",text:"沿用原范围的字段会同步调整。请核对绑定旧范围的源码关系。"});
       const list=options.createDiv("co-class-members");
       for(const e of methods)list.createDiv({text:"移到 class 下 · "+e.title+" "+label(e.ref)});
+      const rename=plan.renames.size?choice("补全 "+plan.renames.size+" 个已有标题"):undefined;
+      const titles=options.createDiv("co-class-members");
+      for(const [e,title] of plan.renames)titles.createDiv({text:e.title+" → "+title+" · "+label(e.ref)});
       const count=missingFields.length+missing.length;
       const add=count?choice("补充 "+count+" 个未记录的字段和成员"):undefined;
       const more=options.createDiv("co-class-members");
@@ -53,13 +56,15 @@ export class ClassConversionModal extends CodeOutlineModal{
       const preview=()=>{
         result=undefined;
         more.hidden=!add?.checked;
+        titles.hidden=!rename?.checked;
         issue.textContent="";
-        try{result=plan.build(correct?.checked??false,add?.checked??false);}
+        try{result=plan.build(correct?.checked??false,add?.checked??false,rename?.checked??false);}
         catch(e){issue.textContent=error(e);}
         confirm.disabled=!result;
       };
       if(correct)correct.onchange=preview;
       if(add)add.onchange=preview;
+      if(rename)rename.onchange=preview;
       preview();
       confirm.onclick=()=>{if(result&&this.commit(result))this.close();};
     }).catch(e=>{if(this.active)summary.textContent=error(e);});

@@ -37,7 +37,7 @@ test('ambiguity, no source, protected files, path collisions, rust methods and s
   const offline=api.archiveEdit(api.inspectArchive('',ref(4)),value(ref(4)),{});
   assert.equal(api.pending(offline.entry),true);
   const rust=api.enclosing(['impl Foo {',' fn run() {','  work();',' }','}','impl Bar {',' fn run() {',' }','}'],ref(3,'a','src/main.rs'));
-  assert.equal(rust.title,'run()');assert.equal(rust.unique,false);
+  assert.equal(rust.title,'crate::Foo::run()');assert.equal(rust.unique,false);
 });
 function setup(t) {
   const p=new api.Plugin(), files=new Map(),texts=new Map();

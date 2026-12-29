@@ -46,7 +46,8 @@ export function structureEditor(form:HTMLElement,initial:Partial<FormValue>) {
   };
   const read=(ref:Ref,title:string)=>{
     if(panel.hidden)return {};
-    const identifier=name.value.trim()||/^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(title)?.[1];
+    const local=/\.rs$/i.test(ref.path)?title.replace(/^(struct )?(?:\w+::)+/,"$1"):title;
+    const identifier=name.value.trim()||/^(?:(?:struct|class|enum|union|interface)\s+)?([A-Za-z_]\w*)$/.exec(local)?.[1];
     if(!identifier){name.focus();throw Error("请填写结构名，例如 dentry。标题可以使用中文。");}
     const declaration=existing?{...existing,root:ref,ref}:owner||{name:identifier,root:ref,ref};
     validateDeclaration(declaration,ref);

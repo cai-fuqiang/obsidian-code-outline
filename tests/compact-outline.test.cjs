@@ -80,7 +80,8 @@ test("an unlinked dispatch and a linked sibling method retain their original tar
   assert.deepEqual(ids(),["root","service","vm"]);
   assert.equal(q(row("service")+".co-title").textContent,"VmmAction::SaveMicrovm → VmmService::save_microvm()");
   assert.equal(q(row("service")+".co-call-target").getAttribute("aria-label"),"关联定义");
-  assert.equal(q(row("vm")+".co-title").textContent,"vmm::Vm::save_microvm()");
+  assert.equal(q(row("vm")+".co-title").textContent,"Vm::save_microvm()");
+  assert.match(q(row("vm")+".co-title").title,/vmm::Vm::save_microvm/);
   assert.equal(q(row("vm")+".co-call-target").getAttribute("aria-label"),"进入定义");
   assert.equal(view.state.doc.toString(),text);
 });

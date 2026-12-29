@@ -239,7 +239,9 @@ test("Kata search ranks and highlights names ahead of paths, supports keyboard a
   keypress(q("input"),"ArrowDown");keypress(q("input"),"Enter");await tick();
   assert.equal(opened[0].entry.title,"init_factory_command()");
   input("factory template");
-  assert.equal(q(".co-k-text").textContent,"template::create()");
+  assert.equal(q(".co-k-text").textContent,"create()");
+  assert.match(q(".co-k-context").textContent,/template/);
+  assert.match(q(".co-k-node").title,/template::create/);
   input("");
   const kind=q('[aria-label="节点类型"]');kind.value="struct";kind.onchange();
   assert.equal(el.querySelectorAll(".co-k-node").length,1);

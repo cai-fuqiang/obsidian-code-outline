@@ -3,6 +3,7 @@ import {blockIdLines,nodeText,type Entry} from "./formats";
 import type {FormValue} from "./modal";
 import {expanded,fileRange} from "./ranges";
 import {rustClasses,type ClassMember} from "./rust-class";
+import {legacyRustName} from "./rust-titles";
 import {allocateId,applyText} from "./transfer";
 import {OutlineTree,retab} from "./tree";
 
@@ -47,6 +48,19 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
     for(const n of matches)if(n.parent===root)moved.add(n.entry.id);
   }
   const methods=direct.filter(n=>moved.has(n.entry.id));
+  const renames=new Map<Entry,string>();
+  const qualify=(e:Entry,title:string)=>{
+    if(e.title!==title&&legacyRustName(e.title,title,e.ref.path))renames.set(e,title);
+  };
+  qualify(entry,struct.title);
+  for(const {entry:e} of methods){
+    const candidates=group.members.filter(m=>m.kind===e.kind&&m.ref.url===e.ref.url&&legacyRustName(e.title,m.title,e.ref.path));
+    if(candidates.length===1)qualify(e,candidates[0].title);
+  }
+  for(const {entry:e} of fields){
+    const name=declaration(e)?.field;
+    if(struct.fields?.some(f=>f.field===name&&f.ref.url===e.ref.url))qualify(e,group.name+"."+name);
+  }
   const used=new Set(blockIdLines(tree.text).keys());
   const fresh=()=>{const next=allocateId(used);used.add(next);return next;};
   const classId=fresh(),parentId=root.parent?.entry.id||"";
@@ -54,11 +68,15 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
   const nested=root.firstChild?.entry.indent??indent+(indent.includes("\t")?"\t":"  ");
   const ref=expanded(entry.ref,group.ref);
   const draft:FormValue={ref,kind:"class",title:group.name,note:"",detail:"",lineNotes:new Map(),parentId};
-  const build=(correct:boolean,complete:boolean)=>{
+  const build=(correct:boolean,complete:boolean,rename:boolean)=>{
     const target=correct?struct.ref:entry.ref;
     const newFields=complete?missingFields.map(field=>({...field,id:fresh()})):[];
-    const changes=tree.edit(root,{...entry,kind:"struct",ref:target,parentId,fields:newFields,
+    const changes=tree.edit(root,{...entry,title:rename?renames.get(entry)??entry.title:entry.title,kind:"struct",ref:target,parentId,fields:newFields,
       declaration:{name:d.name,ref:target,root:target}});
+    if(rename)for(const [e,title] of renames){
+      if(e===entry)continue;
+      changes.push(...tree.edit(tree.byId.get(e.id)!,{...e,title,parentId:id}));
+    }
     // Reparse the corrected subtree to retain inherited field ranges and
     // the original spelling of details, annotations and custom metadata.
     const revised=new OutlineTree(applyText(tree.text,changes));
@@ -106,5 +124,5 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
       throw Error("转换会影响节点归属，请检查大纲缩进和声明范围。");
     return {change,parents,classId,parentId};
   };
-  return {name:group.name,struct,ref,methods:methods.map(n=>n.entry),missing,missingFields,build};
+  return {name:group.name,struct,ref,renames,methods:methods.map(n=>n.entry),missing,missingFields,build};
 }

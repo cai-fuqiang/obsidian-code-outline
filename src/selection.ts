@@ -1,4 +1,5 @@
-import {shortRustTitles} from "./rust-titles";
+import {rustSuggestion} from "./rust-class";
+import {shortRustTitle,shortRustTitles} from "./rust-titles";
 import {definitionName,symbolName,type SymbolRelation} from "./symbols";
 import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
@@ -140,6 +141,8 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       let previous="";
       const suggest=()=>{
         if(title.value && title.value!==previous)return;
+        const rust=type.value&&rustSuggestion(lines,ref,type.value as Kind);
+        if(rust){title.value=previous=rust;return;}
         if(type.value==="macro"||type.value==="global"){
           previous=definitionName(type.value,lines.slice(ref.start-1,ref.end))||"";
           title.value=previous;
@@ -348,8 +351,11 @@ export function annotationColumn(row:HTMLElement) {
 export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:RangeActions,
   folded:Set<string>, busy:()=>boolean,rows:Map<number,HTMLElement>,render?:ReturnType<typeof noteRenderer>) {
   if (!tools.children.length) return;
-  const labels=shortRustTitles(tools.children.map(entry=>({entry,parent:entry.ancestors.at(-1)??""})));
   const linked=new Map(tools.children.map(c=>[c.id,c]));
+  const labels=shortRustTitles(tools.children.map(entry=>{
+    const parent=entry.ancestors.at(-1)??"";
+    return {entry,parent,owner:parent===tools.entry.id?tools.entry:linked.get(parent)};
+  }));
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
   const marked = new Map<number,string>();
@@ -455,6 +461,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       setIcon(icon,style.icon);
     }
     const toggle = button(chip,"",()=>toggleRange(child.id),"co-embedded-title");
+    if(labels.has(child))toggle.title=child.title;
     headers.set(child.id,toggle);
     const summary=toggle.createSpan({cls:"co-embedded-summary"});
     const caption=summary.createSpan({cls:"co-embedded-label",text:label(ref)});
@@ -518,7 +525,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       toggle.insertBefore(tag,summary);
       if(!hasBrief && title){
         // Simple mode retains the definition caption. Detailed mode can show both names.
-        caption.textContent=distinct?title:labels.get(child)||title;
+        caption.textContent=distinct?shortRustTitle(definition)||title:labels.get(child)||title;
         summary.dataset.range=label(ref);
         if(distinct){
           caption.addClass("co-alt-caption");

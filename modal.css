@@ -47,6 +47,8 @@
 .co-class-members {max-height:24vh;overflow:auto}
 .co-class-members label {border-top:1px solid var(--co-line);padding:.4em 0}
 .co-class-members span {flex:1;overflow-wrap:anywhere;font-family:var(--co-mono)}
+.co-title-migration .co-class-members {max-height:50vh}
+.co-title-migration [aria-live] {overflow-wrap:anywhere;margin:.7em 0}
 .co-class-members small {display:block;font-weight:400;color:var(--co-mut)}
 .co-structure-editor {padding:.6em .8em;background:var(--co-sub);border-radius:8px;container-type:inline-size}
 .co-structure-editor label {margin-top:0}

@@ -322,8 +322,9 @@ export class FunctionReader extends CodeOutlineModal {
       const text=entry.title+" · "+entry.ref.path+" "+label(entry.ref);
       const current=local&&entry.id===active.id;
       const crumb=current?this.crumbs.createSpan():this.crumbs.createEl("button",{type:"button",cls:"co-crumb"});
-      if(local&&entry.id===panel)crumb.createEl("strong",{text});
-      else crumb.textContent=entry.title;
+      const caption=local&&this.compact?this.pathRows.get(entry.id)?.displayTitle??entry.title:entry.title;
+      if(local&&entry.id===panel)crumb.createEl("strong",{text:caption+" · "+entry.ref.path+" "+label(entry.ref)});
+      else crumb.textContent=caption;
       crumb.title=path+" · "+text;
       if(current)crumb.setAttribute("aria-current","location");
       else crumb.onclick=()=>this.visitStep(index,entry);

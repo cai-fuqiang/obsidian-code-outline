@@ -42,14 +42,14 @@ function setup(t,doc=""){
 
 test("class targets complete items only, keeping source ranges, separate types and trait owners",()=>{
   const groups=api.rustClasses(lines,whole);
-  assert.deepEqual(groups.map(g=>g.name),["Vm","Other"]);
+  assert.deepEqual(groups.map(g=>g.name),["crate::Vm","crate::Other"]);
   assert.deepEqual(groups[0].members.map(m=>[m.title,m.kind,m.ref.start,m.ref.end]),[
-    ["struct Vm","struct",3,7],["Vm::N","global",9,9],["Vm::run()","function",11,16],
-    ["<Vm as Default>::default()","function",20,20]
+    ["struct crate::Vm","struct",3,7],["crate::Vm::N","global",9,9],["crate::Vm::run()","function",11,16],
+    ["<crate::Vm as Default>::default()","function",20,20]
   ]);
   assert.deepEqual(groups[0].members[0].fields.map(f=>[f.field,f.fieldType,f.ref.start,f.ref.end]),
     [["id","u32",4,4],["data","Option<Vec<T>>",5,6]]);
-  assert.deepEqual(api.rustClasses(lines,ref("8-L18"))[0].members.map(m=>m.title),["Vm::N","Vm::run()"]);
+  assert.deepEqual(api.rustClasses(lines,ref("8-L18"))[0].members.map(m=>m.title),["crate::Vm::N","crate::Vm::run()"]);
   assert.deepEqual(api.rustClasses(lines,ref("8-L16")),[]);
   assert.deepEqual(api.rustClasses(lines,ref("1-L23","main.c")),[]);
   assert.deepEqual(api.rustClasses(["impl A {fn f() {}"],ref(1)),[]);
@@ -62,23 +62,23 @@ test("class keeps module scope, trait signatures and implementations distinct",(
     "pub trait T { type Out; fn a(); fn b(){} }","enum Color {Red, Blue(u8)}",
     "impl T for Color { type Out = u8; fn a(){} }"];
   const groups=api.rustClasses(source,ref("1-L5"));
-  assert.deepEqual(groups.map(g=>g.name),["a::Foo","b::Foo","trait T","Color"]);
+  assert.deepEqual(groups.map(g=>g.name),["crate::a::Foo","crate::b::Foo","trait crate::T","crate::Color"]);
   assert.deepEqual(groups[2].members.map(m=>m.kind),["block","block","function"]);
-  assert.deepEqual(groups[3].members.map(m=>m.title),["enum Color","Color::Red","Color::Blue","<Color as T>::Out","<Color as T>::a()"]);
+  assert.deepEqual(groups[3].members.map(m=>m.title),["enum crate::Color","crate::Color::Red","crate::Color::Blue","<crate::Color as T>::Out","<crate::Color as T>::a()"]);
 });
 
 test("permalink modal saves a reviewed class, typed fields and methods in one undo step",async t=>{
   const {p,view,tree}=setup(t);
   p.add(view,undefined,whole.url);
   change(".co-type","class");await tick();
-  assert.equal(q(title).value,"Vm");
+  assert.equal(q(title).value,"crate::Vm");
   assert.equal(q(".co-class-picker").options.length,2);
   assert.equal(q(".co-class-split").checked,true);
   assert.equal(tree().nodes.length,0);
   save();await tick();
   assert.deepEqual(tree().nodes.map(n=>[n.depth,n.entry.title,n.entry.kind]),[
-    [0,"Vm","class"],[1,"struct Vm","struct"],[2,"id","block"],[2,"data","block"],
-    [1,"Vm::N","global"],[1,"Vm::run()","function"],[1,"<Vm as Default>::default()","function"]
+    [0,"crate::Vm","class"],[1,"struct crate::Vm","struct"],[2,"crate::Vm.id","block"],[2,"crate::Vm.data","block"],
+    [1,"crate::Vm::N","global"],[1,"crate::Vm::run()","function"],[1,"<crate::Vm as Default>::default()","function"]
   ],String(warnings.at(-1)));
   const saved=tree().text;
   assert.match(saved,/co-field Vm.data 5 6/);
@@ -104,12 +104,12 @@ test("quick class selection previews before writing, respects target and checked
   assert.equal(tree().text,doc);
   q(".co-class-picker").selectedIndex=1;
   q(".co-class-picker").dispatchEvent(new window.Event("change"));
-  assert.equal(q(title).value,"Other");
+  assert.equal(q(title).value,"crate::Other");
   assert.equal(document.querySelectorAll(".co-class-members input").length,1);
   q(".co-class-members input").click();save();
   assert.equal(tree().text,doc);
   q(".co-class-members input").click();save();await tick();
-  assert.deepEqual(tree().nodes.map(n=>n.entry.title),["source","Other","Other::run()"],String(warnings.at(-1)));
+  assert.deepEqual(tree().nodes.map(n=>n.entry.title),["source","crate::Other","crate::Other::run()"],String(warnings.at(-1)));
   assert.equal(tree().nodes[2].depth,2);
   assert(undo(view));assert.equal(tree().text,doc);
 });
@@ -162,7 +162,7 @@ test("large impl blocks keep every method and its pinned line range in order",()
   const [{members}]=api.rustClasses(source,ref("2-L903"));
   assert.equal(members.length,300);
   for(const [i,m] of members.entries()){
-    assert.equal(m.title,"Store::read_"+i+"()");
+    assert.equal(m.title,"crate::Store::read_"+i+"()");
     assert.equal(m.ref.url,ref((3+i*3)+"-L"+(5+i*3)).url);
   }
 });
@@ -212,7 +212,7 @@ test("structure conversion matches old method links and renamed fields, keeps no
   assert.equal(tree().text,legacy);
   const preview=q(".co-class-conversion").textContent;
   assert.match(preview,/L15–22 → L15–18/);
-  assert.match(preview,/type StateFn/);
+  assert.match(preview,/type crate::StateFn/);
   assert.equal(q(convertSave).disabled,false,preview);
   q(convertSave).click();await tick();
   const result=tree(),root=result.nodes[0],structure=result.byId.get("co-machine");
@@ -223,8 +223,8 @@ test("structure conversion matches old method links and renamed fields, keeps no
   assert.equal(structure.entry.detail,"[[#^co-state|查看字段]]");
   assert.equal(structure.entry.lineNotes.get(17),"结束标志");
   assert.equal(result.byId.get("co-state").entry.fieldType,"StateFn<T>");
-  assert.deepEqual(result.nodes.filter(n=>n.parent===structure).map(n=>n.entry.title).sort(),["State","end_state"]);
-  assert.deepEqual(result.nodes.filter(n=>n.parent===root).map(n=>n.entry.title),["StateMachine","type StateFn","new()","next()","finish()","StateMachine::run()"]);
+  assert.deepEqual(result.nodes.filter(n=>n.parent===structure).map(n=>n.entry.title).sort(),["State","crate::StateMachine.end_state"]);
+  assert.deepEqual(result.nodes.filter(n=>n.parent===root).map(n=>n.entry.title),["struct crate::StateMachine","type crate::StateFn","crate::StateMachine::new()","crate::StateMachine::next()","crate::StateMachine::finish()","crate::StateMachine::run()"]);
   assert.equal(result.byId.get("co-new").entry.note,"用于初始化");
   assert.equal(result.byId.get("co-log").parent.entry.id,"co-next");
   assert.equal(result.byId.get("co-other").parent,undefined);
@@ -267,4 +267,157 @@ test("context conversion of a legacy block can keep original bounds, skip extras
   assert.equal(entry().ref.url,ref("15-L22").url);
   assert.equal(tree().nodes.length,8);
   assert.equal(tree().byId.get("co-machine").parent.entry.kind,"class");
+});
+
+const vmPath="src/dragonball/src/vm/mod.rs";
+const vmRef=range=>ref(range,vmPath);
+const vmSource=[
+  "pub struct MachineState {",
+  "    cpu: usize,",
+  "}",
+  "impl MachineState {",
+  "    const LIMIT: usize = 1;",
+  "    fn save(&self) {",
+  "        self.flush();",
+  "    }",
+  "    fn flush(&self) {}",
+  "}",
+  "impl Default for MachineState {",
+  "    fn default() -> Self { todo!() }",
+  "}",
+  "impl Device { fn flush(&self) {} }",
+  "fn snapshot() {}",
+  "mod inner { impl MachineState { fn save(&self) {} } }"
+];
+const full="dragonball::vm::MachineState";
+const oldVM=[
+  "## 快照",
+  "- [MachineState]("+vmRef("1-L13").url+") <!-- co-type class --> ^co-vm",
+  "  - [struct MachineState]("+vmRef("1-L3").url+") <!-- co-type struct --> <!-- co-decl struct MachineState 1 3 --> ^co-struct",
+  "    - [cpu]("+vmRef(2).url+") <!-- co-type block --> <!-- co-field MachineState.cpu 2 2 --> ^co-cpu",
+  "  - [MachineState::LIMIT]("+vmRef(5).url+") <!-- co-type global --> ^co-global",
+  "  - [save()]("+vmRef("6-L8").url+") 保存状态 <!-- co-type function --> <!-- co-future  x --> ^co-save",
+  "    <!-- co-detail -->","    [[#^co-cpu|字段]]","    <!-- /co-detail -->",
+  "    - [flush()]("+vmRef(7).url+") <!-- co-type call --> [[#^co-flush|函数定义]] ^co-call",
+  "  - [dragonball::vm::flush()]("+vmRef(9).url+") <!-- co-type function --> ^co-flush",
+  "  - [<MachineState as Default>::default()]("+vmRef(12).url+") <!-- co-type function --> ^co-default",
+  "  - [用户说明]("+vmRef(9).url+") <!-- co-type function --> ^co-custom",
+  "  - [Other::flush()]("+vmRef(9).url+") <!-- co-type function --> ^co-other",
+  "  - [save()]("+vmRef("6-L8").url+") <!-- co-type block --> ^co-block",
+  "- [snapshot()]("+vmRef(15).url+") <!-- co-type function --> ^co-fn"
+].join("\n");
+
+test("MachineState titles keep module and receiver in storage and use the matching parent only for presentation",async t=>{
+  const {p,view,tree}=setup(t);
+  host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
+  p.add(view,undefined,vmRef("1-L13").url);
+  change(".co-type","class");await tick();save();await tick();
+  assert.deepEqual(tree().nodes.map(n=>n.entry.title),[full,"struct "+full,full+".cpu",full+"::LIMIT",
+    full+"::save()",full+"::flush()","<"+full+" as Default>::default()"]);
+  const buttons=[...view.dom.querySelectorAll(".co-title")];
+  assert.deepEqual(buttons.map(b=>b.textContent),["MachineState","struct MachineState","cpu","LIMIT","save()","flush()","<MachineState as Default>::default()"]);
+  assert.match(buttons[4].title,/dragonball::vm::MachineState::save/);
+  buttons[0].click();await tick();
+  assert([...view.dom.querySelectorAll(".co-embedded-label")].some(s=>s.textContent==="save()"));
+  assert.equal(api.rustClasses(vmSource,vmRef(16))[0].members[0].title,"dragonball::vm::inner::MachineState::save()");
+});
+
+test("title repair previews exact old names, keeps prose, links and IDs intact, and runs atomically",async t=>{
+  const {p,view,tree}=setup(t,oldVM);
+  let reads=0;
+  host.requestUrl=async()=>{reads++;return {status:200,text:vmSource.join("\n")};};
+  const open=async()=>{p.commands.find(c=>c.id==="qualify-rust-titles").callback();await tick();};
+  const button=".co-title-migration .mod-cta";
+  await open();
+  assert.equal(reads,1);
+  assert.equal(tree().text,oldVM);
+  assert.equal(document.querySelectorAll(".co-title-migration .co-class-members input").length,8,q(".co-title-migration").textContent);
+  q(button).click();await tick();
+  const expected=oldVM.replace("[MachineState]","["+full+"]").replace("[struct MachineState]","[struct "+full+"]")
+    .replace("[cpu]","["+full+".cpu]").replace("[MachineState::LIMIT]","["+full+"::LIMIT]")
+    .replace("[save()]","["+full+"::save()]").replace("[dragonball::vm::flush()]","["+full+"::flush()]")
+    .replace("[<MachineState as","[<"+full+" as").replace("[snapshot()]","[dragonball::vm::snapshot()]");
+  assert.equal(tree().text,expected,String(warnings.at(-1)));
+  await open();assert(q(button).disabled);
+  q(".co-title-migration .co-form-actions button").click();
+  assert(undo(view));assert.equal(tree().text,oldVM);
+  await open();
+  q(".co-title-migration .co-class-members input").click();
+  q(button).click();await tick();
+  assert.equal(tree().text,expected.replace("["+full+"]","[MachineState]"));
+  await open();
+  view.dispatch({changes:{from:0,insert:"修改中\n"}});
+  q(button).click();
+  assert.equal(tree().text,"修改中\n"+expected.replace("["+full+"]","[MachineState]"));
+});
+
+test("migration skips ambiguous ranges and unavailable files and does not rewrite during normal editing",async t=>{
+  const doc=["- [save()]("+vmRef(1).url+") <!-- co-type function --> ^co-ambiguous",
+    "- [run()]("+ref(1,"src/missing.rs").url+") <!-- co-type function --> ^co-offline",
+    "- [run()]("+vmRef(2).url+") <!-- co-type function --> ^co-run"].join("\n");
+  const {p,view,tree}=setup(t,doc);
+  host.requestUrl=async({url})=>{
+    if(url.includes("missing.rs"))throw Error("offline");
+    return {status:200,text:"impl X {fn save(){}} impl Y {fn save(){}}\nfn run(){}"};
+  };
+  p.edit(view,tree().byId.get("co-run").entry);await tick();save();await tick();
+  assert.equal(tree().text,doc);
+  p.commands.find(c=>c.id==="qualify-rust-titles").callback();await tick();
+  assert.match(q(".co-title-migration").textContent,/missing.rs/);
+  q(".co-title-migration .mod-cta").click();
+  assert.equal(tree().text,doc.replace("[run()]("+vmRef(2).url,"[dragonball::vm::run()]("+vmRef(2).url));
+});
+
+test("full method titles identify a self call even when a second type defines the same method",async t=>{
+  const {p,view,tree}=setup(t);
+  host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
+  p.add(view,undefined,vmRef("6-L8").url);
+  change(".co-type","function");await tick();
+  assert.equal(q(title).value,full+"::save()");
+  save();await tick();
+  assert.equal(q(".co-title").textContent,"MachineState::save()");
+  q(".co-title").click();await tick();
+  q('[data-line="7"] .co-preview-number').click();q(".co-call").click();
+  assert.equal(q(".co-quick-title").value,full+"::flush()");
+  q(".co-quick-save").click();await tick();
+  assert.equal(tree().nodes[1].entry.title,full+"::flush()");
+  q(".co-title").click();await tick();
+  q(".co-call-target").click();q(".co-local-definition").click();await tick();
+  assert.equal(q(".co-definition-input").value,vmRef(9).url);
+});
+
+test("qualified methods with identical local names keep their modules, prose and old class members stay intact",async t=>{
+  const other="device::vm::MachineState";
+  const doc=["- [snapshot()]("+vmRef(15).url+") <!-- co-type function --> ^co-caller",
+    "  - ["+full+"::save()]("+vmRef("6-L8").url+") <!-- co-type function --> ^co-a",
+    "  - ["+other+"::save()]("+ref("2-L5","device/src/vm.rs").url+") <!-- co-type function --> ^co-b",
+    "  - [检查 MachineState::save()]("+vmRef(7).url+") <!-- co-type block --> ^co-prose",
+    "",oldVM].join("\n");
+  const {p,view,tree}=setup(t,doc);
+  assert.deepEqual([...view.dom.querySelectorAll(".co-title")].slice(1,4).map(b=>b.textContent),
+    [full+"::save()",other+"::save()","检查 MachineState::save()"]);
+  host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
+  p.edit(view,tree().byId.get("co-vm").entry);await tick();
+  q(".co-class-split").click();
+  assert.equal(document.querySelectorAll(".co-class-members input:disabled").length,5);
+  assert.equal(document.querySelectorAll(".co-class-members input:checked").length,0);
+  assert.equal(tree().text,doc);
+});
+
+test("permalink structure and constant suggestions use their Rust scope and respect manual titles",async t=>{
+  const {p,view,tree}=setup(t);
+  host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
+  p.add(view,undefined,vmRef("1-L3").url);
+  change(".co-type","struct");await tick();
+  assert.equal(q(title).value,"struct "+full);
+  save();await tick();
+  assert.equal(tree().nodes[0].entry.title,"struct "+full);
+  assert.match(tree().text,/co-decl struct MachineState 1 3/);
+  p.add(view,tree().nodes[0].entry,vmRef(5).url);
+  change(".co-type","global");await tick();
+  assert.equal(q(title).value,full+"::LIMIT");
+  q(title).value="最大数量";q(title).dispatchEvent(new window.Event("input"));
+  change(".co-type","block");change(".co-type","global");
+  save();await tick();
+  assert.equal(tree().nodes[1].entry.title,"最大数量");
 });

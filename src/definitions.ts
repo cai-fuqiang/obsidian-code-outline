@@ -1,3 +1,4 @@
+import {rustSymbols} from "./rust-class";
 import {localTitle,sameFunctionTitle} from "./rust-titles";
 import {CodeOutlineModal} from "./modal-base";
 import {definitionPicker,definitionReview} from "./definition-picker";
@@ -12,6 +13,15 @@ import { localFunctions, supportsStructure } from "./structure";
 import { parseRef, Ref, SourceStore } from "./source";
 import { IndexModal } from "./index-modal";
 import { definitionNode, identicalRange, type IndexedNode,VaultIndex } from "./vault-index";
+
+export function localCallDefinitions(lines:string[],call:Entry){
+  const local=localTitle(call);
+  const name=/^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(local)?.[1];
+  if(name)return localFunctions(lines,name,call.ref.path);
+  if(!/\.rs$/i.test(call.ref.path))return [];
+  return rustSymbols(lines,call.ref).filter(s=>s.kind==="function"&&
+    sameFunctionTitle(call,{...call,title:s.title})).map(s=>s.ref);
+}
 
 export function filePath(view:EditorView) {
   return view.state.field(editorInfoField,false)?.file?.path || "";
@@ -172,10 +182,9 @@ export class DefinitionModal extends CodeOutlineModal {
         lookup.disabled=true;
         const previous=input.value;
         try {
-          const name=/^\s*([a-zA-Z_]\w*)\s*(?:\(.*\))?\s*$/.exec(localTitle(call))?.[1];
           const lines=await this.store.get(call.ref);
           if(!this.live || input.value!==previous)return;
-          const found=name?localFunctions(lines,name,call.ref.path):[];
+          const found=localCallDefinitions(lines,call);
           if(found.length!==1) {
             info.textContent="未找到唯一、明确的同文件定义。请粘贴永久链接或选择已有节点。";return;
           }

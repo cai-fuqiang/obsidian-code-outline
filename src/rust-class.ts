@@ -4,6 +4,9 @@ import {parser} from "@lezer/rust";
 import type {Declaration} from "./declarations";
 import type {FieldDraft} from "./modal";
 import {contains,fileRange,expanded} from "./ranges";
+import {modulePath,rustCallName} from "./rust-titles";
+import {scanRust} from "./rust-structure";
+import type {Kind} from "./kinds";
 import type {Ref} from "./source";
 
 export type ClassMember={
@@ -23,9 +26,14 @@ function* items(list:SyntaxNode) {
   }
 }
 
+export type RustSymbol={kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref};
+export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustClass[] {
+  return readRust(lines,selection,aliasesIn);
+}
+
 // Parse the whole file so a selection inside a comment, macro or method can
 // never turn into a top-level item just because its surrounding lines are gone.
-export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustClass[] {
+function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSymbol[]):RustClass[] {
   if(!/\.rs$/i.test(selection.path)||selection.end>lines.length)return [];
   const source=Text.of(lines),text=lines.join("\n");
   const start=source.line(selection.start).from,end=source.line(selection.end).to;
@@ -47,24 +55,35 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
         visit(body,scope+raw(item.getChild("BoundIdentifier"))+"::");
         continue;
       }
-      if(aliasesIn&&item.name==="TypeItem"&&item.getChild(";")){
+      if((aliasesIn||standalone)&&item.name==="TypeItem"&&item.getChild(";")){
         const name=raw(item.getChild("TypeIdentifier"));
-        aliases.set(scope+name,{kind:"block",title:"type "+name,ref:range(item)});
+        aliases.set(scope+name,{kind:"block",title:"type "+scope+name,ref:range(item)});
       }
-      if(!["StructItem","EnumItem","ImplItem","TraitItem"].includes(item.name))continue;
+      const ordinary=standalone&&["FunctionItem","ConstItem","StaticItem","MacroDefinition"].includes(item.name);
+      if(!ordinary&&!["StructItem","EnumItem","ImplItem","TraitItem"].includes(item.name))continue;
       const ref=range(item);
       if(!contains(selection,ref))continue;
       // Error recovery may synthesize closing delimiters for incomplete input.
       let invalid=false;
       item.cursor().iterate(n=>{if(n.type.isError)invalid=true;});
       if(invalid)continue;
+      if(ordinary){
+        const macro=item.name==="MacroDefinition",fn=item.name==="FunctionItem";
+        const name=raw(item.getChild(macro?"Identifier":"BoundIdentifier"));
+        if(name&&(!fn||item.getChild("Block")))
+          standalone.push({kind:fn?"function":macro?"macro":"global",title:scope+name+(fn?"()":""),ref});
+        continue;
+      }
       const impl=item.name==="ImplItem",trait=item.name==="TraitItem";
       const separator=item.getChild("for");
       const types=Array.from(items(item)).filter(n=>path(n));
       const name=impl?path(types.at(-1)):raw(item.getChild("TypeIdentifier"));
       if(!name||impl&&(!body||types.length!==(separator?2:1)))continue;
+      // A scoped impl already names a path. Do not prepend the current
+      // module to an explicitly qualified receiver.
+      const qualified=name.includes("::")?name:scope+name;
       const key=scope+(trait?"trait ":"")+name;
-      const group=groups.get(key)??{name:key,ref,members:[] as ClassMember[]};
+      const group=groups.get(key)??{name:(trait?"trait ":"")+qualified,ref,members:[] as ClassMember[]};
       group.ref=expanded(group.ref,ref);
       groups.set(key,group);
       const members=group.members;
@@ -81,14 +100,14 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
           fields.push({field:fieldName,fieldType,note:"",ref:range(field)});
           seen.add(fieldName);
         }
-        members.push({kind:"struct",title:"struct "+name,ref,declaration,fields});
+        members.push({kind:"struct",title:"struct "+qualified,ref,declaration,fields});
       }else if(item.name==="EnumItem"){
-        members.push({kind:"block",title:"enum "+name,ref});
+        members.push({kind:"block",title:"enum "+qualified,ref});
         for(const variant of item.getChild("EnumVariantList")?.getChildren("EnumVariant")||[]){
-          members.push({kind:"block",title:name+"::"+raw(variant.getChild("Identifier")),ref:range(variant)});
+          members.push({kind:"block",title:qualified+"::"+raw(variant.getChild("Identifier")),ref:range(variant)});
         }
       }else if(body){
-        const owner=separator?"<"+name+" as "+path(types[0])+">":name;
+        const owner=separator?"<"+qualified+" as "+path(types[0])+">":qualified;
         for(const member of items(body)){
           const fn=member.name==="FunctionItem",constant=member.name==="ConstItem";
           if(!fn&&!constant&&!["TypeItem","AssociatedType"].includes(member.name))continue;
@@ -100,7 +119,9 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
       }
     }
   }
-  visit(parser.parse(text).topNode,"");
+  const prefix=modulePath(selection.path);
+  visit(parser.parse(text).topNode,prefix?prefix+"::":"");
+  if(standalone)standalone.push(...aliases.values());
   if(aliasesIn&&aliases.size)for(const group of groups.values()){
     const scope=group.name.slice(0,group.name.lastIndexOf(":")+1);
     const within=expanded(aliasesIn,group.ref);
@@ -113,4 +134,43 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
     group.members.push(...used);
   }
   return [...groups.values()].filter(group=>group.members.length);
+}
+
+// Index once per pinned file, including inline modules. Line numbers alone
+// cannot disambiguate several symbols on the same line.
+export function rustSymbols(lines:string[],ref:Ref){
+  const symbols:RustSymbol[]=[];
+  if(!lines.length||!/\.rs$/i.test(ref.path))return symbols;
+  for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols)){
+    symbols.push({kind:"class",title:group.name,ref:group.ref});
+    for(const member of group.members){
+      symbols.push(member);
+      for(const field of member.fields||[])
+        symbols.push({kind:"field",title:group.name+"."+field.field,ref:field.ref});
+    }
+  }
+  return symbols;
+}
+
+function rustDefinition(symbols:RustSymbol[],ref:Ref,kind:RustSymbol["kind"]){
+  const matches=symbols.filter(s=>s.kind===kind&&s.ref.start===ref.start&&
+    (s.ref.end===ref.end||ref.start===ref.end));
+  if(matches.length===1)return matches[0].title;
+}
+
+export function rustSuggestion(lines:string[],ref:Ref,kind?:Kind){
+  if(!/\.rs$/i.test(ref.path)||kind==="block"||kind==="flow"||kind==="class")return;
+  const symbols=rustSymbols(lines,ref);
+  if(kind!=="call")return rustDefinition(symbols,ref,kind||"function");
+  const text=scanRust(lines).clean.slice(ref.start-1,ref.end).join(" ");
+  const methods=symbols.filter(s=>s.kind==="function"&&contains(s.ref,ref));
+  const receiver=methods.length===1?/^((?:\w+::)*[A-Z]\w*)::\w+\(\)$/.exec(methods[0].title)?.[1]:undefined;
+  const name=rustCallName(text,ref.path,receiver);
+  if(!name)return;
+  if(/^[A-Z]\w*::\w+$/.test(name)){
+    const prefix=modulePath(ref.path);
+    const candidates=symbols.filter(s=>s.kind==="function"&&s.title===prefix+"::"+name+"()");
+    if(candidates.length===1)return candidates[0].title;
+  }
+  return name+"()";
 }

@@ -5,6 +5,7 @@ import { previewReferences } from "../excerpt-modal";
 import { IndexModal } from "../index-modal";
 import { BrokenLinksModal } from "../link-report";
 import { BatchModal, FavoritesModal } from "../organize";
+import { RustTitleMigration } from "../rust-title-migration";
 import { allRows } from "../outline";
 import { lastReading, readingState } from "../reading-state";
 import { noteReferences } from "../reference-canvas";
@@ -115,6 +116,18 @@ export function registerCommands(ctx: Context) {
   ctx.addCommand({id:"favorites",name:"查看收藏的分析节点",callback:()=>{
     const reader=ctx.reader;
     new FavoritesModal(ctx.app,ctx.favorites,()=>ctx.index.refresh(reader?.view),node=>ctx.openIndexed(node,reader?.view,reader)).open();
+  }});
+  ctx.addCommand({id:"qualify-rust-titles",name:"补全本篇 Rust 节点标题",callback:()=>{
+    const view=ctx.reader?.view??active();if(!view)return;
+    const tree=ctx.tree(view),path=filePath(view);
+    new RustTitleMigration(ctx.app,ctx.store,tree,selected=>{
+      if(filePath(view)!==path)throw Error("笔记已切换，请重新打开。");
+      if(!selected.length)return false;
+      const {node}=selected[0];
+      return ctx.writes.commit(view,tree,()=>selected.flatMap(({node,title})=>
+        tree.edit(node,{...node.entry,title,parentId:node.parent?.entry.id||""})),
+        node.entry.id,node.parent?.entry.id||"",undefined,true);
+    }).open();
   }});
   ctx.addCommand({id:"batch-organize",name:"批量整理本篇节点",callback:()=>{
     const view=ctx.reader?.view??active();if(!view)return;

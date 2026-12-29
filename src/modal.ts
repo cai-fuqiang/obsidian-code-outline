@@ -8,7 +8,8 @@ import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
 import {classEditor} from "./class-editor";
-import type {ClassDraft} from "./rust-class";
+import {legacyRustName} from "./rust-titles";
+import {rustSuggestion,type ClassDraft} from "./rust-class";
 import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
 import {declaration,type Declaration} from "./declarations";
@@ -304,8 +305,14 @@ export class OutlineModal extends CodeOutlineModal {
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
     let declarationTitle:string|undefined,sourceTitle="",selectedLines:string[]=[];
     const refreshTitle=()=>{
-      if(this.manualTitle)return;
-      const name=kind&&definitionName(kind,selectedLines);
+      if(this.manualTitle&&(this.editing||kind!=="function"||title.value!==this.initial.title))return;
+      const ref=parseRef(url.value.trim());
+      const suggested=ref&&sourceLines&&rustSuggestion(sourceLines,ref,kind);
+      if(this.manualTitle){
+        if(ref&&suggested&&legacyRustName(title.value,suggested,ref.path))title.value=suggested;
+        return;
+      }
+      const name=suggested||kind&&definitionName(kind,selectedLines);
       title.value=declarationTitle||rust.title()||name||sourceTitle;
     };
     if(this.archive) {

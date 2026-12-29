@@ -1,6 +1,7 @@
 import type {Entry} from "./formats";
 import {declaration} from "./declarations";
 import {label,sameFile} from "./ranges";
+import {legacyRustName} from "./rust-titles";
 import {rustClasses,type ClassDraft,type ClassMember,type RustClass} from "./rust-class";
 import type {Ref} from "./source";
 import {allocateId} from "./transfer";
@@ -16,8 +17,11 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
   const list=panel.createDiv("co-class-members");
   let groups:RustClass[]=[],current="",loaded=false;
   const selected=()=>groups[picker.selectedIndex];
-  const key=(item:Pick<Entry,"ref"|"title"|"kind">)=>JSON.stringify([item.ref.url,item.kind,item.title]);
-  const saved=new Set(descendants.map(key));
+  const saved=new Map<string,Entry[]>();
+  for(const e of descendants){
+    const prior=saved.get(e.ref.url)??[];
+    prior.push(e);saved.set(e.ref.url,prior);
+  }
   const structures=descendants.filter(e=>declaration(e)?.field==="");
   const methods=new Set(descendants.filter(e=>e.kind==="function").map(e=>e.ref.url));
   const choices=new Map<HTMLInputElement,ClassMember>();
@@ -35,7 +39,7 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
     const methodCounts=new Map<string,number>();
     for(const m of group.members)if(m.kind==="function")methodCounts.set(m.ref.url,(methodCounts.get(m.ref.url)??0)+1);
     for(const member of group.members){
-      const prior=saved.has(key(member))||
+      const prior=saved.get(member.ref.url)?.some(e=>e.kind===member.kind&&legacyRustName(e.title,member.title,e.ref.path))||
         (member.kind==="function"&&methodCounts.get(member.ref.url)===1&&methods.has(member.ref.url))||
         (!!member.declaration&&structures.some(e=>declaration(e)?.name===member.declaration?.name&&
           sameFile(e.ref,member.ref)&&e.ref.start<=member.ref.end&&e.ref.end>=member.ref.start));
@@ -61,9 +65,10 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
     loaded=!!lines;
     groups=ref&&lines?rustClasses(lines,ref):[];
     picker.empty();
+    const prior=existingTitle&&groups.filter(g=>legacyRustName(existingTitle,g.name,g.ref.path));
     for(const group of groups){
       const option=picker.createEl("option",{text:group.name+" · "+label(group.members[0].ref)});
-      if(group.name===existingTitle)option.selected=true;
+      if(group.name===existingTitle||prior&&prior.length===1&&group===prior[0])option.selected=true;
     }
     show();
   };

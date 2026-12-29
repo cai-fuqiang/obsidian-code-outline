@@ -1,14 +1,13 @@
 import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import { coversCall } from "../definition-search";
-import { DefinitionModal, filePath } from "../definitions";
+import { DefinitionModal, filePath, localCallDefinitions } from "../definitions";
 import { IndexModal } from "../index-modal";
 import { linkLocation } from "../link-report";
 import { OutlineModal, type FormValue } from "../modal";
 import type { Entry } from "../outline";
 import { fileRange } from "../ranges";
-import { localTitle, sameFunctionTitle } from "../rust-titles";
-import { localFunctions } from "../structure";
+import { sameFunctionTitle } from "../rust-titles";
 import { definitionNode, identicalRange, type IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
 import { freshId } from "./outline-writes";
@@ -86,9 +85,8 @@ export function createDefinitions(ctx: Context) {
 
   async function deep(view:EditorView,entry:Entry) {
     if(entry.target){await ctx.read(view,entry).follow(entry);return;}
-    const name=/^([a-zA-Z_]\w*)(?:\(\))?$/.exec(localTitle(entry))?.[1];
     const lines=await ctx.store.get(entry.ref).catch(()=>[]);
-    const found=name?localFunctions(lines,name,entry.ref.path):[];
+    const found=localCallDefinitions(lines,entry);
     const ref=found.length===1?fileRange(entry.ref,found[0].start,found[0].end):undefined;
     const snapshot=await ctx.index.refresh(view);
     const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function" && (ref?identicalRange(n.entry.ref,ref):

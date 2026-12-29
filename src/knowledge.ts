@@ -1,3 +1,4 @@
+import {rustCaption} from "./rust-titles";
 import {EntryService,type EntryVisit} from "./entry-paths";
 import type {ReadingGraph,Route} from "./reading-entries";
 import type {Branch as CallBranch} from "./call-tree";
@@ -271,7 +272,8 @@ export class KnowledgePanel {
     }
     const g=this.graph!,service=this.library.entries;
     const manual=g.manual.has(node),business=manual?service.marks.get(id):"";
-    const title=versionOnly?version:e.title;
+    const caption=rustCaption(e);
+    const title=versionOnly?version:caption?.name??e.title;
     const description=[type,path,e.ref.path+" "+label(e.ref),version,e.ref.sha,
       node.linkError,e.status&&statusLabel(e.status),e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
     b.title=e.title+"\n"+description;
@@ -284,14 +286,17 @@ export class KnowledgePanel {
       else setIcon(glyph,icon);
     }
     const body=b.createSpan("co-k-body");
-    highlight(body.createSpan("co-k-text"),title,hit?.positions||[]);
+    const offset=caption?.module?caption.module.length+2:0;
+    const prefix=title.match(/^(?:struct |trait |enum |type |<)/)?.[0].length||0;
+    const positions=hit?.positions.filter(i=>i<prefix||i>=prefix+offset).map(i=>i<prefix?i:i-offset)||[];
+    highlight(body.createSpan("co-k-text"),title,positions);
     if(business&&!hit)body.querySelector(".co-k-text")!.append(" · "+business);
     if(hit){
       const context=body.createSpan("co-k-context");
       const owner=this.owners.get(node);
       if(owner)context.createSpan({cls:"co-k-owner",text:owner.entry.title});
       const file=this.labels.get(fileKey(node))!;
-      const details=[business,!this.version&&version,file+":"+e.ref.start,path].filter(Boolean).join(" · ");
+      const details=[caption?.module,business,!this.version&&version,file+":"+e.ref.start,path].filter(Boolean).join(" · ");
       const terms=this.query.toLowerCase().split(/\s+/);
       const extra=terms.some(term=>hit.excerpt.toLowerCase().includes(term)&&!details.toLowerCase().includes(term));
       const text=extra?hit.excerpt+" · "+details:details;
@@ -303,6 +308,7 @@ export class KnowledgePanel {
       highlight(context.createSpan(),text,positions);
       b.setAttribute("aria-label",title+" · "+context.textContent);
     }
+    if(!hit&&!versionOnly&&caption?.module)body.createSpan({cls:"co-k-context",text:caption.module});
     if(this.source&&e.status){
       const status=statusLabel(e.status);
       b.createSpan({cls:"co-k-state",attr:{title:status,"aria-label":status,"data-status":e.status}});

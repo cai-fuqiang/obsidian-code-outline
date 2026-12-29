@@ -1,3 +1,5 @@
+import {rustSuggestion} from "./rust-class";
+import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
 import {kindStyle, type Kind} from "./kinds";
@@ -41,7 +43,8 @@ export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC
   }
   const name=nameOf(fn);
   if(!name)return;
-  return {ref:fileRange(ref,fn.start,fn.close.line),title:name+"()",
+  const range=fileRange(ref,fn.start,fn.close.line);
+  return {ref:range,title:rustSuggestion(lines,range,"function")||name+"()",
     unique:scan.pairs.filter(p=>p.functionBody && nameOf(p)===name).length===1};
 }
 
@@ -89,7 +92,9 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const candidates=roots.filter(e=>e.kind==="function" && e.ref.repo===ref.repo && e.ref.path===ref.path &&
     e.ref.sha!==ref.sha && !!groupId(e));
   const groups=Array.from(new Map(candidates.map(e=>[groupId(e)!,e])).values());
-  const matching=groups.filter(e=>e.title===fn?.title && !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
+  const matching=groups.filter(e=>fn&&
+    (e.title===fn.title||/\.rs$/i.test(ref.path)&&legacyRustName(e.title,fn.title,ref.path))&&
+    !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
   const group=fn?.unique&&matching.length===1?groupId(matching[0]):undefined;
   const ambiguous=parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
   const inbox=roots.find(e=>sameFile(e.ref,ref)&&pending(e));

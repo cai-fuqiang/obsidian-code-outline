@@ -1,3 +1,4 @@
+import {shortRustTitles} from "./rust-titles";
 import { setIcon } from "obsidian";
 import { basketCheck,type BasketControls } from "./excerpt-basket";
 import type { Entry } from "./formats";
@@ -47,6 +48,8 @@ type Actions = {
 export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
   const {path,steps,children,sortable}=level(view);
   const focus=path.at(-1);
+  const entries=new Map(view.rows.map(row=>[row.entry.id,row.entry]));
+  const labels=shortRustTitles(view.rows.map(({entry,parent=""})=>({entry,parent,owner:entries.get(parent)})));
   const go=(id:string)=>actions.navigate({...view.state,focus:id});
   const control=(parent:HTMLElement,cls:string,text:string,title:string,run:()=>void)=>{
     const button=parent.createEl("button",{cls,text,attr:{type:"button",title,"aria-label":title}});
@@ -57,8 +60,9 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
   const code=(parent:HTMLElement,entry:Entry)=>{
     const cls="co-flow-code";
     const read=actions.read;
-    return read ? control(parent,cls,entry.title,"进入函数阅读 · "+entry.title,()=>read(entry))
-      : parent.createSpan({cls,text:entry.title});
+    const text=labels.get(entry)??entry.title;
+    return read ? control(parent,cls,text,"进入函数阅读 · "+entry.title,()=>read(entry))
+      : parent.createSpan({cls,text,attr:{title:entry.title}});
   };
   const frame=body.createDiv({cls:"co-flow-view"});
   const head=frame.createDiv({cls:"co-flow-head"});
@@ -76,7 +80,7 @@ export function renderFlow(body:HTMLElement,view:FlowView,actions:Actions) {
   if (focus && (selecting || children.get("")!.length>1)) crumb("","顶层","顶层");
   for (const [i,e] of path.slice(0,-1).entries()) {
     // A call and its nested definition often share the same display name.
-    const text=e.kind==="call" && e.title===path[i+1].title ? "调用 "+label(e.ref) : e.title;
+    const text=e.kind==="call" && e.title===path[i+1].title ? "调用 "+label(e.ref) : labels.get(e)??e.title;
     crumb(e.id,text,e.title+" · "+label(e.ref));
   }
   if (focus && selecting) checkbox(trail,focus);

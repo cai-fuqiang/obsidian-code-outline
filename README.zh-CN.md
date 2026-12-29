@@ -1,4 +1,4 @@
-# Code Outline 1.4.7 中文指南
+# Code Outline 1.4.8 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -74,7 +74,7 @@ git clone --single-branch --branch plugin "$PWD" "$vault/.obsidian/plugins/code-
 
 需要临时回退时，先备份笔记并用 `git tag --list 'plugin/*'` 查看本机已有的安装标签。例如，运行 `git switch --detach plugin/1.0.0` 可切到 1.0.0，运行 `git switch plugin && git pull --ff-only` 可恢复跟随安装分支。每次切换后重新加载插件。
 
-**从旧版升级**　1.4.7 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
+**从旧版升级**　1.4.8 沿用 [Format 1](docs/markdown-format.md)，旧笔记无需批量转换。先备份笔记，完成或[恢复上次跨笔记转移](#恢复受阻时怎么处理)，再升级所有写入设备。升级后运行「检查笔记格式版本」，再从知识库的「待办」检查全库失效引用。
 
 ## 跟着示例读一条调用链
 
@@ -233,7 +233,7 @@ Vm
   struct Vm
     id
     data
-  Vm::run()
+  run()
   <Vm as Default>::default()
 ```
 
@@ -257,9 +257,15 @@ class 是大纲中的分组方式。插件按源码里的类型路径匹配，�
 | `.rs` | 普通函数、常见 `impl` 和 `trait` 方法、多行签名、`if / else`、`match`、`while`、`for`、`loop` 和带花括号的分支 |
 | 其他源码文件 | 用固定行号手动选段、写注释和组织层级。语法高亮取决于 Obsidian 提供的语言支持 |
 
-**Rust 节点标题**　快速添加「函数调用」或「函数定义」时，插件会根据常见的 `src` 目录结构，为 `self.method()`、`Self::method()` 和函数声明建议可编辑的模块前缀。例如，在 `src/dragonball/src/vm/mod.rs` 中选择 `self.vcpu_manager()?.save_state(msr_list)?`，默认保存 `dragonball::vm::vcpu_manager()`。前缀来自当前文件，实际定义可能在其他模块，请按需修改。
+### Rust 节点标题与旧笔记补全
 
-大纲、函数阅读器和源码旁的节点默认显示 `vcpu_manager()`。悬停可看完整标题，选择「显示完整大纲」可在大纲中查看原始标题。同级有不同来源的同名函数时保留模块前缀。`Vm::save_microvm()` 这类带类型名的标题和分发关系会完整显示。
+例如在 `src/dragonball/src/vm/mod.rs` 中记录 `MachineState`，Markdown 保存 `dragonball::vm::MachineState`。它的方法保存为 `dragonball::vm::MachineState::save()`，字段保存为 `dragonball::vm::MachineState.cpu`。字段关联仍使用 `MachineState.cpu`。
+
+- 在所属 class 下，紧凑大纲、函数阅读器和源码旁显示 `save()`，字段在结构体下显示 `cpu`。在其他函数的调用链里显示 `MachineState::save()`。同级短名冲突时保留完整标题，trait 实现保留 `<MachineState as Default>`。
+- 悬停标题或切换到「显示完整大纲」可核对全名。知识库和全库搜索会在方法名下方显示模块，可用全名或局部名称查找。
+- 模块前缀按常见的 `src` 目录和内联 `mod` 推断。仓库根目录的 `src/lib.rs` 使用 `crate`，无法确定模块时保留能识别的名称。函数调用会参考同文件的实现和显式路径。跨模块导入、类型别名和动态分发请自行核对，保存前可以修改建议。
+
+**补全旧标题。** 在编辑视图打开旧笔记，运行「补全本篇 Rust 节点标题」。插件读取节点所指提交的源码，列出可识别的局部名、建议全名和行号。取消勾选不需要的项目，点「应用所选」。一次 Cmd/Ctrl+Z 可撤销整批修改。命令仅改本篇的节点标题，保留大纲标题、注释、链接和块 ID。调用点、普通逻辑块、与源码名称不符的自定义标题、存在歧义或源码不可用的项目会跳过。也可以在「转换为 Rust class」预览中选择是否补全已有标题。
 
 自动识别依据源码文本。宏展开、条件编译、复杂泛型、同名方法、一行多次调用等情况需要核对。建议边界不合适时点「调整选区」，或手动拖选起止行。
 

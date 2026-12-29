@@ -1,3 +1,4 @@
+import {rustCaption} from "./rust-titles";
 import {CodeOutlineModal} from "./modal-base";
 import { analysisStatuses, matchesWork, styleStatus, type WorkFilter } from "./analysis-state";
 import { App, Notice } from "obsidian";
@@ -63,7 +64,8 @@ export class IndexModal extends CodeOutlineModal {
         const row=this.markStatus?results.createDiv({cls:"co-index-result-row"}):results;
         const item=row.createEl("button",{type:"button",cls:"co-index-result"});
         const heading=item.createDiv({cls:"co-index-heading"});
-        heading.createSpan({cls:"co-index-title",text:entry.title});
+        const caption=rustCaption(entry);
+        heading.createSpan({cls:"co-index-title",text:caption?.name??entry.title,attr:{title:entry.title}});
         if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
         if(node.linkError)heading.createSpan({cls:"co-index-unlinked",text:node.linkError});
@@ -71,7 +73,7 @@ export class IndexModal extends CodeOutlineModal {
         else if(entry.kind==="call"&&!entry.target)heading.createSpan({cls:"co-index-unlinked",text:"未关联"});
         const decl=declaration(entry);
         const type=decl?"struct "+decl.qualified:entry.kind?kinds[entry.kind].label:"普通节点";
-        item.createSpan({cls:"co-index-meta",text:[type,this.context?.(node),path].filter(Boolean).join(" · ")});
+        item.createSpan({cls:"co-index-meta",text:[caption?.module,type,this.context?.(node),path].filter(Boolean).join(" · ")});
         item.createSpan({cls:"co-index-meta",text:`${entry.ref.repo} · ${entry.ref.path} ${label(entry.ref)} · ${entry.ref.sha.slice(0,8)}`});
         if(entry.note)item.createSpan({cls:"co-index-note",text:entry.note});
         item.onclick=()=>void choose(node);rows.push(item);
