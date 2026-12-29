@@ -18,6 +18,7 @@ export type RangeActions = {
   edit: (entry: Entry) => void;
   status?: (entry: Entry) => void;
   locate: (entry: Entry) => void;
+  mountDefinition?:(entry:Entry,chip:HTMLElement)=>void|(()=>void);
   externalDefinition?:(target:string)=>Promise<{entry:Entry;sourcePath:string}|undefined>;
   follow?: (entry:Entry)=>void;
   relink?: (entry:Entry)=>void;

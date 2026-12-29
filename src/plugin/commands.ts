@@ -1,3 +1,4 @@
+import {MethodOrganizationModal} from "../method-organization-modal";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice } from "obsidian";
 import { filePath, resolveIndexedNode } from "../definitions";
@@ -116,6 +117,14 @@ export function registerCommands(ctx: Context) {
   ctx.addCommand({id:"favorites",name:"查看收藏的分析节点",callback:()=>{
     const reader=ctx.reader;
     new FavoritesModal(ctx.app,ctx.favorites,()=>ctx.index.refresh(reader?.view),node=>ctx.openIndexed(node,reader?.view,reader)).open();
+  }});
+  ctx.addCommand({id:"organize-rust-methods",name:"按所属 Class 整理 Rust 方法",callback:()=>{
+    const view=ctx.reader?.view??active();if(!view)return;
+    const tree=ctx.tree(view);
+    new MethodOrganizationModal(ctx.app,view,ctx.store,ctx.transfers,plan=>{
+      const [id,parent]=plan.parents.entries().next().value!;
+      return ctx.writes.commit(view,tree,()=>plan.edits[0].changes,id,parent,undefined,true,plan.parents);
+    },()=>{ctx.index.clear();ctx.library.changed();}).open();
   }});
   ctx.addCommand({id:"qualify-rust-titles",name:"补全本篇 Rust 节点标题",callback:()=>{
     const view=ctx.reader?.view??active();if(!view)return;

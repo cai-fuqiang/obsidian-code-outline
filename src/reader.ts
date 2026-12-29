@@ -1,3 +1,4 @@
+import {annotationDefinitions,inlineDefinition,inlineTarget} from "./inline-definition";
 import {breadcrumbs,continuation} from "./reader-path";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
@@ -141,6 +142,7 @@ export class FunctionReader extends CodeOutlineModal {
   private queued=false;
   private snapshot="";
   private renderTree=()=>{};
+  private inlineOpen=new Set<string>();
   private unloadNotes=()=>{};
   private details=new Set<string>();
   private parents=new Map<string,string|undefined>();
@@ -821,7 +823,8 @@ export class FunctionReader extends CodeOutlineModal {
       this.unloadNotes();
       const {markdown,unload}=noteRenderer(this.hostApp,this.view);
       const hover=layout?fieldHover(this.contentEl,this.list,()=>noteRenderer(this.hostApp,this.file),entry=>this.actions.edit(entry)):undefined;
-      this.unloadNotes=()=>{hover?.dispose();unload();};
+      const inlineStops:(()=>void)[]=[];
+      this.unloadNotes=()=>{inlineStops.forEach(stop=>stop());hover?.dispose();unload();};
       const top=this.restoreListTop??this.list.scrollTop;
       this.code?.querySelectorAll(".co-field-hover").forEach(r=>r.classList.remove("co-field-hover"));
       this.checkUpdates=[];
@@ -921,7 +924,10 @@ export class FunctionReader extends CodeOutlineModal {
             updateFolds();
           });
           arrow.setAttribute("aria-expanded",String(!folded));
-        } else line.createSpan({cls:"co-reader-dot"});
+        } else if(!inlineTarget(entry))line.createSpan({cls:"co-reader-dot"});
+        if(inlineTarget(entry))inlineStops.push(inlineDefinition({
+          app:this.hostApp,view:this.view,store:this.store,open:this.inlineOpen
+        },this.list,line.createSpan("co-inline-slot"),entry,level+1));
         const body=line.createDiv({cls:"co-reader-caption"});
         const decl=declaration(entry);
         const heading=layout?body:body.createDiv({cls:"co-reader-headline"});
@@ -1109,6 +1115,7 @@ export class FunctionReader extends CodeOutlineModal {
         return fresh() && this.actions.annotate(owner||root,line,text);
       },
       ranges:{
+        mountDefinition:annotationDefinitions(this.hostApp,this.view,this.store),
         externalDefinition:externalDefinitions(this.hostApp,this.file),
         entry:root,children,inlineOnly:false,toggleLayout:()=>{},reader:true,
         tree:{closed:this.collapsed,expand:ids=>{

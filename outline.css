@@ -316,3 +316,26 @@
 .co-entry .co-flow-step.co-in-basket {background:var(--co-tint)}
 .co-entry .co-flow-view .co-excerpt-check {margin:0;flex:none;cursor:pointer}
 .co-entry .co-flow-number.co-selecting {background:none}
+
+/* Linked subtrees are read-only projections, separate from physical rows. */
+.co-inline-slot {display:inline-flex;flex:none;align-items:center}
+:is(.co-entry,.co-reader) .co-inline-slot .co-inline-toggle,
+:is(.co-entry,.co-reader) .co-inline-row > button {display:inline-flex;align-items:center;justify-content:center;background:none;border:0;box-shadow:none;color:var(--co-purple);height:auto;min-height:1.55em;font:inherit;padding:.12em .25em;cursor:pointer}
+:is(.co-entry,.co-reader) .co-inline-slot .co-inline-toggle {width:1.55em}
+.co-inline-tree {margin:.15em 0 .4em min(40%,calc(var(--co-inline-level) * 1.15em));border-left:2px solid var(--co-tint);padding-left:.25em;font-size:.94em;overflow-wrap:anywhere;color:var(--co-soft)}
+.co-inline-tree .co-inline-tree {font-size:inherit;margin-left:1em}
+.co-inline-tree .co-inline-children {margin-left:1.12em;border-left:1px solid var(--co-line);padding-left:.25em}
+.co-inline-tree .co-inline-row {display:flex;gap:.2em;align-items:baseline;min-height:2em;flex-wrap:wrap}
+.co-inline-row:hover {background:var(--co-sub)}
+.co-inline-tree .co-inline-dot {flex:0 0 1.45em;text-align:center}
+:is(.co-entry,.co-reader) .co-inline-tree .co-inline-name {font-family:var(--co-mono);font-size:.94em;color:var(--co-fg);white-space:normal;text-align:left}
+:is(.co-entry,.co-reader) .co-inline-tree .co-inline-name:is(:hover,[aria-expanded=true]) {color:var(--co-purple)}
+:is(.co-entry,.co-reader) .co-inline-tree .co-inline-link {margin-left:auto;font-size:.8em;color:var(--co-mut)}
+.co-inline-tree .co-inline-note {flex:1 1 8em;font-size:.94em}
+.co-inline-tree .co-inline-note p {margin:0}
+.co-inline-tree details {padding:.15em 0 .35em 2em}
+.co-inline-tree .co-inline-source .co-preview-code {max-height:36vh}
+
+.co-annotations > .co-embedded[hidden] + .co-inline-tree {display:none}
+.co-annotations > .co-inline-tree {min-width:0}
+.co-annotations .co-inline-source pre {max-height:32vh;overflow:auto;font: .92em var(--co-mono);white-space:pre}

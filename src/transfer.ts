@@ -5,7 +5,8 @@ export type TextChange={from:number;to:number;insert:string};
 export type TransferMode="copy"|"move";
 export type TransferChoice={source:string;id:string;destination:string;anchor?:string;asChild?:boolean;mode:TransferMode};
 export type NoteEdit={path:string;before:string;after:string;changes:TextChange[]};
-export type TransferPlan={choice:TransferChoice;idMap:Map<string,string>;edits:NoteEdit[];sourceGuard:NoteEdit;nodes:number;references:number;rootTitle:string};
+export type TransferWrites={choice:Pick<TransferChoice,"source"|"mode">;edits:NoteEdit[];sourceGuard:NoteEdit};
+export type TransferPlan=TransferWrites & {choice:TransferChoice;idMap:Map<string,string>;nodes:number;references:number;rootTitle:string};
 export type ResolveLink=(link:string,from:string)=>string|undefined;
 
 export function applyText(text:string,changes:TextChange[]) {
@@ -204,7 +205,7 @@ export async function recoverTransfer(applied:NoteEdit[],io:TransferIO):Promise<
   }
   return {ok:true,message:"已恢复到转移前的内容。",pending:[]};
 }
-export async function executeTransfer(plan:TransferPlan,io:TransferIO):Promise<TransferOutcome> {
+export async function executeTransfer(plan:TransferWrites,io:TransferIO):Promise<TransferOutcome> {
   const applied:NoteEdit[]=[];
   try {
     for(const edit of plan.edits){

@@ -4,11 +4,11 @@ import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { filePath } from "./definitions";
 import {targetParts} from "./kinds";
-import { wikiLinks, executeTransfer, recoverTransfer, planTransfer, type NoteEdit, type TransferIO, type TransferPlan, type TransferOutcome } from "./transfer";
+import { wikiLinks, executeTransfer, recoverTransfer, planTransfer, type NoteEdit, type TransferIO, type TransferPlan, type TransferWrites, type TransferOutcome } from "./transfer";
 
 // The transfer journal already contains the changed notes. For the rest of
 // the vault keep only counts of links that predated the destination blocks.
-type LinkGuard={destination:string;ids:Set<string>;baseline:Map<string,number>};
+type LinkGuard={destinations:Map<string,Set<string>>;baseline:Map<string,number>};
 type OpenNote={view:MarkdownView;editor:EditorView};
 export class TransferService {
   private busy=false;
@@ -42,10 +42,12 @@ export class TransferService {
   private countLinks(notes:ReadonlyMap<string,string>,guard:LinkGuard,original:boolean,skip=new Set<string>()){
     const counts=original?guard.baseline:new Map<string,number>();
     for(const [path,text] of notes){
-      if(path===guard.destination||skip.has(path)||!text.includes("#^co-"))continue;
+      if(skip.has(path)||!text.includes("#^co-"))continue;
       for(const {link} of wikiLinks(text)){
         const part=targetParts(link);
-        if(!part?.file||!guard.ids.has(part.id)||this.resolve(part.file,path)!==guard.destination)continue;
+        if(!part?.file)continue;
+        const destination=this.resolve(part.file,path);
+        if(!destination||destination===path||!guard.destinations.get(destination)?.has(part.id))continue;
         const key=JSON.stringify([path,link]);
         const count=(counts.get(key)??0)+1;
         if(!original&&count>(guard.baseline.get(key)??0))
@@ -90,12 +92,8 @@ export class TransferService {
     }};
   }
   async run(plan:TransferPlan,preview:ReadonlyMap<string,string>,source:EditorView):Promise<TransferOutcome> {
-    if(this.busy||this.needsRecovery)throw Error("已有跨笔记操作或待恢复内容，请先完成恢复。");
-    this.busy=true;
-    try{
-      const current=await this.snapshot(source);
-      const equal=(a:ReadonlyMap<string,string>,b:ReadonlyMap<string,string>)=>a.size===b.size&&[...a].every(([path,text])=>b.get(path)===text);
-      if(!equal(current,preview))throw Error("预览后笔记库内容已变化，请重新生成预览。");
+    const destinations=new Map([[plan.choice.destination,new Set(plan.idMap.values())]]);
+    return this.runVerified(plan,preview,source,destinations,current=>{
       // Metadata resolution can change independently of the file text. Replan
       // with the exact previewed ID assignments before any write.
       const assigned=[...plan.idMap].filter(([a,b])=>a!==b).map(([,b])=>b);
@@ -103,10 +101,21 @@ export class TransferService {
         const next=assigned.shift();if(!next)throw Error("块 ID 分配已变化，请重新预览。");return next;
       });
       if(assigned.length||verified.edits.length!==plan.edits.length||verified.edits.some((e,i)=>e.path!==plan.edits[i].path||e.after!==plan.edits[i].after))throw Error("链接解析已变化，请重新生成预览。");
+    });
+  }
+  async runVerified(plan:TransferWrites,preview:ReadonlyMap<string,string>,source:EditorView,
+    destinations:Map<string,Set<string>>,verify:(current:Map<string,string>)=>void):Promise<TransferOutcome>{
+    if(this.busy||this.needsRecovery)throw Error("已有跨笔记操作或待恢复内容，请先完成恢复。");
+    this.busy=true;
+    try{
+      const current=await this.snapshot(source);
+      const equal=(a:ReadonlyMap<string,string>,b:ReadonlyMap<string,string>)=>a.size===b.size&&[...a].every(([path,text])=>b.get(path)===text);
+      if(!equal(current,preview))throw Error("预览后笔记库内容已变化，请重新生成预览。");
+      verify(current);
       // All changed notes must have a saved, unambiguous working copy before any write.
       const io=this.io(source);
       for(const edit of plan.edits)if(await io.read(edit.path)!==edit.before)throw Error("笔记已变化："+edit.path);
-      const guard:LinkGuard={destination:plan.choice.destination,ids:new Set(plan.idMap.values()),baseline:new Map()};
+      const guard:LinkGuard={destinations,baseline:new Map()};
       this.countLinks(preview,guard,true);
       const expected=new Map(preview);
       const guarded:TransferIO={read:io.read,write:async edit=>{
@@ -117,8 +126,8 @@ export class TransferService {
           if(!equal(latest,expected))throw Error("写入过程中笔记库发生变化，已阻止删除源子树。");
         }
         // During automatic rollback the destination is removed last.
-        if(edit.path===guard.destination&&edit.after===preview.get(guard.destination))
-          this.countLinks(await this.snapshot(source),guard,false);
+        if(guard.destinations.has(edit.path)&&edit.after===preview.get(edit.path))
+          await this.checkRecovery(guard,plan.edits,source);
         await io.write(edit);expected.set(edit.path,edit.after);
       }};
       const result=await executeTransfer(plan,guarded);
@@ -126,6 +135,13 @@ export class TransferService {
       // A completely rolled-back failure should not erase earlier successful recovery data.
       return result;
     } finally {this.busy=false;}
+  }
+  private async checkRecovery(guard:LinkGuard,edits:NoteEdit[],source?:EditorView){
+    const notes=await this.snapshot(source);
+    // Other pending edits may still contain links from this very batch.
+    // Only exclude their exact, verified post-transfer content.
+    const pending=new Set(edits.filter(e=>notes.get(e.path)===e.after).map(e=>e.path));
+    this.countLinks(notes,guard,false,pending);
   }
   async recover():Promise<TransferOutcome> {
     if(this.busy)throw Error("正在执行跨笔记操作。");
@@ -141,7 +157,7 @@ export class TransferService {
       // backlinks, immediately before removing the last copy in destination.
       this.countLinks(await this.snapshot(),guard,false,new Set(edits.map(e=>e.path)));
       const result=await recoverTransfer(edits,{read:io.read,write:async edit=>{
-        if(edit.path===guard.destination)this.countLinks(await this.snapshot(),guard,false);
+        if(guard.destinations.has(edit.path))await this.checkRecovery(guard,edits);
         await io.write(edit);
       }});
       this.journal=result.pending.length?{edits:result.pending,failed:true,guard}:undefined;

@@ -69,6 +69,7 @@ function structure(entry:Entry){
 
 export function rustCaption(entry:Entry){
   if(!/\.rs$/i.test(entry.ref.path))return;
+  if(entry.unknownMetadata.includes("<!-- co-definition-ref -->"))return rustName({kind:"function",title:entry.title});
   if(structure(entry))return rustName({kind:"struct",title:entry.title});
   return rustName(entry,entry.unknownMetadata.some(t=>t.startsWith("<!-- co-field ")));
 }

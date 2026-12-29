@@ -1,4 +1,4 @@
-# Code Outline 1.4.8
+# Code Outline 1.4.9
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -23,6 +23,10 @@ Each reference stores the repository, commit, file path and line range. Click th
 For Rust, paste a permalink covering a complete `struct` and its `impl` blocks, or just a complete `impl`. Choose **Rust class** as the node type, review the suggested fields and methods, and save. The parent keeps the selected range. Each child links to its own lines. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
 
 Rust definitions use qualified titles in Markdown. Compact outlines show `save()` under its class and `MachineState::save()` elsewhere. Use **补全本篇 Rust 节点标题** to preview and selectively update old titles in the current note. It reads the pinned source files and supports a single undo.
+
+Use **按所属 Class 整理 Rust 方法** to group nested method definitions in the current note by their Rust implementation. Preview the destination for each type, then confirm to move the selected subtrees to an existing class in the vault or a new one in this note. Duplicates are skipped by default. When a call cannot be identified, a definition reference preserves the reading position.
+
+Click the chevron beside a linked call in Live Preview, source annotations or the reader to expand the definition in place. Follow nested calls, click a title for read-only source or click a line range to open the original node. Use regular undo for a single note or **恢复上次跨笔记转移** for the latest multi-note operation in the current session.
 
 Try [VFS Path Walk](examples/VFS-Path-Walk.md) to see line annotations. Open [VFS Summary](examples/VFS-Summary.md) alongside [VFS Call Chain](examples/VFS-Call-Chain.md) to follow links between notes. Keep the original filenames so the links resolve.
 

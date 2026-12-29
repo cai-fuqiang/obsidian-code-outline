@@ -367,3 +367,10 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-writing .co-detail-editor {display:flex;flex-direction:column;height:calc(100% - 1em)}
 .co-writing .co-detail-body {flex:1;min-height:0;grid-auto-rows:minmax(0,1fr)}
 .co-node-editor.co-writing .co-detail-body :is(textarea,.co-detail-preview) {height:100%;resize:none}
+.co-method-groups {max-height:49vh;overflow:auto;display:grid;gap:.65em;margin:.7em 0;overflow-wrap:anywhere}
+.co-method-actions {display:flex;gap:.5em}
+.co-method-groups .co-class-editor {min-width:0}
+.co-method-groups .co-class-editor label {border-top:1px solid var(--co-line);padding:.5em 0;align-items:baseline}
+.co-method-groups .co-class-editor small {display:block;font-weight:400;color:var(--co-mut)}
+.co-method-groups small.co-duplicate-warning {color:var(--text-warning)}
+.co-method-organize [role=alert] {color:var(--text-error)}

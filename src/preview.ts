@@ -622,7 +622,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const active=picker;
       const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows,annotations?.annotationRenderer?.());
       if(embedded)rangeSwitch(actions,code,tools.children,rows,embedded.marked,showRanges,next=>{showRanges=next;});
-      if(embedded || notes.size)disposeHover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
+      if(embedded || notes.size){
+        const hover=annotationHover(root,code,tools,rows,embedded?.tree,annotations?.annotationRenderer);
+        disposeHover=()=>{embedded?.dispose();hover();};
+      }
       const nav=navigation({code,rows,actions,lines,ref,folded,refresh:embedded?.refresh,selected:active.selected,onJump:annotations?.onJump,
         select:(a,b)=>{if (!editing) active.select(a,b);}});
       ready=()=>annotations?.ready?.(nav,code,()=>({top:active.scrollTop(),left:code.scrollLeft,before,after,contextOpen,folded:nav.folds()}),lines);

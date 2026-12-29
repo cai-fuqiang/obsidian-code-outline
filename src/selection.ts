@@ -356,6 +356,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     const parent=entry.ancestors.at(-1)??"";
     return {entry,parent,owner:parent===tools.entry.id?tools.entry:linked.get(parent)};
   }));
+  const inlineStops:(()=>void)[]=[];
   const headers = new Map<string,HTMLButtonElement>();
   const starts = new Set<number>();
   const marked = new Map<number,string>();
@@ -513,6 +514,8 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
     setIcon(edit,"pencil");
     edit.setAttribute("aria-label","编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
+    const stop=tools.mountDefinition?.(child,chip);
+    if(stop)inlineStops.push(stop);
 
     withDefinition(child,tools,(definition,sourcePath)=>{
       const range=label(definition.ref);
@@ -559,5 +562,5 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   const tree=annotationTree(code,tools.children,headers);
   refresh();
   tools.controls?.(refresh,toggleRange,()=>fold(()=>folded.clear(),tools.children.filter(c=>closedByTree(c.id)).map(c=>c.id)));
-  return {refresh,tree,marked};
+  return {refresh,tree,marked,dispose:()=>inlineStops.forEach(stop=>stop())};
 }

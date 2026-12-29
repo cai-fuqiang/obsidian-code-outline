@@ -1,3 +1,4 @@
+import {annotationDefinitions,inlineDefinition,inlineTarget} from "./inline-definition";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {noteRenderer} from "./note-renderer";
@@ -100,6 +101,7 @@ export function outlineExtension(
   favorite?:(entry:Entry,view:EditorView)=>void,
   typeJump?:(entry:Entry,view:EditorView)=>void,
 ): Extension {
+  const inlineOpen=new WeakMap<EditorView,Set<string>>();
   const positions = new WeakMap<EditorView, Map<string,()=>PreviewPosition>>();
   const cleanup = new WeakMap<HTMLElement, () => void>();
   const refreshRow = new WeakMap<HTMLElement, (open:boolean,any:boolean,numbered:boolean)=>void>();
@@ -139,6 +141,7 @@ export function outlineExtension(
       if (this.flow || other.flow) {
         if (this.flow?.state!==other.flow?.state || this.row.entry!==other.row.entry) return false;
       }
+      if(inlineTarget(this.row.entry)&&this.row.entry!==other.row.entry)return false;
       if(this.reading!==other.reading||this.tabs?.length!==other.tabs?.length || this.tabs?.some((t,i)=>t.entry!==other.tabs?.[i].entry))return false;
       return this.row.site===other.row.site && this.row.snippet===other.row.snippet &&
         this.row.ordinal===other.row.ordinal && this.row.displayTitle===other.row.displayTitle &&
@@ -294,7 +297,8 @@ export function outlineExtension(
         const arrow = button(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change("tree"));
         setIcon(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
-      } else left.createSpan({ cls: "co-dot" });
+      } else if(!app||!inlineTarget(entry))left.createSpan({ cls: "co-dot" });
+      const inlineSlot=app&&inlineTarget(entry)?left.createSpan("co-inline-slot"):undefined;
       const decl=declaration(entry);
       const {kind,color,icon}=rowAppearance(this.row);
       if(decl){left.dataset.kind=decl.field?"field":"struct";left.title="struct "+decl.qualified;}
@@ -407,6 +411,7 @@ export function outlineExtension(
           ready:(_nav,_code,read)=>{current=read;saved.set(key,read);},
           save:(line,text,scroll,owner) => preserve(scroll,()=>annotate?.(owner || entry,view,line,text) ?? false),
           ranges:extract ? {
+            mountDefinition:annotationDefinitions(app,view,store),
             externalDefinition:externalDefinitions(app,view.state.field(editorInfoField,false)?.file?.path||""),
             entry, children:this.children, onFold:sections.save, inlineOnly:this.inlineOnly, toggleLayout:()=>change("inline"),
             tree:{closed:this.collapsed,expand:ids=>view.dispatch({effects:revealParents.of([entry.id,...ids])})},
@@ -468,7 +473,13 @@ export function outlineExtension(
       };
       refresh(this.detailOpen,this.anyDetail,this.numbered);
       refreshRow.set(host,refresh);
-      cleanup.set(host, () => { unbindBasket?.(); dispose?.(); unloadDetail?.(); unload(); });
+      let release:(()=>void)|undefined;
+      if(app&&inlineSlot){
+        const open=inlineOpen.get(view)??new Set<string>();
+        inlineOpen.set(view,open);
+        release=inlineDefinition({app,view,store,open},host,inlineSlot,entry,depth+1);
+      }
+      cleanup.set(host, () => { release?.();unbindBasket?.(); dispose?.(); unloadDetail?.(); unload(); });
       return host;
     }
     destroy(dom: HTMLElement): void {
