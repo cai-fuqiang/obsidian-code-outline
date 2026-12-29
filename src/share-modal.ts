@@ -6,6 +6,7 @@ import type {VaultIndex} from "./vault-index";
 import type {SourceStore} from "./source";
 import {shareBindings,publicId,selectRecords,ShareLibrary,type Origin,type Manifest,type Registry,type Selection} from "./share-selection";
 import {generate,type Preview} from "./share-data";
+import {htmlName,writeNew} from "./share-save";
 import {shareHTML} from "./share-html";
 
 export class Sharing {
@@ -42,6 +43,7 @@ class ShareModal extends CodeOutlineModal {
   private baseline="";
   private revision=0;
   private shareId:string;
+  private filename!:HTMLInputElement;
   private title!:HTMLInputElement;
   private intro!:HTMLTextAreaElement;
   private list!:HTMLElement;
@@ -67,7 +69,11 @@ class ShareModal extends CodeOutlineModal {
     this.reader=body.createDiv("co-share-reader");
     this.report=el.createDiv("co-share-report");
     this.actions=el.createDiv("co-ref-actions");
-    this.actions.createEl("button",{text:"重新预览"}).onclick=()=>void this.preview();
+    const name=el.createDiv("co-ref-actions");this.actions.before(name);
+    name.createSpan({text:"保存到笔记库根目录"});
+    this.filename=name.createEl("input",{attr:{"aria-label":"HTML 文件名"}});
+    this.filename.value="Code-Outline-"+this.shareId.slice(0,8)+".html";
+    this.actions.createEl("button",{text:"重新预览"}).onclick=()=>void this.refresh();
     void this.refresh();
   }
   onClose(){this.epoch++;this.contentEl.empty();}
@@ -76,7 +82,7 @@ class ShareModal extends CodeOutlineModal {
     this.reader.empty();this.report.textContent="内容已变化，请重新预览。";
     while(this.actions.children.length>1)this.actions.lastElementChild!.remove();
   }
-  private async refresh(){
+  private async refresh(retries=2):Promise<void>{
     this.invalidate();
     const token=this.epoch,{service:s,origin}=this;
     this.report.textContent="正在核对来源…";
@@ -85,6 +91,7 @@ class ShareModal extends CodeOutlineModal {
       this.revision=s.revision();
       const snap=await s.index.refresh(this.view,origin.type==="basket"?undefined:origin.path);
       if(token!==this.epoch)return;
+      if(this.revision!==s.revision()&&retries)return this.refresh(retries-1);
       if(this.revision!==s.revision())throw Error("读取期间笔记已变化，请重新预览。");
       this.catalog=new ReferenceCatalog(s.app,snap.nodes,snap.failed,snap.conflicts);
       const data=this.selectionData=selectRecords(origin,this.catalog,snap.requestedText,
@@ -130,11 +137,23 @@ class ShareModal extends CodeOutlineModal {
       for(const msg of preview.warnings)this.report.createDiv({text:msg});
       const check=this.report.createEl("label"),ack=check.createEl("input",{type:"checkbox"});
       check.append("我已核对源码、正文、敏感信息及以上排除项");
-      const save=this.actions.createEl("button",{text:"保存分享清单",cls:"mod-cta"});
+      const save=this.actions.createEl("button",{text:"保存 HTML",cls:"mod-cta"});
       save.disabled=true;ack.onchange=()=>save.disabled=!ack.checked;
-      save.onclick=()=>{
-        try{this.remember(result);new Notice("已保存到本机分享清单。");}
-        catch(e){new Notice(String(e));}
+      save.onclick=async()=>{
+        save.disabled=true;
+        try{
+          const vault=this.service.app.vault,file=htmlName(this.filename.value);
+          if(vault.getAbstractFileByPath(file))throw Error("同名文件已存在，请更换文件名。");
+          const directory=(vault.adapter as {getBasePath?:()=>string}).getBasePath?.();
+          if(!directory)throw Error("无法获取本机笔记库目录。");
+          this.remember(result);
+          await writeNew(directory,file,html,()=>{
+            if(!ack.checked||!this.contentEl.isConnected||result!==this.result||this.revision!==this.service.revision())
+              throw Error("已取消或内容已变化，请重新预览。");
+          });
+          new Notice("已保存 · "+file);
+        }catch(e){new Notice(String(e));}
+        finally{save.disabled=!ack.checked;}
       };
     }catch(e){if(token===this.epoch)this.report.textContent=String(e);}
   }

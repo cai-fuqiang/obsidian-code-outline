@@ -4,7 +4,7 @@ export type OpenLink=(href:string,event:MouseEvent)=>void;
 
 // Only lex inline syntax. Running a full note renderer for each row would also
 // start embeds and Markdown post-processors while the source is being laid out.
-const notes=new Marked({extensions:[{
+export const notes=new Marked({extensions:[{
   name:"annotation",level:"inline",
   start:src=>src.search(/==|!?\[\[/),
   tokenizer(src){

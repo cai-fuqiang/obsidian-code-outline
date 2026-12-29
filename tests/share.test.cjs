@@ -57,3 +57,37 @@ test("basket is explicit, missing, duplicate, offline, range and sensitive field
   const {article}=await a.generate(s,{...meta,intro:"![[Private.png]] [[Private#^secret|说明]] <!-- PRIVATE --> [click](javascript:PRIVATE) %%PRIVATE%%"},a.emptyRegistry(),c,store);
   assert.doesNotMatch(JSON.stringify(article),/private|javascript:|#\^/i);
 });
+
+test("standalone reader treats source as text, rejects stale source, navigates to a line",async t=>{
+  const c=catalog(),s=a.selectRecords(root,c,md);
+  const {article}=await generate(s,c);
+  article.sources[0].segments[0].lines[0]='</script><script>window.leak=true</script>';
+  article.nodes[0].detail='**说明**\n\n![image](https://invalid.example/) [x](javascript:alert(1))';
+  const html=a.shareHTML(article),{JSDOM}=require("jsdom");
+  const dom=new JSDOM(html,{url:"file:///test.html",runScripts:"dangerously",beforeParse(win){
+    win.matchMedia=()=>({matches:false});
+  }});
+  t.after(()=>dom.window.close());
+  const w=dom.window,d=w.document;
+  assert.equal(w.leak,undefined);assert.equal(d.querySelectorAll('img,a[href^="javascript"]').length,0);
+  assert.match(d.querySelector(".row code").textContent,/window.leak/);
+  assert.equal(d.querySelector("details strong").textContent,"说明");
+  d.querySelectorAll(".name")[5].click();
+  await new Promise(r=>setTimeout(r,30));
+  d.querySelector('[aria-label="定位 L1683"]').click();
+  await new Promise(r=>setTimeout(r,30));
+  assert.match(w.location.hash,/line=1683/);assert.equal(d.querySelector(".target .number").textContent,"1683");
+  w.location.hash=w.location.hash.replace(/source=[^&]+/,"source=old");
+  await new Promise(r=>setTimeout(r,30));
+  assert.match(d.querySelector(".error").textContent,/版本已变化/);
+});
+
+test("exclusive save keeps existing bytes on collision and cancellation",async t=>{
+  const dir=fs.mkdtempSync(require("node:os").tmpdir()+"/co-save-");
+  t.after(()=>fs.rmSync(dir,{recursive:true}));
+  assert.throws(()=>a.htmlName("../outside.html"));
+  await a.writeNew(dir,"page","old",()=>{});
+  await assert.rejects(a.writeNew(dir,"page.html","new",()=>{}),/同名/);
+  await assert.rejects(a.writeNew(dir,"cancel","cancel",()=>{throw Error("cancel")}));
+  assert.deepEqual(fs.readdirSync(dir),["page.html"]);assert.equal(fs.readFileSync(dir+"/page.html","utf8"),"old");
+});
