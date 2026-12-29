@@ -820,7 +820,7 @@ function sections(original, selection) {
   if (selection.end < original.end) result.push(fileRange(original, selection.end + 1, original.end));
   return result;
 }
-function descendants(rows, at2, localTitle) {
+function descendants(rows, at2, localDefinition) {
   const root = rows[at2];
   const path = [root.entry];
   const found = [];
@@ -831,8 +831,8 @@ function descendants(rows, at2, localTitle) {
     if (contains(root.entry.ref, row.entry.ref)) {
       const chain = [...path, row.entry];
       const rangePath = chain.slice(1).map(({ ref }) => sameFile(root.entry.ref, ref) ? label(ref) : ref.path + " " + label(ref)).join(" › ");
-      const definitionTitle = row.entry.target ? localTitle?.(row.entry.target) : void 0;
-      found.push({ ...row.entry, definitionTitle, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
+      const definition2 = row.entry.target ? localDefinition?.(row.entry.target) : void 0;
+      found.push({ ...row.entry, definition: definition2, ancestors: path.map((e) => e.id), path: chain.map((e) => e.title).join(" › "), rangePath });
     }
     path.push(row.entry);
   }
@@ -1795,11 +1795,11 @@ function indexedEntries(path, text) {
   const entries = parseScanned(note2);
   if (!entries.length) return [];
   const ids2 = blockIdLines(text);
-  const titles2 = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
+  const titles = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
   let prior, version;
   return entries.map((entry) => {
     if (!prior || entry.from > prior.to + 1 || !entry.indent || prior.ref.sha !== entry.ref.sha) {
-      const alias = titles2.get(entry.from)?.split(" · ").slice(1).join(" · ");
+      const alias = titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
       version = alias && alias !== entry.ref.sha.slice(0, 8) ? alias : void 0;
     }
     prior = entry;
@@ -1824,10 +1824,10 @@ function searchFields({ path, entry, version }) {
   const decl = declaration(entry);
   return [path, version, decl && "struct " + decl.qualified, entry.fieldGroup, entry.fieldType, entry.title, entry.note, entry.detail, entry.ref.repo, entry.ref.path, entry.ref.sha, entry.ref.url, entry.id, entry.kind || "", ...entry.lineNotes.values()];
 }
-function searchNodes(nodes, query, definitions2 = false) {
+function searchNodes(nodes, query, definitions3 = false) {
   const terms = norm(query.trim()).split(/\s+/).filter(Boolean);
   return nodes.filter((node) => {
-    if (definitions2 && !definitionNode(node.entry)) return false;
+    if (definitions3 && !definitionNode(node.entry)) return false;
     const corpus = norm(searchFields(node).join("\n"));
     return terms.every((term) => corpus.includes(term));
   });
@@ -1973,27 +1973,25 @@ function sourceMatches(nodes, ref, mode, symbol) {
   return { matches, historical };
 }
 
-// src/annotation-titles.ts
-function titles(entries, text) {
+// src/annotation-definitions.ts
+function definitions(entries, text) {
   const ids2 = blockIdLines(text);
   const result = /* @__PURE__ */ new Map();
   for (const entry of entries) {
-    const title = entry.title.trim();
-    if (title && title !== label(entry.ref) && ids2.get(entry.id)?.length === 1 && definitionNode(entry))
-      result.set(entry.id, title);
+    if (ids2.get(entry.id)?.length === 1 && definitionNode(entry)) result.set(entry.id, entry);
   }
   return result;
 }
-function localTitles(rows, text) {
+function localDefinitions(rows, text) {
   let byId;
   return (target) => {
     const link = targetParts(target);
     if (!link || link.file) return;
-    byId ?? (byId = titles(rows.map((row) => row.entry), text()));
+    byId ?? (byId = definitions(rows.map((row) => row.entry), text()));
     return byId.get(link.id);
   };
 }
-function externalTitles(app, source) {
+function externalDefinitions(app, source) {
   const pending2 = /* @__PURE__ */ new Map();
   async function read2(app2, file) {
     const live = /* @__PURE__ */ new Set();
@@ -2005,7 +2003,7 @@ function externalTitles(app, source) {
     }
     if (live.size > 1) return /* @__PURE__ */ new Map();
     const text = live.values().next().value ?? await app2.vault.cachedRead(file);
-    return titles(parseEntries(text), text);
+    return definitions(parseEntries(text), text);
   }
   return async (target) => {
     const link = targetParts(target);
@@ -2017,8 +2015,20 @@ function externalTitles(app, source) {
       result = read2(app, file);
       pending2.set(file.path, result);
     }
-    return (await result).get(link.id);
+    const entry = (await result).get(link.id);
+    if (entry) return { entry, sourcePath: file.path };
   };
+}
+function withDefinition(child, tools, show) {
+  if (child.kind !== "call" || !child.target) return;
+  if (child.definition) return show(child.definition);
+  void tools.externalDefinition?.(child.target).then((result) => {
+    if (result) show(result.entry, result.sourcePath);
+  }, () => {
+  });
+}
+function sameDefinition(a3, b) {
+  return a3 === b || !!a3 && !!b && a3.id === b.id && a3.ref.url === b.ref.url && a3.title === b.title && a3.style.color === b.style.color && a3.status === b.status && a3.note === b.note && a3.detail === b.detail && sameNotes(a3.lineNotes, b.lineNotes);
 }
 
 // src/field-groups.ts
@@ -3125,7 +3135,7 @@ function annotationContent(panel, entry, render, line) {
       row.createSpan({ text: note2 });
     }
   }
-  if (entry.target) panel.createDiv({ cls: "co-annotation-link", text: "关联定义 · " + entry.target });
+  if (entry.target) return panel.createDiv({ cls: "co-annotation-link", text: "关联定义 · " + entry.target });
   if (!entry.note && !entry.detail && !entry.lineNotes.size && !entry.target)
     panel.createDiv({ cls: "co-annotation-link", text: entry.ref.path + " · " + entry.ref.sha.slice(0, 8) });
 }
@@ -3308,26 +3318,45 @@ function annotationHover(root, code, tools, rows, tree, renderer) {
     if (!target.isConnected || target.closest("[hidden]")) return close();
     const panel = card = root.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
     panel.dataset.color = entry.style.color;
-    const meta = panel.createDiv({ cls: "co-annotation-meta" });
-    meta.createSpan({ text: entry.kind ? kinds[entry.kind].label : "普通节点" });
-    meta.createSpan({ text: label(entry.ref) });
-    if (action) meta.createSpan({ text: action });
-    if (entry.status) styleStatus(meta.createSpan(), entry.status);
-    const linked = entries.get(entry.id);
-    if (tree && linked) {
-      meta.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
-      if (linked.ancestors.length > 1) panel.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
-    }
     const render = renderer?.();
     release = render?.unload;
     const line = Number(target.closest("[data-line]")?.dataset.line) || void 0;
-    if (render?.app) {
-      const open = annotationButton(meta, render.app, render.sourcePath, entry, line, () => {
-        if (card === panel) close();
-      });
-      open.createSpan({ text: "独立窗口" });
-    }
-    annotationContent(panel, entry, render, line);
+    const linked = entries.get(entry.id);
+    const section = (item, content, current) => {
+      const part = panel.createDiv({ cls: "co-annotation-section" });
+      part.dataset.color = item.style.color;
+      const meta = part.createDiv({ cls: "co-annotation-meta" });
+      meta.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
+      meta.createSpan({ text: label(item.ref) });
+      if (item === entry && action) meta.createSpan({ text: action });
+      if (item.status) styleStatus(meta.createSpan(), item.status);
+      if (item === entry && tree && linked) {
+        meta.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
+        if (linked.ancestors.length > 1) part.createDiv({ cls: "co-annotation-path", text: linked.rangePath });
+      }
+      if (content?.app) {
+        const open = annotationButton(meta, content.app, content.sourcePath, item, current, () => {
+          if (card === panel) close();
+        });
+        open.createSpan({ text: "独立窗口" });
+      }
+      if ((item !== entry || item.target) && item.title.trim() && item.title !== label(item.ref))
+        part.createDiv({ cls: "co-annotation-name", text: item.title });
+      if (!sameFile(item.ref, entry.ref) && (item.note || item.detail || item.lineNotes.size))
+        part.createDiv({ cls: "co-annotation-path", text: item.ref.path });
+      return annotationContent(part, item, content, current);
+    };
+    const link = section(entry, render, line);
+    if (linked) withDefinition(linked, tools, (definition2, sourcePath) => {
+      if (card !== panel) return;
+      link?.remove();
+      const content = sourcePath ? noteRenderer(render?.app, sourcePath) : render;
+      if (content !== render) release = () => {
+        render?.unload();
+        content?.unload();
+      };
+      section(definition2, content);
+    });
     panel.onmouseenter = () => window.clearTimeout(timer);
     panel.onmouseleave = leave;
     panel.addEventListener("focusin", () => window.clearTimeout(timer));
@@ -6001,7 +6030,7 @@ function annotationColumn(row) {
   row.addClass("co-annotated");
   return row.querySelector(".co-annotations") || row.createDiv({ cls: "co-annotations" });
 }
-function embedChildren(code, actions, tools, folded, busy, rows, openLink) {
+function embedChildren(code, actions, tools, folded, busy, rows, render) {
   if (!tools.children.length) return;
   const linked = new Map(tools.children.map((c) => [c.id, c]));
   const headers = /* @__PURE__ */ new Map();
@@ -6122,7 +6151,7 @@ function embedChildren(code, actions, tools, folded, busy, rows, openLink) {
     if (note2 || prose) {
       const brief = summary.createSpan({ cls: "co-embedded-note" });
       if (!note2) brief.addClass("co-detail-excerpt");
-      inlineNote(brief, note2 || prose.split("\n", 1)[0], openLink);
+      inlineNote(brief, note2 || prose.split("\n", 1)[0], render?.openLink);
       if (brief.querySelector("a")) {
         chip.append(brief);
         toggle2.setAttribute("aria-label", label(ref) + " " + brief.textContent);
@@ -6135,19 +6164,16 @@ function embedChildren(code, actions, tools, folded, busy, rows, openLink) {
         };
       }
     } else {
-      caption.textContent = child.definitionTitle || child.title.trim() || label(ref);
-      if (child.target && !child.definitionTitle) void tools.externalTitle?.(child.target).then((title) => {
-        if (title) caption.textContent = title;
-      }).catch(() => {
-      });
+      caption.textContent = child.title.trim() || label(ref);
     }
     if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
     if (prose) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
       (0, import_obsidian13.setIcon)(indicator, "text");
     }
+    let follow;
     if (child.kind === "call" && tools.follow) {
-      const follow = button(chip, child.target ? "进入定义" : hasDispatch(child.detail) ? "源码关系" : "关联定义", () => tools.follow?.(child), "co-call-target");
+      follow = button(chip, child.target ? "进入定义" : hasDispatch(child.detail) ? "源码关系" : "关联定义", () => tools.follow?.(child), "co-call-target");
       follow.setAttribute("aria-description", child.target || "保留调用点，单独关联定义");
       follow.ondblclick = (e) => e.stopPropagation();
     }
@@ -6159,6 +6185,40 @@ function embedChildren(code, actions, tools, folded, busy, rows, openLink) {
     (0, import_obsidian13.setIcon)(edit, "pencil");
     edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
+    withDefinition(child, tools, (definition2, sourcePath) => {
+      const range = label(definition2.ref);
+      const title = definition2.title.trim() === range ? "" : definition2.title.trim();
+      const site = child.title.trim();
+      const hasBrief = !!(note2 || prose);
+      const distinct = site && site !== label(ref) && site !== title;
+      chip.addClass("co-linked-call");
+      const tag2 = toggle2.createSpan({ cls: "co-call-tag", text: "调用" });
+      toggle2.insertBefore(tag2, summary);
+      if (!hasBrief && title) {
+        caption.textContent = title;
+        if (distinct) summary.createSpan({ cls: "co-site-title", text: site });
+      }
+      const row2 = chip.createSpan({ cls: "co-definition-row" });
+      row2.dataset.color = definition2.style.color;
+      row2.ondblclick = (event) => event.stopPropagation();
+      const info = row2.createSpan({ cls: "co-definition-info" });
+      info.createSpan({ cls: "co-definition-tag", text: "定义" });
+      if (!sameFile(ref, definition2.ref))
+        info.createSpan({ cls: "co-definition-file", text: definition2.ref.path.split("/").pop() });
+      info.createSpan({ cls: "co-definition-range", text: range });
+      const brief = definition2.note || proseEditor(definition2.detail).prose.trim().split("\n", 1)[0];
+      const body = info.createSpan({ cls: "co-definition-body" });
+      if (title && (hasBrief || distinct)) body.createSpan({ cls: "co-definition-title", text: title });
+      if (brief) {
+        const openLink = sourcePath ? noteRenderer(render?.app, sourcePath).openLink : render?.openLink;
+        inlineNote(body.createSpan({ cls: "co-embedded-note" }), brief, openLink);
+      }
+      if (definition2.status) styleStatus(info.createSpan({ cls: "co-embedded-status" }), definition2.status);
+      if (follow) {
+        follow.setAttribute("aria-description", [title, definition2.ref.path, range].filter(Boolean).join(" · "));
+        row2.append(follow);
+      }
+    });
   }
   const tree = annotationTree(code, tools.children, headers);
   refresh();
@@ -6837,7 +6897,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     let ready;
     if (tools && picker) {
       const active = picker;
-      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.().openLink);
+      const embedded = embedChildren(code, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.());
       if (embedded || notes2.size) disposeHover = annotationHover(root, code, tools, rows, embedded?.tree, annotations?.annotationRenderer);
       const nav = navigation({
         code,
@@ -7077,7 +7137,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       if (this.reading !== other.reading || this.tabs?.length !== other.tabs?.length || this.tabs?.some((t, i) => t.entry !== other.tabs?.[i].entry)) return false;
       return this.row.site === other.row.site && this.row.snippet === other.row.snippet && this.row.ordinal === other.row.ordinal && this.row.parent === other.row.parent && this.row.block === other.row.block && this.groupTitle === other.groupTitle && this.groupClosed === other.groupClosed && this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry, i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && entry.definitionTitle === prior.definitionTitle && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
+        return this.collapsed.has(entry.id) === other.collapsed.has(entry.id) && entry.kind === prior.kind && entry.target === prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url && sameDefinition(entry.definition, prior.definition) && entry.path === prior.path && entry.rangePath === prior.rangePath && entry.ancestors.every((id, k) => id === prior.ancestors[k]) && entry.fieldType === prior.fieldType && entry.note === prior.note && entry.detail === prior.detail && entry.status === prior.status && sameNotes(entry.lineNotes, prior.lineNotes) && entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
       }) && this.markdown === other.markdown && this.toolbarState === other.toolbarState && this.row.entry.kind === other.row.entry.kind && this.row.entry.target === other.row.entry.target && this.row.entry.status === other.row.entry.status && this.row.entry.style.icon === other.row.entry.style.icon && this.row.entry.style.color === other.row.entry.style.color && this.row.first === other.row.first && this.row.entry.id === other.row.entry.id && this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to && this.row.entry.fieldType === other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note && sameNotes(this.row.entry.lineNotes, other.row.entry.lineNotes) && this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url && this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren && this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
     toDOM(view) {
@@ -7383,7 +7443,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           },
           save: (line, text, scroll, owner) => preserve(scroll, () => annotate?.(owner || entry, view, line, text) ?? false),
           ranges: extract ? {
-            externalTitle: externalTitles(app, view.state.field(import_obsidian14.editorInfoField, false)?.file?.path || ""),
+            externalDefinition: externalDefinitions(app, view.state.field(import_obsidian14.editorInfoField, false)?.file?.path || ""),
             entry,
             children: this.children,
             onFold: sections2.save,
@@ -7558,11 +7618,11 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     const linked = /* @__PURE__ */ new Map();
     const embedded = /* @__PURE__ */ new Set();
     if (extract && ui.source.size) {
-      const localTitle = localTitles(rows, () => state.doc.toString());
+      const localDefinition = localDefinitions(rows, () => state.doc.toString());
       rows.forEach((row, index) => {
         const { entry } = row;
         if (embedded.has(entry.id) || !showSource(row)) return;
-        const matches = descendants(rows, index, localTitle);
+        const matches = descendants(rows, index, localDefinition);
         linked.set(entry.id, matches);
         if (ui.inline.has(entry.id)) for (const item of matches) embedded.add(item.id);
       });
@@ -9007,13 +9067,13 @@ var import_obsidian17 = require("obsidian");
 // src/index-modal.ts
 var import_obsidian16 = require("obsidian");
 var IndexModal = class extends CodeOutlineModal {
-  constructor(app, title, load, pick, query = "", definitions2 = false, workFilter, markStatus, context, extras) {
+  constructor(app, title, load, pick, query = "", definitions3 = false, workFilter, markStatus, context, extras) {
     super(app);
     this.title = title;
     this.load = load;
     this.pick = pick;
     this.query = query;
-    this.definitions = definitions2;
+    this.definitions = definitions3;
     this.workFilter = workFilter;
     this.markStatus = markStatus;
     this.context = context;
@@ -9564,7 +9624,7 @@ var CandidateReview = class extends CodeOutlineModal {
     line.hidden = batch.source.start === batch.source.end;
     if (source()?.entry.target) body.createDiv({ text: "已有直接调用目标，不能覆盖。" });
     const proof = batch.items.map((item, i) => ({ ...item, i })).filter((i) => i.role === "evidence");
-    const definitions2 = [];
+    const definitions3 = [];
     const discard = this.discards.get(receipt.batch) ?? /* @__PURE__ */ new Set();
     this.discards.set(receipt.batch, discard);
     for (const [i, item] of batch.items.entries()) {
@@ -9611,7 +9671,7 @@ var CandidateReview = class extends CodeOutlineModal {
       };
       action.onchange = updateDecision;
       updateDecision();
-      definitions2.push({ i, draft, target });
+      definitions3.push({ i, draft, target });
     }
     const unpaired = body.createEl("details");
     unpaired.createEl("summary", { text: "赋值依据 · 未配对的项目默认保留" });
@@ -9651,7 +9711,7 @@ var CandidateReview = class extends CodeOutlineModal {
         const results = [...receipt.results], choices = [];
         const origin2 = source();
         for (const i of discard) results[i] = "忽略";
-        for (const { target, draft, i } of definitions2) {
+        for (const { target, draft, i } of definitions3) {
           const { action, condition, evidence, checked } = draft;
           if (action === "留待下次") continue;
           if (action === "忽略") {
@@ -10279,7 +10339,7 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
   const scope = info.createEl("button", { type: "button" });
   const list = form.createDiv("co-quick-picks");
   const available = nodes.filter((n) => !n.shared && !n.duplicateId && !n.entry.unsafeMetadata && nodeKey(n) !== nodeKey(source));
-  const definitions2 = available.filter((n) => sameRevision(n.entry.ref, e.ref) && declaration(n.entry)?.field === "");
+  const definitions3 = available.filter((n) => sameRevision(n.entry.ref, e.ref) && declaration(n.entry)?.field === "");
   const isType = () => !!field && (kind.value === "内嵌" || kind.value === "指针");
   const pageSize = 5;
   let all = false, limit = pageSize, choice2;
@@ -10287,7 +10347,7 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
   function render() {
     const narrow = isType() && !all, q2 = input.value.trim().toLowerCase();
     const terms = q2.split(/\s+/);
-    const pool = narrow ? definitions2 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
+    const pool = narrow ? definitions3 : kind.value === "条件实现" ? available.filter((n) => n.entry.kind === "function") : available;
     const matches = narrow ? pool.filter((n) => {
       const text = [declaration(n.entry)?.name, n.entry.title, sourceLabel(n), n.entry.id].join(" ").toLowerCase();
       return terms.every((t) => text.includes(t));
@@ -10314,7 +10374,7 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
       row.createSpan({ text: sourceLabel(n) + (same ? "" : " · 其他仓库或提交") });
       row.createSpan({ text: (d && d.qualified !== n.entry.title ? n.entry.title + " · " : "") + n.path });
       if (n.entry.note) row.createSpan({ cls: "co-relation-note", text: n.entry.note });
-      if (isType() && !definitions2.includes(n)) row.createSpan({ text: "仅记录关系，字段的 ↗ 无法跳转到此节点。" });
+      if (isType() && !definitions3.includes(n)) row.createSpan({ text: "仅记录关系，字段的 ↗ 无法跳转到此节点。" });
       row.onclick = () => {
         choice2 = n;
         for (const item of list.querySelectorAll(".co-quick-pick")) item.setAttribute("aria-pressed", String(item === row));
@@ -10332,7 +10392,7 @@ function relationPicker(form, source, nodes, kind, changed2, inferred) {
   }
   function reset(target) {
     choice2 = target && available.includes(target) ? target : void 0;
-    all = !!choice2 && !definitions2.includes(choice2);
+    all = !!choice2 && !definitions3.includes(choice2);
     input.value = choice2 ? declaration(choice2.entry)?.qualified || choice2.entry.title : "";
     limit = pageSize;
     list.scrollTop = 0;
@@ -13184,7 +13244,7 @@ function sourceGroups(tree) {
   }
   return [...groups.values()];
 }
-function definitions(lines, path) {
+function definitions2(lines, path) {
   const result = /* @__PURE__ */ new Map();
   if (!supportsStructure(path)) return result;
   const { pairs, clean } = scanSource(lines, path);
@@ -13241,7 +13301,7 @@ function migrate(tree, entry, original, target, old, next) {
 function planFile(tree, source, target, old, next, known = []) {
   if (target.repo.toLowerCase() !== source.repo.toLowerCase() || target.path !== source.path || target.sha === source.sha)
     throw Error("请选择同一仓库、同一路径的另一个提交。");
-  const before = definitions(old, source.path), after = definitions(next, target.path);
+  const before = definitions2(old, source.path), after = definitions2(next, target.path);
   const names = /* @__PURE__ */ new Map();
   for (const [name2, ranges] of before) if (ranges.length === 1) names.set(ranges[0].start + ":" + ranges[0].end, name2);
   const roots = sourceGroups(tree).find((g2) => sameFile(source, g2[0].from)) || [];
@@ -16423,7 +16483,7 @@ var ComparisonPane = class {
       }
     }
     const body = host.createDiv({ cls: "co-compare-body" });
-    const children = descendants(rows, at2, localTitles(rows, () => snapshot));
+    const children = descendants(rows, at2, localDefinitions(rows, () => snapshot));
     const fresh = () => {
       if (this.live && this.view.dom.isConnected && filePath(this.view) === this.file && !this.view.state.readOnly && this.view.state.doc.toString() === snapshot) return true;
       new import_obsidian40.Notice("对照笔记已变化，请重新选择后保存。");
@@ -16439,7 +16499,7 @@ var ComparisonPane = class {
         return fresh() && this.actions.annotate(this.view, owner || entry, line, text);
       },
       ranges: {
-        externalTitle: externalTitles(this.app, this.file),
+        externalDefinition: externalDefinitions(this.app, this.file),
         entry,
         children,
         inlineOnly: false,
@@ -17112,7 +17172,7 @@ var FunctionReader = class extends CodeOutlineModal {
     this.nav = void 0;
     this.position = void 0;
     this.code = void 0;
-    const children = descendants(scope, scope.findIndex((r) => r.entry.id === root.id), localTitles(rows, () => this.snapshot));
+    const children = descendants(scope, scope.findIndex((r) => r.entry.id === root.id), localDefinitions(rows, () => this.snapshot));
     const childrenById = new Set(children.map((e) => e.id));
     this.drawEntryRoute();
     this.crumbs.replaceChildren();
@@ -17508,7 +17568,7 @@ var FunctionReader = class extends CodeOutlineModal {
         return fresh() && this.actions.annotate(owner || root, line, text);
       },
       ranges: {
-        externalTitle: externalTitles(this.hostApp, this.file),
+        externalDefinition: externalDefinitions(this.hostApp, this.file),
         entry: root,
         children,
         inlineOnly: false,
@@ -19290,7 +19350,7 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
     const found = name2 ? localFunctions(lines, name2, entry.ref.path) : [];
     const ref = found.length === 1 ? fileRange(entry.ref, found[0].start, found[0].end) : void 0;
     const snapshot = await this.index.refresh(view);
-    const definitions2 = snapshot.nodes.filter((n) => n.entry.kind === "function" && (ref ? identicalRange(n.entry.ref, ref) : n.entry.ref.repo === entry.ref.repo && n.entry.ref.sha === entry.ref.sha && n.entry.title === entry.title));
+    const definitions3 = snapshot.nodes.filter((n) => n.entry.kind === "function" && (ref ? identicalRange(n.entry.ref, ref) : n.entry.ref.repo === entry.ref.repo && n.entry.ref.sha === entry.ref.sha && n.entry.title === entry.title));
     const connect = (node) => {
       const tree = this.tree(view), n = tree.byId.get(entry.id);
       const target = filePath(view) === node.path ? "#^" + node.entry.id : this.index.target(node, filePath(view));
@@ -19300,8 +19360,8 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
       if (this.commit(view, tree, () => tree.edit(n, { ...n.entry, parentId, target }), entry.id, parentId, void 0, true))
         void this.openIndexed(node, view, this.reader).catch((e) => new import_obsidian44.Notice(String(e)));
     };
-    if (definitions2.length) {
-      new IndexModal(this.app, "关联并进入已有定义", async () => ({ ...snapshot, nodes: definitions2 }), async (choice2) => {
+    if (definitions3.length) {
+      new IndexModal(this.app, "关联并进入已有定义", async () => ({ ...snapshot, nodes: definitions3 }), async (choice2) => {
         connect(await this.archives.reuse(choice2));
       }, "", true).open();
       return;
