@@ -16678,13 +16678,15 @@ var FunctionReader = class extends CodeOutlineModal {
   currentNode() {
     return { path: this.file, entry: this.currentEntry() };
   }
-  selectRoute(route, target, line, jump = true) {
+  selectRoute(route, target, line, focus) {
     this.route = target ? void 0 : route;
     this.routeTarget = target ?? route?.edges.at(-1)?.to ?? route?.root;
     if (this.routeBox) this.routeBox.hidden = !this.routeTarget;
-    if (jump) {
+    if (focus) {
+      this.routeSite = line !== void 0 && focus.kind === "call" ? focus.id : void 0;
       this.accessLine = line;
-      this.locate(this.root, void 0, false);
+      this.locate(focus, void 0, false);
+      if (focus.id !== this.root.id) this.actions.visited?.(this.view, focus);
     }
     this.drawEntryRoute();
   }
@@ -16760,6 +16762,7 @@ var FunctionReader = class extends CodeOutlineModal {
       file: this.file,
       entry: this.root,
       via: this.via,
+      routeSite: this.routeSite,
       focusLine: this.nav?.line() ?? this.resumeFocus,
       active: this.active,
       panel: this.panel,
@@ -16811,6 +16814,7 @@ var FunctionReader = class extends CodeOutlineModal {
     this.storage = readingState(this.hostApp, view);
     const saved = this.storage.load(entry, () => parseEntries(view.state.doc.toString()));
     if (prior?.entry.ref.url !== entry.ref.url) prior = void 0;
+    this.routeSite = prior?.routeSite;
     this.panel = prior ? prior.panel : saved?.panel;
     this.pendingJump = false;
     this.accessLine = void 0;
@@ -17045,7 +17049,7 @@ var FunctionReader = class extends CodeOutlineModal {
       else this.renderTree();
       return;
     }
-    if (wasClosed || !this.itemById.has(entry.id)) this.renderTree();
+    if (wasClosed || this.routeSite === old || this.routeSite === entry.id || !this.itemById.has(entry.id)) this.renderTree();
     else {
       this.itemById.get(old)?.classList.remove("is-active");
       this.itemById.get(entry.id)?.classList.add("is-active");
@@ -17266,7 +17270,8 @@ var FunctionReader = class extends CodeOutlineModal {
         const { entry, site, snippet: snippet2 } = row;
         const nested = site && row.parent === site.id;
         const branch2 = nested ? site : entry;
-        const folded = this.collapsed.has(entry.id) || this.collapsed.has(branch2.id);
+        const atSite = row.hasChildren && site?.id === this.active && this.routeSite === this.active;
+        const folded = atSite || this.collapsed.has(entry.id) || this.collapsed.has(branch2.id);
         skip = folded ? row.depth : Infinity;
         const line = this.list.createDiv({ cls: "co-reader-item" });
         const { kind, color, icon } = layout ? { kind: entry.kind, ...entry.style } : rowAppearance(row);
@@ -17289,6 +17294,7 @@ var FunctionReader = class extends CodeOutlineModal {
         if (row.hasChildren || folded) {
           const arrow = control(line, folded ? "chevron-right" : "chevron-down", folded ? "展开分支" : "收起分支", () => {
             if (folded) {
+              if (atSite) this.routeSite = void 0;
               this.collapsed.delete(branch2.id);
               this.collapsed.delete(entry.id);
             } else this.collapsed.add(branch2.id);
@@ -18853,10 +18859,21 @@ var CodeOutlinePlugin = class extends import_obsidian44.Plugin {
       return this.overview(dest.view, dest.entry, state);
     }
     if (action === "link") return this.linkDefinition(dest.view, dest.entry);
-    const active = reader ?? this.read(dest.view, dest.entry);
+    let root = dest.entry;
+    if (route && line !== void 0 && node.entry.kind === "call") {
+      const edges = route.selected ? [...route.edges, route.selected] : route.edges;
+      const from = edges.find((e) => e.site.path === node.path && e.site.entry.id === node.entry.id)?.from;
+      if (from?.entry.kind === "function") {
+        let owner = this.tree(dest.view).byId.get(dest.entry.id)?.parent;
+        while (owner && owner.entry.kind !== "function") owner = owner.parent;
+        if (!owner || owner.entry.id !== from.entry.id || owner.entry.ref.url !== from.entry.ref.url || !contains(owner.entry.ref, dest.entry.ref)) throw Error("调用归属已变化，请重新选择路径。");
+        root = owner.entry;
+      }
+    }
+    const active = reader ?? this.read(dest.view, root);
     const same = reader && reader.view === dest.view && reader.currentEntry().id === dest.entry.id && line === void 0;
-    if (reader && !same) reader.openDestination(dest, void 0, true);
-    active.selectRoute(route, target, line, !same);
+    if (reader && !same) reader.openDestination({ view: dest.view, entry: root }, void 0, true);
+    active.selectRoute(route, target, line, same ? void 0 : dest.entry);
   }
   async openIndexed(node, source, within) {
     const destination = await resolveIndexedNode(this.app, node.path, node.entry.id, source);
