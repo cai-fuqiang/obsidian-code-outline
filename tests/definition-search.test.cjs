@@ -58,7 +58,7 @@ test("rate-limited GitHub tree can still resolve Rust workspace modules at the p
 });
 
 test("C declarations and definitions are distinct from calls, comments and function pointers; choose a definition to create a linked node",async t=>{
-  const {p,open}=setup(t);
+  const {p,open,docs}=setup(t);
   mockGitHub(t,{"caller.c":"int run(void) { return target(1); }","api.h":"int target(int);",
     "target.c":"// int target() {}\nstruct ops { int (*target)(void); };\nvoid *target(int n) {\n return 0;\n}"});
   const text="- [target()]("+url("caller.c",1)+") <!-- co-type call --> ^co-c";
@@ -71,9 +71,9 @@ test("C declarations and definitions are distinct from calls, comments and funct
   q(".co-definition-modal .mod-cta").click();await wait();
   assert.equal(v.state.doc.toString(),text);
   q(".co-node-editor .mod-cta").click();await wait();
-  const [call,def]=api.parseEntries(v.state.doc.toString());
+  const [call]=api.parseEntries(v.state.doc.toString()),[def]=api.parseEntries(docs.get("Code/repo/target.c.md"));
   assert.equal(def.ref.url,url("target.c","3-L5"));
-  assert.equal(call.target,"#^"+def.id);
+  assert.equal(call.target,"Code/repo/target.c#^"+def.id);
 });
 
 test("selecting or pasting the enclosing function needs target-specific consent; genuine recursion remains possible",async t=>{
@@ -103,9 +103,8 @@ test("a new enclosing definition and a recursive deep match cannot silently link
   assert(!q(".co-recursion").hidden);assert.equal(v.state.doc.toString(),text);
   q(".co-definition-input").value=url(vm,"4-L6");
   q(".co-definition-modal .mod-cta").click();await wait();
-  q(".co-node-editor .mod-cta").click();await wait();
   assert.equal(v.state.doc.toString(),text);
-  assert(!q(".co-node-editor .co-recursion").hidden);
+  assert(!q(".co-definition-modal .co-recursion").hidden);
 });
 
 test("unbound private repositories never contact GitHub",async t=>{

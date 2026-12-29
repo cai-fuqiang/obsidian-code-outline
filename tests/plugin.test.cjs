@@ -105,7 +105,7 @@ test('CM6 live preview, independent folds, safe source text, no requests on unop
  assert.equal(v.state.doc.toString(),sample);assert.equal(calls,1);
  v.dispatch({effects:setLive.of(false)});assert(!d.querySelector('.co-entry'));assert.match(d.textContent,/https:\/\/github.com/);
 });
-test('modal editing and adding a child, undo redo, stale changes rejected',async t=>{
+test('modal editing and archive preview, undo redo, stale changes rejected',async t=>{
  host.requestUrl=async()=>({status:200,text:source});
  const p=new Plugin();p.onload();const v=mount(sample,p.extension);t.after(()=>v.destroy());
  const d=v.dom;
@@ -114,22 +114,20 @@ test('modal editing and adding a child, undo redo, stale changes rejected',async
  edit();await tick();assert.equal(input(1).value,'lookup_fast()');input(2).value='修改注释';click(document,'.co-modal .mod-cta');
  assert.match(v.state.doc.toString(),/修改注释 \^co-1011/);assert(undo(v));assert.equal(v.state.doc.toString(),sample);
  assert(redo(v));assert(undo(v));
- click(d,row(1011)+' [title="添加子节点"]');input(0).value=url(1667);input(1).value='测试子节点';input(1).dispatchEvent(new window.Event('input'));assert.equal(document.querySelector('.co-modal select').value,'co-1011');
- click(document,'.co-modal .mod-cta');
- const result=parseEntries(v.state.doc.toString());assert.equal(result.length,20);
- assert.equal(result[12].indent,entries[11].indent);assert.equal(result[12].title,'测试子节点');
- assert.equal(result[13].ref.start,1678);
- assert(undo(v));assert.equal(v.state.doc.toString(),sample);
+ click(d,row(1011)+' [title="添加源码"]');
+ assert.equal(document.querySelector('.co-archive-mode').value,'archive');
+ click(document,'.co-form-actions button');
+ assert.equal(v.state.doc.toString(),sample);
  edit();v.dispatch({changes:{from:0,insert:'正文\n'}});click(document,'.co-modal .mod-cta');
  assert.match(warnings.at(-1),/变化/);assert.equal(v.state.doc.toString(),'正文\n'+sample);click(document,'.co-form-actions button:not(.co-danger-link)')
 });
 test('paste on blank line, title suggestion, undo and cancel, manual title survives async load',async t=>{
- const p=new Plugin();p.onload();const v=mount('\n',p.extension);t.after(()=>v.destroy());
+ const p=new Plugin();p.onload();const v=require('./host.cjs').archiveEditor(p,'\n',url(1));t.after(()=>v.destroy());
  let finish;host.requestUrl=()=>new Promise(r=>{finish=r});
  assert(paste(v,url('1656-L1702')));await tick();
  const inputs=document.querySelectorAll('.co-modal input');assert.equal(inputs[0].value,url('1656-L1702'));
  inputs[1].value='手写标题';inputs[1].dispatchEvent(new window.Event('input'));finish({status:200,text:source});await tick();
- assert.equal(inputs[1].value,'手写标题');click(document,'.co-modal .mod-cta');assert.equal(parseEntries(v.state.doc.toString()).length,1);
+ assert.equal(inputs[1].value,'手写标题');click(document,'.co-modal .mod-cta');await tick();assert.equal(parseEntries(v.state.doc.toString()).length,1);
  assert(undo(v));assert.equal(v.state.doc.toString(),'\n');paste(v,url('1656-L1702'));await tick();
  assert.equal(document.querySelectorAll('.co-modal input')[1].value,'lookup_fast()');click(document,'.co-form-actions button');assert.equal(v.state.doc.toString(),'\n')
 });
@@ -153,19 +151,14 @@ test('blank lines inside frontmatter and fenced blocks, ordinary text, and sourc
   paste(v,url(1));assert(!document.querySelector('.co-modal'));assert(v.state.doc.toString().includes(url(1)));
  }
 });
-test('parenthesized path, escaped array condition, wikilink details and sibling insertion',async t=>{
+test('parenthesized path, escaped array condition and wikilink details survive archiving',async t=>{
  const p=new Plugin();p.onload();const v=mount(sample,p.extension);t.after(()=>v.destroy());
- click(v.dom,row(1011)+' [title="添加子节点"]');
- const inputs=document.querySelectorAll('.co-modal input');
- inputs[0].value=url(10).replace('namei','name(i)');
- inputs[1].value='if (a[i])';inputs[1].dispatchEvent(new window.Event('input'));
- document.querySelector('.co-modal select').value='co-1009';
- document.querySelector('.co-modal textarea').value='[[Dentry]]\n关联 [[RCU]]';
- click(document,'.co-modal .mod-cta');const result=parseEntries(v.state.doc.toString());
- assert.equal(result.length,20);assert.equal(result[15].title,'if (a[i])');
- assert.equal(result[15].ref.path,'fs/name(i).c');assert.equal(result[15].detail,'[[Dentry]]\n关联 [[RCU]]');
- assert.equal(result[15].indent,entries[10].indent);assert.equal(result[16].id,'co-1019');
- assert(undo(v));assert.equal(v.state.doc.toString(),sample)
+ const ref=parseRef(url(10).replace('namei','name(i)'));
+ const plan=api.inspectArchive('',ref,lines);
+ const {entry}=api.archiveEdit(plan,{ref,title:'if (a[i])',note:'',detail:'[[Dentry]]\n关联 [[RCU]]',lineNotes:new Map(),parentId:''},{});
+ assert.equal(entry.title,'if (a[i])');
+ assert.equal(entry.ref.path,'fs/name(i).c');assert.equal(entry.detail,'[[Dentry]]\n关联 [[RCU]]');
+ assert.equal(entry.indent,'');assert.equal(v.state.doc.toString(),sample)
 });
 test('failed preview retries, source line bounds, context and stale request cleanup',async()=>{
  let calls=0;const store=new SourceStore(async()=>{if(!calls++)throw Error('offline');return source});
@@ -229,11 +222,12 @@ test('release bundle entry loads with host modules and lifecycle',async t=>{
 });
 test('save and continue adds two distinct entries; independent undo steps',async t=>{
  host.requestUrl=async()=>({status:200,text:source});
- const p=new Plugin();p.onload();const v=mount('',p.extension);t.after(()=>v.destroy());
- paste(v,url('1656-L1702'));await tick();click(document,'.co-form-actions button:nth-child(2)');await tick();
+ const p=new Plugin();p.onload();const v=require('./host.cjs').archiveEditor(p,'',url(1));t.after(()=>v.destroy());
+ paste(v,url('1656-L1702'));await tick();click(document,'.co-form-actions button:nth-child(2)');await tick();await tick();
  assert.equal(parseEntries(v.state.doc.toString()).length,1);
  const inputs=document.querySelectorAll('.co-modal input');
- inputs[0].value=url(1666);inputs[1].value='分支';inputs[1].dispatchEvent(new window.Event('input'));click(document,'.co-modal .mod-cta');
+ inputs[0].value=url(1666);inputs[1].value='分支';inputs[1].dispatchEvent(new window.Event('input'));
+ document.querySelector('.co-archive-refresh').click();await tick();click(document,'.co-modal .mod-cta');await tick();
  const added=parseEntries(v.state.doc.toString());assert.equal(added.length,2);assert.notEqual(added[0].id,added[1].id);
  assert(undo(v));assert.equal(parseEntries(v.state.doc.toString()).length,1);assert(undo(v));assert.equal(v.state.doc.length,0)
 });

@@ -12,11 +12,8 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   const {service,source}=ctx;
   const panel=form.createDiv({cls:"co-archive"});
   const mode=panel.createEl("select",{cls:"co-archive-mode",attr:{"aria-label":"保存位置"}});
-  if(!ctx.only)mode.createEl("option",{text:"插入当前位置"}).value="local";
   if(canLink)mode.createEl("option",{text:"按源码归档，插入引用"}).value="link";
   mode.createEl("option",{text:"仅归档"}).value="archive";
-  const last=service.pref("mode");
-  if(last&&Array.from(mode.options).some(o=>o.value===last))mode.value=last;
   const body=panel.createDiv({cls:"co-archive-body"});
   const info=body.createDiv({cls:"co-archive-info"});
   const options=body.createDiv({cls:"co-archive-options"});
@@ -30,7 +27,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   urlRow.after(mode);
   let token=0,plan:DestinationPlan|undefined,busy=false,previous="",selected="",previewError="";
   const original=local.map(e=>e.hidden);
-  const active=()=>mode.value!=="local";
+  const active=()=>true;
   let pick:ReturnType<typeof declarationPicker>|undefined;
   const typeRow=form.querySelector<HTMLElement>(".co-type-row")!;
   const select=(cls:string,text:string)=>{
@@ -64,7 +61,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         option(external,"继续归档，不改动其他笔记","");
         p.other.forEach((n,i)=>option(external,(n.shared?"引用共享分析 "+label(n.entry.ref)+" · ":"仅复用 ")+n.path+" · "+n.entry.title,String(i)));
       }
-      if(p.paths.length>1&&!folder.value){
+      if(p.paths.length>1){
         const dest=select("path","目标笔记");
         if(p.ambiguous)option(dest,"请选择已有笔记","");
         for(const path of p.paths)option(dest,path,path);
@@ -76,8 +73,12 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         const duplicate=select("duplicate","已有记录 · 新注释将追加到详情");
         duplicateRow=duplicate.parentElement!;
         if(exact.length>1)option(duplicate,"请选择记录","");
-        for(const e of exact)option(duplicate,e.title+" · "+(e.note||e.id),e.id);
-        option(duplicate,"另存为独立节点","new");
+        for(const e of exact)option(duplicate,p.path+" · "+e.ref.sha.slice(0,8)+" · "+e.title+" · "+label(e.ref)+" · "+(e.note||e.id),e.id);
+        if(canLink) {
+          const annotation=select("annotation","简注保存到");
+          option(annotation,"追加到原分析","source");
+          option(annotation,"仅本次正文引用","link");
+        }
       }
       if(!fn&&!parents.length&&/\.(c|h)$/i.test(r.path)&&(!p.offline||p.analysis.stored.length)){
         pick=declarationPicker(options,p.analysis,(name,selected)=>{
@@ -103,12 +104,12 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       info.textContent=previewError;
     }
   };
-  mode.onchange=()=>{if(!ctx.only)service.pref("mode",mode.value);void update();};
+  mode.onchange=()=>void update();
   folder.oninput=()=>{selected="";void update();};
   refresh.onclick=()=>void update();
   if(!ref())void update();
   const choice=(key:string)=>options.querySelector<HTMLSelectElement>(".co-archive-"+key)?.value;
-  return {active,update,destination:()=>plan?.path,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
+  return {active,update,ready:(url:string)=>plan?.analysis.ref.url===url,destination:()=>plan?.path,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
     if(busy)return;
     if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice(previewError||"请等待归档预览完成。");return;}
     if(plan.ambiguous){new Notice("请选择目标笔记。");return;}
@@ -117,13 +118,19 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
     form.inert=true;
     try{
       const other=choice("other");
+      if(ctx.bind&&(value.kind!=="function"||other&&plan.other[Number(other)].entry.kind!=="function"))throw Error("请选择函数定义。");
+      const localNote=choice("annotation")==="link"?value.note:"";
+      if(localNote){
+        if(!link||!source||plan.path===ctx.origin)throw Error("请在其他笔记选择插入引用。");
+        value={...value,note:""};
+      }
       if(other&&value.classMembers?.length)throw Error("仅复用不会写入拆分的成员。请改选继续归档。");
       if(other && (value.note||value.detail||value.lineNotes.size||value.fields?.length))
         throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,
-        {parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice});
+        {bind:plan.path===ctx.origin?ctx.bind:undefined,parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice});
       const reopen=!link&&!again&&!!declaration(node.entry)&&plan.analysis.tree.byId.has(node.entry.id);
-      close();ctx.done(node,link,again,reopen);
+      close();ctx.done(node,link,again,reopen,localNote);
     }catch(e){new Notice(String(e));}
     finally{busy=false;form.inert=false;}
   }};

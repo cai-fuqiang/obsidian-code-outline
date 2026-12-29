@@ -88,13 +88,18 @@ function linkEdit(link:WikiLink,value:string):TextChange|undefined {
 }
 
 /** Plan against a read-only snapshot; preserve unrelated bytes and verify structure. */
-export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferChoice,resolve:ResolveLink,allocate:(used:ReadonlySet<string>)=>string=allocateId):TransferPlan {
+export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferChoice,resolve:ResolveLink,allocate:(used:ReadonlySet<string>)=>string=allocateId,verifiedMethod=false):TransferPlan {
   const {source,destination,id,mode}=choice;
   if(source===destination)throw Error("请选择另一篇笔记。");
   const srcText=notes.get(source),destText=notes.get(destination);
   if(srcText===undefined||destText===undefined)throw Error("源或目标笔记不存在。");
   const src=new OutlineTree(srcText),dest=new OutlineTree(destText);
   const exported=src.exportSubtree(id,source);
+  const identity=exported.root.entry.ref;
+  if(dest.nodes.some(n=>n.entry.ref.repo.toLowerCase()!==identity.repo.toLowerCase()||n.entry.ref.path!==identity.path))
+    throw Error("目标属于其他源码文件，请按文件归档。");
+  if(!verifiedMethod&&choice.asChild&&dest.byId.get(choice.anchor||"")?.entry.kind==="class")
+    throw Error("请使用按所属 Class 整理。");
   const srcIds=blockIdLines(srcText),destIds=blockIdLines(destText),used=new Set(destIds.keys());
   if(choice.anchor){
     const rows=destIds.get(choice.anchor);
@@ -165,7 +170,7 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
     const before=notes.get(path)!,after=applyText(before,delta);
     if(before===after)continue;
     const prev=path===source?src:path===destination?dest:new OutlineTree(before),next=new OutlineTree(after);
-    prev.verifyProtected(next);
+    prev.verifyProtected(next,verifiedMethod);
     const expected=new Map(prev.nodes.map(n=>[n.entry.id,{parent:n.parent?.entry.id||"",ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata}]));
     if(path===source&&mode==="move")for(const old of idMap.keys())expected.delete(old);
     if(path===destination)for(const n of exported.nodes)expected.set(idMap.get(n.entry.id)!,{parent:n===exported.root?insert.parentId:idMap.get(n.parent!.entry.id)!,ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata});

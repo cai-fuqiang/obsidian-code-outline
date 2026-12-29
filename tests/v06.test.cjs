@@ -12,7 +12,7 @@ const doc=[
   '  - [L8]('+base+'8) 💬 return annotation',
   '  - [if]('+base+'5-L7) branch <!-- co-type flow --> ^co-child',
   '    - [L6]('+base+'6) 💬 probe call',
-  '  - [other]('+base.replace('namei.c','dcache.c')+'2) other ^co-other',
+  '  - [other]('+base+'3) other ^co-other',
   '', 'Unrelated text.'
 ].join('\n');
 const q=(s,r=document)=>{const e=r.querySelector(s);assert(e,s);return e;};
@@ -53,7 +53,7 @@ test('migration previews, requires explicit changed-line decision, preserves old
   assert.equal(root.entry.detail,'detailed [[VFS]]');assert.deepEqual(root.entry.unknownMetadata,['<!-- co-extra preserved -->']);
   assert.equal(root.entry.lineNotes.get(5),'changed annotation');assert.equal(root.entry.lineNotes.get(9),'return annotation');
   assert.equal(child.parent,root);assert.equal(child.entry.ref.start,6);assert.equal(child.entry.lineNotes.get(7),'probe call');
-  assert.equal(other.parent,root);assert.equal(other.entry.ref.sha,sha);
+  assert.equal(other.parent,root);assert.equal(other.entry.ref.sha,next);
   assert(!['co-root','co-child','co-other'].includes(root.entry.id));
   assert(undo(v));assert.equal(v.state.doc.toString(),doc);
 });
@@ -134,11 +134,11 @@ test('Rust ignores macro token trees, avoids suggesting adjacent else and suppor
 test('Rust complete function selection is available in the real preview controls',async t=>{
   const url=base.replace('fs/namei.c','src/device.rs');
   host.requestUrl=async()=>({status:200,text:['impl Device {','    fn run(&self) {','        if ready {','            work();','        }','    }','}'].join('\n')});
-  const p=new api.Plugin();p.onload();const v=mount('',p.extension);p.active={editor:{cm:v},getMode:()=> 'source'};
+  const p=new api.Plugin();p.onload();const v=require('./host.cjs').archiveEditor(p,'',url+4);p.active={editor:{cm:v},getMode:()=> 'source'};
   t.after(()=>{p.onunload();v.destroy();document.querySelectorAll('.co-modal,.co-reader').forEach(e=>e.remove());});
   const paste=new window.Event('paste',{bubbles:true,cancelable:true});paste.clipboardData={getData:()=>url+'4'};
   v.contentDOM.dispatchEvent(paste);await tick();
-  q('.co-select-function').click();
+  q('.co-select-function').click();await tick();
   assert.equal(q('.co-modal input').value,url+'2-L6');
   q('.co-modal .mod-cta').click();await tick();
   assert.equal(api.parseEntries(v.state.doc.toString())[0].ref.end,6);

@@ -4,8 +4,8 @@ import type { Kind } from "./kinds";
 import { Ref } from "./source";
 import type { Entry } from "./outline";
 
-export type RangeMode = "child" | "sibling" | "split" | "expand" | "choose";
-export type RangeDraft = { kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
+export type RangeMode = "child" | "sibling" | "split" | "choose";
+export type RangeDraft = { lines?:string[]; kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
   children: LinkedEntry[];

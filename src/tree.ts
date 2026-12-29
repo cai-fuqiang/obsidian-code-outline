@@ -45,7 +45,7 @@ export class OutlineTree {
   readonly markers: Marker[];
   private unsafe = new Set<string>();
 
-  constructor(readonly text: string,private manual:ReadonlySet<string>=new Set()) {
+  constructor(readonly text: string,readonly manual:ReadonlySet<string>=new Set()) {
     const note=scanNote(text);
     this.markers=note.markers;
     for (const row of rowsFor(parseScanned(note))) {
@@ -107,12 +107,26 @@ export class OutlineTree {
 
   // An edit in a neighboring block must not change the text or boundaries
   // of any protected list (including a version that uses unfamiliar syntax).
-  verifyProtected(next:OutlineTree) {
+  verifyProtected(next:OutlineTree,verifiedMembers=false,intermediate=false) {
     const frozen=(tree:OutlineTree)=>tree.markers.filter(m=>!m.supported).map(m=>tree.text.slice(m.from,m.to));
     const before=frozen(this), after=frozen(next);
     for(const {entry,parent} of next.nodes){
-      if(!hasDeclaration(entry))continue;
       const old=this.byId.get(entry.id);
+      const changed=!old||old.parent?.entry.id!==parent?.entry.id||old.entry.ref.url!==entry.ref.url||
+        old.entry.kind!==entry.kind||old.parent?.entry.kind!==parent?.entry.kind||old.parent?.entry.ref.url!==parent?.entry.ref.url&&!!old.parent&&contains(old.parent.entry.ref,old.entry.ref);
+      if(changed&&parent&&!intermediate&&!entry.unknownMetadata.includes("<!-- co-definition-ref -->")){
+        const p=parent.entry;
+        if(!contains(p.ref,entry.ref))throw Error("选区跨越所属范围、文件或版本，请独立归档或重新选择。");
+        if(p.kind==="class"){
+          if(!/\.rs$/i.test(entry.ref.path)||entry.kind==="class"||entry.kind==="call"||
+            !verifiedMembers&&old&&old.parent?.entry.id!==p.id)throw Error("请使用按所属 Class 整理，核对实际成员。");
+        }else if(entry.kind==="function"||entry.kind==="class"||entry.kind==="macro"||entry.kind==="global"){
+          throw Error("完整定义请独立归档，通过调用点关联。");
+        }else if(p.kind==="struct"&&!declaration(entry)?.field)throw Error("结构体下只允许所属字段。");
+      }
+      if(!intermediate&&changed&&!parent&&old?.parent&&["call","flow","block"].includes(entry.kind||"")&&!hasDeclaration(entry))
+        throw Error("片段须保留在所属定义内。");
+      if(!hasDeclaration(entry))continue;
       if(old&&old.parent?.entry.id===parent?.entry.id&&old.entry.ref.url===entry.ref.url&&
         old.parent?.entry.ref.url===parent?.entry.ref.url&&
         this.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
@@ -378,6 +392,7 @@ export class OutlineTree {
     this.writable(n);
     this.checkBoundary(n);
     const e = n.entry;
+    if(e.kind&&["function","class","global","macro","struct"].includes(e.kind))throw Error("完整定义不能拆分，请在其内部新建逻辑块。");
     const parts = sections(e.ref,draft.ref).map(ref => ({
       ref, id:ref.url === draft.ref.url ? e.id : allocate(), children:[] as string[],
     }));

@@ -49,7 +49,7 @@ export async function importDraft(service:ArchiveService,{ref,note}:Draft,active
   const plan=await service.prepare(ref);
   const {exact,parents,ambiguous,fn,group,declarations,structure}=plan.analysis;
   if(plan.ambiguous||exact.length>1||ambiguous||declarations.length>1||plan.analysis.stored.length||plan.offline||
-    (!declarations.length&&(structure||(!fn&&!parents.length&&!exact.length)))||plan.other.length)
+    (!plan.analysis.symbol&&!declarations.length&&(structure||(!fn&&!parents.length&&!exact.length)))||plan.other.length)
     throw Error("归属不明确，请在 Obsidian 确认");
   if(!active())throw Error("已停止联动");
   // Recover an interrupted delivery without appending the same note twice.

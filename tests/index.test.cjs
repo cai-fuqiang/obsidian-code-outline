@@ -7,7 +7,7 @@ function vault(app,notes){
   const files=new Map(),texts=new Map(),events={},reads=new Map();
   function add(path,text){texts.set(path,text);files.set(path,{path,extension:'md',stat:{mtime:1,size:text.length}});}
   Object.entries(notes).forEach(([path,text])=>add(path,text));
-  app.vault={getMarkdownFiles:()=>[...files.values()],getFileByPath:path=>files.get(path)||null,
+  app.vault={createFolder:async()=>{},read:async f=>texts.get(f.path),getAbstractFileByPath:path=>files.get(path),getMarkdownFiles:()=>[...files.values()],getFileByPath:path=>files.get(path)||null,
     cachedRead:async f=>{reads.set(f.path,(reads.get(f.path)||0)+1);return texts.get(f.path)},
     on:(type,fn)=>{events[type]=fn;return {}}};
   app.metadataCache={getFirstLinkpathDest:(name,source)=>files.get(name)||files.get(name+'.md')||null};
@@ -46,7 +46,7 @@ test('index explicitly reports unreadable notes and ignores protected formats an
 
 test('cross-note selection creates a native link, reverse references locate the actual call, global search works with unsaved text',async t=>{
   const plugin=new api.Plugin();const source=call('co-call');const data=vault(plugin.app,{'Sample.md':source,'VFS/Definition.md':def()});
-  host.requestUrl=async()=>({status:200,text:Array(25).fill('code').join('\n')});plugin.onload();
+  host.requestUrl=async()=>({status:200,text:[...Array(9).fill(''),'int lookup_fast() {',...Array(9).fill(''),'}'].join('\n')});plugin.onload();
   const view=mount(source,plugin.extension);const other=mount(def(),plugin.extension,'VFS/Definition.md');
   const leaf=(path,cm)=>({view:{file:data.files.get(path),getMode:()=> 'source',editor:{cm}}});
   plugin.app.workspace.getLeavesOfType=()=>[leaf('Sample.md',view),leaf('VFS/Definition.md',other)];
@@ -76,15 +76,16 @@ test('cross-note selection creates a native link, reverse references locate the 
   assert.match(last.querySelector('.co-index-result').textContent,/VFS\/Definition.md/);
 });
 
-test('new function form warns about the same exact source range without blocking independent analysis',async t=>{
+test('new function form reuses an existing definition and inserts only its reference',async t=>{
   const plugin=new api.Plugin();vault(plugin.app,{'Sample.md':'','VFS/Definition.md':def()});
-  host.requestUrl=async()=>({status:200,text:Array(25).fill('code').join('\n')});plugin.onload();
+  host.requestUrl=async()=>({status:200,text:[...Array(9).fill(''),'int lookup_fast() {',...Array(9).fill(''),'}'].join('\n')});plugin.onload();
   const view=mount('',plugin.extension);plugin.active={editor:{cm:view},getMode:()=> 'source'};
   t.after(()=>{plugin.onunload();view.destroy();document.querySelectorAll('.co-modal,.co-reader').forEach(e=>e.remove());});
   plugin.commands.find(c=>c.id==='add-source').callback();
   const url=q('.co-modal input');url.value=base+'10-L20';
   const title=document.querySelectorAll('.co-modal input')[1];title.value='另一个分析主题';title.dispatchEvent(new window.Event('input'));
   const type=q('.co-modal .co-type');type.value='function';type.dispatchEvent(new window.Event('change'));
-  await tick();assert.match(q('.co-duplicate-hint').textContent,/已有 1 份.*VFS\/Definition.md/);
-  click('.co-modal .mod-cta');await tick();assert.equal(api.parseEntries(view.state.doc.toString())[0].title,'另一个分析主题');
+  q('.co-archive-refresh').click();await tick();
+  assert.match(q('.co-archive-info').textContent,/VFS\/Definition.md/);
+  click('.co-modal .mod-cta');await tick();assert.match(view.state.doc.toString(),/\[\[VFS\/Definition#\^co-def/);
 });

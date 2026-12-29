@@ -11,13 +11,13 @@ async function read(start,end,branches) {
   let requests=0;
   host.requestUrl=async()=>{requests++;return {status:200,text:raw}};
   const plugin=new api.Plugin();plugin.onload();
-  const v=mount("",plugin.extension);
+  const v=require("./host.cjs").archiveEditor(plugin,"",base+1);
   const nodes=()=>new api.OutlineTree(v.state.doc.toString()).nodes;
   try {
     const paste=new window.Event("paste",{bubbles:true,cancelable:true});
     paste.clipboardData={getData:()=>base+start};v.contentDOM.dispatchEvent(paste);await tick();
     click(".co-select-function");assert.equal(q(".co-modal input").value,base+start+"-L"+end);
-    click(".co-modal .mod-cta");click(".co-read");await tick();
+    await tick();click(".co-modal .mod-cta");await tick();click(".co-read");await tick();
     for(const [i,[a,b,title]] of branches.entries()) {
       for(const n of [a,b])act('[data-line="'+n+'"] .co-preview-number');
       act(".co-extract");assert.equal(q(".co-quick-parent").value,nodes()[i].entry.id);

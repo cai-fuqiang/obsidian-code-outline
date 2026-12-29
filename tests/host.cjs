@@ -79,3 +79,18 @@ function mount(doc,ext,path='Sample.md') {
  return view;
 }
 module.exports={api,host,window,warnings,setLive,mount,undo,redo,tick:()=>new Promise(res=>setTimeout(res,5))};
+
+// Mount the actual archive as a writable, open Markdown file. Saves exercise
+// ArchiveService, CodeMirror history and read-after-write verification.
+module.exports.archiveEditor=function(p,text,url){
+  const ref=api.parseRef(url),path=api.archivePath(ref,p.archives.folder(ref));
+  const cm=mount(text,p.extension,path),file={path,extension:"md",stat:{mtime:1,size:text.length}};
+  const view={file,editor:{cm},getMode:()=>"source",save:async()=>{text=cm.state.doc.toString();file.stat.mtime++;}};
+  const lookup=name=>name===path?file:null;
+  p.app.vault={getMarkdownFiles:()=>[file],getFileByPath:lookup,getAbstractFileByPath:lookup,read:async()=>text,
+    cachedRead:async()=>text,createFolder:async()=>{}};
+  p.app.workspace.getLeavesOfType=()=>[{view}];
+  p.app.metadataCache={getFirstLinkpathDest:name=>lookup(name+".md")};
+  p.active=view;
+  return cm;
+};

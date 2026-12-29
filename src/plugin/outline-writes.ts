@@ -34,12 +34,12 @@ export function createOutlineWrites(ctx: Context) {
   }
 
   function commit(view: EditorView, tree: OutlineTree, build: () => ReturnType<OutlineTree["edit"]>,
-    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>, form?:FormValue): boolean {
+    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>, form?:FormValue,verifiedMethods=false): boolean {
     if (!unchanged(view, tree.text)) return false;
     try {
       const edits = view.state.changes(build());
       const next = new OutlineTree(edits.apply(view.state.doc).toString());
-      tree.verifyProtected(next);
+      tree.verifyProtected(next,verifiedMethods||!!reassigned&&next.byId.get(id)?.entry.kind==="class");
       const current = tree.byId.get(id);
       const expected = new Map<string,string>();
       for (const node of tree.nodes) {

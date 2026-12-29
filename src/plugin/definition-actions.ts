@@ -10,10 +10,10 @@ import { fileRange } from "../ranges";
 import { sameFunctionTitle } from "../rust-titles";
 import { definitionNode, identicalRange, type IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
-import { freshId } from "./outline-writes";
+
 
 type Context = Pick<CodeOutlinePlugin,
-  "app" | "archiveOnly" | "archives" | "index" | "openIndexed" | "read" |
+  "app" | "archive" | "archiveOnly" | "archives" | "index" | "openIndexed" | "read" |
   "reader" | "store" | "tree" | "writes">;
 
 export function createDefinitions(ctx: Context) {
@@ -68,15 +68,7 @@ export function createDefinitions(ctx: Context) {
         if(saved)refresh?.();
         return saved;
       }
-      const line=view.state.doc.lineAt(call.from);
-      const initial:FormValue={ref:action.ref,parentId:call.id,title:call.title,kind:"function",note:"",detail:"",lineNotes:new Map()};
-      new OutlineModal(ctx.app,ctx.store,initial,false,tree.parents(undefined,n.block),value=>{
-        if(value.kind!=="function"){new Notice("请保持节点类型为函数定义。");return false;}
-        const id=freshId(tree.byId);
-        const saved=ctx.writes.placed(view,value,ctx.writes.commit(view,tree,()=>[...link("#^"+id),...tree.add(value,id,line,n)],id,value.parentId,undefined,true));
-        if(saved)refresh?.();
-        return saved;
-      },undefined,false,[],call,ref=>ctx.writes.duplicates(view,ref)).openFor(view);
+      archiveDefinition(view,call,action.ref,refresh);
       return true;
     },ctx.index,view,()=>{
       if(ctx.writes.unchanged(view,tree.text))void deep(view,call).catch(e=>new Notice(String(e)));
@@ -85,13 +77,16 @@ export function createDefinitions(ctx: Context) {
 
   async function deep(view:EditorView,entry:Entry) {
     if(entry.target){await ctx.read(view,entry).follow(entry);return;}
+    const original=view.state.doc,path=filePath(view);
     const lines=await ctx.store.get(entry.ref).catch(()=>[]);
     const found=localCallDefinitions(lines,entry);
     const ref=found.length===1?fileRange(entry.ref,found[0].start,found[0].end):undefined;
     const snapshot=await ctx.index.refresh(view);
+    if(view.state.doc!==original||filePath(view)!==path)throw Error("原笔记已变化，请重新选择。");
     const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function" && (ref?identicalRange(n.entry.ref,ref):
       n.entry.ref.repo===entry.ref.repo&&n.entry.ref.sha===entry.ref.sha&&sameFunctionTitle(entry,n.entry)));
     const connect=(node:IndexedNode)=>{
+      if(view.state.doc!==original||filePath(view)!==path)throw Error("原笔记已变化，请重新选择。");
       const tree=ctx.tree(view),n=tree.byId.get(entry.id);
       const target=filePath(view)===node.path?"#^"+node.entry.id:ctx.index.target(node,filePath(view));
       if(node.duplicateId||!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
@@ -108,9 +103,25 @@ export function createDefinitions(ctx: Context) {
       return;
     }
     if(!ref)new Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
-    ctx.archiveOnly(undefined,{ref,title:entry.title,kind:"function"},node=>{
-      try{connect(node);}catch(e){new Notice(String(e));}
+    archiveDefinition(view,entry,ref);
+  }
+
+  function archiveDefinition(view:EditorView,call:Entry,ref?:FormValue["ref"],refresh?:()=>void){
+    const path=filePath(view),text=view.state.doc.toString();
+    const archive=ctx.archive.archiveContext(view,true,node=>{
+      const tree=ctx.tree(view),current=tree.byId.get(call.id);
+      const target=ctx.index.target(node,path);
+      if(path===node.path&&target&&current?.entry.target===target){refresh?.();return;}
+      if(!target||node.shared||node.entry.kind!=="function"||filePath(view)!==path||tree.text!==text||
+        !current||current.entry.ref.url!==call.ref.url||current.entry.target!==call.target||
+        !ctx.writes.commit(view,tree,()=>tree.edit(current,{...current.entry,target,parentId:current.parent?.entry.id||""}),
+          call.id,current.parent?.entry.id||"",undefined,true)){
+        new Notice("已归档，尚未关联。请重新选择已有定义 · "+node.path);return;
+      }
+      refresh?.();
     });
+    archive.bind={text,id:call.id};
+    new OutlineModal(ctx.app,ctx.store,{ref,kind:"function"},false,[],()=>false,undefined,false,[],call,undefined,archive).openFor(view);
   }
 
   return { references, linkDefinition, deep };

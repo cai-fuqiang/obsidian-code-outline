@@ -1,4 +1,5 @@
-import {rustSuggestion} from "./rust-class";
+import {definitionName} from "./symbols";
+import {rustSuggestion,rustClasses} from "./rust-class";
 import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
@@ -12,6 +13,7 @@ import {OutlineTree} from "./tree";
 import {identicalRange} from "./vault-index";
 import {declaration,hasDeclaration,scanDeclarations,validateDeclaration,type Declaration,type DeclarationScan} from "./declarations";
 
+export const sameFileIdentity=(a:Ref,b:Ref)=>a.repo.toLowerCase()===b.repo.toLowerCase()&&a.path===b.path;
 const archiveHeading=(ref:Ref)=>"# "+ref.path;
 export function archivePath(ref:Ref,folder:string) {
   const path=folder+"/"+ref.path+".md";
@@ -28,7 +30,7 @@ export function groupId(e:Entry) {
   return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
 export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
-export const managed=(e:Entry)=>!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
+export const managed=(e:Entry)=>!e.indent&&["class","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
 export type Definition={ref:Ref;title:string;unique:boolean};
 export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>):Definition|undefined {
   if(!supportsStructure(ref.path))return;
@@ -48,7 +50,7 @@ export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC
     unique:scan.pairs.filter(p=>p.functionBody && nameOf(p)===name).length===1};
 }
 
-export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string;member?:string;manual?:Declaration;inbox?:boolean};
+export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string;member?:string;bind?:{text:string;id:string};manual?:Declaration;inbox?:boolean};
 export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:ReadonlySet<string>,ownerId?:string) {
   if(lines && ref.end>lines.length)throw Error("选区超出文件行数。");
   for(const lines of blockIdLines(text).values()){
@@ -61,7 +63,7 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   // Removing the last outline leaves just the generated source heading.
   const content=text.trimEnd();
   if(!ownerId && content && content!==archiveHeading(ref) &&
-    !roots.some(e=>e.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&e.ref.path===ref.path))
+    (!roots.length||roots.some(e=>!sameFileIdentity(e.ref,ref))))
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
   const fn=lines && enclosing(lines,ref,scan);
@@ -83,12 +85,27 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
       stored.push({name:d.name,root,field:d.field||undefined,ref:entry.ref});
     }
   }
-  const exact=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)).map(n=>n.entry);
+  const functions=tree.nodes.filter(n=>n.entry.kind==="function"&&contains(n.entry.ref,ref)&&
+    (!fn||identicalRange(n.entry.ref,fn.ref)));
+  const owner=(n:typeof tree.nodes[number])=>{
+    for(let a:typeof n|undefined=n;a;a=a.parent)if(a.entry.kind==="function")return a;
+  };
   const parents=tree.nodes.filter(n=>{
-    if(!contains(n.entry.ref,ref)||identicalRange(n.entry.ref,ref))return false;
-    const root=tree.byId.get(n.block)!.entry;
-    return root.kind==="function" && contains(root.ref,ref) && (!fn || identicalRange(root.ref,fn.ref));
+    if(!contains(n.entry.ref,ref)||identicalRange(n.entry.ref,ref)||hasDeclaration(n.entry))return false;
+    const f=owner(n);
+    return f&&functions.includes(f)&&(!n.entry.kind||["function","flow","block","call"].includes(n.entry.kind));
   }).map(n=>n.entry).sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+  const selected=lines?.slice(ref.start-1,ref.end);
+  const macro=selected&&definitionName("macro",selected);
+  const globalName=!fn&&!result.structure&&selected&&/[;]\s*$/.test(selected.at(-1)!)&&
+    !scan?.pairs.some(pair=>pair.open.line<ref.start&&pair.close.line>=ref.start)?definitionName("global",selected):undefined;
+  const symbol:Kind|undefined=macro?"macro":globalName?"global":undefined;
+  const classOwners=fn&&lines&&/\.rs$/i.test(ref.path)&&!functions.length?
+    rustClasses(lines,fileRange(ref,1,lines.length)).filter(g=>g.members.some(m=>m.kind==="function"&&
+      m.title===fn.title&&identicalRange(m.ref,fn.ref))).flatMap(g=>roots.filter(e=>e.kind==="class"&&
+      contains(e.ref,fn.ref)&&e.title===g.name)):[];
+  const sameRange=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)&&
+    (!fn||n.entry.kind==="function"||functions.includes(owner(n)!))).map(n=>n.entry);
   const candidates=roots.filter(e=>e.kind==="function" && e.ref.repo===ref.repo && e.ref.path===ref.path &&
     e.ref.sha!==ref.sha && !!groupId(e));
   const groups=Array.from(new Map(candidates.map(e=>[groupId(e)!,e])).values());
@@ -96,12 +113,16 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     (e.title===fn.title||/\.rs$/i.test(ref.path)&&legacyRustName(e.title,fn.title,ref.path))&&
     !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
   const group=fn?.unique&&matching.length===1?groupId(matching[0]):undefined;
-  const ambiguous=parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
+  const ambiguous=classOwners.length>1||functions.length>1||parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
   const inbox=roots.find(e=>sameFile(e.ref,ref)&&pending(e));
-  const title=lines?suggestTitle(lines,ref):label(ref);
-  const kind:Kind=fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
-    /^[a-zA-Z_]\w*\(\)$/.test(title)?"call":"block";
-  return {tree,ref,ownerId,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
+  const title=macro||globalName||(lines?suggestTitle(lines,ref):label(ref));
+  const kind:Kind=symbol??(fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
+    /^[a-zA-Z_]\w*\(\)$/.test(title)?"call":"block");
+  const expectedKind=fn&&identicalRange(fn.ref,ref)?"function":kind;
+  const exact=sameRange.filter(e=>e.kind===expectedKind);
+  const rustConflict=fn&&/\.rs$/i.test(ref.path)&&functions.some(({entry:e})=>
+    e.title.includes("::")&&e.title!==fn.title&&!legacyRustName(e.title,fn.title,ref.path));
+  return {tree,ref,ownerId,rustConflict,sameRange,classOwners,symbol,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
 }
 export type Analysis=ReturnType<typeof inspectArchive>;
 
@@ -119,7 +140,17 @@ export function matchDeclaration(a:Analysis,d:Declaration) {
 }
 
 export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
-  const {tree,fn,parents,exact,inbox,declarations}=a;
+  const {tree,parents,inbox,declarations}=a;
+  if(!choice.inbox&&a.rustConflict)throw Error("同一范围有不同限定名，请核对方法归属。");
+  for(const member of value.classMembers||[]){
+    if(tree.nodes.some(n=>n.entry.kind===member.kind&&identicalRange(n.entry.ref,member.ref)&&n.entry.title===member.title))
+      throw Error("成员已有分析，请取消勾选或按所属 Class 整理："+member.title);
+  }
+  const fn=choice.inbox?undefined:a.fn;
+  if(a.symbol&&!value.kind&&!choice.inbox)value={...value,kind:a.symbol,title:value.title||a.title,style:kindStyle(a.symbol)};
+  const kind=choice.inbox?"block":fn&&identicalRange(fn.ref,a.ref)?"function":value.kind||a.kind;
+  const exact=a.sameRange.filter(e=>e.kind===kind);
+  if(!choice.inbox&&a.classOwners.length>1)throw Error("多个 Class 匹配该方法，请先核对归属。");
   if(a.ref.url!==value.ref.url)throw Error("选区已变化，请重新预览。");
   if(choice.inbox&&value.declaration)throw Error("请切换归档对象，待归类节点不能保存数据结构。");
   const d=choice.inbox?undefined:choice.manual??value.declaration??(choice.member!==undefined
@@ -127,11 +158,13 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   if(!choice.inbox&&declarations.length&&!d)throw Error("请先选择要记录的成员。");
   const match=d&&matchDeclaration(a,d);
   const ref=d?.ref||a.ref;
-  const existing=match?match.existing:exact.find(e=>e.id===choice.duplicate);
+  const existing=match?match.existing:exact.length===1?exact[0]:exact.find(e=>e.id===choice.duplicate);
+  if(!match&&exact.length&&!existing)throw Error("多个同类型记录，请选择已有分析。");
   const ids=new Set(Array.from(tree.text.matchAll(/\^(co-[\w-]+)\s*$/gm),m=>m[1]));
   const fresh=()=>{const id=allocateId(ids);ids.add(id);return id};
   let id=existing?.id||fresh(), changes:TextChange[]=[], added=0;
-  const parent=parents.find(p=>p.id===choice.parent);
+  const parent=choice.inbox?undefined:parents.find(p=>p.id===choice.parent)||(!a.ambiguous?parents[0]:undefined);
+  if(!d&&!existing&&!choice.inbox&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
   let expected=d?"":parent?.id||"";
   if(value.fields?.length){
     if(!d||d.field)throw Error("请先选择数据结构。");
@@ -142,7 +175,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
     }
   }
   if(existing&&value.kind==="class"&&(value.classMembers?.length||existing.kind!=="class"))
-    throw Error("该范围已有记录。请另存为独立节点，或在原节点中编辑拆分。");
+    throw Error("该范围已有记录。请在原节点中编辑拆分。");
   if(existing) {
     if(value.note||value.detail||value.lineNotes.size||value.status||value.fields?.length) {
       const n=tree.byId.get(id)!;
@@ -182,7 +215,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       changes=[change];
     }
   } else if(!choice.inbox && (value.kind==="class"||!fn&&!parents.length&&(value.kind==="macro"||value.kind==="global"))){
-    if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
+
     expected="";
     const title=value.title||a.title;
     const content=nodeText({...value,title},id,"").replace(" ^"+id," <!-- co-archive symbol --> ^"+id);
@@ -190,7 +223,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
     if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
     changes=[change];added=1;
   } else {
-    if(exact.length&&choice.duplicate!=="new")throw Error("请选择复用的记录或另存节点。");
+
     const whole=!choice.inbox&&(value.kind==="function" || !!fn&&identicalRange(fn.ref,ref));
     if(value.kind==="function"&&fn&&!identicalRange(fn.ref,ref))
       throw Error("选区只覆盖函数的一部分。请点击「选择当前函数」，或改用调用点、逻辑块类型。");
@@ -200,7 +233,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
     if(!whole&&parent) {
       const n=tree.byId.get(parent.id)!;
       changes=tree.add(child,id,{from:n.entry.from,to:n.entry.to,text:""},n);
-    } else if(!whole&&parents.length)throw Error("请选择归属的父节点。");
+    } else if(!choice.inbox&&!whole&&parents.length)throw Error("请选择归属的父节点。");
     else if(!whole&&!fn&&inbox) {
       changes=[tree.insertSubtree(nodeText(child,id,"").replace(" ^"+id," <!-- co-inbox pending --> ^"+id),"","",inbox.id).change];
     } else {
@@ -218,10 +251,18 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       let content=nodeText(root,rootId,"").replace(" ^"+rootId," <!-- co-"+marker+" --> ^"+rootId);
       if(rootId!==id){expected=rootId;added++;content+="\n"+nodeText(child,id,"  ");}
       const version=choice.alias?.trim()||ref.sha.slice(0,8);
-      const {change}=tree.insertSubtree(content,"",title+" · "+version);
+      const cls=fn&&a.classOwners[0];
+      if(cls&&whole)expected=cls.id;
+      const {change}=tree.insertSubtree(content,"",title+" · "+version,cls?.id,!!cls);
       if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
+  }
+  if(choice.bind){
+    const call=tree.byId.get(choice.bind.id);
+    if(tree.text!==choice.bind.text||call?.entry.kind!=="call"||kind!=="function"||d)
+      throw Error("调用点或目标类型已变化，请重新关联。");
+    changes.push(...tree.edit(call,{...call.entry,parentId:call.parent?.entry.id||"",target:"#^"+id}));
   }
   if(tree.text.includes("\r\n"))changes=changes.map(c=>({...c,insert:c.insert.replace(/\r?\n/g,"\r\n")}));
   const text=applyText(tree.text,changes), next=new OutlineTree(text), result=next.byId.get(id);

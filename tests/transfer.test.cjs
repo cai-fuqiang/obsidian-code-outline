@@ -4,9 +4,9 @@ const base='https://github.com/torvalds/linux/blob/'+'a'.repeat(40)+'/fs/namei.c
 const node=(id,title,start,end,indent='',suffix='')=>`${indent}- [${title}](${base}${start}${end?'-L'+end:''})${suffix?` ${suffix}`:''} ^${id}`;
 const source=['# Source','',
  '<!-- code-outline format=1 -->','## VFS',
- node('co-root','lookup_fast()',1,30,'','<!-- co-type function -->'),
- node('co-child','d_revalidate()',12,0,'  ','<!-- co-type call --> [[#^co-definition|函数定义]]'),
- node('co-definition','definition()',40,50,'    ','<!-- co-type function --> <!-- co-priority high -->'),
+ node('co-root','lookup_fast()',1,60,'','<!-- co-type function -->'),
+ node('co-child','d_revalidate()',12,55,'  ','<!-- co-type call --> [[#^co-definition|函数定义]]'),
+ node('co-definition','definition()',40,50,'    ','<!-- co-type block --> <!-- co-priority high -->'),
  '      <!-- co-detail -->','      详细注释 [[#^co-root|根]]、[[#^co-outside]]、[[Other#Section]]','      `[[#^co-root]]`','      ```','      [[#^co-root]]','      ```','      <!-- /co-detail -->',
  `      - [L41](${base}41) 💬 批注`,
  node('co-outside','outside()',60,70,'','<!-- co-type function -->'),
@@ -19,14 +19,14 @@ const alloc=()=>{let i=0;return used=>{let id;do{id='co-new-'+(++i)}while(used.h
 const plan=(mode='move',choice={})=>{const map=notes();return api.planTransfer(map,{source:'Src.md',id:'co-root',destination:'Dest.md',mode,...choice},resolveFor(map),alloc());};
 
 test('move to an existing parent preserves subtree raw text, remaps only collisions, updates native links in source, target and third notes',()=>{
- const p=plan('move',{anchor:'co-parent',asChild:true});assert.equal(p.nodes,3);assert.deepEqual([...p.idMap],[['co-root','co-root'],['co-child','co-child'],['co-definition','co-new-1']]);
+ assert.throws(()=>plan('move',{anchor:'co-parent',asChild:true}),/归档/);const p=plan('move',{anchor:'co-parent'});assert.equal(p.nodes,3);assert.deepEqual([...p.idMap],[['co-root','co-root'],['co-child','co-child'],['co-definition','co-new-1']]);
  assert.deepEqual(p.edits.map(e=>e.path),['Dest.md','Third.md','Src.md']);
  const src=p.edits.at(-1).after,dest=p.edits[0].after,other=p.edits[1].after;
  assert.match(src,/普通双链 \[\[Dest#\^co-child\|调用点\]\]/);assert(!src.includes('详细注释'));
  assert.match(dest,/\[\[#\^co-new-1\|函数定义\]\]/);assert.match(dest,/\[\[#\^co-root\|根\]\]/);assert.match(dest,/\[\[Src#\^co-outside\]\]/);assert.match(dest,/\[\[Other#Section\]\]/);
  assert.match(dest,/`\[\[#\^co-root\]\]`/);assert.match(dest,/```\n\s+\[\[#\^co-root\]\]\n\s+```/);
  assert.match(other,/\[\[Dest#\^co-new-1\|函数定义\]\]/);assert.match(other,/!\[\[Dest#\^co-root\|预览\]\]/);assert.match(other,/`\[\[Src#\^co-root\]\]`/);assert.match(other,/```md\n\[\[Src#\^co-definition\]\]\n```/);
- const tree=new api.OutlineTree(dest);assert.equal(tree.byId.get('co-root').parent.entry.id,'co-parent');assert.equal(tree.byId.get('co-new-1').parent.entry.id,'co-child');assert.equal(tree.byId.get('co-new-1').entry.lineNotes.get(41),'批注');assert.deepEqual(tree.byId.get('co-new-1').entry.unknownMetadata,['<!-- co-priority high -->']);
+ const tree=new api.OutlineTree(dest);assert.equal(tree.byId.get('co-root').parent,undefined);assert.equal(tree.byId.get('co-new-1').parent.entry.id,'co-child');assert.equal(tree.byId.get('co-new-1').entry.lineNotes.get(41),'批注');assert.deepEqual(tree.byId.get('co-new-1').entry.unknownMetadata,['<!-- co-priority high -->']);
  assert.equal(new api.OutlineTree(src).nodes.length,1);assert.match(src,/## VFS/);
 });
 
@@ -109,11 +109,11 @@ test('plugin modal preview is read-only, moves subtree through closed files and 
  const item=new api.OutlineTree(source).byId.get('co-root').entry;
  view.dispatch({selection:{anchor:item.from}});
  plugin.commands.find(c=>c.id==='transfer-subtree').callback();await tick();
- select('.co-transfer-mode','move');select('.co-transfer-destination','Dest.md');select('.co-transfer-anchor','child:co-parent');
+ select('.co-transfer-mode','move');select('.co-transfer-destination','Dest.md');
  q('.co-transfer-preview').click();await tick();assert.match(q('.co-transfer-summary').textContent,/3 个节点/);assert.deepEqual(map,notes());
  q('.co-transfer-apply').click();await tick();await tick();
  assert.equal(document.querySelector('.co-transfer-modal'),null);assert.deepEqual(mock.writes,['Dest.md','Third.md','Src.md']);
- assert(!new api.OutlineTree(view.state.doc.toString()).byId.has('co-root'));assert.equal(new api.OutlineTree(destView.state.doc.toString()).byId.get('co-root').parent.entry.id,'co-parent');
+ assert(!new api.OutlineTree(view.state.doc.toString()).byId.has('co-root'));assert.equal(new api.OutlineTree(destView.state.doc.toString()).byId.get('co-root').parent,undefined);
  plugin.commands.find(c=>c.id==='recover-transfer').callback();await tick();await tick();
  assert.deepEqual(map,notes());assert.equal(view.state.doc.toString(),source);assert.equal(destView.state.doc.toString(),target);
  assert.deepEqual(mock.writes.slice(3),['Src.md','Third.md','Dest.md']);

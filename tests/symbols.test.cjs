@@ -15,7 +15,7 @@ const setKind=kind=>{const k=q(".co-relation-kind");k.value=kind;k.dispatchEvent
 function setup(t,doc){
   const plugin=new api.Plugin(),views=[],files=new Map();
   plugin.app.vault={on(){},getMarkdownFiles:()=>[...files.values()],getFileByPath:path=>files.get(path),
-    getAbstractFileByPath:path=>files.get(path),cachedRead:async file=>file.text};
+    getAbstractFileByPath:path=>files.get(path),read:async file=>file.text,createFolder:async()=>{},cachedRead:async file=>file.text};
   plugin.app.workspace.getLeavesOfType=()=>views;
   plugin.app.metadataCache={getFirstLinkpathDest:key=>files.get(key+".md")};
   host.requestUrl=async()=>({status:200,text:code.join("\n")});
@@ -26,7 +26,7 @@ function setup(t,doc){
     views.push({view:{file,getMode:()=>"source",editor:{cm},save:async()=>{file.text=cm.state.doc.toString();}}});
     return cm;
   }
-  const view=open("Code.md",doc);
+  const view=open(doc.includes("^co-all")?"Code/linux/state.c.md":"Code.md",doc);
   if(doc===root)open("Defs.md",defs);
   plugin.active=views[0].view;
   t.after(()=>{plugin.onunload();for(const {view} of views)view.editor.cm.destroy();document.querySelectorAll(".modal").forEach(m=>m.remove());});
@@ -53,7 +53,7 @@ test("definition menu saves both typed ranges and titles, preserving custom name
     assert.equal(q(".co-quick-kind").value,kind);
     assert.equal(q(".co-quick-title").value,title);
     if(n===2)q(".co-quick-title").value="total · 总数";
-    await click(".co-quick-save");
+    await click(".co-quick-save");await click(".co-node-editor .mod-cta");
   }
   assert.deepEqual(entries().slice(1).map(e=>[e.kind,e.title,e.style.icon,e.unsafeMetadata]),
     [["macro",name,"hash",false],["global","total · 总数","variable",false]]);

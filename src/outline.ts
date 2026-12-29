@@ -270,7 +270,7 @@ export function outlineExtension(
           toolbar.createSpan({cls:"co-separator"});
           tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
         }
-        tool("新建独立大纲", "list-plus", () => add(view, entry, true, true), "co-new-outline");
+        tool("按源码归档", "list-plus", () => add(view, entry, true, true), "co-new-outline");
         tool("添加源码", "plus", () => add(view, entry, true), "co-new");
       }
       if (this.flow) {
@@ -374,7 +374,7 @@ export function outlineExtension(
       }
       if(snippet&&read)setIcon(button(extras,"co-action","","查看逻辑块 "+label(snippet.ref),()=>read(snippet,view)),"locate");
       if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
-      setIcon(button(extras, "co-action", "+", "添加子节点", () => add(view, entry)), "plus");
+      setIcon(button(extras, "co-action", "+", "添加源码", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if(access&&(!decl||decl.field)){
         const incoming=!!decl?.field;
@@ -428,7 +428,7 @@ export function outlineExtension(
                 write:target=>target?.querySelector<HTMLElement>(".co-title")?.focus({preventScroll:true})});
             },
             apply:(draft,more,scroll)=>extract(entry,view,draft,more,commit=>preserve(scroll,commit,
-              draft.mode==="expand" ? expanded(entry.ref,draft.ref) : entry.ref)),
+              entry.ref)),
           } : undefined,
         });
         const stop=dispose;

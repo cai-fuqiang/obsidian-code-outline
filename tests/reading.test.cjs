@@ -13,7 +13,7 @@ function setup(t,doc=""){
   let calls=0;
   host.requestUrl=async()=>{calls++;return {status:200,text:Array.from({length:120},(_,i)=>"line "+(i+1)).join("\n")}};
   const p=new api.Plugin();p.onload();
-  const v=mount(doc,p.extension);p.active={editor:{cm:v},getMode:()=>"source"};
+  const v=doc&&doc!==item("a")+"\n\n"+item("b")?mount(doc,p.extension):require("./host.cjs").archiveEditor(p,doc,base+1);p.active={editor:{cm:v},getMode:()=>"source"};
   t.after(()=>{v.destroy();p.onunload();document.querySelectorAll('.co-modal').forEach(el=>el.remove())});
   return {v,p,calls:()=>calls,tree:()=>new api.OutlineTree(v.state.doc.toString())};
 }
@@ -43,7 +43,7 @@ test("one line to range, reverse drag, shift-extend, stage a note on newly selec
   const field=query(".co-line-input");field.value="remember";
   field.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
   number(54).click();assert.match(warnings.at(-1),/行批注/);
-  click(".co-modal .mod-cta");
+  await tick();click(".co-modal .mod-cta");await tick();
   const e=tree().nodes[0].entry;
   assert.equal(e.ref.url,base+"48-L60");
   assert.equal(e.lineNotes.get(49),"remember");assert.equal(calls(),1);
@@ -62,23 +62,14 @@ test("two independent toolbars scope raw, detail, tree, restore and parents to t
   inBlock("a","大纲");inBlock("a","预览首项");inBlock("a","收起源码");
   assert(query('[data-co-id="co-b"] .co-preview',v.dom));
   inBlock("b","添加源码");assert(!document.querySelector('option[value="co-a"]'));
-  assert(query('option[value="co-bchild"]'));assert.equal(tree().text,doc);
+  assert(!document.querySelector('option[value="co-bchild"]'));assert.equal(tree().text,doc);
 });
-test("create a second outline after the entire first block, insert prose and undo",t=>{
+test("archiving from a toolbar preserves the current block and body on cancel",async t=>{
   const {v,tree}=setup(t,group("a")+"\n"+item("b")+"\n\n正文");
   const doc=tree().text;
-  click('[title="新建独立大纲"]',v.dom);
-  assert.equal(query(".co-parent-select").options.length,1);
-  const [link,name]=document.querySelectorAll(".co-modal input");
-  link.value=base+1;name.value="new";name.dispatchEvent(new window.Event("input"));
-  click(".co-modal .mod-cta");
-  assert.equal(v.dom.querySelectorAll(".co-toolbar").length,2);
-  assert.equal(tree().nodes.at(-1).entry.title,"new");
-  assert(tree().text.endsWith("\n\n正文"));
-  const pos=tree().text.indexOf("<!-- code-outline format=1 -->");
-  v.dispatch({changes:{from:pos,insert:"## 笔记\n\n内容\n\n"}});
-  assert.equal(v.dom.querySelectorAll(".co-toolbar").length,2);
-  assert(undo(v));assert(undo(v));assert.equal(tree().text,doc);
+  click('[title="按源码归档"]',v.dom);
+  assert.equal(query(".co-archive-mode").value,"archive");
+  click(".co-form-actions button");assert.equal(tree().text,doc);
 });
 test("native rendering receives untouched Markdown and source path, links open and styles round-trip",async t=>{
   const {v,p,tree}=setup(t,item("a")+"\n"+item("b"));
@@ -123,9 +114,9 @@ test("pasting into the sole separator never joins surrounding outlines; undo res
   const {v,tree}=setup(t,doc);
   v.dispatch({selection:{anchor:item("a").length+1}});
   paste(v,base+25);await tick();
-  click(".co-modal .mod-cta");
+  click(".co-modal .mod-cta");await tick();
   assert.equal(v.dom.querySelectorAll(".co-toolbar").length,3);
-  assert.equal(tree().nodes[2].entry.id,"co-b");
+  assert.equal(tree().nodes[1].entry.id,"co-b");
   assert(undo(v));assert.equal(tree().text,doc);
 });
 test("shipped multi-outline example keeps Markdown paragraphs, styles, and a separate line note",t=>{

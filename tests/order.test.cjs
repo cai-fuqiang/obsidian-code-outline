@@ -69,7 +69,7 @@ function setup(t) {
   let plugin,v;
   const close=()=>{plugin?.onunload();v?.destroy()};
   const open=(text=doc,path="Sample.md")=>{
-    close();plugin=new api.Plugin();plugin.onload();v=mount(text,plugin.extension,path);
+    close();plugin=new api.Plugin();plugin.onload();v=path==="Sample.md"?require("./host.cjs").archiveEditor(plugin,text,base+1):mount(text,plugin.extension,path);
     plugin.active={editor:{cm:v},getMode:()=>"source"};
     return v;
   };
@@ -112,8 +112,8 @@ test("keyboard moves are atomic, subtree and numbering survive folding, undo and
   key(grip("branch"),"ArrowDown",true);
   assert.equal(ids(tree()),"root first last branch child outside other");
   key(grip("branch"),"Tab");
-  assert.equal(get(tree(),"branch").parent.entry.title,"last");
-  key(grip("branch"),"Tab",true);
+  assert.equal(get(tree(),"branch").parent.entry.title,"root");
+
   assert.equal(get(tree(),"branch").parent.entry.title,"root");
   assert(tree().text.includes(branch));
   open(tree().text);assert.equal(ordinal("branch"),"1.3");
@@ -133,7 +133,7 @@ function drag(id,target,clientY,shiftKey=false,host=document) {
   assert.equal(line.dataset.coDrop,undefined);
   return hint;
 }
-test("drag shows insertion edge, Shift allows reparent, rejects cycles and cross-outline drops",t=>{
+test("drag shows insertion edge, Shift rejects out-of-range reparent, rejects cycles and cross-outline drops",t=>{
   const {tree,view}=setup(t);
   assert.equal(drag("branch","child",50,true),undefined);
   assert.equal(drag("last","child",90),undefined);
@@ -144,8 +144,7 @@ test("drag shows insertion edge, Shift allows reparent, rejects cycles and cross
   assert.equal(drag("last","branch",90),"after");
   assert.equal(tree().text,doc);
   assert.equal(drag("last","branch",50,true),"inside");
-  assert.equal(get(tree(),"last").parent.entry.title,"branch");
-  assert(undo(view));assert.equal(tree().text,doc);
+  assert.equal(get(tree(),"last").parent.entry.title,"root");assert.equal(tree().text,doc);
 });
 test("manual order persists locally, choosing a sibling and sorting affect only that parent",async t=>{
   const {open,menu,tree,storage}=setup(t);
@@ -195,26 +194,27 @@ test("moving after an ambiguous trailing list continuation is rejected",()=>{
   const tree=new api.OutlineTree([root,item("end",10,0),"  ordinary Markdown"].join("\n"));
   assert.throws(()=>tree.move(get(tree,"root"),{type:"last"}),/混排/);
 });
-test("new entries respect the saved parent policy after reopening the note",t=>{
+test("new entries respect the saved parent policy after reopening the note",async t=>{
   const {open,menu,tree}=setup(t);
   grip("root").click();menu.get("新子节点改为手动排序")();
   open(doc);
-  function add(line) {
-    q('[data-co-id="co-root"] [title="添加子节点"]').click();
+  async function add(line) {
+    q('[data-co-id="co-root"] [title="添加源码"]').click();
     const [url,title]=document.querySelectorAll(".co-modal input[type=text]");
     url.value=base+line;
     title.value="added"+line;
     title.dispatchEvent(new window.Event("input"));
-    q(".co-modal button[type=submit]").click();
+    url.dispatchEvent(new window.Event("change"));await tick();q(".co-archive-refresh").click();await tick();
+    q(".co-modal button[type=submit]").click();await tick();
     return tree().nodes.filter(n=>n.parent?.entry.id==="co-root").map(n=>n.entry.ref.start);
   }
-  assert.deepEqual(add(2),[10,30,90,2]);
+  assert.deepEqual(await add(2),[10,30,90,2]);
   grip("root").click();menu.get("按源码行号整理子节点")();
   open(tree().text);
-  assert.deepEqual(add(7),[2,7,10,30,90]);
+  assert.deepEqual(await add(7),[2,7,10,30,90]);
 });
 
-test("split from the node menu moves raw Markdown after its own outline in one undo step",t=>{
+test("splitting a flow out of its definition cannot orphan children",t=>{
   const {view,menu,tree}=setup(t);
   grip("branch").click();
   menu.get("拆分为独立大纲…")();
@@ -223,38 +223,19 @@ test("split from the node menu moves raw Markdown after its own outline in one u
   assert.equal(q(".co-outline-input",panel).placeholder,"branch");
   assert.equal(tree().text,doc);
   q(".mod-cta",panel).click();
-  const moved=branch.replace(/^  /gm,"");
-  const expected=doc.replace(branch+"\n","").replace("\n\n普通笔记","\n\n<!-- code-outline format=1 -->\n## branch\n"+moved+"\n\n普通笔记");
-  assert.equal(tree().text,expected);
-  assert.equal(view.dom.querySelectorAll(".co-toolbar").length,3);
+  assert.equal(tree().text,doc);
   assert.equal(get(tree(),"branch").entry.lineNotes.get(31),"keep");
-  assert.equal(get(tree(),"child").block,"co-branch");
-  assert(undo(view));assert.equal(tree().text,doc);
-  assert(redo(view));assert.equal(tree().text,expected);
+  assert.equal(get(tree(),"child").parent.entry.id,"co-branch");
+  panel.querySelector('button[type="button"]').click();
 });
 
-test("new outline can search another group for an existing node and preserves the source draft",t=>{
-  const {view,tree}=setup(t);
+test("archive toolbar has no arbitrary insertion mode or free parent picker",t=>{
+  const {tree}=setup(t);
   q('[data-co-id="co-other"] .co-new-outline').click();
-  const draft=q(".co-modal input");
-  draft.value=base+"1";
-  q(".co-use-existing").click();
-  assert(q(".co-editor-focus").hidden);
-  const panel=q(".co-split-outline"),search=q(".co-split-search",panel),select=q(".co-split-select",panel);
-  assert(q('option[value="co-other"]',select).disabled);
-  search.value="CO-BRANCH";search.dispatchEvent(new window.Event("input"));
-  assert.equal(select.value,"co-branch");
-  q(".co-outline-input",panel).value="单独分析";
-  q(".co-outline-modes button").click();
-  assert.equal(draft.value,base+"1");assert(panel.hidden);
-  assert(!q(".co-editor-focus").hidden);
-  q(".co-use-existing").click();
-  q(".mod-cta",panel).click();
-  assert.equal(tree().markers[1].heading.title,"单独分析");
-  assert.equal(get(tree(),"branch").entry.title,"branch");
-  assert.equal(get(tree(),"branch").parent,undefined);
-  assert(tree().text.endsWith("普通笔记\n\n"+group+"\n"+item("other",4,0)));
-  assert(undo(view));assert.equal(tree().text,doc);
+  assert.equal(q(".co-archive-mode").value,"archive");
+  assert(!document.querySelector('.co-archive-mode option[value="local"]'));
+  assert(!document.querySelector(".co-use-existing"));
+  q(".co-form-actions button").click();assert.equal(tree().text,doc);
 });
 
 test("first root leaves the heading with its siblings, and a trailing nested node splits at EOF",()=>{

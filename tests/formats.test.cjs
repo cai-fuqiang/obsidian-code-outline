@@ -15,7 +15,7 @@ function edit(tree,n,patch={}) {
 }
 function setup(t,text) {
   host.requestUrl=async()=>({status:200,text:"x;\n".repeat(10)});
-  const p=new api.Plugin();p.onload();const v=mount(text,p.extension);
+  const p=new api.Plugin();p.onload();const v=text?mount(text,p.extension):require("./host.cjs").archiveEditor(p,text,base+1);
   p.active={editor:{cm:v},getMode:()=>"source"};
   t.after(()=>{v.destroy();p.onunload();document.querySelectorAll(".co-modal").forEach(el=>el.remove())});
   return {v,command:id=>p.commands.find(c=>c.id===id).callback()};
@@ -90,7 +90,7 @@ test("unsupported outline has no plugin widgets or write commands, format check 
   const {v,command}=setup(t,text);
   assert.equal(v.dom.querySelectorAll(".co-entry").length,1);
   v.dispatch({selection:{anchor:text.indexOf(item("b"))}});
-  for(const id of ["add-source","new-outline"]) {
+  for(const id of ["add-source"]) {
     command(id);assert(!document.querySelector(".co-modal"));assert.match(warnings.at(-1),/格式/);
   }
   command("check-format");assert.match(warnings.at(-1),/9/);assert.match(warnings.at(-1),/第 1 行/);
@@ -102,7 +102,7 @@ test("paste creates one marker, undo reverts the whole operation",async t=>{
   Object.defineProperty(ev,"clipboardData",{value:{getData:()=>base+"1-L9"}});
   v.contentDOM.dispatchEvent(ev);await tick();
   document.querySelector(".co-modal .mod-cta").click();
-  assert(v.state.doc.toString().startsWith(marker+"\n## "));
+  await tick();assert(v.state.doc.toString().includes(marker+"\n## "));
   assert(undo(v));assert.equal(v.state.doc.toString(),"");
 });
 
@@ -172,18 +172,13 @@ test("adding at the end of prose starts a fresh block even right below another n
   assert.equal(result,text+"\n"+marker+"\n## walk()\n"+item("new"));
 });
 
-test("creating a named outline, renaming while folded, cancelling and undo are scoped to its own heading",async t=>{
+test("archived named outline, renaming while folded, cancelling and undo are scoped to its own heading",async t=>{
   const first=marker+"\n## 路径查找\n"+item("old");
   const text=first+"\n\n## 用户笔记\n这里是正文。";
   const {v}=setup(t,text);
   const titles=()=>[...v.dom.querySelectorAll(".co-outline-title")].map(n=>n.textContent);
   const second=()=>v.dom.querySelectorAll(".co-toolbar")[1];
-  v.dom.querySelector(".co-new-outline").click();
-  const [url,title]=document.querySelectorAll(".co-modal input");
-  url.value=base+"1-L9";title.value="lookup_fast()";
-  title.dispatchEvent(new window.Event("input"));
-  document.querySelector(".co-outline-input").value="缓存检查";
-  document.querySelector(".co-modal .mod-cta").click();await tick();
+  v.dispatch({changes:{from:first.length,insert:"\n\n"+marker+"\n## 缓存检查\n"+item("fast").replace("walk()","lookup_fast()")}});
   assert.deepEqual(titles(),["路径查找","缓存检查"]);
   const added=v.state.doc.toString();
   assert.equal(added.split(marker).length,3);
@@ -225,15 +220,15 @@ test("format report locates duplicate IDs and protects their entire outline with
   assert.equal(edit(tree,tree.byId.get("co-other"),{note:"changed"}),doc.replace("note ^co-other","changed ^co-other"));
 });
 
-test("new-outline command on a supported heading allows choosing a node, cancellation and stale edits are safe",t=>{
+test("node split on a supported heading allows choosing a node, cancellation and stale edits are safe",t=>{
   const text=[marker,"## 测试",item("one"),item("two")].join("\n");
   const {v,command}=setup(t,text);
   const open=()=>{
-    command("new-outline");
-    document.querySelector(".co-use-existing").click();
+    const tree=new api.OutlineTree(v.state.doc.toString());
+    const plugin=new api.Plugin();plugin.onload();
+    plugin.order(v,tree.byId.get("co-two").entry,{type:"splitOutline"});
+    t.after(()=>plugin.onunload());
     const panel=document.querySelector(".co-split-outline");
-    const select=panel.querySelector("select");select.value="co-two";
-    select.dispatchEvent(new window.Event("change"));
     return panel;
   };
   open().querySelector('button[type="button"]').click();

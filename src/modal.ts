@@ -72,7 +72,7 @@ export class OutlineModal extends CodeOutlineModal {
     this.modalEl.addClass("co-dialog-editor");
     const root=this.contentEl.createDiv("co-modal co-node-editor");
     const header=root.createDiv("co-editor-header");
-    const caption=this.archive?.only ? "按源码归档" : this.defining ? "新建并关联函数定义" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码";
+    const caption=this.defining ? "归档并关联函数定义" : this.archive?.only ? "按源码归档" : this.editing ? "编辑源码注释" : this.newBlock ? "新建源码大纲" : "添加源码";
     header.createEl("h2",{text:caption});
     const popout=header.createEl("button",{type:"button",cls:"co-editor-popout",attr:{title:"在独立窗口继续编辑，返回原页查看代码"}});
     setIcon(popout,"external-link");
@@ -437,7 +437,7 @@ export class OutlineModal extends CodeOutlineModal {
         return;
       }
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
-      if (this.previewUrl !== ref.url) updatePreview();
+      if (this.previewUrl !== ref.url&&!this.routing?.ready(ref.url)) updatePreview();
       review(ref);
       if(recursion&&!recursion(ref,"","",true))return;
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");confirmBox.focus();return; }

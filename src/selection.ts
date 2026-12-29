@@ -12,7 +12,7 @@ import { inlineNote } from "./inline-note";
 import { Kind, kinds, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
-import { contains, expanded, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
+import { contains, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -94,7 +94,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const inside=relation(source.ref,ref)==="inside";
     if (!inside && (mode==="child" || mode==="split")) return;
     if (mode==="choose") {
-      if (tools.apply({mode,ref,kind:initial,title:label(ref),note:""},true)) reset();
+      if (tools.apply({mode,ref,kind:undefined,title:label(ref),note:""},true)) reset();
       return;
     }
     const split = mode === "split";
@@ -110,11 +110,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       }
       plan.createSpan({text:"选中段保留原块 ID、详情和样式。行批注和区间内子树按行归段，其他关联留在选中段。"});
     }
-    if (mode==="expand") {
-      const next=expanded(source.ref,ref);
-      panel.createSpan({cls:"co-expand-plan",text:"扩展「"+source.title+"」 "+label(source.ref)+" → "+label(next)});
-    }
-    const caption = split ? "拆分" : mode === "sibling" ? "同级节点" : "子节点";
+    const caption = split ? "拆分" : mode === "sibling" ? "预览归档" : "子节点";
     panel.createSpan({cls:"co-range-label",text:caption + " · " + label(ref)});
     let parent: HTMLSelectElement | undefined;
     if (mode === "child") {
@@ -177,12 +173,12 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     },"co-adjust-flow").title="回到起始行，点击新的结束行";
     const save = (more:boolean) => {
       if (parent && !parent.value) { new Notice("请选择父节点"); parent.focus(); return; }
-      const ok = tools.apply({mode,kind:type?.value as Kind || undefined,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
+      const ok = tools.apply({lines,mode,kind:type?.value as Kind || undefined,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
       if (ok) reset();
     };
-    if (!split && mode!=="expand") button(panel,"更多",()=>save(true),"co-quick-more");
+    if (!split) button(panel,"更多",()=>save(true),"co-quick-more");
     button(panel,"取消",reset);
-    button(panel,split ? "确认拆分" : mode==="expand" ? "确认扩展并添加" : "保存",()=>save(false),"co-quick-save");
+    button(panel,split ? "确认拆分" : "保存",()=>save(false),"co-quick-save");
     updateTitle();
     title.focus({preventScroll:true});
     title.select();
@@ -260,13 +256,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
         button(definitions,kinds[id].label,()=>typed(id),"co-"+id).dataset.color=kinds[id].color;
       }
     } else {
-      panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 添加同级" : "选区跨越边界，请选择归属"});
+      panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 预览归档" : "选区跨越边界，请归档或重新选行"});
     }
     if(kind==="inside")button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
     const more=kind==="inside"?group("更多","co-selection-more"):panel;
-    button(more,"＋ 同级节点",()=>startQuick("sibling"),"co-peer").title = "Shift + Enter";
-    if (kind!=="inside") button(panel,"扩展父节点并添加子节点",()=>startQuick("expand"),"co-expand-child");
-    button(more,"指定父节点",()=>startQuick("choose"),"co-choose-parent").title="在当前大纲中选择，不改变原范围";
+    button(more,"按源码归档",()=>startQuick("choose"),"co-choose-parent").title="按文件和定义确定归属";
     if (kind==="inside") {
       const split = button(more,"拆分",()=>startQuick("split"),"co-split");
       split.disabled = ref.url === source.ref.url;

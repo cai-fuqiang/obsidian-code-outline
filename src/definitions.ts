@@ -124,7 +124,7 @@ export class DefinitionModal extends CodeOutlineModal {
           b.onclick=()=>{picked=n;select.value="";input.value="[["+target+"]]";update();};
         }
       }
-      info.textContent=ref ? "将预览 "+ref.path+" "+label(ref)+"，确认后新增函数定义节点。" :
+      info.textContent=ref ? "将预览 "+ref.path+" "+label(ref)+"，确认后归档并关联。" :
         chosen?"将关联 "+chosen.entry.title+" · "+chosen.entry.ref.path+" "+label(chosen.entry.ref):"复用已有节点时，所有调用点共用同一份分析。";
     };
     input.oninput=()=>{picked=undefined;select.value="";update();};
@@ -168,7 +168,7 @@ export class DefinitionModal extends CodeOutlineModal {
     if(this.navigate){
       const separate=root.createEl("button",{text:call.target?"进入当前定义":"查找匹配定义或独立归档",cls:"co-deep-definition"});
       separate.onclick=()=>{this.close();this.navigate?.();};
-      if(!call.target)root.createDiv({cls:"co-parent-help",text:"独立归档优先查找同版本已有分析。粘贴永久链接后点「继续」可在当前调用点下新建定义。"});
+      if(!call.target)root.createDiv({cls:"co-parent-help",text:"独立归档优先查找同版本已有分析。粘贴永久链接后点「继续」预览归档位置并回写调用链接。"});
     }
     const actions=root.createDiv({cls:"co-form-actions"});
     const button=(text:string,cls:string,run:()=>void|Promise<void>)=>{
@@ -199,7 +199,15 @@ export class DefinitionModal extends CodeOutlineModal {
       if(confirm.disabled)return;
       const raw=input.value.trim();
       const ref=parseRef(raw);
-      if(ref) {submit({type:"new",ref});return;}
+      if(ref) {
+        const matches=candidates.filter(n=>n.entry.kind==="function"&&identicalRange(n.entry.ref,ref));
+        if(matches.length>1){new Notice("有多份定义，请从候选中选择。");return;}
+        if(!matches.length){submit({type:"new",ref});return;}
+        const target=this.index?.target(matches[0],filePath(this.view!));
+        if(!target){new Notice("无法确认目标，请重选。");return;}
+        picked=matches[0];input.value="[["+target+"]]";update();
+        return confirm.click();
+      }
       const target=/^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts=target && targetParts(target);
       if(!target || !parts) {new Notice("请粘贴完整永久链接或带块 ID 的双链。");return;}

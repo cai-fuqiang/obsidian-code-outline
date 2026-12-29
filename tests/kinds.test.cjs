@@ -54,22 +54,26 @@ test("B, F, C create styled nodes, editable ranges and call site without a defin
   click(".co-embedded .co-call-target");click(".co-later");assert.equal(prior,view.state.doc.toString());
   assert.equal(requests(),1);assert(undo(view));assert(redo(view));
 });
-test("same-file definition is a real editable child, linking is atomic, breadcrumbs restore reading position",async t=>{
-  const orig=root+"\n"+call;
-  const {tree,view,requests}=setup(t,orig);
+test("same-file definition is a separate editable root, linking is atomic, breadcrumbs restore reading position",async t=>{
+  const orig=root.replace(" ^co-root"," <!-- co-group g --> ^co-root")+"\n"+call;
+  let count=0;
+  host.requestUrl=async()=>{count++;return {status:200,text:lines.join("\n")}};
+  const plugin=new api.Plugin();plugin.onload();
+  const view=require("./host.cjs").archiveEditor(plugin,orig,url+1),tree=()=>plugin.tree(view),requests=()=>count;
+  t.after(()=>{plugin.onunload();view.destroy();document.body.replaceChildren()});
   click(".co-read");await tick();reader(site);
   click(".co-local-definition");await tick();
   assert.equal(q(".co-definition-input").value,url+"11-L14");
   click(".co-definition-modal .mod-cta");await tick();
   assert.equal(q(".co-type").value,"function");click(".co-modal .mod-cta");await tick();
   const linked=tree(),def=linked.nodes[2];
-  assert.equal(def.entry.kind,"function");assert.equal(def.parent.entry.id,"co-site");
+  assert.equal(def.entry.kind,"function");assert.equal(def.parent,undefined);
   assert.equal(linked.nodes[1].entry.target,"#^"+def.entry.id);
   assert.equal(linked.nodes[1].entry.ref.url,url+"5");assert.equal(linked.nodes[1].entry.note,"验证");
   assert(undo(view));await tick();assert.equal(tree().text,orig);assert(redo(view));await tick();
   q(".co-reader .co-preview-code").scrollTop=56;
-  assert.equal(q('[data-site="co-site"] .co-reader-note').textContent,"验证");
-  reader('[data-site="co-site"] .co-call-target');await tick();
+  assert.equal(q('[data-node="co-site"] .co-reader-note').textContent,"验证");
+  reader(site);await tick();
   assert(q('.co-reader [data-line="13"]'));assert.equal(q(".co-crumb").textContent,"lookup_fast()");
   reader(num(13));key(".co-reader .co-selection","c");reader(".co-quick-save");await tick();
   assert.equal(tree().nodes.at(-1).parent.entry.id,def.entry.id);

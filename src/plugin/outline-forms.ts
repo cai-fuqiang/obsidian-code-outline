@@ -7,7 +7,8 @@ import { filePath } from "../definitions";
 import { proseEditor } from "../field-access";
 import { DeleteModal, OutlineModal, OutlineTitleModal, StatusModal, type FormValue } from "../modal";
 import { type Entry, literalLines } from "../outline";
-import { contains, expanded, label, type RangeDraft, sameFile } from "../ranges";
+import {archiveEdit,inspectArchive} from "../archive";
+import { label, type RangeDraft, sameFile } from "../ranges";
 import { parseRef } from "../source";
 import type { Placement } from "../tree";
 import type CodeOutlinePlugin from "../main";
@@ -41,40 +42,18 @@ export function createOutlineForms(ctx: Context) {
         new Notice(e instanceof Error ? e.message : "拆分失败"); return false;
       }
     }
-    const expand = draft.mode==="expand";
-    if ((expand && more) || (draft.mode==="choose" && !more)) return false;
-    const parentId = draft.mode==="sibling" ? sibling : (draft.mode==="child" && draft.parentId) || entry.id;
-    if (draft.mode === "child") {
-      const parent = tree.byId.get(parentId);
-      if (!parent || parent.index < n.index || parent.index > n.index+n.count || !contains(parent.entry.ref,draft.ref)) {
-        new Notice("父节点范围已改变，请重新选择。"); return false;
-      }
+    const initial: FormValue = {kind:draft.kind,parentId:"",ref:draft.ref,title:draft.title===label(draft.ref)?"":draft.title,note:draft.note,detail:"",lineNotes:new Map()};
+    if(!more&&draft.mode==="child"&&draft.lines&&(!draft.kind||["call","flow","block"].includes(draft.kind))){
+      try{
+        const plan=inspectArchive(tree.text,draft.ref,draft.lines,tree.manual);
+        const parent=plan.parents.find(p=>p.id===draft.parentId)??(!plan.ambiguous?plan.parents[0]:undefined);
+        if(parent&&!plan.sameRange.length&&!plan.declarations.length){
+          const result=archiveEdit(plan,initial,{parent:parent.id});
+          return preserve(()=>ctx.writes.commit(view,tree,()=>result.changes,result.entry.id,parent.id,undefined,true));
+        }
+      }catch(e){new Notice(String(e));}
     }
-    const initial: FormValue = {kind:draft.kind,parentId,ref:draft.ref,title:draft.title,note:draft.note,detail:"",lineNotes:new Map()};
-    const save = (value:FormValue, again:boolean) => {
-      if (!ctx.writes.unchanged(view,tree.text)) return false;
-      const id = allocate();
-      const line = view.state.doc.lineAt(entry.from);
-      const saved = preserve(() => ctx.writes.commit(view,tree,()=>{
-        const add=tree.add(value,id,line,n);
-        if (!expand) return add;
-        // Apply the approved range change and the insertion in one undo step.
-        const ref=expanded(n.entry.ref,value.ref);
-        const change=tree.edit(n,{...n.entry,ref,parentId:sibling});
-        return [...change,...add];
-      },id,value.parentId,undefined,true,undefined,value));
-      ctx.writes.placed(view,value,saved);
-      if (saved && ctx.reader?.view===view && !ctx.reader.includesNode(value.parentId))
-        new Notice("节点已保存到当前阅读子树之外，退出阅读可在大纲中查看。");
-      if (saved && again) {
-        const next = ctx.tree(view).byId.get(id);
-        window.setTimeout(()=>{if (next && view.dom.isConnected) add(view,next.entry,undefined,value.parentId);},0);
-      }
-      return saved;
-    };
-    if (!more&&draft.kind!=="struct"&&draft.kind!=="class") return save(initial,false);
-    if(draft.kind==="class"&&initial.title===label(draft.ref))initial.title="";
-    new OutlineModal(ctx.app,ctx.store,initial,false,tree.parents(undefined,n.block),save).openFor(view);
+    ctx.archive.archiveOnly(view,initial);
     return true;
   }
 
@@ -176,32 +155,10 @@ export function createOutlineForms(ctx: Context) {
     const tree = ctx.tree(view);
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!after && literalLines(tree.text).has(line.number-1)) { new Notice("请在代码块或属性之外插入源码"); return; }
-    const marker=!after && tree.blocked(line.from);
-    const first=separate && marker && marker.supported ? marker.first : undefined;
-    if (marker && first===undefined) {
-      new Notice("此处是格式标记或不支持的格式，已禁止插件写入。请在大纲外添加源码。");return;
-    }
-    const target = after ? tree.byId.get(after.id) :
-      (!pastedUrl ? tree.nodes.find(n=>n.entry.from===first || (n.entry.from <= line.from && n.entry.to >= line.from)) : undefined);
-    if (after && target?.entry.from !== after.from) { new Notice("节点已变化，请重新添加"); return; }
-    const ref = pastedUrl ? parseRef(pastedUrl) : null;
-    const parentId = preferredParent ?? target?.entry.id ?? "";
-    const previous = !line.text.trim() ? tree.nodes.find(n => n.end + 1 === line.from) : undefined;
-    const nextBlock = tree.nodes.find(n => n.entry.from === line.to + 1);
-    // Never consume the only blank line separating two existing outlines.
-    if (!target && previous && nextBlock && previous.block !== nextBlock.block) separate = true;
-    const block = target?.block ?? previous?.block ?? nextBlock?.block;
-    new OutlineModal(ctx.app,ctx.store,{ref:ref || undefined,parentId},false,separate || !block ? [] : tree.parents(undefined,block),(value,again)=>{
-      const id = freshId(tree.byId);
-      if (!ctx.writes.placed(view,value,ctx.writes.commit(view,tree,()=>tree.add(value,id,line,target,separate),id,value.parentId,undefined,false,undefined,value))) return false;
-      if (again) {
-        const next = ctx.tree(view).byId.get(id);
-        window.setTimeout(()=>{if (next && view.dom.isConnected) add(view,next.entry,undefined,value.parentId);},0);
-      }
-      return true;
-    },undefined,separate || !block,[],undefined,ref=>ctx.writes.duplicates(view,ref),
-      !after && preferredParent===undefined?ctx.archive.archiveContext(view):undefined,
-      separate && preferredParent==="" && tree.nodes.length ? ctx.writes.splitContext(view,tree) : undefined).openFor(view);
+    if(!after&&tree.blocked(line.from)){new Notice("此处是格式标记或受保护内容，请在大纲外添加源码。");return;}
+    const ref=pastedUrl?parseRef(pastedUrl):null;
+    const archive=ctx.archive.archiveContext(view,!!after);
+    new OutlineModal(ctx.app,ctx.store,{ref:ref||undefined},false,[],()=>false,undefined,false,[],undefined,undefined,archive).openFor(view);
   }
 
   return { add, edit, convertClass, remove, fromSelection, changeStatus, annotate, renameOutline };

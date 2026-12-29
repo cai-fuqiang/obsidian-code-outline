@@ -15,8 +15,8 @@ import {checkBlockId,parseEntries} from "./formats";
 
 export type DestinationPlan=Awaited<ReturnType<ArchiveService["prepare"]>>;
 export type ArchiveContext={
-  service:ArchiveService;source?:EditorView;only?:boolean;
-  done:(node:IndexedNode,link:boolean,again:boolean,reopen?:boolean)=>void;
+  service:ArchiveService;origin?:string;bind?:{text:string;id:string};source?:EditorView;only?:boolean;
+  done:(node:IndexedNode,link:boolean,again:boolean,reopen?:boolean,note?:string)=>void;
 };
 export class ArchiveService {
   private tail=Promise.resolve();
@@ -66,13 +66,13 @@ export class ArchiveService {
     const shared=withReuse(snapshot).nodes.filter(n=>n.shared&&contains(n.entry.ref,ref));
     const known=snapshot.nodes.filter(n=>managed(n.entry)&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
     const paths=Array.from(new Set(known.map(n=>n.path)));
-    const enclosing=Array.from(new Set(known.filter(n=>contains(n.entry.ref,ref)).map(n=>n.path)));
-    const preferred=enclosing.length?enclosing:paths;
+
+
     const other=snapshot.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!paths.includes(n.path));
     const base=folder||this.folder(ref);
     const fallback=archivePath(ref,base);
     const chosen=selected&&paths.includes(selected)?selected:undefined;
-    const path=chosen||(folder?fallback:preferred[0]||fallback);
+    const path=chosen||paths[0]||fallback;
     if(path===fallback&&snapshot.nodes.some(n=>managed(n.entry)&&n.path.startsWith(base+"/")&&
       n.entry.ref.repo.toLowerCase()!==ref.repo.toLowerCase()))throw Error("目录已用于另一个仓库，可改为 Code/"+ref.repo);
 
@@ -83,7 +83,7 @@ export class ArchiveService {
     let analysis;
     try{analysis=inspectArchive(content,ref,lines,this.manual(path));}
     catch(e){throw Error(path+"\n"+(e instanceof Error?e.message:String(e)));}
-    return {analysis,path,paths,other:[...shared,...other.filter(n=>n.path!==path)],base,folder,exists:!!file,ambiguous:!folder&&!chosen&&preferred.length>1,offline:!lines};
+    return {analysis,path,paths,other:[...shared,...other.filter(n=>n.path!==path)],base,folder,exists:!!file,ambiguous:!chosen&&paths.length>1,offline:!lines};
   }
   async reuse(node:IndexedNode) {
     const snapshot=withReuse(await this.index.refresh());
@@ -98,6 +98,7 @@ export class ArchiveService {
   }
   private async write(plan:DestinationPlan,value:FormValue,choice:ArchiveChoice) {
     const {path,analysis}=plan,vault=this.app.vault;
+    if(plan.ambiguous)throw Error("请选择归档笔记。");
     const before=analysis.tree.text;
     const result=archiveEdit(analysis,value,choice);
     if(plan.exists&&!vault.getFileByPath(path))throw Error("笔记已移动，请重新预览。");
@@ -119,7 +120,7 @@ export class ArchiveService {
     this.index.invalidate(path);
     const saved=vault.getFileByPath(path);
     if(!saved||await vault.read(saved)!==result.text)throw Error("目标笔记内容有变化，请核对后再操作。");
-    if(plan.folder)this.pref(value.ref.repo.toLowerCase(),plan.folder);
+    if(plan.folder&&!plan.paths.length)this.pref(value.ref.repo.toLowerCase(),plan.folder);
     return {path,entry:result.entry};
   }
 }

@@ -23,10 +23,10 @@ export function createArchiveActions(ctx: Context) {
   function archiveContext(view?:EditorView,only=false,after?:(node:IndexedNode)=>void):ArchiveContext {
     const doc=view?.state.doc, pos=view?.state.selection.main.head??0;
     const line=doc?.lineAt(pos), path=view?filePath(view):"";
-    const source=view&&line&&!view.state.readOnly&&!line.text.trim()&&view.state.selection.main.empty&&
+    const source=!only&&view&&line&&!view.state.readOnly&&!line.text.trim()&&view.state.selection.main.empty&&
       view.state.selection.ranges.length===1&&inProse(doc!.toString(),pos)?view:undefined;
     const selection=source?.state.selection;
-    return {service:ctx.archives,source,only,done:(node,link,again,reopen)=>{
+    return {service:ctx.archives,origin:path,source,only,done:(node,link,again,reopen,note)=>{
       const open=()=>void ctx.openIndexed(node,view).catch(e=>new Notice(String(e)));
       let failed=false;
       if(view&&view.dom.isConnected&&filePath(view)===node.path){
@@ -46,7 +46,7 @@ export function createArchiveActions(ctx: Context) {
             throw Error("原笔记已变化");
           const resolved=ctx.app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path);
           if(!resolved||resolved.path!==node.path)throw Error("尚无法确认引用目标");
-          const insert=blockLink(node.path,node.entry)+(again?"\n":"");
+          const insert=blockLink(node.path,node.entry)+(note?" "+note:"")+(again?"\n":"");
           verifyLinkInsert(doc.toString(),pos,insert);
           source.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
         }catch{failed=true;}
@@ -54,7 +54,7 @@ export function createArchiveActions(ctx: Context) {
       archiveNotice(node,open,failed?()=>void retryLink(ctx.app,node).catch(e=>new Notice(String(e))):undefined);
       if(reopen&&!after)open();
       after?.(node);
-      if(again&&!failed)window.setTimeout(()=>archiveOnly(source),0);
+      if(again&&!failed)window.setTimeout(()=>archiveOnly(view),0);
     }};
   }
 

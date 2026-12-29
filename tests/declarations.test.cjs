@@ -178,7 +178,7 @@ test('ordinary details below a field keep their own anchors and are not treated 
   const elsewhere=api.parseRef(ref(2).url.replace('include/linux/dcache.h','fs/namei.c'));
   const child={...form(elsewhere),parentId:node.entry.id,title:'检查位置',kind:'block'};
   const text=api.applyText(saved.text,tree.add(child,'co-check',{from:node.entry.from,to:node.entry.to,text:''},node));
-  const next=new api.OutlineTree(text);tree.verifyProtected(next);
+  const next=new api.OutlineTree(text);assert.throws(()=>tree.verifyProtected(next),/跨越/);
   assert.equal(next.byId.get('co-check').entry.ref.url,elsewhere.url);
   assert.equal(next.byId.get('co-check').parent.entry.id,node.entry.id);
   assert.equal(add(text,4).text,text);
@@ -393,11 +393,11 @@ function chooseStructure(){
   assert(!modal('.co-structure-editor').hidden);
 }
 test('data structure form creates linked fields in one undo, and edits their types without changing IDs',async t=>{
-  const {p,view}=setup(t),v=view('');
+  const {p,view}=setup(t),path='Code/linux/include/linux/dcache.h.md';await p.app.vault.create(path,'');const v=view('',path);
   const tree=()=>new api.OutlineTree(v.state.doc.toString());
   p.add(v,undefined,ref('3-L18').url);await tick();
   chooseStructure();
-  assert.equal(document.querySelectorAll('.co-modal input')[1].value,'dentry');
+  assert.match(document.querySelectorAll('.co-modal input')[1].value,/dentry/);
   addField('d_seq','seqcount_t','4','保护目录项');
   addField('inner.hidden','Map<K, V> -- 数据','9','手动字段');
   addField('name');
@@ -481,7 +481,7 @@ test('archive a structure and add fields to both new and legacy declarations',as
 });
 test('quick structure selection opens the field form before writing and supports cancel and undo',async t=>{
   const orig='- [header]('+ref('1-L21').url+') ^co-header';
-  const {view}=setup(t),v=view(orig);
+  const {p,view}=setup(t),path='Code/linux/include/linux/dcache.h.md';await p.app.vault.create(path,orig);const v=view(orig,path);
   const click=sel=>v.dom.querySelector(sel).click();
   click('.co-title');await tick();
   const start=()=>{
@@ -496,7 +496,7 @@ test('quick structure selection opens the field form before writing and supports
     assert.equal(v.state.doc.toString(),orig);
   };
   start();modal('.co-form-actions button').click();await tick();
-  start();modal('.mod-cta').click();await tick();
+  start();await tick();modal('.mod-cta').click();await tick();
   const saved=new api.OutlineTree(v.state.doc.toString());
   assert.equal(saved.nodes.length,3,String(warnings.at(-1)));
   assert.equal(saved.nodes[1].entry.ref.url,ref('3-L18').url);

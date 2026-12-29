@@ -3,13 +3,13 @@ const {api,host,mount,tick,window,undo,warnings}=require("./host.cjs");
 const base="https://github.com/torvalds/linux/blob/"+"f".repeat(40)+"/fs/namei.c#L";
 const lines=["static int walk(int x)","{","    /* } */","    if (x) {",'        puts("}");',"        x++;","    }","    return x;","}"];
 const item=(id,start,end,depth=0)=>"  ".repeat(depth)+"- ["+id+"]("+base+start+"-L"+end+") ^co-"+id;
-const doc=[item("walk",1,9),item("branch",4,7,1)].join("\n");
+const doc=[item("walk",1,9).replace(" ^co-walk"," <!-- co-type function --> ^co-walk"),item("branch",4,7,1)].join("\n");
 const q=(s,root=document)=>{const el=root.querySelector(s);assert(el,s);return el};
 const click=(s,root)=>q(s,root).click();
 function type(el,value){el.value=value;el.dispatchEvent(new window.Event("input",{bubbles:true}))}
 function setup(t,text=doc) {
   host.requestUrl=async()=>({status:200,text:lines.join("\n")});
-  const plugin=new api.Plugin();plugin.onload();const v=mount(text,plugin.extension);
+  const plugin=new api.Plugin();plugin.onload();const v=text?mount(text,plugin.extension):require("./host.cjs").archiveEditor(plugin,text,base+1);
   plugin.active={editor:{cm:v},getMode:()=>"source"};
   t.after(()=>{v.destroy();plugin.onunload();document.querySelectorAll(".co-modal,.co-reader").forEach(el=>el.remove())});
   return {v,plugin};
@@ -30,14 +30,14 @@ test("pick a whole function from one pasted line; shrink lists child impact",asy
   const {v}=setup(t,"");const paste=new window.Event("paste",{bubbles:true,cancelable:true});
   paste.clipboardData={getData:()=>base+1};v.contentDOM.dispatchEvent(paste);await tick();
   click(".co-select-function");assert.equal(q(".co-modal input").value,base+"1-L9");
-  click(".co-modal .mod-cta");
+  await tick();click(".co-modal .mod-cta");await tick();
   assert.equal(new api.OutlineTree(v.state.doc.toString()).nodes[0].entry.ref.end,9);
   v.dispatch({changes:{from:0,to:v.state.doc.length,insert:doc}});
   click('[title="编辑节点"]');await tick();
   click('.co-modal [data-line="2"] .co-preview-number');
   click(".co-modal .mod-cta");assert(!q(".co-range-confirm").hidden);assert.equal(v.state.doc.toString(),doc);
   assert.match(warnings.at(-1),/子节点/);
-  click(".co-range-confirm input");click(".co-modal .mod-cta");assert(undo(v));assert.equal(v.state.doc.toString(),doc);
+  click(".co-range-confirm input");click(".co-modal .mod-cta");assert.match(warnings.at(-1),/跨越/);assert.equal(v.state.doc.toString(),doc);
 });
 test("search reveals folded matches temporarily; identifier, line, brace and growing selection",async t=>{
   const {v}=setup(t);click(".co-title");await tick();
@@ -197,7 +197,7 @@ test("ordinary preview retains position through undo without turning saved input
   assert.equal(v.state.doc.toString(),doc);
 });
 test("reader renders Markdown details, isolates external ranges and keeps nested notes distinct",async t=>{
-  const annotated=doc.replace(" ^co-walk"," **walk** ^co-walk\n  <!-- co-detail -->\n  [[Dentry]]\n  <!-- /co-detail -->")+
+  const annotated=doc.replace(" <!-- co-type function --> ^co-walk"," **walk** ^co-walk\n  <!-- co-detail -->\n  [[Dentry]]\n  <!-- /co-detail -->")+
     "\n"+item("outside",30,40,1);
   const {v}=setup(t,annotated);
   click(".co-read");await tick();

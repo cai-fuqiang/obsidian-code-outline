@@ -71,10 +71,6 @@ export function registerCommands(ctx: Context) {
   ] as const) {
     ctx.addCommand({ id, name, callback: () => active()?.dispatch({effects: allRows.of(action)}) });
   }
-  ctx.addCommand({id:"new-outline",name:"新建独立大纲",callback:() => {
-    const view = active();
-    if (view) ctx.add(view,undefined,undefined,"",true);
-  }});
   ctx.addCommand({id:"check-format",name:"检查笔记格式版本",callback:()=>{
     const view=active();
     if (view) new Notice(ctx.tree(view).formatReport(),10000);
@@ -123,7 +119,7 @@ export function registerCommands(ctx: Context) {
     const tree=ctx.tree(view);
     new MethodOrganizationModal(ctx.app,view,ctx.store,ctx.transfers,plan=>{
       const [id,parent]=plan.parents.entries().next().value!;
-      return ctx.writes.commit(view,tree,()=>plan.edits[0].changes,id,parent,undefined,true,plan.parents);
+      return ctx.writes.commit(view,tree,()=>plan.edits[0].changes,id,parent,undefined,true,plan.parents,undefined,true);
     },()=>{ctx.index.clear();ctx.library.changed();}).open();
   }});
   ctx.addCommand({id:"qualify-rust-titles",name:"补全本篇 Rust 节点标题",callback:()=>{

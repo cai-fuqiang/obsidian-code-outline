@@ -20,35 +20,29 @@ function create(t,doc=sample){
 }
 function fill(title){const [link,name]=document.querySelectorAll('.co-modal input[type=text]');type(link,url);type(name,title)}
 const save=()=>click('.co-modal .mod-cta');
-test('row + preselects that parent, adds under collapsed branch, continue uses same parent',async t=>{
- const {act,row,tree,v,text}=create(t);
- act(1011,'折叠子树');act(1011,'添加子节点');assert.equal(q('select').value,'co-1011');
- type(q('input[type=search]'),'no-match');assert.equal(q('select').value,'co-1011');
- fill('first');find('保存并继续');await tick();assert.equal(q('select').value,'co-1011');
- fill('second');save();assert(row(1012));const added=tree().nodes.filter(n=>['first','second'].includes(n.entry.title));
- assert.deepEqual(added.map(n=>n.parent.entry.id),['co-1011','co-1011']);
- assert(undo(v));assert(undo(v));assert.equal(text(),sample)
+test('row + previews archive without choosing a free parent',async t=>{
+ const {act,text}=create(t);
+ act(1011,'添加源码');fill('first');
+ assert.equal(q('.co-archive-mode').value,'archive');
+ find('取消');assert.equal(text(),sample);
 });
-test('toolbar and edit choose parents; cycle prevention, move complete subtree earlier, undo/redo',t=>{
- const {act,v,row,node,tree,text}=create(t);
- click('.co-new');assert.equal(q('select').value,'');parent('co-1010');fill('nested');save();
- assert.equal(tree().nodes.find(n=>n.entry.title==='nested').parent.entry.id,'co-1010');assert(undo(v));
- act(1005,'折叠子树');act(1011,'编辑节点');assert.equal(q('select').value,'co-1009');
+test('parent changes reject unrelated ranges and descendants without losing data',t=>{
+ const {act,text,node}=create(t);
+ act(1011,'编辑节点');
  for(const id of [1011,1012,1013,1014,1015])assert(!q('option[value="co-'+id+'"]'));
- parent('co-1005');assert.match(q('.co-parent-path').textContent,/switch/);save();
- assert.equal(node(1011).parent.entry.id,'co-1005');assert.equal(node(1011).count,4);assert(row(1011));
- assert.equal(node(1012).entry.detail,initial.nodes[11].entry.detail);assert.equal(tree().nodes.length,19);
- const moved=text();assert(undo(v));assert.equal(text(),sample);assert(redo(v));assert.equal(text(),moved)
+ parent('co-1005');save();assert.equal(text(),sample);
+ assert.equal(node(1011).count,4);assert.match(warnings.at(-1),/跨越/);
 });
-test('moving a node later and moving it to root preserve its descendants',t=>{
- const {act,node,v,text}=create(t);
+test('legal reparent preserves the subtree and supports undo and redo',t=>{
+ const doc=sample.replace('#L2059)', '#L1600-L2500)');
+ const {act,node,v,text}=create(t,doc);
  act(1005,'编辑节点');parent('co-1017');save();assert.equal(node(1005).parent.entry.id,'co-1017');
- assert.equal(node(1008).parent.entry.id,'co-1005');act(1005,'编辑节点');parent('');save();
- assert.equal(node(1005).depth,0);assert.equal(node(1006).depth,1);
- assert(undo(v));assert(undo(v));assert.equal(text(),sample)
+ assert.equal(node(1008).parent.entry.id,'co-1005');
+ const moved=text();assert(undo(v));assert.equal(text(),doc);assert(redo(v));assert.equal(text(),moved);
 });
 test('delete only promotes direct children; subtree deletion, cancellation, undo and redo',t=>{
- const {act,node,v,tree,text}=create(t);
+ const sample=initial.text.replace('#L2036-L2060)', '#L1600-L2060)');
+ const {act,node,v,tree,text}=create(t,sample);
  act(1011,'删除节点');assert(!q('.co-delete-choice input').checked);find('取消');assert.equal(text(),sample);
  act(1011,'删除节点');click('.co-confirm-delete');assert(!node(1011));assert.equal(node(1012).parent.entry.id,'co-1009');assert.equal(tree().nodes.length,18);
  assert(undo(v));assert.equal(text(),sample);act(1011,'编辑节点');click('.co-danger-link');click('.co-delete-choice input');

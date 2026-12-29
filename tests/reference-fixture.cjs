@@ -15,7 +15,7 @@ const byText=(root,name)=>[...root.querySelectorAll("button")].find(b=>b.textCon
 function setup(t){
   const p=new api.Plugin(),leaves=[],events={},docs=new Map([["Code/Caller.md",source],["Def.md",def]]);
   const file=path=>docs.has(path)?{path,extension:"md",stat:{mtime:1,size:docs.get(path).length}}:null;
-  p.app.vault={getFileByPath:file,getMarkdownFiles:()=>[...docs.keys()].map(file),on:(type,cb)=>events[type]=cb,
+  p.app.vault={getAbstractFileByPath:file,createFolder:async()=>{},create:async(path,text)=>docs.set(path,text),getFileByPath:file,getMarkdownFiles:()=>[...docs.keys()].map(file),on:(type,cb)=>events[type]=cb,
     cachedRead:async f=>docs.get(f.path),read:async f=>docs.get(f.path)};
   p.app.workspace.getLeavesOfType=()=>leaves;
   p.app.metadataCache={getFirstLinkpathDest:name=>file(name)||file(name+".md")};

@@ -164,7 +164,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
   };
   function write(path:string,tree:OutlineTree,changes:TextChange[]){
     const after=applyText(tree.text,changes),next=new OutlineTree(after);
-    tree.verifyProtected(next);
+    tree.verifyProtected(next,true,true);
     scratch.set(path,after);parsed.set(path,next);
     return next;
   }
@@ -240,7 +240,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
       write(source,without,[insert.change]);
     }else{
       const plan=planTransfer(scratch,{source,destination:path,id:e.id,anchor:parent,asChild:true,mode:"move"},resolve,
-        ()=>{throw Error("目标笔记存在同 ID 节点，请先处理冲突 · "+e.title);});
+        ()=>{throw Error("目标笔记存在同 ID 节点，请先处理冲突 · "+e.title);},true);
       references+=plan.references;
       for(const edit of plan.edits)scratch.set(edit.path,edit.after);
     }
@@ -280,7 +280,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
     const before=notes.get(path)!;
     if(after===before)continue;
     const prev=new OutlineTree(before),next=read(path);
-    prev.verifyProtected(next);
+    prev.verifyProtected(next,true);
     const ids=blockIdLines(after),added=new Set<string>();
     for(const n of next.nodes){
       if(!prev.byId.has(n.entry.id)){

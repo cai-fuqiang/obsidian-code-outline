@@ -5,6 +5,7 @@ const base = "https://github.com/torvalds/linux/blob/"+"a".repeat(40)+"/fs/namei
 const link = (a,b=a)=>base+a+(a===b?"":"-L"+b);
 const item = (id,a,b,indent=0)=>"  ".repeat(indent)+"- ["+id+"]("+link(a,b)+") **"+id+"** ^co-"+id;
 const parent = item("lookup",10,30).replace(" ^co-"," <!-- co-style red star --> ^co-");
+const fn=parent.replace(" ^co-lookup"," <!-- co-type function --> ^co-lookup");
 const lineNote = n=>"  - [L"+n+"]("+link(n)+") 💬 note "+n;
 const notes = [11,15,25].map(lineNote);
 const detail = ["  <!-- co-detail -->","  **important**","","  - [[Dentry]]","  <!-- /co-detail -->"];
@@ -31,7 +32,7 @@ async function open(t,text=parent,id="lookup",length=100){
 }
 
 test("reverse drag extracts a child without reloading; source, position, embedded child and undo survive",async t=>{
-  const {v,el,click,number,choose,tree,calls}=await open(t);
+  const {v,el,click,number,choose,tree,calls}=await open(t,fn);
   el(".co-preview-code").scrollTop=81;
   el(".co-preview-code").scrollLeft=9;
   const start=number(19),end=number(14);
@@ -69,32 +70,23 @@ test("reverse drag extracts a child without reloading; source, position, embedde
   click(".co-title");
   assert.equal(v.dom.querySelectorAll(".co-embedded").length,0);
   assert.equal(v.dom.querySelectorAll(".co-entry").length,3);
-  assert(undo(v));assert(undo(v));assert.equal(tree().text,parent);
+  assert(undo(v));assert(undo(v));assert.equal(tree().text,fn);
   assert(redo(v));assert.equal(tree().nodes[1].entry.ref.url,link(14,19));
 });
 
-test("sibling goes after original subtree, more inherits selection, cancellation leaves doc untouched",async t=>{
+test("archive preview replaces arbitrary sibling placement, more inherits selection, cancellation leaves doc untouched",async t=>{
   const {v,el,click,choose,tree}=await open(t,doc);
   choose(13,14);key(el(".co-selection"),"Enter",{shiftKey:true});
   el(".co-quick-title").value="sibling";
   key(el(".co-quick-title"),"Escape");assert.equal(tree().text,doc);
-  choose(13,14);click(".co-peer");el(".co-quick-title").value="sibling";
-  click(".co-quick-save");await tick();
-  const sibling=tree().nodes.at(-2);
-  assert.equal(sibling.entry.title,"sibling");assert.equal(sibling.depth,0);
-  assert.equal(sibling.entry.ref.url,link(13,14));assert(undo(v));await tick();
   choose(19,20);click(".co-extract");click(".co-quick-more");
   assert.equal(q(document,".co-modal input").value,link(19,20));
-  assert.equal(q(document,".co-modal select").value,"co-lookup");
-  q(document,".co-modal textarea").value="## test";
-  q(document,".co-modal .mod-cta").click();await tick();
-  assert.equal(tree().nodes[4].entry.detail,"## test");
-  assert.equal(tree().nodes[4].parent.entry.id,"co-lookup");
-  assert.equal(tree().nodes[5].entry.id,"co-tail");
-  assert(undo(v));assert.equal(tree().text,doc);
+  assert.equal(q(document,".co-archive-mode").value,"archive");
+  q(document,".co-modal .co-form-actions button").click();
+  assert.equal(tree().text,doc);
 });
-
 test("three-way split keeps IDs, styles, notes, subtrees, Markdown, external calls and unrelated blocks; one undo",async t=>{
+  const doc=[parent,...detail,...notes,item("head",11,12,1),item("leaf",12,12,2),item("middle",15,17,1),item("tail",24,26,1),item("other",16,16,1),"","## Another","",item("untouched",1,5)].join("\n");
   const {v,el,click,choose,tree}=await open(t,doc);
   choose(14,20);key(el(".co-selection"),"s");
   assert.equal(tree().text,doc);
@@ -188,7 +180,7 @@ test("changing selected range, copying its URL and pressing Esc require no write
 });
 
 test("one viewport creates grandchildren, allows parent override, handles crossing ranges",async t=>{
-  const {el,click,choose,tree,v}=await open(t,[parent,item("a",12,22,1),item("b",18,28,1)].join("\n"));
+  const {el,click,choose,tree,v}=await open(t,[fn,item("a",12,22,1),item("b",18,28,1)].join("\n"));
   choose(14,15);click(".co-extract");
   assert.equal(el(".co-quick-parent").value,"co-a");
   el(".co-quick-title").value="inside";click(".co-quick-save");await tick();
@@ -236,7 +228,7 @@ function context(click,where) {
   click('[title="上下文选项"]');
   click('.co-context button:nth-child('+(where==="before"?1:3)+')');
 }
-test("outside context defaults to a sibling after the subtree and keeps original links",async t=>{
+test("outside context defaults to archive preview and keeps original links",async t=>{
   const {v,click,number,tree,el,root,calls}=await open(t,doc);
   context(click,"after");
   dragLines(number,38,33);
@@ -246,52 +238,33 @@ test("outside context defaults to a sibling after the subtree and keeps original
   key(el(".co-selection"),"s");key(el(".co-selection"),"n");
   assert.equal(tree().text,doc);
   key(el(".co-selection"),"Enter");
-  assert.match(el(".co-range-label").textContent,/同级/);
+  assert.match(el(".co-range-label").textContent,/归档/);
   click(".co-quick-save");await tick();
-  assert.equal(tree().nodes.at(-2).depth,0);
-  assert.equal(tree().nodes.at(-2).entry.ref.url,link(33,38));
-  assert.equal(tree().nodes.at(-1).entry.id,"co-untouched");
-  assert.equal(tree().nodes[0].entry.ref.url,link(10,30));
-  assert.equal(calls(),1);
-  assert(undo(v));assert.equal(tree().text,doc);
+  assert.equal(q(document,".co-modal input").value,link(33,38));
+  assert.equal(tree().text,doc);
 });
-test("partial overlap prompts, expansion is explicit, atomic and preserves existing descendants and notes",async t=>{
+test("partial overlap offers archive, never expands the parent",async t=>{
   const {v,click,number,tree,el,root}=await open(t,doc);
   context(click,"before");
   dragLines(number,13,4);
   assert.equal(el(".co-range-label").textContent,"L4–13");
   key(el(".co-selection"),"Enter");
   assert(!root().querySelector(".co-quick-title"));
-  click(".co-expand-child");assert.match(el(".co-selection").textContent,/L10–30.*L4–30/);
-  key(el(".co-quick-title"),"Escape");assert.equal(tree().text,doc);
-  dragLines(number,4,13);click(".co-expand-child");
-  el(".co-quick-title").value="prefix";click(".co-quick-save");await tick();
-  const updated=tree(), original=new api.OutlineTree(doc);
-  const parent=updated.byId.get("co-lookup");
-  assert.equal(parent.entry.ref.url,link(4,30));
-  assert.deepEqual(parent.entry.lineNotes,original.nodes[0].entry.lineNotes);
-  assert.deepEqual(parent.entry.style,original.nodes[0].entry.style);
-  assert.equal(parent.entry.detail,original.nodes[0].entry.detail);
-  assert.equal(updated.byId.get("co-leaf").parent.entry.id,"co-head");
-  assert.equal(updated.nodes[1].parent,parent);
-  assert.equal(updated.nodes[1].entry.ref.url,link(4,13));
-  assert.equal(number(1).textContent,"1");
-  assert(undo(v));assert.equal(tree().text,doc);assert(redo(v));assert.equal(tree().text,updated.text);
+  assert(!root().querySelector(".co-expand-child"));
+  click(".co-choose-parent");assert.equal(tree().text,doc);
+  assert.equal(q(document,".co-modal input").value,link(4,13));
 });
-test("choose any parent in this outline, including a different file, without extending links",async t=>{
+test("cannot select another file as a parent",async t=>{
   const {click,number,tree}=await open(t,doc);
   context(click,"after");
   dragLines(number,32,36);click(".co-choose-parent");await tick();
   assert.equal(q(document,".co-modal input").value,link(32,36));
   const select=q(document,".co-parent-select");
   assert(!Array.from(select.options).some(o=>o.value==="co-untouched"));
-  select.value="co-other";q(document,".co-modal .mod-cta").click();await tick();
-  const result=tree(), node=result.nodes.find(n=>n.entry.ref.url===link(32,36));
-  assert.equal(node.parent.entry.id,"co-other");
-  assert.equal(result.nodes[0].entry.ref.url,link(10,30));
-  assert.equal(node.parent.entry.ref.url,link(24,26).replace("namei","other"));
+  assert(!Array.from(select.options).some(o=>o.value==="co-other"));
+  assert.equal(tree().text,doc);
 });
-test("reader drags from L1658 outside L1642–1656, confirms parent expansion, then undoes both changes",async t=>{
+test("reader drags from L1658 outside L1642–1656, offers independent archiving",async t=>{
   const text=item("lookup",1642,1656);
   const {click,tree}=await open(t,text,"lookup",1710);
   click(".co-read");await tick();
@@ -300,15 +273,12 @@ test("reader drags from L1658 outside L1642–1656, confirms parent expansion, t
   context(act,"after");
   const number=n=>q(reader,'[data-line="'+n+'"] .co-preview-number');
   dragLines(number,1658,1662);
-  act(".co-expand-child");act(".co-quick-save");await tick();
-  assert.equal(tree().nodes[0].entry.ref.url,link(1642,1662));
-  assert.equal(tree().nodes[1].entry.ref.url,link(1658,1662));
-  assert.equal(tree().nodes[1].depth,1);
-  assert.equal(reader.querySelectorAll(".co-reader-item").length,2);
-  assert(number(1665));assert(q(reader,".co-embedded"));
-  act('[title="撤销笔记修改"]');await tick();assert.equal(tree().text,text);
+  assert(!reader.querySelector(".co-expand-child"));
+  act(".co-choose-parent");
+  assert.equal(q(document,".co-modal input").value,link(1658,1662));
+  assert.equal(tree().text,text);
 });
-test("context Shift selection can be copied and assigned to current node without changing parent link",async t=>{
+test("context Shift selection can be copied and archived without changing parent link",async t=>{
   const {v,click,choose,number,tree,el,root}=await open(t);
   context(click,"after");
   let copied;
@@ -322,16 +292,10 @@ test("context Shift selection can be copied and assigned to current node without
   key(el(".co-selection"),"Escape");
   assert.equal(number(32).href,link(32));
   choose(32,36);click(".co-choose-parent");await tick();
-  assert.equal(q(document,".co-parent-select").value,"co-lookup");
-  q(document,".co-modal .mod-cta").click();await tick();
-  const result=tree();
-  assert(result.text.startsWith(parent+"\n"));
-  assert.equal(result.nodes[1].parent,result.nodes[0]);
-  assert.equal(result.nodes[1].entry.ref.url,link(32,36));
-  assert(!root().querySelector(".co-embedded"));
-  assert(undo(v));assert.equal(tree().text,parent);
+  assert.equal(q(document,".co-archive-mode").value,"archive");
+  assert.equal(q(document,".co-modal input").value,link(32,36));
+  assert.equal(tree().text,parent);
 });
-
 test("inline summaries format code and emphasis without changing the Markdown being edited",async t=>{
   const note="`factory.template_pool` 必须是 ==绝对路径==，否则 **返回** *None* ~~旧值~~";
   const text=[parent,item("branch",14,16,1).replace("**branch**",note)].join("\n");

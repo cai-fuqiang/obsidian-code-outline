@@ -255,3 +255,20 @@ test("topic cards and excerpts contribute exactly one link per occurrence and no
   assert.equal(links.filter(l=>l.path==="Code/Caller.md").length,2);
   assert.equal(api.parseEntries(topic).length,0);assert.equal(api.accesses(topic).length,0);
 });
+test("archive resolves the actual Rust method ancestor and never adopts an unrelated function in the class span",()=>{
+  const rust=["struct Vm;","fn outside() {"," x();","}","impl Vm {"," fn start() {","  work();"," }","}"];
+  const row=(n)=>ref(n,"a","src/lib.rs");
+  const text=["- [crate::Vm]("+row("1-L9").url+") <!-- co-type class --> <!-- co-archive symbol --> ^co-vm",
+    "  - [crate::Vm::start()]("+row("6-L8").url+") <!-- co-type function --> ^co-start"].join("\n");
+  const plan=api.inspectArchive(text,row(7),rust);
+  assert.deepEqual(plan.parents.map(p=>p.id),["co-start"]);
+  const saved=api.archiveEdit(plan,value(row(7)),{});
+  assert.equal(new api.OutlineTree(saved.text).nodes.at(-1).parent.entry.id,"co-start");
+  assert.equal(api.inspectArchive(saved.text,row(3),rust).parents.length,0);
+});
+test("re-recording a whole definition selects its typed identity",()=>{
+  const r=ref("1-L7"),first=add("",r);
+  const second=api.archiveEdit(api.inspectArchive(first.text,r,lines),value(r,""),{});
+  assert.equal(first.text,second.text);
+  assert.equal(second.entry.id,first.entry.id);
+});

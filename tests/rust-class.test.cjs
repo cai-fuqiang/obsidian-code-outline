@@ -31,10 +31,10 @@ const q=s=>{const el=document.querySelector(s);assert(el,s);return el;};
 const change=(s,value)=>{const el=q(s);el.value=value;el.dispatchEvent(new window.Event("change",{bubbles:true}));};
 const title=".co-editor-fields input[type=text]";
 const save=()=>q(".co-node-editor .co-form-actions .mod-cta").click();
-function setup(t,doc=""){
+function setup(t,doc="",url=whole.url){
   host.requestUrl=async()=>({status:200,text:lines.join("\n")});
   const p=new api.Plugin();p.onload();
-  const view=mount(doc,p.extension);
+  const view=require("./host.cjs").archiveEditor(p,doc,url);
   p.active={editor:{cm:view},getMode:()=>"source"};
   t.after(()=>{view.destroy();p.onunload();document.querySelectorAll(".modal").forEach(el=>el.remove());});
   return {p,view,tree:()=>p.tree(view)};
@@ -110,7 +110,7 @@ test("quick class selection previews before writing, respects target and checked
   assert.equal(tree().text,doc);
   q(".co-class-members input").click();save();await tick();
   assert.deepEqual(tree().nodes.map(n=>n.entry.title),["source","crate::Other","crate::Other::run()"],String(warnings.at(-1)));
-  assert.equal(tree().nodes[2].depth,2);
+  assert.equal(tree().nodes[2].depth,1);
   assert(undo(view));assert.equal(tree().text,doc);
 });
 
@@ -135,7 +135,7 @@ test("incomplete class selections allow manual save, stale preview cannot write 
   save();await tick();
   assert.equal(tree().text,"");
   assert.match(q(".co-class-editor").textContent,/未识别/);
-  q(".co-class-split").click();q(title).value="局部";save();
+  q(".co-class-split").click();q(title).value="局部";save();await tick();
   assert.equal(tree().nodes.length,1);
   assert.equal(tree().nodes[0].entry.kind,"class");
 });
@@ -150,7 +150,7 @@ test("archive stores a whole class as one outline and rejects conflicting or out
   const first=api.archiveEdit(plan,value,{});
   assert.equal(first.entry.kind,"class");assert(api.managed(first.entry));
   assert.equal(api.parseEntries(first.text).length,7);
-  assert.throws(()=>api.archiveEdit(api.inspectArchive(first.text,whole,lines),value,{duplicate:first.entry.id}),/另存/);
+  assert.throws(()=>api.archiveEdit(api.inspectArchive(first.text,whole,lines),value,{duplicate:first.entry.id}),/已有分析/);
   value.classMembers[1].ref=ref(24);
   assert.throws(()=>api.archiveEdit(plan,value,{}),/范围/);
 });
@@ -308,7 +308,7 @@ const oldVM=[
 ].join("\n");
 
 test("MachineState titles keep module and receiver in storage and use the matching parent only for presentation",async t=>{
-  const {p,view,tree}=setup(t);
+  const {p,view,tree}=setup(t,"",vmRef(1).url);
   host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
   p.add(view,undefined,vmRef("1-L13").url);
   change(".co-type","class");await tick();save();await tick();
@@ -369,7 +369,7 @@ test("migration skips ambiguous ranges and unavailable files and does not rewrit
 });
 
 test("full method titles identify a self call even when a second type defines the same method",async t=>{
-  const {p,view,tree}=setup(t);
+  const {p,view,tree}=setup(t,"",vmRef(1).url);
   host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
   p.add(view,undefined,vmRef("6-L8").url);
   change(".co-type","function");await tick();
@@ -405,7 +405,7 @@ test("qualified methods with identical local names keep their modules, prose and
 });
 
 test("permalink structure and constant suggestions use their Rust scope and respect manual titles",async t=>{
-  const {p,view,tree}=setup(t);
+  const {p,view,tree}=setup(t,"",vmRef(1).url);
   host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
   p.add(view,undefined,vmRef("1-L3").url);
   change(".co-type","struct");await tick();
