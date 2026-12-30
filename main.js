@@ -1506,6 +1506,17 @@ function kindSelector(parent, kind, cls) {
   select.value = kind || "";
   return select;
 }
+var qualifier = /^(?:(?:struct |trait |enum |type )?(?:[A-Za-z_]\w*::)+|<\w+(?:::\w+)* as \w+(?:::\w+)*>::)/;
+function qualifiedLink(title, target) {
+  const prefix3 = qualifier.exec(title)?.[0] ?? "";
+  const name3 = title.slice(prefix3.length);
+  if (prefix3 && /^\w+(?:\.\w+)*(?:\(\))?$/.test(name3)) return prefix3 + "[[" + target + "|" + name3 + "]]";
+  return "[[" + target + "|" + title + "]]";
+}
+function pastedBlockLink(raw) {
+  const link = raw.replace(qualifier, "");
+  return link.startsWith("[[") ? link : raw;
+}
 function targetParts(link) {
   const match = /^([^#|[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);
   if (match) return { file: match[1], id: match[2] };
@@ -11156,6 +11167,28 @@ async function resolve2(app, view, from, target) {
   if (!node || node.entry.unsafeMetadata || !definitionNode(node.entry)) throw Error("定义已失效，请检查关联");
   return { path, tree, node };
 }
+function locationName(ref, other) {
+  const parts2 = ref.path.split("/"), peer = other.path.split("/");
+  const file2 = parts2.at(-1);
+  if (ref.repo !== other.repo) return ref.repo + "/" + file2;
+  if (ref.path === other.path) return ref.sha === other.sha ? file2 : file2 + "@" + ref.sha.slice(0, 8);
+  let count = 1;
+  while (count < parts2.length && parts2.at(-count) === peer.at(-count)) count++;
+  return parts2.slice(-count).join("/");
+}
+function definitionRoute(header2, source, target) {
+  const same = sameFile(source, target);
+  const route = header2.createSpan("co-inline-route");
+  const full = (ref) => ref.repo + "@" + ref.sha.slice(0, 8) + "/" + ref.path;
+  route.title = full(source) + " L" + source.start + " → " + (same ? "" : full(target) + " ") + label(target);
+  const origin2 = route.createSpan();
+  origin2.createSpan({ cls: "co-inline-file", text: locationName(source, target) });
+  origin2.createSpan({ text: " L" + source.start });
+  const destination2 = route.createSpan();
+  destination2.createSpan({ text: " → " });
+  if (!same) destination2.createSpan({ cls: "co-inline-file", text: locationName(target, source) });
+  destination2.createSpan({ text: (same ? "" : " ") + label(target) });
+}
 function annotationDefinitions(app, view, store, actions) {
   if (!app) return;
   const open = /* @__PURE__ */ new Set();
@@ -11233,7 +11266,7 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
       const containers = /* @__PURE__ */ new Map();
       panel.empty();
       const header2 = panel.createDiv("co-inline-header");
-      header2.createSpan({ text: entry.ref.path + " L" + entry.ref.start + " → " + node.entry.ref.path + " " + label(node.entry.ref) });
+      definitionRoute(header2, entry.ref, node.entry.ref);
       header2.createEl("button", { type: "button", text: "返回现场" }).onclick = () => {
         toggle2.click();
         toggle2.focus();
@@ -11306,6 +11339,7 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
         };
         const note2 = row.createDiv("co-inline-note");
         if (e.note) renderer.markdown(note2, e.note);
+        else row.addClass("co-inline-no-note");
         const actions = row.createDiv("co-inline-actions");
         const tool = (icon2, title, run) => {
           const button5 = actions.createEl("button", { type: "button", attr: { title, "aria-label": title } });
@@ -11530,10 +11564,11 @@ function archivePath(ref, folder) {
   if (path.split("/").some((s) => !s || s.startsWith(".") || s.trim() !== s || s.endsWith(".") || hasControlCharacter(s) || /[\\:*?"<>|#^[\]\x7f]/.test(s))) throw Error("归档路径包含空目录、隐藏目录或不支持的字符。");
   return path;
 }
-function blockLink(path, e) {
+function blockLink(path, e, target, format = "prose") {
   if (!path || /[#|[\]\r\n]/.test(path)) throw Error("笔记路径无法表示为块引用。");
   const title = e.title.replace(/[[\]|\r\n]/g, " ").trim() || label(e.ref);
-  return "[[" + path.replace(/\.md$/, "") + "#^" + e.id + "|" + title + "]]";
+  const link = target || path.replace(/\.md$/, "") + "#^" + e.id;
+  return format === "native" ? "[[" + link + "|" + title + "]]" : qualifiedLink(title, link);
 }
 function enclosing(lines, ref, parsed, symbols) {
   if (!supportsStructure(ref.path)) return;
@@ -13965,7 +14000,7 @@ function proseEditor(detail) {
 var fieldKey = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
 function fieldChoices(nodes, source, query, resolve3, recent = []) {
   const text = query.trim(), ref = parseRef(text);
-  const part = targetParts(text.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
+  const part = targetParts(pastedBlockLink(text).replace(/^\[\[|\]\]$/g, "").split("|")[0]);
   const path = part && (part.file ? resolve3(part.file, source.path) : source.path);
   const results = nodes.filter((n) => {
     const d = declaration(n.entry);
@@ -14114,8 +14149,7 @@ var start = "<!-- co-ref card v=1 -->";
 var flow = "<!-- co-ref flow v=2 id=";
 var end = "<!-- /co-ref -->";
 function referenceLink(node, target) {
-  const native = blockLink(node.path, node.entry);
-  return target ? "[[" + target + native.slice(native.indexOf("|")) : native;
+  return blockLink(node.path, node.entry, target, "native");
 }
 function cardText(node, target) {
   return referenceLink(node, target) + inline;
@@ -15002,7 +15036,7 @@ var DefinitionModal = class extends CodeOutlineModal {
     };
     const available = (n) => !n.duplicateId && !n.entry.unsafeMetadata && canDefine(n.entry) && !(n.path === from && n.entry.id === call.id);
     const update = () => {
-      const raw = input.value.trim(), ref = parseRef(raw);
+      const raw = pastedBlockLink(input.value.trim()), ref = parseRef(raw);
       const link = targetParts(/^\[\[([^\]|]+)/.exec(raw)?.[1] || "");
       const path = resolve3(link?.file);
       const chosen = picked ?? (link ? candidates.find((n) => n.path === path && n.entry.id === link.id) : void 0);
@@ -15123,7 +15157,7 @@ var DefinitionModal = class extends CodeOutlineModal {
     button5("暂不关联", "co-later", () => this.close());
     const confirm = button5("继续", "mod-cta", async () => {
       if (confirm.disabled || !live()) return;
-      const raw = input.value.trim(), ref = parseRef(raw);
+      const raw = pastedBlockLink(input.value.trim()), ref = parseRef(raw);
       const target = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts2 = target ? targetParts(target) : void 0;
       if (!ref && !parts2) {
@@ -18288,7 +18322,7 @@ function canvasData(catalog, selected, notes2 = []) {
       y: 0,
       width: 340,
       height: 112 + Math.min(4, Math.floor(e.title.length / 28) + Math.floor(location3.length / 36)) * 24,
-      text: blockLink(node.path, e) + "\n\n[" + safe + "](" + e.ref.url + ")" + (notes2[i] ? "\n\n" + notes2[i] : ""),
+      text: blockLink(node.path, e, void 0, "native") + "\n\n[" + safe + "](" + e.ref.url + ")" + (notes2[i] ? "\n\n" + notes2[i] : ""),
       color: e.kind === "call" ? "4" : e.kind === "flow" ? "2" : e.kind === "function" ? "6" : "5"
     });
     if (parent < 0) continue;
@@ -24663,7 +24697,7 @@ function insertReference(app, index, view, active) {
     if (active() !== view || !view.dom.isConnected || view.state.readOnly || filePath(view) !== path || !view.state.doc.eq(doc) || !view.state.selection.eq(selection)) throw Error("笔记或光标已变化，请重新插入。");
     const target = index.target(current, path);
     if (!target) throw Error("无法确认引用位置。");
-    const insert = card ? cardText(current, target) : referenceLink(current, target);
+    const insert = card ? cardText(current, target) : blockLink(current.path, current.entry, target);
     const next = verifyLinkInsert(text, pos, insert);
     if (card && !parseReferences(next).some((r) => r.kind === "inline" && r.from === pos))
       throw Error("此处无法显示行内引用，请选择普通正文位置。");

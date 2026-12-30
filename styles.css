@@ -336,7 +336,12 @@
   display:flex;align-items:center;gap:.8em;margin-left:var(--co-offset);
   padding:.32em .65em;background:var(--co-sub);border-radius:6px;color:var(--co-soft);
 }
-.co-inline-header > span {min-width:0;font-size:.86em}
+.co-inline-route {
+  display:flex;flex-wrap:wrap;min-width:0;font-size:.86em;font-variant-numeric:tabular-nums;
+}
+.co-inline-route > span {display:flex;max-width:100%;min-width:0;white-space:pre}
+.co-inline-route .co-inline-file {overflow:hidden;text-overflow:ellipsis;color:var(--co-fg);font-weight:550}
+.co-inline-route > span > :not(.co-inline-file) {flex:none}
 .co-inline-header button {flex:none;margin-left:auto;color:var(--co-purple);font-size:.86em;white-space:nowrap}
 .co-inline-item {position:relative}
 .co-inline-nested::before,.co-inline-nested > .co-inline-row > .co-inline-heading::before {
@@ -384,13 +389,17 @@
   .co-inline-header,.co-inline-item {--co-step:12px}
   .co-inline-row {min-height:2.15em}
   .co-inline-note {grid-area:2 / 1 / auto / -1;padding:.1em .3em .25em min(40%,calc(var(--co-offset) + 1.85em));color:var(--co-soft)}
-  .co-inline-note:empty {display:none}
   .co-inline-actions {grid-area:1 / 2}
 }
-@container co-definition (max-width:420px) {
-  .co-inline-row {grid-template-columns:minmax(0,1fr)}
+/* A row without a summary can use the full space up to its controls. */
+.co-inline-note:empty {display:none}
+.co-inline-row.co-inline-no-note {grid-template-columns:minmax(0,1fr) auto}
+@container co-definition (max-width:32em) {
+  .co-inline-tree .co-inline-row {grid-template-columns:minmax(0,1fr)}
   .co-inline-actions {grid-area:3 / 1}
   .co-inline-actions button.co-inline-link {padding-right:.38em}
+}
+@container co-definition (max-width:420px) {
   .co-inline-header {margin-left:0}
 }
 .co-inline-tree .co-inline-source .co-preview-code {max-height:36vh}
@@ -1449,6 +1458,12 @@ body .co-modal.co-node-editor [hidden] {display:none}
 :is(.co-reader,.co-entry) button.co-type-jump:hover {background:var(--co-tint)}
 .co-reader .co-field-meta code {padding:0 .4em;background:none;white-space:pre-wrap;font:inherit;font-family:var(--co-mono)}
 /* Function outline: one heading, optional prose, one expandable action row. */
+.co-reader-list .co-inline-heading button.co-inline-name {font-size:.89em;letter-spacing:normal}
+.co-reader-list .co-inline-actions button.co-inline-link {font-size:.78em;padding-right:.38em;font-family:var(--co-mono)}
+@container co-definition (620px < width <= 940px) {
+  .co-reader-list .co-inline-row {grid-template-columns:minmax(0,1fr) auto}
+  .co-reader-list .co-inline-note {grid-area:2 / 1 / auto / -1;padding-left:calc(var(--co-offset) + 1.85em);color:var(--co-soft)}
+}
 .co-reader .co-reader-list:not(.co-structure-list) {container:co-functions / inline-size}
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item {
   --indent:min(42%,calc(var(--level) * 1.1em));
