@@ -123,3 +123,156 @@ test("fragment reverse lookup separates prose from occurrences and refuses paste
   assert.ok((await p.index.refresh()).flows.every(f=>/ID 重复/.test(f.conflict)));
   assert.equal(target.state.doc.toString(),flow+"\n"+flow);
 });
+
+const {host,redo,window}=require("./host.cjs");
+const rustUrl=n=>"https://github.com/o/r/blob/"+"a".repeat(40)+"/src/lib.rs#L"+n;
+const rustSource=["trait A { fn run(); }","trait B { fn run(); }","struct Vm;",
+  "impl A for Vm { fn run() {} } impl B for Vm { fn run() {} }","fn caller() {","    <Vm as B>::run();","}"];
+const method=k=>"<crate::Vm as "+k+">::run()";
+const marker=k=>" <!-- co-rust-method "+encodeURIComponent(method(k))+" -->";
+const rustDef=k=>"- ["+method("B")+"]("+rustUrl(4)+") "+k+" 简注 <!-- co-type function -->"+marker(k)+" ^co-"+k;
+const rustCall=["- [caller()]("+rustUrl("5-L7")+") <!-- co-type function --> ^co-parent",
+  "  - ["+method("B")+"]("+rustUrl(6)+") 保留简注 <!-- co-type call --> ^co-site"].join("\n");
+const field=(el,value)=>{el.value=value;el.dispatchEvent(new window.Event("input"));};
+const replaceDoc=(v,text)=>v.dispatch({changes:{from:0,to:v.state.doc.length,insert:text}});
+async function rustLinks(t,{reverse=false,linked=false,lines=rustSource}={}){
+  const env=setup(t),{p,open,docs}=env;
+  docs.clear();
+  const def=k=>open(k+".md",rustDef(k));
+  const views=Object.fromEntries((reverse?["B","A"]:["A","B"]).map(k=>[k,def(k)]));
+  const before=linked?rustCall.replace(" ^co-site"," [[A#^co-A|函数定义]] ^co-site"):rustCall;
+  const v=open("Calls.md",before),call=api.parseEntries(before)[1];
+  p.store.get=async()=>lines;
+  const show=async()=>{
+    p.linkDefinition(v,call);await wait();
+    const form=document.querySelector(".co-definition-modal"),input=form.querySelector(".co-definition-input");
+    field(input,rustUrl(4));
+    const choose=k=>[...form.querySelectorAll(".co-definition-match")].find(b=>b.textContent.includes(k+".md"));
+    return {input,choose,confirm:byText(form,"继续"),form};
+  };
+  const resolved=async()=>{
+    p.index.clear();
+    const target=api.parseEntries(v.state.doc.toString())[1].target;
+    const [file,id]=target.split("#^");
+    const path=p.app.metadataCache.getFirstLinkpathDest(file,"Calls.md").path;
+    const snap=await p.index.refresh(v),node=snap.nodes.find(n=>n.path===path&&n.entry.id===id);
+    assert.equal(node.entry.rustMethod,method(file));
+    assert.deepEqual(p.index.incoming(snap,path,id).map(n=>n.entry.id),["co-site"]);
+    assert.equal(p.index.incoming(snap,file==="A"?"B.md":"A.md",file==="A"?"co-B":"co-A").length,0);
+    return node;
+  };
+  return {...env,...views,before,v,call,show,resolved};
+}
+for(const reverse of [false,true])for(const key of ["A","B","paste"]){
+  test("F6-R1 cross-note explicit "+key+" survives reindex, undo and redo, reverse="+reverse,async t=>{
+    const {show,v,before,A,B,resolved}=await rustLinks(t,{reverse});
+    const {input,confirm,choose}=await show();
+    confirm.click();await wait();assert.equal(input.value,rustUrl(4));assert.equal(v.state.doc.toString(),before);
+    const k=key==="paste"?"B":key;
+    for(const text of [method(k),"src/lib.rs","L4",k+".md#^co-"+k])assert(choose(k).textContent.includes(text));
+    if(key==="paste")field(input,"[[B#^co-B]]");else choose(k).click();
+    confirm.click();await wait();
+    assert.equal((await resolved()).entry.rustMethod,method(k));
+    assert.equal(v.state.doc.toString(),before.replace(" ^co-site"," [["+k+"#^co-"+k+"|函数定义]] ^co-site"));
+    assert(undo(v));assert.equal(v.state.doc.toString(),before);assert(redo(v));
+    assert.equal((await resolved()).entry.rustMethod,method(k));
+    assert.equal(A.state.doc.toString(),rustDef("A"));assert.equal(B.state.doc.toString(),rustDef("B"));
+  });
+}
+for(const route of ["link","deep"])for(const change of ["A","missing","title","duplicate","conflict","type","deleted"]){
+  test("F6-R1 recheck "+route+" after target change: "+change,async t=>{
+    const {p,open,show,call,v,before,B,resolved}=await rustLinks(t,{linked:route==="link"});
+    let submit;
+    if(route==="deep"){
+      await p.deep(v,call);await wait();
+      const rows=document.querySelectorAll(".co-index-result");
+      assert.equal(rows.length,1);assert(rows[0].textContent.includes("co-B"));submit=rows[0];
+    }else{
+      const {choose,confirm}=await show();choose("B").click();submit=confirm;
+    }
+    const text=rustDef("B"),changes={
+      A:text.replace(marker("B"),marker("A")),missing:text.replace(marker("B"),""),
+      title:text.replace(method("B"),"新标题"),duplicate:text+"\n\n正文 ^co-B",type:text.replace("function","block"),
+      deleted:""
+    };
+    if(change==="conflict")open("B.md",text+"\n冲突");else replaceDoc(B,changes[change]);
+    submit.click();await wait();
+    if(change==="title"){
+      assert.equal((await resolved()).entry.title,"新标题");assert(undo(v));
+    }else assert(!undo(v));
+    assert.equal(v.state.doc.toString(),before);
+    assert.equal(B.state.doc.toString(),changes[change]??text);
+    if(route==="link")assert.equal((await resolved()).entry.rustMethod,method("A"));
+  });
+}
+for(const lines of [null,["","","","impl Vm { fn broken("]]){
+  test("F6-R1 invalid source preserves URL, permits an explicit block: "+(lines?"syntax":"offline"),async t=>{
+    const {p,show,v,before,resolved}=await rustLinks(t,{lines});
+    if(!lines)p.store.get=async()=>{throw Error("offline");};
+    const {input,confirm}=await show();
+    confirm.click();await wait();assert.equal(input.value,rustUrl(4));assert.equal(v.state.doc.toString(),before);
+    field(input,"[[B#^co-B]]");confirm.click();await wait();assert.equal((await resolved()).entry.rustMethod,method("B"));
+  });
+}
+for(const action of ["close","change","switch","caller","other window"]){
+  test("F6-R1 stale confirmation cannot write: "+action,async t=>{
+    const {p,show,v,open}=await rustLinks(t,{linked:true});
+    const {input,choose,confirm,form}=await show();
+    choose("B").click();
+    const refresh=p.index.refresh.bind(p.index);
+    let release;
+    const gate=new Promise(resolve=>release=resolve);
+    p.index.refresh=async(...args)=>{await gate;return refresh(...args);};
+    confirm.click();await wait();
+    if(action==="close")byText(form,"暂不关联").click();
+    if(action==="change"){field(input,"");field(input,"[[B#^co-B]]");}
+    if(action==="switch")v.state.field(host.editorInfoField).file.path="Other.md";
+    if(action==="caller")replaceDoc(v,rustCall);
+    if(action==="other window")open("Calls.md",rustCall);
+    const before=v.state.doc.toString();
+    release();await wait();assert.equal(v.state.doc.toString(),before);
+  });
+}
+test("F6-R1 one plain Rust method needs no marker or extra click, ignores fork and SHA",async t=>{
+  const {p,open}=setup(t);
+  const single=rustDef("B").replace(marker("B"),"");
+  p.store.get=async()=>[...rustSource.slice(0,3),"impl B for Vm { fn run() {} }",...rustSource.slice(4)];
+  open("Fork.md",single.replace("o/r/","o/fork/"));
+  open("Other.md",single.replace("a".repeat(40),"b".repeat(40)));
+  open("Unique.md",single);
+  const v=open("Caller.md",rustCall);
+  p.linkDefinition(v,api.parseEntries(rustCall)[1]);await wait();
+  field(document.querySelector(".co-definition-input"),rustUrl(4));
+  document.querySelector(".co-definition-modal .mod-cta").click();await wait();
+  assert.equal(api.parseEntries(v.state.doc.toString())[1].target,"Unique#^co-B");
+});
+
+for(const route of ["link","deep"]){
+  test("F6-R1 "+route+" catches target edits while another note is still being indexed",async t=>{
+    const {p,docs,v,call,show,B,before}=await rustLinks(t);
+    let submit;
+    if(route==="link"){
+      const {choose,confirm}=await show();choose("B").click();submit=confirm;
+    }else{
+      await p.deep(v,call);await wait();submit=document.querySelector(".co-index-result");
+    }
+    docs.set("Trailing.md","Uncached");
+    p.app.vault.cachedRead=async f=>{
+      if(f.path==="Trailing.md")replaceDoc(B,rustDef("B").replace(marker("B"),marker("A")));
+      return docs.get(f.path);
+    };
+    submit.click();await wait();
+    assert.equal(api.parseEntries(B.state.doc.toString())[0].rustMethod,method("A"));
+    assert.equal(v.state.doc.toString(),before);assert(!undo(v));
+  });
+}
+test("F6-R1 closing deep selection during reuse cancels the pending write",async t=>{
+  const {p,v,call,before}=await rustLinks(t);
+  const original=host.Modal.prototype.open;
+  let modal;
+  host.Modal.prototype.open=function(){modal=this;original.call(this);};
+  try{await p.deep(v,call);await wait();}finally{host.Modal.prototype.open=original;}
+  const row=modal.contentEl.querySelector(".co-index-result");
+  row.click();modal.close();await wait();
+  assert.equal(v.state.doc.toString(),before);assert(!undo(v));
+});

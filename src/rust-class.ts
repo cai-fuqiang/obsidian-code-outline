@@ -42,7 +42,8 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
 
 // Parse the whole file so a selection inside a comment, macro or method can
 // never turn into a top-level item just because its surrounding lines are gone.
-function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSymbol[]):RustClass[] {
+function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSymbol[],
+  parsed?:{root:SyntaxNode;functions:Map<number,Pick<RustSymbol,"title"|"method">>}):RustClass[] {
   if(!/\.rs$/i.test(selection.path)||selection.end>lines.length)return [];
   const source=Text.of(lines),text=lines.join("\n");
   const start=source.line(selection.start).from,end=source.line(selection.end).to;
@@ -79,8 +80,11 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
       if(ordinary){
         const macro=item.name==="MacroDefinition",fn=item.name==="FunctionItem";
         const name=raw(item.getChild(macro?"Identifier":"BoundIdentifier"));
-        if(name&&(!fn||item.getChild("Block")))
-          standalone.push({kind:fn?"function":macro?"macro":"global",title:scope+name+(fn?"()":""),ref});
+        if(name&&(!fn||item.getChild("Block"))){
+          const symbol:RustSymbol={kind:fn?"function":macro?"macro":"global",title:scope+name+(fn?"()":""),ref};
+          standalone.push(symbol);
+          if(symbol.kind==="function")parsed?.functions.set(item.from,symbol);
+        }
         continue;
       }
       const impl=item.name==="ImplItem",trait=item.name==="TraitItem";
@@ -123,13 +127,15 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
           const id=member.getChild(fn||constant?"BoundIdentifier":"TypeIdentifier");
           if(!id)continue;
           const kind=fn&&member.getChild("Block")?"function":constant?"global":"block";
-          members.push({kind,title:owner+"::"+raw(id)+(fn?"()":""),ref:range(member)});
+          const symbol:ClassMember={kind,title:owner+"::"+raw(id)+(fn?"()":""),ref:range(member)};
+          members.push(symbol);
+          if(kind==="function")parsed?.functions.set(member.from,symbol);
         }
       }
     }
   }
   const prefix=modulePath(selection.path);
-  visit(parser.parse(text).topNode,prefix?prefix+"::":"");
+  visit(parsed?.root??parser.parse(text).topNode,prefix?prefix+"::":"");
   const methods=new Map<string,ClassMember[]>();
   for(const group of groups.values())for(const m of group.members){
     if(m.kind!=="function")continue;
@@ -155,6 +161,18 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
     group.members.push(...used);
   }
   return [...groups.values()].filter(group=>group.members.length);
+}
+
+// Offsets join syntax hits to the very same members that receive peer evidence.
+// They are local to this parse and never become part of a saved identity.
+export function rustFunctionNodes(lines:string[],ref:Ref,root:SyntaxNode){
+  const functions=new Map<number,Pick<RustSymbol,"title"|"method">>();
+  if(lines.length)readRust(lines,fileRange(ref,1,lines.length),undefined,[],{root,functions});
+  return functions;
+}
+
+export function ambiguousRustRange(count:number,stored:readonly {rustMethod?:string}[],hasDefinition:boolean){
+  return count>1||stored.length>1||stored.some(e=>e.rustMethod)||(hasDefinition||!!stored.length)&&!count;
 }
 
 // Index once per pinned file, including inline modules. Line numbers alone

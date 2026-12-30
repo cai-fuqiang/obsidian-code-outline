@@ -1,5 +1,5 @@
 import {definitionName} from "./symbols";
-import {methodEvidence,rustSymbols,type RustSymbol} from "./rust-class";
+import {ambiguousRustRange,methodEvidence,rustSymbols,type RustSymbol} from "./rust-class";
 import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
@@ -114,9 +114,7 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     (e.title===fn.title||/\.rs$/i.test(ref.path)&&legacyRustName(e.title,fn.title,ref.path))&&
     !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
   const group=fn?.unique&&matching.length===1?groupId(matching[0]):undefined;
-  const rustAmbiguous=/\.rs$/i.test(ref.path)&&(
-    rustFunctions.length>1||functions.length>1||functions.some(n=>n.entry.rustMethod)||
-    (!!fn||!!functions.length)&&!rustFunctions.length);
+  const rustAmbiguous=/\.rs$/i.test(ref.path)&&ambiguousRustRange(rustFunctions.length,functions.map(n=>n.entry),!!fn);
   const ambiguous=rustAmbiguous||classOwners.length>1||functions.length>1||parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
   const inbox=roots.find(e=>sameFile(e.ref,ref)&&pending(e));
   const title=macro||globalName||(lines?suggestTitle(lines,ref):label(ref));

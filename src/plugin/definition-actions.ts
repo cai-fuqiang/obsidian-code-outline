@@ -1,12 +1,14 @@
 import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
-import { coversCall } from "../definition-search";
+import { coversCall, matchesDefinition, methodHelp } from "../definition-search";
 import { DefinitionModal, filePath, localCallDefinitions } from "../definitions";
 import { IndexModal } from "../index-modal";
 import { linkLocation } from "../flow-navigation";
 import { OutlineModal, type FormValue } from "../modal";
+import { applyText } from "../transfer";
+import type { OutlineTree } from "../tree";
 import type { Entry } from "../outline";
-import { fileRange } from "../ranges";
+import { sameRevision } from "../field-access";
 import { sameFunctionTitle } from "../rust-titles";
 import { definitionNode, identicalRange, type IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
@@ -53,19 +55,33 @@ export function createDefinitions(ctx: Context) {
     modal.open();
   }
 
+  // Keep the original call snapshot. The sole permitted concurrent edit is
+  // renaming the chosen definition in the same document.
+  function writeLink(view:EditorView,original:OutlineTree,id:string,target?:string,dest?:IndexedNode){
+    const tree=ctx.tree(view),call=tree.byId.get(id);
+    if(tree.text!==original.text){
+      const old=dest?.path===filePath(view)&&dest.entry.rustMethod&&original.byId.get(dest.entry.id);
+      if(!old||!dest||applyText(original.text,original.edit(old,{
+        ...old.entry,title:dest.entry.title,parentId:old.parent?.entry.id||""
+      }))!==tree.text)throw Error("原笔记已变化，请重新选择。");
+    }
+    if(!call||call.entry.kind!=="call")throw Error("调用点已变化，请重新选择。");
+    const parentId=call.parent?.entry.id||"";
+    return ctx.writes.commit(view,tree,()=>tree.edit(call,{...call.entry,target,parentId}),id,parentId,undefined,true);
+  }
+
   function linkDefinition(view:EditorView,entry:Entry,refresh?:()=>void,proposed?:IndexedNode) {
     const tree=ctx.tree(view);
     const n=tree.byId.get(entry.id);
     if(!n || n.entry.kind!=="call" || n.entry.ref.url!==entry.ref.url || n.entry.target!==entry.target) {
       new Notice("调用点已变化，请重新选择。");return;
     }
-    const call=n.entry,parentId=n.parent?.entry.id||"",path=filePath(view);
-    const link=(target?:string)=>tree.edit(n,{...call,target,parentId});
+    const call=n.entry,path=filePath(view);
     new DefinitionModal(ctx.app,ctx.store,call,tree.nodes.map(n=>n.entry),action=>{
       if(filePath(view)!==path){new Notice("笔记已切换，请重新打开。");return false;}
-      if(!ctx.writes.unchanged(view,tree.text))return false;
+      if(action.type!=="existing"&&!ctx.writes.unchanged(view,tree.text))return false;
       if(action.type!=="new") {
-        const saved=ctx.writes.commit(view,tree,()=>link(action.type==="existing"?action.target:undefined),call.id,parentId,undefined,true);
+        const saved=action.type==="existing"?writeLink(view,tree,call.id,action.target,action.node):writeLink(view,tree,call.id);
         if(saved)refresh?.();
         return saved;
       }
@@ -78,33 +94,41 @@ export function createDefinitions(ctx: Context) {
 
   async function deep(view:EditorView,entry:Entry) {
     if(entry.target){await ctx.read(view,entry).follow(entry);return;}
-    const original=view.state.doc,path=filePath(view);
+    const original=ctx.tree(view),path=filePath(view),leaf=ctx.app.workspace.activeLeaf;
     const lines=await ctx.store.get(entry.ref).catch(()=>[]);
     const found=localCallDefinitions(lines,entry);
-    const ref=found.length===1?fileRange(entry.ref,found[0].start,found[0].end):undefined;
+    const hit=found.length===1?found[0]:undefined;
     const snapshot=await ctx.index.refresh(view);
-    if(view.state.doc!==original||filePath(view)!==path)throw Error("原笔记已变化，请重新选择。");
-    const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function" && (ref?identicalRange(n.entry.ref,ref):
-      n.entry.ref.repo===entry.ref.repo&&n.entry.ref.sha===entry.ref.sha&&sameFunctionTitle(entry,n.entry)));
+    if(view.state.doc.toString()!==original.text||filePath(view)!==path||!view.dom.isConnected||snapshot.failed.includes(path)||ctx.app.workspace.activeLeaf!==leaf)
+      throw Error("原笔记已变化，请重新选择。");
+    const definitions=snapshot.nodes.filter(n=>n.entry.kind==="function"&&definitionNode(n.entry)&&!n.duplicateId&&!n.entry.unsafeMetadata&&
+      (found.length?found.some(source=>matchesDefinition(source,n)):
+        sameRevision(n.entry.ref,entry.ref)&&sameFunctionTitle(entry,n.entry)));
     const connect=(node:IndexedNode)=>{
-      if(view.state.doc!==original||filePath(view)!==path)throw Error("原笔记已变化，请重新选择。");
+      if(ctx.app.workspace.activeLeaf!==leaf||filePath(view)!==path)throw Error("原笔记已变化，请重新选择。");
       const tree=ctx.tree(view),n=tree.byId.get(entry.id);
       const target=filePath(view)===node.path?"#^"+node.entry.id:ctx.index.target(node,filePath(view));
       if(node.duplicateId||!target||node.entry.kind!=="function"||!n||n.entry.kind!=="call"||n.entry.target||n.entry.ref.url!==entry.ref.url)
         throw Error("无法自动关联，请在调用点选择已有定义。");
       if(coversCall(node.entry.ref,n.entry.ref))return linkDefinition(view,n.entry,undefined,node);
-      const parentId=n.parent?.entry.id||"";
-      if(ctx.writes.commit(view,tree,()=>tree.edit(n,{...n.entry,parentId,target}),entry.id,parentId,undefined,true))
+      if(writeLink(view,original,entry.id,target,node))
         void ctx.openIndexed(node,view,ctx.reader).catch(e=>new Notice(String(e)));
     };
     if(definitions.length){
-      new IndexModal(ctx.app,"关联并进入已有定义",async()=>({...snapshot,nodes:definitions}),async choice=>{
-        connect(await ctx.archives.reuse(choice));
+      const title=hit?"关联并进入已有定义":"请选择定义，候选未确认调用关系";
+      new IndexModal(ctx.app,title,async()=>({...snapshot,nodes:definitions}),async (choice,active)=>{
+        const current=await ctx.archives.reuse(choice,view);
+        if(active())connect(current);
       },"",true).open();
       return;
     }
-    if(!ref)new Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
-    archiveDefinition(view,entry,ref);
+    if(/\.rs$/i.test(entry.ref.path)&&(!hit||hit.needsChoice||
+      snapshot.nodes.some(n=>n.entry.kind==="function"&&identicalRange(n.entry.ref,hit.ref)))){
+      new Notice(methodHelp);
+      return linkDefinition(view,entry);
+    }
+    if(!hit)new Notice("未找到唯一的同文件定义，请粘贴完整函数定义链接。");
+    archiveDefinition(view,entry,hit?.ref);
   }
 
   function archiveDefinition(view:EditorView,call:Entry,ref?:FormValue["ref"],refresh?:()=>void){

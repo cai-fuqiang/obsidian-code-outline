@@ -135,3 +135,53 @@ test("GitHub scans in bounded batches and never proposes the enclosing function"
   await plan.more(()=>true,()=>{});
   assert.equal(plan.results.length,26);assert(!plan.results.some(r=>r.ref.path==="run.c"));
 });
+
+const methodFile="src/lib.rs";
+const definition=(name,id)=>"- [同一标题]("+url(methodFile,1)+") <!-- co-type function --> <!-- co-rust-method "+
+  encodeURIComponent(name)+" --> ^co-"+id;
+for(const [impl,a,b,name] of [
+  ["impl Vm { fn start() {} fn stop() {} }","crate::Vm::start()","crate::Vm::stop()","stop"],
+  ["mod a { impl Vm { fn run() {} } } mod b { impl Vm { fn run() {} } }","crate::a::Vm::run()","crate::b::Vm::run()","run"],
+  ["impl X { fn run() {} } impl Y { fn run() {} }","crate::X::run()","crate::Y::run()","run"]
+]){
+  test("F6-R1 search checks all peers before filtering: "+b,async t=>{
+    const {p,open}=setup(t);
+    const requests=mockGitHub(t,{[methodFile]:impl+"\nfn caller(){\n    vm."+name+"();\n}"});
+    open("A.md",definition(a,"a"));
+    const call="- ["+name+"()]("+url(methodFile,3)+") <!-- co-type call --> ^co-site";
+    const v=open("Caller.md",call);
+    const show=async()=>{
+      p.linkDefinition(v,api.parseEntries(call)[0]);await wait();
+      await q(".co-repo-search").onclick();
+      const rows=[...document.querySelectorAll(".co-repo-hit")];
+      assert.equal(rows.length,name==="stop"?1:2);
+      return rows.find(r=>r.querySelector("summary").textContent.includes(b));
+    };
+    const row=await show();
+    assert.equal(requests.filter(s=>s.endsWith(methodFile)).length,1);
+    assert(!row.querySelector("button"));assert.match(row.textContent,/Class/);
+    q(".co-later").click();
+    open("B.md",definition(b,"b"));open("Second.md",definition(b,"other"));
+    const buttons=[...(await show()).querySelectorAll(".co-repo-reuse")];
+    assert.equal(buttons.length,2);
+    assert(buttons.every(e=>e.textContent.includes(b)&&!e.textContent.includes("A.md")));
+    buttons.find(e=>e.textContent.includes("Second.md#^co-other")).click();
+    q(".co-definition-modal .mod-cta").click();await wait();
+    const target=api.parseEntries(v.state.doc.toString())[0].target;
+    const dest=(await p.index.refresh()).nodes.find(n=>p.index.target(n,"Caller.md")===target);
+    assert.equal(dest.entry.rustMethod,b);assert.equal(dest.entry.id,"co-other");
+  });
+}
+test("F6-R1 closing or changing search before results arrive drops the stale batch",async t=>{
+  const {p,open}=setup(t);
+  const v=open("Caller.md",note);
+  let release;
+  p.store.get=()=>new Promise(resolve=>release=resolve);
+  mockGitHub(t,{});
+  p.linkDefinition(v,api.parseEntries(note)[1]);await wait();
+  const form=q(".co-definition-modal");
+  const pending=q(".co-repo-search").onclick();await wait();
+  q(".co-repo-name").oninput();q(".co-later").click();
+  release(["impl Vm {fn save_vm(){}}"]);await pending;
+  assert(!form.isConnected);assert.equal(v.state.doc.toString(),note);assert(!undo(v));
+});

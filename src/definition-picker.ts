@@ -1,10 +1,10 @@
 import {Notice} from "obsidian";
-import {coversCall,definitionPlan} from "./definition-search";
+import {coversCall,definitionPlan,matchesDefinition,methodHelp} from "./definition-search";
 import type {Entry} from "./formats";
 import {label} from "./ranges";
 import type {Ref,SourceStore} from "./source";
 import {sameRevision} from "./field-access";
-import {identicalRange,type IndexedNode} from "./vault-index";
+import {definitionTitle,type IndexedNode} from "./vault-index";
 
 export function definitionReview(host:HTMLElement,call:Pick<Entry,"ref"|"title">){
   const row=host.createEl("label",{cls:"co-range-confirm co-recursion"});
@@ -51,13 +51,13 @@ export function definitionPicker(root:HTMLElement,store:SourceStore,call:Entry,
     try{
       const available=(await notes()).filter(n=>sameRevision(n.entry.ref,call.ref));
       if(!active())return;
-      const known=available.filter(n=>symbol(n.entry.title)===name).map(n=>n.entry.ref.path);
+      const known=available.filter(n=>symbol(n.entry.rustMethod??n.entry.title)===name).map(n=>n.entry.ref.path);
       const plan=await definitionPlan(store,call.ref,name,known,filter.value.trim());
       const draw=()=>{
         list.empty();
         const groups=new Map<string,HTMLElement>();
         const rows=plan.results.map(hit=>{
-          const matches=available.filter(n=>identicalRange(n.entry.ref,hit.ref));
+          const matches=available.filter(n=>matchesDefinition(hit,n));
           const related=plan.hint && new RegExp("\\b(?:impl|trait)\\s+"+plan.hint.type+"\\b").test(hit.owner);
           const group=hit.declaration?"声明":plan.hint?(related?plan.hint.type+" 的实现":"其他同名定义"):"函数定义";
           const rank=hit.declaration?2:!plan.hint||related?0:1;
@@ -70,14 +70,15 @@ export function definitionPicker(root:HTMLElement,store:SourceStore,call:Entry,
           }
           const row=section.createDiv("co-repo-hit");
           const detail=row.createEl("details");
-          detail.createEl("summary",{text:(hit.owner||name+"()")+" · "+hit.ref.path+" "+label(hit.ref)});
+          detail.createEl("summary",{text:[hit.owner,hit.qualified||name+"()",hit.ref.path].filter(Boolean).join(" · ")+" "+label(hit.ref)});
           detail.createEl("pre",{text:hit.preview+(hit.ref.end-hit.ref.start>=9?"\n…":"")});
           for(const node of matches){
-            const reuse=row.createEl("button",{type:"button",text:"复用 "+node.entry.title,cls:"co-repo-reuse"});
+            const reuse=row.createEl("button",{type:"button",text:"复用 "+definitionTitle(node.entry)+" · "+node.path+"#^"+node.entry.id,cls:"co-repo-reuse"});
             reuse.title=node.path;
             reuse.onclick=()=>choose(hit.ref,node);
           }
-          if(!matches.length)row.createEl("button",{type:"button",text:"选择源码",cls:"co-repo-pick"}).onclick=()=>choose(hit.ref);
+          if(!matches.length&&hit.needsChoice)row.createSpan({text:hit.declaration?"仅声明，请选择实现。":methodHelp});
+          else if(!matches.length)row.createEl("button",{type:"button",text:"选择源码",cls:"co-repo-pick"}).onclick=()=>choose(hit.ref);
         }
       };
       const batch=async()=>{

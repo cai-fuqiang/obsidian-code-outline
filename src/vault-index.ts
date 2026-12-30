@@ -1,7 +1,7 @@
 import {relationIndex} from "./relations";
 import {ReferenceCatalog} from "./reference-catalog";
 import {scanLinks,type LinkRecord} from "./vault-links";
-import type { App } from "obsidian";
+import type { App,MarkdownView } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
 import { blockIdLines,parseScanned, scanNote, type Entry } from "./formats";
@@ -38,10 +38,19 @@ export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==
 export function identicalRange(a:Ref,b:Ref) {
   return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end;
 }
+export function sameIndexedTarget(a:IndexedNode,b:IndexedNode){
+  return !a.duplicateId&&!b.duplicateId&&!b.entry.unsafeMetadata&&
+    a.path===b.path&&a.entry.id===b.entry.id&&a.entry.kind===b.entry.kind&&
+    identicalRange(a.entry.ref,b.entry.ref)&&a.entry.rustMethod===b.entry.rustMethod&&
+    a.shared?.root===b.shared?.root&&a.shared?.origin.url===b.shared?.origin.url;
+}
+export function definitionTitle(e:Entry){
+  return e.rustMethod&&e.rustMethod!==e.title?e.rustMethod+"（显示名 "+e.title+"）":e.title;
+}
 export function identicalSource(a:Entry,b:Entry) {return identicalRange(a.ref,b.ref);}
 export function searchFields({path,entry,version}:IndexedNode){
   const decl=declaration(entry);
-  return [path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()];
+  return [path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.rustMethod,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()];
 }
 export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) {
   const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
@@ -72,6 +81,25 @@ export class VaultIndex {
     const task=this.tail.then(()=>this.read(current,requestedPath));
     this.tail=task.catch(()=>{});
     return task;
+  }
+  // Reading remaining files may yield after we captured the live editors.
+  // Recheck both ends synchronously before accepting the refreshed snapshot.
+  async refreshForLink(current?:EditorView,target?:string) {
+    const generation=this.generation;
+    const snapshot=await this.refresh(current,target);
+    const origin=current?.state.field(editorInfoField,false)?.file?.path;
+    if(generation!==this.generation||origin&&snapshot.failed.includes(origin))
+      throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
+    for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]){
+      const view=leaf.view as MarkdownView;
+      const cm=(view.editor as {cm?:EditorView})?.cm;
+      if(view.getMode?.()==="preview"||!cm?.dom.isConnected)continue;
+      const path=cm.state.field(editorInfoField,false)?.file?.path;
+      if(target&&path===target&&cm.state.doc.toString()!==snapshot.requestedText||
+         current&&path===origin&&!cm.state.doc.eq(current.state.doc))
+        throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
+    }
+    return snapshot;
   }
   private async read(current?:EditorView,requestedPath?:string):Promise<IndexSnapshot> {
     const links:LinkRecord[]=[];

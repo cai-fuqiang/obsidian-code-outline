@@ -10,7 +10,7 @@ import { type IndexedNode, type IndexSnapshot, searchNodes } from "./vault-index
 export class IndexModal extends CodeOutlineModal {
   private live=false;
   private busy=false;
-  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined,
+  constructor(app:App,private title:string,private load:()=>Promise<IndexSnapshot>,private pick:(node:IndexedNode,active:()=>boolean)=>void|Promise<void>,private query="",private definitions=false,private workFilter?:WorkFilter,private markStatus?:(node:IndexedNode,refresh:()=>void)=>void|Promise<void>,private context?:(node:IndexedNode)=>string|undefined,
     private extras?:{header?:(root:HTMLElement,refresh:()=>void)=>void;
       repair?:(node:IndexedNode,refresh:()=>void)=>Promise<void>}){super(app);}
   onOpen(){
@@ -34,13 +34,15 @@ export class IndexModal extends CodeOutlineModal {
     const status=root.createDiv({cls:"co-parent-help",text:"正在读取笔记索引…"});
     const results=root.createDiv({cls:"co-index-results"});
     let snapshot:IndexSnapshot|undefined;
-    let loadGeneration=0;
+    let loadGeneration=0,edits=0;
     let rows:HTMLButtonElement[]=[];
     const choose=async(node:IndexedNode)=>{
       if(!this.live||this.busy)return;
       this.busy=true;
-      try {await this.pick(node);if(this.live)this.close();}
-      catch(e){if(this.live)new Notice(e instanceof Error?e.message:"无法打开节点");}
+      const generation=loadGeneration,revision=edits;
+      const active=()=>this.live&&generation===loadGeneration&&revision===edits;
+      try {await this.pick(node,active);if(active())this.close();}
+      catch(e){if(active())new Notice(e instanceof Error?e.message:"无法打开节点");}
       finally{this.busy=false;}
     };
     const render=()=>{
@@ -66,6 +68,7 @@ export class IndexModal extends CodeOutlineModal {
         const heading=item.createDiv({cls:"co-index-heading"});
         const caption=rustCaption(entry);
         heading.createSpan({cls:"co-index-title",text:caption?.name??entry.title,attr:{title:entry.title}});
+        if(this.definitions)item.createSpan({cls:"co-index-meta",text:[entry.rustMethod,entry.id].filter(Boolean).join(" · ")});
         if(node.shared)heading.createSpan({cls:"co-index-meta",text:"共享分析"});
         if(entry.status)styleStatus(heading.createSpan(),entry.status);
         if(node.linkError)heading.createSpan({cls:"co-index-unlinked",text:node.linkError});
@@ -97,12 +100,12 @@ export class IndexModal extends CodeOutlineModal {
         }
       }
     };
-    input.oninput=render;
+    input.oninput=()=>{edits++;render();};
     if(filter)filter.onchange=render;
     if(work)work.onchange=render;
     input.onkeydown=e=>{
       if(e.isComposing)return;
-      if(e.key==="Enter"&&rows.length){e.preventDefault();rows[0].click();}
+      if(e.key==="Enter"&&rows.length){e.preventDefault();if(this.definitions&&rows.length>1)rows[0].focus();else rows[0].click();}
       if(e.key==="ArrowDown"&&rows.length){e.preventDefault();rows[0].focus();}
     };
     results.onkeydown=e=>{

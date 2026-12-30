@@ -1,3 +1,5 @@
+import {definitionTitle} from "./vault-index";
+import {methodHelp,sourceDefinitions,uniqueRustDefinition} from "./definition-search";
 import {Notice} from "obsidian";
 import {declaration,type Declaration} from "./declarations";
 import {groupId} from "./archive";
@@ -61,7 +63,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       if(p.other.length){
         const external=select("other",p.other.some(n=>n.shared)?"该区间已有共享分析":"其他笔记有相同区间");
         option(external,"继续归档，不改动其他笔记","");
-        p.other.forEach((n,i)=>option(external,(n.shared?"引用共享分析 "+label(n.entry.ref)+" · ":"仅复用 ")+n.path+" · "+n.entry.title,String(i)));
+        p.other.forEach((n,i)=>option(external,(n.shared?"引用共享分析 "+label(n.entry.ref)+" · ":"仅复用 ")+n.path+"#^"+n.entry.id+" · "+definitionTitle(n.entry)+" · "+n.entry.ref.path+" "+label(n.entry.ref),String(i)));
       }
       if(p.paths.length>1){
         const dest=select("path","目标笔记");
@@ -75,7 +77,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         const duplicate=select("duplicate","已有记录 · 新注释将追加到详情");
         duplicateRow=duplicate.parentElement!;
         if(exact.length>1)option(duplicate,"请选择记录","");
-        for(const e of exact)option(duplicate,p.path+" · "+e.ref.sha.slice(0,8)+" · "+e.title+" · "+label(e.ref)+" · "+(e.note||e.id),e.id);
+        for(const e of exact)option(duplicate,p.path+" · "+e.ref.sha.slice(0,8)+" · "+definitionTitle(e)+" · "+label(e.ref)+" · "+e.id+(e.note?" · "+e.note:""),e.id);
         if(canLink) {
           const annotation=select("annotation","简注保存到");
           option(annotation,"追加到原分析","source");
@@ -122,6 +124,11 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       ctx.check?.(link);
       const other=choice("other");
       if(ctx.bind&&(value.kind!=="function"||other&&plan.other[Number(other)].entry.kind!=="function"))throw Error("请选择函数定义。");
+      if(ctx.bind&&!other&&/\.rs$/i.test(value.ref.path)){
+        const {lines,rustAmbiguous}=plan.analysis;
+        if(!lines||rustAmbiguous||!uniqueRustDefinition(value.ref,sourceDefinitions(value.ref,lines),[]))
+          throw Error(methodHelp);
+      }
       const localNote=choice("annotation")==="link"?value.note:"";
       if(localNote){
         if(!link||!source||plan.path===ctx.origin)throw Error("请在其他笔记选择插入引用。");
@@ -130,8 +137,10 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       if(other&&value.classMembers?.length)throw Error("仅复用不会写入拆分的成员。请改选继续归档。");
       if(other && (value.note||value.detail||value.lineNotes.size||value.fields?.length))
         throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
+      const generation=token;
       const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,
         {bind:plan.path===ctx.origin?ctx.bind:undefined,parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice});
+      if(other&&(generation!==token||ref()?.url!==value.ref.url))return;
       const reopen=!link&&!again&&!!declaration(node.entry)&&plan.analysis.tree.byId.has(node.entry.id);
       close();ctx.done(node,link,again,reopen,localNote);
     }catch(e){new Notice(String(e));}

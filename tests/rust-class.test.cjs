@@ -425,8 +425,8 @@ test("permalink structure and constant suggestions use their Rust scope and resp
 const traitPair=["trait A { fn run(); }","trait B { fn run(); }","struct Vm;",
   "impl A for Vm { fn run() {} } impl B for Vm { fn run() {} }"];
 const pairNames=["<crate::Vm as A>::run()","<crate::Vm as B>::run()"];
-async function pairForm(t,source=traitPair,doc=""){
-  const range=ref((source.length-1)+"-L"+source.length);
+async function pairForm(t,source=traitPair,doc="",end=source.length){
+  const range=ref((end-1)+"-L"+end);
   const env=setup(t,doc,range.url),{p,view,tree}=env;
   host.requestUrl=async()=>({status:200,text:source.join("\n")});
   if(doc){
@@ -556,3 +556,107 @@ test("same-line Rust archive rechecks split evidence against the destination pre
   const dest=moved.edits.find(e=>e.path==="B.md");
   assert.deepEqual(api.parseEntries(dest.after).slice(2).map(e=>e.rustMethod),pairNames);
 });
+
+const linkLines=[...traitPair,"fn caller() {","    <Vm as B>::run();","}"];
+const caller=["- [caller()]("+ref("5-L7").url+") <!-- co-type function --> ^co-caller",
+  "  - ["+pairNames[1]+"]("+ref(6).url+") 调用说明 <!-- co-type call --> ^co-site"].join("\n");
+async function linkPair(t,{both=false,rename=false,none=false}={}){
+  const first=await pairForm(t,linkLines,"",4);
+  if(!both)first.boxes[2].click();
+  if(none)first.boxes[1].click();
+  save();await tick();
+  const a=first.tree().nodes[2]?.entry;
+  if(!none)assert.equal(a.rustMethod,pairNames[0]);
+  if(rename){
+    first.p.edit(first.view,a);await tick();
+    q(title).value=pairNames[1];q(title).dispatchEvent(new window.Event("input"));save();await tick();
+  }
+  const before=first.tree().text+"\n\n"+caller;
+  const env=setup(t,before,ref(4).url);
+  host.requestUrl=async({url})=>({status:200,text:url.includes("/git/trees/")?'{"tree":[]}':linkLines.join("\n")});
+  const call=env.tree().byId.get("co-site").entry;
+  const show=async()=>{
+    env.p.linkDefinition(env.view,call);await tick();
+    return q(".co-definition-input");
+  };
+  return {...env,call,show,a,before};
+}
+function enterLink(input,value){
+  input.value=value;input.dispatchEvent(new window.Event("input"));
+}
+for(const action of ["click","repeat","Enter","rename","empty"]){
+  test("F6-R1 ambiguous permalink keeps input, target and history: "+action,async t=>{
+    const {view,tree,show,before}=await linkPair(t,{rename:action==="rename",none:action==="empty"});
+    const input=await show(),button=q(".co-definition-modal .mod-cta");
+    enterLink(input,ref(4).url);
+    const submit=()=>action==="Enter"?input.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter"})):button.click();
+    submit();
+    if(action!=="click"){submit();await tick();submit();}
+    await tick();
+    const target=tree().byId.get("co-site").entry.target;
+    assert.deepEqual({input:input.value,target,open:input.isConnected},{input:ref(4).url,target:undefined,open:true});
+    assert.equal(tree().text,before);assert(!undo(view));
+    assert.match(q(".co-definition-modal").textContent,/Class/);
+  });
+}
+test("F6-R1 same-file B lookup cannot turn a renamed A into B",async t=>{
+  const {show,tree,before}=await linkPair(t,{rename:true});
+  const input=await show();
+  q(".co-local-definition").click();await tick();
+  const button=q(".co-definition-modal .mod-cta");
+  button.click();button.click();await tick();
+  assert.equal(tree().text,before);assert.doesNotMatch(input.value,/\[\[/);
+  assert.match(q(".co-definition-modal").textContent,/Class/);
+});
+test("F6-R1 repository offers A only under impl A, never B or declarations",async t=>{
+  const {show,a}=await linkPair(t,{rename:true});
+  await show();await q(".co-repo-search").onclick();
+  const rows=[...document.querySelectorAll(".co-repo-hit")];
+  assert.equal(rows.length,4);
+  const row=name=>rows.find(r=>r.querySelector("summary").textContent.includes(name));
+  assert.equal(row("impl B").querySelectorAll(".co-repo-reuse,.co-repo-pick").length,0);
+  assert.match(row("impl B").textContent,/Class/);
+  for(const name of ["trait A","trait B"])assert(!row(name).querySelector(".co-repo-reuse"));
+  const reuse=row("impl A").querySelector(".co-repo-reuse");
+  for(const s of [pairNames[0],pairNames[1],a.id])assert(reuse.textContent.includes(s),s);
+});
+test("F6-R1 deep B lookup excludes renamed A",async t=>{
+  const {p,view,call,before}=await linkPair(t,{rename:true});
+  await p.deep(view,call);await tick();
+  assert.equal(document.querySelectorAll(".co-index-result").length,0);
+  assert.equal(view.state.doc.toString(),before);
+  assert.match(document.body.textContent+" "+warnings.at(-1),/Class/);
+});
+test("F6-R1 explicit B block resolves by its actual method after reopening",async t=>{
+  const {show,view,tree,before}=await linkPair(t,{both:true,rename:true});
+  const b=tree().nodes.find(n=>n.entry.rustMethod===pairNames[1]).entry;
+  enterLink(await show(),"[[#^"+b.id+"]]");
+  q(".co-definition-modal .mod-cta").click();await tick();
+  const entries=api.parseEntries(tree().text),target=entries.find(e=>e.id==="co-site").target;
+  assert.equal(entries.find(e=>"#^"+e.id===target).rustMethod,pairNames[1]);
+  assert(undo(view));assert.equal(tree().text,before);assert(redo(view));
+  assert.equal(tree().byId.get("co-site").entry.target,target);
+});
+
+for(const route of ["link","deep"]){
+  test("F6-R1 "+route+" accepts a display-only rename of a same-note target",async t=>{
+    const {view,tree,show,p,call}=await linkPair(t,{both:true});
+    const b=tree().nodes.find(n=>n.entry.rustMethod===pairNames[1]).entry;
+    let submit;
+    if(route==="link"){
+      const input=await show();enterLink(input,ref(4).url);
+      [...document.querySelectorAll(".co-definition-match")].find(e=>e.textContent.includes(b.id)).click();
+      submit=q(".co-definition-modal .mod-cta");
+    }else{
+      await p.deep(view,call);await tick();submit=q(".co-index-result");
+    }
+    const from=tree().text.indexOf(pairNames[1],b.from);
+    view.dispatch({changes:{from,to:from+pairNames[1].length,insert:"改名"}});
+    const changed=tree().text;
+    submit.click();await tick();
+    const entries=api.parseEntries(tree().text),target=entries.find(e=>e.id===call.id).target;
+    const dest=entries.find(e=>"#^"+e.id===target);
+    assert.equal(dest?.rustMethod,pairNames[1]);assert.equal(dest.title,"改名");
+    assert(undo(view));assert.equal(tree().text,changed);
+  });
+}

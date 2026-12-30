@@ -1,13 +1,34 @@
 import {parser as rustParser} from "@lezer/rust";
 import {parser as cParser} from "@lezer/cpp";
-import type {SyntaxNode} from "@lezer/common";
+import type {SyntaxNode,Tree} from "@lezer/common";
 import {requestUrl} from "obsidian";
 import {gitDefinitionFiles} from "./local-git";
 import {fileRange} from "./ranges";
 import {parseRef,type Ref,type SourceStore} from "./source";
+import {ambiguousRustRange,rustFunctionNodes,type MethodEvidence} from "./rust-class";
+import {identicalRange,type IndexedNode} from "./vault-index";
 import {sameRevision} from "./field-access";
 
-export type SourceDefinition={ref:Ref; owner:string; declaration:boolean; preview:string};
+export type SourceDefinition={ref:Ref; owner:string; declaration:boolean; preview:string;
+  qualified?:string; method?:MethodEvidence; needsChoice?:boolean};
+
+export const methodHelp="无法唯一确定 Rust 方法。请选择明确的已有定义，或从 Class 补录对应方法。";
+
+export function matchesDefinition(hit:SourceDefinition,node:IndexedNode){
+  const e=node.entry;
+  if(node.duplicateId||e.unsafeMetadata||!identicalRange(e.ref,hit.ref))return false;
+  if(!/\.rs$/i.test(hit.ref.path))return true;
+  if(hit.declaration||!hit.qualified||e.kind!=="function")return false;
+  return hit.method?e.rustMethod===hit.method.qualified:!hit.needsChoice&&!e.rustMethod;
+}
+
+// A URL carries no syntax position. Even one saved peer requires a choice.
+export function uniqueRustDefinition(ref:Ref,hits:SourceDefinition[],saved:IndexedNode[]){
+  const possible=hits.filter(h=>h.ref.start<=ref.start&&h.ref.end>=ref.end);
+  const hit=possible[0];
+  return !ambiguousRustRange(possible.length,saved.map(n=>n.entry),true)&&
+    !!hit?.qualified&&!hit.needsChoice&&identicalRange(hit.ref,ref)&&saved.every(n=>matchesDefinition(hit,n));
+}
 export function coversCall(ref:Ref,call:Ref){
   return sameRevision(ref,call)&&ref.path===call.path&&ref.start<=call.start&&ref.end>=call.end;
 }
@@ -18,10 +39,13 @@ function header(text:string,node:SyntaxNode){
 
 // Only named function items/declarators qualify. Calls, comments, function pointers
 // and Rust macro token trees must never become definition candidates.
-export function sourceDefinitions(ref:Ref,lines:string[],name:string):SourceDefinition[]{
+export function sourceDefinitions(ref:Ref,lines:string[],name?:string,parsed?:Tree):SourceDefinition[]{
   const text=lines.join("\n"),rust=/\.rs$/i.test(ref.path);
-  if(!text.includes(name))return [];
-  const tree=(rust?rustParser:cParser).parse(text),results:SourceDefinition[]=[];
+  if(name&&!text.includes(name))return [];
+  const tree=parsed??(rust?rustParser:cParser).parse(text),results:SourceDefinition[]=[];
+  const functions=rust?rustFunctionNodes(lines,ref,tree.topNode):undefined;
+  const counts=new Map<string,number>();
+  const errors=new Set<number>();
   const starts=[0];
   for(let i=0;i<lines.length-1;i++)starts.push(starts[i]+lines[i].length+1);
   const line=(offset:number)=>{
@@ -33,6 +57,7 @@ export function sourceDefinitions(ref:Ref,lines:string[],name:string):SourceDefi
     return lo;
   };
   tree.iterate({enter(cursor){
+    if(rust&&cursor.type.isError)errors.add(line(cursor.from));
     if(rust?cursor.name!=="FunctionItem":cursor.name!=="FunctionDefinition"&&cursor.name!=="Declaration")return;
     const node=cursor.node;
     let id:SyntaxNode|null, owner="";
@@ -46,24 +71,33 @@ export function sourceDefinitions(ref:Ref,lines:string[],name:string):SourceDefi
       while(item.getChild("PointerDeclarator"))item=item.getChild("PointerDeclarator")!;
       id=item.getChild("FunctionDeclarator")?.getChild("Identifier")??null;
     }
-    if(!id||text.slice(id.from,id.to).replace(/^r#/,"")!==name)return;
+    const start=line(node.from),end=line(node.to-1);
+    const range=fileRange(ref,start,end);
+    if(rust)counts.set(range.url,(counts.get(range.url)??0)+1);
+    if(!id||name&&text.slice(id.from,id.to).replace(/^r#/,"")!==name)return;
     const body=node.getChild(rust?"Block":"CompoundStatement");
     if(body?text[body.to-1]!=="}":text[node.to-1]!==";")return;
-    const start=line(node.from),end=line(node.to-1);
-    results.push({ref:fileRange(ref,start,end),owner,declaration:!body,
+    const symbol=functions?.get(node.from);
+    results.push({ref:range,owner,declaration:!body,qualified:symbol?.title,method:symbol?.method,
       preview:lines.slice(start-1,Math.min(end,start+8)).join("\n").slice(0,1400)});
   }});
+  if(rust)for(const hit of results){
+    const count=counts.get(hit.ref.url)!;
+    const damaged=errors.has(hit.ref.start)||errors.has(hit.ref.end);
+    hit.needsChoice=damaged||count!==1||!hit.qualified;
+    if(damaged||hit.method?.peers.size!==count)hit.method=undefined;
+  }
   return results;
 }
 
 // A receiver is a ranking hint only. It cannot resolve runtime dispatch.
-export function receiverHint(lines:string[],call:Ref,name:string){
+export function receiverHint(lines:string[],call:Ref,name:string,parsed?:Tree){
   if(!/\.rs$/i.test(call.path)||!/^\w+$/.test(name))return;
   const expr=lines.slice(call.start-1,call.end).join(" ");
   const field=new RegExp("\\bself\\s*\\.\\s*(\\w+)\\s*\\.\\s*"+name+"\\s*\\(").exec(expr)?.[1];
   if(!field)return;
   const text=lines.join("\n"),types=new Set<string>();
-  rustParser.parse(text).iterate({enter(cursor){
+  (parsed??rustParser.parse(text)).iterate({enter(cursor){
     if(cursor.name!=="FieldDeclaration")return;
     const node=cursor.node,id=node.getChild("FieldIdentifier");
     if(!id||text.slice(id.from,id.to)!==field)return;
@@ -97,7 +131,8 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
   if(internal&&!map)throw Error("请先绑定本机 Git 仓库。");
   const rust=/\.rs$/i.test(call.path);
   const lines=await store.get(call).catch(()=>[]);
-  const hint=receiverHint(lines,call,name);
+  const parsed=rust&&lines.length?rustParser.parse(lines.join("\n")):undefined;
+  const hint=receiverHint(lines,call,name,parsed);
   const dir=call.path.slice(0,call.path.lastIndexOf("/")+1);
   const includes=new Set(lines.flatMap(s=>s.match(/^\s*#\s*include\s*[<"]([^>"]+)/)?.[1]??[]));
   const related=new Set<string>();
@@ -144,7 +179,7 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
   };
   const files=[...new Set([...known,...paths])].filter(path=>path!==call.path&&path.includes(filter)&&(rust?/\.rs$/i:/\.[ch]$/i).test(path))
     .map(path=>({path,rank:score(path)})).sort((a,b)=>a.rank-b.rank).map(x=>x.path);
-  const results=call.path.includes(filter)?sourceDefinitions(call,lines,name).filter(hit=>!coversCall(hit.ref,call)):[];
+  const results=call.path.includes(filter)?sourceDefinitions(call,lines,name,parsed).filter(hit=>!coversCall(hit.ref,call)):[];
   let done=0,failed=lines.length?0:1;
   return {source,hint,results,warning,total:files.length,get done(){return done;},get failed(){return failed;},
     async more(active:()=>boolean,progress:()=>void){

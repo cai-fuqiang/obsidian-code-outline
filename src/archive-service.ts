@@ -11,7 +11,7 @@ import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
 import {contains} from "./ranges";
 import type {Ref,SourceStore} from "./source";
-import {identicalRange,type IndexedNode,type VaultIndex} from "./vault-index";
+import {identicalRange,sameIndexedTarget,type IndexedNode,type VaultIndex} from "./vault-index";
 import {checkBlockId,parseEntries} from "./formats";
 
 export type DestinationPlan=Awaited<ReturnType<ArchiveService["prepare"]>>;
@@ -106,9 +106,9 @@ export class ArchiveService {
     const onlyMixed=other.length>0&&other.every(n=>!n.shared&&candidates.has(n.path)&&conflicts.has(n.path));
     return {analysis,path,paths,other,onlyMixed,base,folder,exists:!!file,ambiguous:!chosen&&paths.length>1,offline:!lines};
   }
-  async reuse(node:IndexedNode) {
-    const snapshot=withReuse(await this.index.refresh());
-    const current=snapshot.nodes.find(n=>n.path===node.path&&n.entry.id===node.entry.id&&identicalRange(n.entry.ref,node.entry.ref));
+  async reuse(node:IndexedNode,source?:EditorView) {
+    const snapshot=withReuse(await this.index.refreshForLink(source,node.path));
+    const current=snapshot.nodes.find(n=>sameIndexedTarget(node,n));
     if(!current)throw Error("引用目标已变化，请重新选择。");
     return current;
   }
