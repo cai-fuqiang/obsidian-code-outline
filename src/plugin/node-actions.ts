@@ -1,3 +1,4 @@
+import {copyExcalidraw} from "../excalidraw-card";
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -46,6 +47,10 @@ export function createNodeActions(ctx: Context) {
           return new SplitOutlineModal(ctx.app,ctx.writes.splitContext(view,tree),entry.id).open();
         }
         case "group":return new GroupModal(ctx.app,view,tree,n.entry).open();
+        case "copyExcalidraw":{
+          const path=filePath(view),doc=view.state.doc;
+          return copyExcalidraw(ctx.app,tree,path,n.entry,()=>view.dom.isConnected&&filePath(view)===path&&view.state.doc===doc);
+        }
         case "copyCard":return void copyCard({path:filePath(view),entry:n.entry});
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
         case "access":return ctx.fieldAccess(view,n.entry);

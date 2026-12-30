@@ -1,3 +1,4 @@
+import {cardKind} from "./excalidraw-card";
 import { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { App, editorInfoField, Menu, Notice, setIcon } from "obsidian";
@@ -11,7 +12,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"share"|"shareTree"|"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"|"rustMembers"|"rustConvert"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"}|{type:"convertClass"};
+export type OrderRequest=Move|{type:"share"|"shareTree"|"copyLink"|"copyCard"|"copyExcalidraw"|"associate"|"later"|"incoming"|"group"|"access"|"rustMembers"|"rustConvert"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"}|{type:"convertClass"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -104,6 +105,7 @@ export class OrderControls {
         const copy=new Menu();
         copy.addItem(i=>i.setTitle("普通双链").onClick(()=>run({type:"copyLink"})));
         copy.addItem(i=>i.setTitle("可展开卡片").onClick(()=>run({type:"copyCard"})));
+        if(cardKind(entry))copy.addItem(i=>i.setTitle("Excalidraw 卡片").onClick(()=>run({type:"copyExcalidraw"})));
         copy.showAtMouseEvent(event);
       });
       item("只分享此节点",()=>run({type:"share"}));

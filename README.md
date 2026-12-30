@@ -1,4 +1,4 @@
-# Code Outline 1.14.2
+# Code Outline 1.15.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -25,6 +25,10 @@ In the reader, follow L2418 and L2049, then choose **保存当前阅读路径为
 Source archives are organized by repository and file. Different commits keep separate analyses. A flow is a Markdown list of block links with stable flow and step IDs. The plugin writes flow format v2 and does not migrate older flows on open.
 
 To cite a saved flow in a blog post, place the cursor in a paragraph and run **插入流程引用**. Search for the flow and choose one step, an inclusive range or the entire chain. Click a line number for the call site or a function for its definition. **完整分析** opens the corresponding occurrence in the original flow. **更改引用** changes only this citation. Live Preview and Reading view follow edits to the source flow. With the plugin disabled, the citation remains a link to the flow note.
+
+## Excalidraw cards
+
+Choose **复制… → Excalidraw 卡片** on a function, call site, data structure or Rust class. Functions paste as a name. For a type, choose recorded members or copy only the name. Paste onto an Obsidian Excalidraw canvas with Cmd+V or Ctrl+V. Select one card and run **查看 Excalidraw 卡片详情** to read the current notes and members, then press Esc to return. The editable shapes retain the note link and pinned source URL. The drawing itself stays a snapshot.
 
 ## Floating source navigation
 

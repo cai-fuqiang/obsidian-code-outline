@@ -1,3 +1,4 @@
+import {showCardDetails,drawingView} from "../excalidraw-card";
 import {MethodOrganizationModal} from "../method-organization-modal";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice } from "obsidian";
@@ -31,6 +32,12 @@ export function registerCommands(ctx: Context) {
     return view;
   };
 
+  ctx.addCommand({id:"excalidraw-card-details",name:"查看 Excalidraw 卡片详情",checkCallback:checking=>{
+    if(!drawingView(ctx.app))return false;
+    if(!checking)void showCardDetails(ctx.app,ctx.index,node=>ctx.openIndexed(node))
+      .catch(e=>new Notice(e instanceof Error?e.message:String(e)));
+    return true;
+  }});
   ctx.addCommand({id:"read-note-links",name:"阅读本篇源码引用",callback:()=>{
     const view=active();if(view)ctx.noteLinks(view);
   }});
