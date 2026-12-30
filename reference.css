@@ -146,3 +146,5 @@
 .co-flow-output textarea { min-height:4em; resize:vertical; }
 .co-excerpt-again { padding:0 4px; font-size:var(--font-ui-smaller); }
 .co-excerpt-row[hidden] { display:none; }
+
+.co-ref-step.co-step-selected { outline: 2px solid var(--interactive-accent); background: var(--background-modifier-hover); }

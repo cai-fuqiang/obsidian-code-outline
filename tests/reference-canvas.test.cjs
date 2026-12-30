@@ -152,3 +152,18 @@ test("append requires preview and rejects a changed or open board, then adds onl
   opened=false;await action("预览追加");await action("确认追加");
   assert.equal(writes,1);assert.equal(JSON.parse(raw).nodes.length,1);
 });
+
+test("note export keeps separate scene notes when the same step ID occurs in two flows",async t=>{
+  const {p,open,files,opened}=boardHost(t);
+  const block=id=>["<!-- co-ref flow v=2 id="+id+" -->","- > "+link,"- "+link+" <!-- co-step id=repeat -->",
+    "  > 场景 "+id+" 参见 "+link,"<!-- /co-ref -->"].join("\n");
+  const note=block("one")+"\n"+block("two");
+  open("Two.md",note);
+  p.commands.find(c=>c.id==="references-to-canvas").callback();await wait();
+  byText(document,"生成白板流程图").click();await wait();
+  const {nodes}=JSON.parse(files.get(opened[0]));
+  assert.equal(nodes.length,2);
+  assert.match(nodes[0].text,/场景 one/);assert.match(nodes[1].text,/场景 two/);
+  assert.notEqual(nodes[0].text.match(/co-occurrence \S+/)[0],nodes[1].text.match(/co-occurrence \S+/)[0]);
+  assert.throws(()=>api.noteReferences(note.replace("id=two","id=one"),0,note.length),/ID 重复/);
+});

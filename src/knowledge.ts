@@ -19,7 +19,8 @@ import {label} from "./ranges";
 import {Favorites} from "./organize";
 import {ReferenceCatalog} from "./reference-catalog";
 import {identity,parseIdentity,revision,compare,searchRecord,nodeKind,fileLabels,fileKey,ranked,highlight,type Hit,type RecordData} from "./knowledge-search";
-import type {IndexedNode,IndexSnapshot,VaultIndex} from "./vault-index";
+import {openLocation} from "./flow-navigation";
+import type {IndexedFlow,IndexedNode,IndexSnapshot,VaultIndex} from "./vault-index";
 
 export const KNOWLEDGE_VIEW="code-outline-knowledge";
 type Branch={children:Map<string,Branch>;groups:Map<string,IndexedNode[]>;count:number};
@@ -76,6 +77,13 @@ const iconButton=(host:HTMLElement,icon:string,title:string,action:()=>void)=>{
   setIcon(b,icon);b.onclick=action;
   return b;
 };
+
+const flowKey=(f:IndexedFlow)=>JSON.stringify([f.path,f.id]);
+function matchesFlow(f:IndexedFlow,terms:string[]){
+  if(!terms.length)return true;
+  const text=[f.path,f.title,f.intro,...f.steps.flatMap(l=>[l.alias,l.link,l.node?.entry.title,l.step?.note])].join("\n").toLowerCase();
+  return terms.every(term=>text.includes(term));
+}
 
 export class KnowledgePanel {
   private live=false;
@@ -168,6 +176,17 @@ export class KnowledgePanel {
     const bar=this.tools;
     bar.empty();
     this.typePicker.hidden=!this.source;
+    const flows=this.mode==="flows";
+    this.search.placeholder=flows?"搜索流程、步骤、场景注解…":"搜索节点、路径、注释…";
+    this.picker.hidden=this.filterButton.hidden=flows;
+    if(flows){
+      this.options.hidden=true;
+      this.filterButton.setAttribute("aria-expanded","false");
+      bar.hidden=false;
+      bar.createEl("button",{text:"新建流程笔记"}).onclick=()=>this.library.compose?.();
+      bar.createEl("button",{text:"检查失效引用"}).onclick=()=>this.library.review();
+      return;
+    }
     if(this.source&&!this.query){
       for(const id of ["list","tree","entries"] as const){
         const b=bar.createEl("button",{type:"button",text:id==="list"?"列表":id==="tree"?"目录树":"调用入口",attr:{"aria-pressed":String(id===this.layout)}});
@@ -565,6 +584,53 @@ export class KnowledgePanel {
     this.reveal=id;this.render();
     this.currentRow?.scrollIntoView?.({block:"nearest"});
   }
+  private renderFlows(flows:IndexedFlow[]){
+    const groups=new Map<string,IndexedFlow[]>(),favorites=new Set(this.library.flowList("favorites"));
+    const byKey=new Map<string,IndexedFlow>();
+    for(const f of flows){
+      if(!groups.has(f.path))groups.set(f.path,[]);
+      groups.get(f.path)!.push(f);
+      if(!f.conflict)byKey.set(flowKey(f),f);
+    }
+    const failures=this.snapshot.failed.map(p=>p+(this.snapshot.conflicts?.includes(p)?" 多窗口冲突":" 读取失败"));
+    this.message.textContent=[...failures,flows.length?flows.length+" 个流程":this.query?"没有匹配的流程":"选择源码步骤后保存流程，或先新建一篇笔记。"].join(" · ");
+    const go=(l:LinkRecord)=>void this.library.visitFlow(l).catch(e=>new Notice(String(e)));
+    const shortcut=(keys:Iterable<string>,title:string,icon:string)=>{
+      const list=Array.from(keys,k=>byKey.get(k)).filter((f):f is IndexedFlow=>!!f);
+      if(list.length)this.folder(this.result,"quick:flow:"+icon,title,icon,list.length,false,body=>{
+        for(const f of list)body.createEl("button",{cls:"co-k-node",text:f.title+" · "+f.path+" · L"+f.line})
+          .onclick=()=>go(f.steps[0]);
+      });
+    };
+    shortcut(favorites,"收藏","star");
+    shortcut(this.library.flowList("recent"),"最近访问","history");
+    for(const [path,list] of [...groups].sort(([a],[b])=>compare(a,b))){
+      this.folder(this.result,"flows:"+path,path,"list-tree",list.length,!!this.query||groups.size===1,body=>{
+        for(const f of list){
+          const key=flowKey(f),bad=f.steps.filter(l=>l.error).length;
+          const row=body.createDiv("co-k-flow-title");
+          const title=row.createEl("button",{cls:"co-k-node",text:f.title+" · "+f.steps.length+" 步 · L"+f.line+(bad&&!f.conflict?" · "+bad+" 处失效":"")});
+          if(f.conflict){
+            title.disabled=true;
+            body.createDiv({text:f.conflict}).addClass("co-k-owner");
+            continue;
+          }
+          title.onclick=()=>go(f.steps[0]);
+          iconButton(row,"star",favorites.has(key)?"取消收藏流程":"收藏流程",()=>this.library.starFlow(key))
+            .setAttribute("aria-pressed",String(favorites.has(key)));
+          if(f.intro)body.createDiv({cls:"co-k-owner",text:f.intro});
+          for(const l of f.steps){
+            const step=l.step!;
+            const button=body.createEl("button",{cls:"co-k-node co-k-step",text:step.ordinal+". "+(l.alias.slice(1)||l.node?.entry.title||l.link)+
+              (l.error?" · "+l.error:"")+(step.note?" · "+step.note:"")});
+            button.style.paddingInlineStart=(10+Math.min(step.depth,5)*10)+"px";
+            button.title=(l.node?.entry.title||l.link)+" · L"+l.line;
+            button.onclick=()=>go(l);
+          }
+        }
+      });
+    }
+  }
   render(){
     if(!this.live)return;
     if(this.version&&![...this.picker.options].some(o=>o.value===this.version))
@@ -587,7 +653,7 @@ export class KnowledgePanel {
     catch{this.favorites.clear();warning="收藏读取失败 · ";}
     const terms=this.query.toLowerCase().split(/\s+/).filter(Boolean);
     const records=this.records.filter(r=>(!this.version||r.revision===this.version)&&matchesWork(r.node.entry,this.status,r.node.linkError));
-    // The other four tabs retain their literal search, regardless of the active tab.
+    const flows=(this.snapshot.flows||[]).filter(f=>matchesFlow(f,terms));
     const base=(terms.length?records.filter(r=>terms.every(term=>r.fields.some(f=>f.lower.includes(term)))):records).map(r=>r.node);
     const scoped=this.kind?records.filter(r=>r.kind===this.kind):records;
     const hits=this.query?ranked(scoped,terms,this.favorites,this.library.recent):undefined;
@@ -610,7 +676,7 @@ export class KnowledgePanel {
     const topics=new Map<string,LinkRecord[]>();
     const query=this.query.toLowerCase();
     for(const l of this.snapshot.links||[]){
-      if(l.owner||l.kind==="字段")continue;
+      if(l.step||l.owner||l.kind==="字段")continue;
       if(!l.node){
         if(this.version||this.status!=="all"||!(l.source+" "+l.link+l.alias).toLowerCase().includes(query))continue;
       }else if(!matches.has(l.node)){
@@ -625,14 +691,19 @@ export class KnowledgePanel {
       tree:hits?hits.map(hit=>hit.record.node):entryLayout?entryLayout.functions.filter(n=>catalogue.has(n)):[...matching.keys()],
       recent,pending:base.filter(n=>matchesWork(n.entry,"pending",n.linkError)),question:base.filter(n=>n.entry.status==="question")
     };
-    for(const [name,text] of [["tree","源码"],["topics","专题"],["recent","最近"],["pending","待办"],["question","疑问"]]){
-      const b=this.filters.createEl("button",{type:"button",text:text+" "+(name==="topics"?topics.size:views[name].length)});
+    for(const [name,text] of [["tree","源码"],["flows","流程"],["topics","专题"],["recent","最近"],["pending","待办"],["question","疑问"]]){
+      const b=this.filters.createEl("button",{type:"button",text:text+" "+(name==="flows"?flows.length:name==="topics"?topics.size:views[name].length)});
       b.dataset.mode=name;
       b.setAttribute("aria-pressed",String(this.mode===name));
       b.onclick=()=>{this.mode=name;this.selected=0;this.render();};
     }
     const rows=views[this.mode];
     const failed=this.snapshot.failed.length;
+    if(this.mode==="flows"){
+      this.renderFlows(flows);
+      result.scrollTop=scroll;
+      return;
+    }
     if(this.mode==="topics"){
       this.message.textContent=(failed?failed+" 篇读取失败 · ":"")+
         (topics.size?topics.size+" 篇引用笔记":"在正文中引用源码节点后，笔记会在这里显示。");
@@ -725,7 +796,7 @@ export class KnowledgeLibrary {
   private key:string;
   readonly entries:EntryService;
   constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>,
-    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>){
+    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void){
     this.entries=new EntryService(app,index,navigate??(request=>open(request.node)));
     this.entries.listeners.add(()=>this.panels.forEach(p=>void p.reload()));
     favorites.onChange=()=>this.panels.forEach(panel=>panel.render());
@@ -735,6 +806,39 @@ export class KnowledgeLibrary {
       const ids:unknown=JSON.parse(readState(window.localStorage,this.key)||"[]");
       if(Array.isArray(ids))this.recent=ids.filter(id=>typeof id==="string").slice(0,30);
     }catch{/* keep this session in memory */}
+  }
+  flowList(kind:"favorites"|"recent"):string[]{
+    try{
+      const keys=JSON.parse(this.preference("flows:"+kind)||"[]");
+      if(Array.isArray(keys))return keys.filter(k=>typeof k==="string");
+    }catch{/* damaged local state */}
+    return [];
+  }
+  private saveFlows(kind:"favorites"|"recent",keys:string[]){
+    this.save("flows:"+kind,JSON.stringify([...new Set(keys)]));
+    this.panels.forEach(panel=>panel.render());
+  }
+  starFlow(key:string){
+    const keys=this.flowList("favorites");
+    this.saveFlows("favorites",keys.includes(key)?keys.filter(k=>k!==key):[key,...keys]);
+  }
+  async visitFlow(l:LinkRecord){
+    await openLocation(this.app,l);
+    const key=JSON.stringify([l.source,l.step!.flow.id]);
+    this.saveFlows("recent",[key,...this.flowList("recent").filter(k=>k!==key)].slice(0,30));
+  }
+  renameFlows(old:string,path:string){
+    for(const kind of ["favorites","recent"] as const){
+      const keys=this.flowList(kind);
+      const next=keys.map(key=>{
+        try{
+          const [from,id]=JSON.parse(key);
+          if(from===old||from.startsWith(old+"/"))return JSON.stringify([path+from.slice(old.length),id]);
+        }catch{/* ignore malformed key */}
+        return key;
+      });
+      if(next.some((v,i)=>v!==keys[i]))this.saveFlows(kind,next);
+    }
   }
   openTopic(path:string){
     const file=this.app.vault.getFileByPath(path);

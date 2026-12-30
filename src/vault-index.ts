@@ -30,7 +30,8 @@ export function indexedEntries(path:string,text:string):IndexedNode[]{
     return node;
   });
 }
-export type IndexSnapshot = { requestedText?:string; nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
+export type IndexedFlow=NonNullable<LinkRecord["step"]>["flow"]&{path:string;steps:LinkRecord[]};
+export type IndexSnapshot = { flows?:IndexedFlow[]; requestedText?:string; nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
 type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
@@ -60,11 +61,13 @@ export function incomingNodes(nodes:IndexedNode[],path:string,id:string,resolve:
 /** Disposable in-memory cache; only Markdown is authoritative. No source downloads. */
 export class VaultIndex {
   private cache=new Map<string,CachedNote>();
+  // CodeMirror documents are immutable. A rename still requires new source paths.
+  private editors=new WeakMap<EditorView["state"]["doc"],{path:string;note:CachedNote}>();
   private generation=0;
   private tail:Promise<unknown>=Promise.resolve();
   constructor(private app:App){}
   invalidate(path:string) {this.cache.delete(path);this.generation++;}
-  clear(){this.cache.clear();this.generation++;}
+  clear(){this.cache.clear();this.editors=new WeakMap();this.generation++;}
   refresh(current?:EditorView,requestedPath?:string):Promise<IndexSnapshot> {
     const task=this.tail.then(()=>this.read(current,requestedPath));
     this.tail=task.catch(()=>{});
@@ -72,7 +75,8 @@ export class VaultIndex {
   }
   private async read(current?:EditorView,requestedPath?:string):Promise<IndexSnapshot> {
     const links:LinkRecord[]=[];
-    const result:IndexSnapshot={nodes:[],failed:[],links};
+    const flows:IndexedFlow[]=[];
+    const result:IndexSnapshot={nodes:[],failed:[],links,flows};
     const scan=(path:string,text:string,stamp=""):CachedNote=>{
       if(path===requestedPath)result.requestedText=text;
       const entries=indexedEntries(path,text);
@@ -81,21 +85,44 @@ export class VaultIndex {
     const append=(note:CachedNote)=>{
       // Resolution and call diagnostics belong to this snapshot, not to the cache.
       for(const n of note.entries)result.nodes.push(n.entry.kind==="call"?{...n}:n);
-      for(const l of note.links)links.push({...l,path:l.file?
-        this.app.metadataCache?.getFirstLinkpathDest(l.file,l.source)?.path:l.source});
+      let current:IndexedFlow|undefined;
+      for(const l of note.links){
+        const record:LinkRecord={...l,path:l.file?
+          this.app.metadataCache?.getFirstLinkpathDest(l.file,l.source)?.path:l.source};
+        links.push(record);
+        if(!l.step)continue;
+        const {flow}=l.step;
+        if(current?.from!==flow.from){
+          current={...flow,path:l.source,steps:[]};
+          flows.push(current);
+        }
+        current.steps.push(record);
+      }
     };
-    const live=new Map<string,string>();
+    const live=new Map<string,EditorView["state"]["doc"]>();
+    const appendEditor=(path:string,doc:EditorView["state"]["doc"])=>{
+      const cached=this.editors.get(doc);
+      if(cached?.path===path){
+        if(path===requestedPath)result.requestedText=doc.toString();
+        append(cached.note);
+      }else{
+        const note=scan(path,doc.toString());
+        this.editors.set(doc,{path,note});
+        append(note);
+      }
+    };
     const conflicts=new Set<string>();
     const capture=(cm?:EditorView)=>{
       const path=cm?.state.field(editorInfoField,false)?.file?.path;
       if(!path||!cm?.dom.isConnected||conflicts.has(path))return;
-      const text=cm.state.doc.toString();
-      if(live.has(path)&&live.get(path)!==text){
+      const doc=cm.state.doc,prior=live.get(path);
+      if(prior&&prior!==doc&&!prior.eq(doc)){
         conflicts.add(path);(result.conflicts??=[]).push(path);live.delete(path);result.failed.push(path);
-      }else live.set(path,text);
+      }else live.set(path,doc);
     };
     for(const leaf of this.app.workspace.getLeavesOfType?.("markdown")||[]) {
-      capture((leaf.view as unknown as {editor?:{cm?:EditorView}}).editor?.cm);
+      const view=leaf.view as unknown as {getMode?:()=>string;editor?:{cm?:EditorView}};
+      if(view.getMode?.()!=="preview")capture(view.editor?.cm);
     }
     capture(current);
     const files=this.app.vault?.getMarkdownFiles()||[];
@@ -104,7 +131,7 @@ export class VaultIndex {
     for(const file of files) {
       const path=file.path;
       if(conflicts.has(path))continue;
-      if(live.has(path)){append(scan(path,live.get(path)!));live.delete(path);continue;}
+      if(live.has(path)){appendEditor(path,live.get(path)!);live.delete(path);continue;}
       const stamp=`${file.stat.mtime}:${file.stat.size}`;
       const cached=this.cache.get(path);
       if(path!==requestedPath&&cached?.stamp===stamp){append(cached);continue;}
@@ -115,12 +142,13 @@ export class VaultIndex {
         append(entries);
       } catch {result.failed.push(path);this.cache.delete(path);}
     }
-    for(const [path,text] of live)append(scan(path,text));
+    for(const [path,doc] of live)appendEditor(path,doc);
     const byKey=new Map(result.nodes.map(n=>[n.path+"#^"+n.entry.id,n]));
     const failed=new Set(result.failed);
     for(const l of links){
       const target=l.path?byKey.get(l.path+"#^"+l.id):undefined;
-      if(l.path&&failed.has(l.path))l.error="读取失败";
+      if(l.step?.flow.conflict)l.error=l.step.flow.conflict;
+      else if(l.path&&failed.has(l.path))l.error="读取失败";
       else if(!target)l.error="目标缺失";
       else if(target.duplicateId)l.error="块 ID 重复";
       else if(l.kind==="调用点"&&!definitionNode(target.entry))l.error="目标不是函数定义";

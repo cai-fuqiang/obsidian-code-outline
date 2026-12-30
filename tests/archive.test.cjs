@@ -211,8 +211,8 @@ test('a moved archive wins, fork and directory clashes stop, retries insert only
   files.delete('Conflict');
   const line={line:0,ch:0};
   p.active.editor={cm:v,getCursor:()=>line,getValue:()=>'',getLine:()=>'',replaceRange:insert=>v.dispatch({changes:{from:0,insert}})};
-  await api.retryLink(p.app,node);assert.equal(texts.get(path),before);
-  assert.equal(v.state.doc.toString(),api.blockLink(path,node.entry));
+  await api.retryLink(p.app,node,"只在正文");assert.equal(texts.get(path),before);
+  assert.equal(v.state.doc.toString(),api.blockLink(path,node.entry)+" 只在正文");
   const moved='Moved/Other.md';files.set(moved,{...files.get(path),path:moved});files.delete(path);
   texts.set(moved,before);texts.delete(path);
   assert.equal((await p.archives.prepare(ref(6))).path,moved);
@@ -251,7 +251,7 @@ test("topic cards and excerpts contribute exactly one link per occurrence and no
   const topic=["<!-- co-ref card v=1 -->","[[Code/Caller#^co-call|调用]]","<!-- /co-ref -->",
     "<!-- co-ref flow v=2 id=flow-test -->","- [[Code/Caller#^co-call|调用]] <!-- co-step id=s1 -->","- [[Def#^co-lock|父锁]] <!-- co-step id=s2 -->","<!-- /co-ref -->"].join("\n");
   const links=api.linksIn(topic,"Topic.md",p=>p+".md");
-  assert.deepEqual(links.map(l=>[l.kind,l.id,l.line]),[["链接","co-call",2],["链接","co-call",5],["链接","co-lock",6]]);
+  assert.deepEqual(links.map(l=>[l.kind,l.id,l.line]),[["链接","co-call",2],["流程步骤","co-call",5],["流程步骤","co-lock",6]]);
   assert.equal(links.filter(l=>l.path==="Code/Caller.md").length,2);
   assert.equal(api.parseEntries(topic).length,0);assert.equal(api.accesses(topic).length,0);
 });

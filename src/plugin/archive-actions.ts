@@ -51,7 +51,7 @@ export function createArchiveActions(ctx: Context) {
           source.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
         }catch{failed=true;}
       }
-      archiveNotice(node,open,failed?()=>void retryLink(ctx.app,node).catch(e=>new Notice(String(e))):undefined);
+      archiveNotice(node,open,failed?()=>void retryLink(ctx.app,node,note).catch(e=>new Notice(String(e))):undefined,note);
       if(reopen&&!after)open();
       after?.(node);
       if(again&&!failed)window.setTimeout(()=>archiveOnly(view),0);

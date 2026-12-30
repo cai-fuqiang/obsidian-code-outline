@@ -86,6 +86,7 @@ export function createWorkspace(ctx: Context) {
       invalidate(old);
       invalidate(file.path);
       ctx.sharing.rename(old, file.path);
+      ctx.library.renameFlows(old,file.path);
     }));
   }
 

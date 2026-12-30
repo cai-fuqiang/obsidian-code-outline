@@ -15,10 +15,8 @@ import {parseRef} from "./source";
 type Options={compose?:boolean;stash?:ExcerptBasket;existing?:boolean;share?:(items:Choice[])=>void;index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
 type Format="existing"|"copy"|"insert"|"canvas"|"summary"|"append";
 
-function outputPath(app:App,source:string,format:"canvas"|"summary"){
-  const canvas=format==="canvas";
-  const name=source.replace(/\.md$/i,"")+(canvas?" - 源码流程图":" - 流程总结");
-  const ext=canvas?".canvas":".md";
+function canvasPath(app:App,source:string){
+  const name=source.replace(/\.md$/i,"")+" - 源码流程图",ext=".canvas";
   let path=name+ext;
   for(let i=2;app.vault.getAbstractFileByPath?.(path);i++)path=name+" "+i+ext;
   return path;
@@ -248,7 +246,7 @@ export class ExcerptModal extends CodeOutlineModal {
       button?.scrollIntoView?.({block:"nearest"});
     }
     const source="path" in this.options?this.options.path:rows[0]?.item.node.path;
-    const paths={summary:"",canvas:source?outputPath(this.host,source,"canvas"):""};
+    const paths={summary:"",canvas:source?canvasPath(this.host,source):""};
     const blocked=!rows.length||rows.some(r=>r.error);
     if(source||options){
       const hints=root.createDiv("co-basket-target");
@@ -321,7 +319,7 @@ export class ExcerptModal extends CodeOutlineModal {
           await navigator.clipboard.writeText(flowText(steps,output.intro));
           if(this.live){new Notice("已复制摘录，请粘贴到专题笔记空行。");this.close();}
         }else if(format==="canvas"||format==="summary"){
-          if(paths[format]!== (format==="summary"?output.path():outputPath(this.host,source!,format))){
+          if(paths[format]!== (format==="summary"?output.path():canvasPath(this.host,source!))){
             new Notice("目标文件已存在，请核对新路径。");await this.render();return;
           }
           const content=format==="canvas"?JSON.stringify(board(),null,2):output.content(steps);
@@ -335,7 +333,7 @@ export class ExcerptModal extends CodeOutlineModal {
           await open();
         }
       }catch(e){
-        const error={existing:"未能加入流程",append:"未能追加白板",canvas:"未能创建白板",summary:"未能新建总结笔记",copy:"未能复制",insert:"未能插入"};
+        const error={existing:"未能加入流程",append:"未能追加白板",canvas:"未能创建白板",summary:"未能新建流程笔记",copy:"未能复制",insert:"未能插入"};
         if(this.live)new Notice(error[format]+"，已保留选择。"+String(e));
       }finally{
         this.busy=false;preview.inert=false;

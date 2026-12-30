@@ -5,16 +5,7 @@ import type {LinkRecord} from "./vault-links";
 import type {VaultIndex} from "./vault-index";
 import {repairLink} from "./note-links";
 
-export function linkLocation(app:App,root:HTMLElement,l:LinkRecord){
-  const b=root.createEl("button",{type:"button",cls:"co-link-location",
-    text:l.source+" · L"+l.line+" · "+l.kind+" · "+(l.node?.entry.title||l.link)});
-  b.onclick=()=>{
-    const file=app.vault.getFileByPath(l.source);
-    if(!file){new Notice("笔记已移动，请重新检查。");return;}
-    void app.workspace.getLeaf("tab").openFile(file,{active:true,eState:{line:l.line-1}}).catch(e=>new Notice(String(e)));
-  };
-  return b;
-}
+import {linkLocation} from "./flow-navigation";
 
 /** Each repair acts on one exact occurrence, never a global search/replace. */
 export class BrokenLinksModal extends CodeOutlineModal {
@@ -42,7 +33,7 @@ export class BrokenLinksModal extends CodeOutlineModal {
         const go=linkLocation(this.host,row,l);
         go.addEventListener("click",()=>this.close());
         row.createSpan({text:l.error});
-        if(l.error==="读取失败")continue;
+        if(l.step?.flow.conflict||l.error==="读取失败")continue;
         if(l.kind==="字段"){row.createSpan({text:"在来源节点的「关联字段」中修复"});continue;}
         row.createEl("button",{text:"修复"}).onclick=async()=>{
           try{

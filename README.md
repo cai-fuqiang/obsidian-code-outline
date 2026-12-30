@@ -1,4 +1,4 @@
-# Code Outline 1.7.0
+# Code Outline 1.8.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -13,8 +13,16 @@ Code Outline helps you read source code and write notes alongside it in Obsidian
    https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1656
    ```
 
-3. Click **选择当前函数** (Select current function). The preview should highlight lines 1656–1702 of `lookup_fast()`. Add a note, choose where to save it, and click **保存** (Save).
+3. Click **选择当前函数** (Select current function). The preview should highlight lines 1656–1702 of `lookup_fast()`. Add a note, review the archive path and choose whether to insert a block link, and click **保存** (Save).
 4. To explore a complete call chain, copy [VFS-Call-Chain.md](examples/VFS-Call-Chain.md) into your vault. Hover over the first line range and click the book icon to open the reader.
+
+## Trace two scenarios through one source file
+
+Copy [Code](examples/Code), [Flows](examples/Flows) and [VFS-缓存查找.md](examples/VFS-缓存查找.md) into the root of an empty vault, preserving paths. Open the topic and follow the two links. Both routes use the same three definitions in [namei.c.md](examples/Code/linux/fs/namei.c.md). One returns a validated cache entry. The other takes the slow path.
+
+In the reader, follow L2418 and L2049, then choose **保存当前阅读路径为流程**. Review the call sites and definitions before saving. **新建流程笔记** starts a new scenario. **加入已有流程** adds selected steps to a note. Each occurrence owns its own notes. Use **打开源码知识库 → 流程** to search scenarios, or **查看反向引用 → 全部引用** on a node to find an exact step.
+
+Source archives are organized by repository and file. Different commits keep separate analyses. A flow is a Markdown list of block links with stable flow and step IDs. The plugin writes flow format v2 and does not migrate older flows on open.
 
 ## Reading and annotating code
 

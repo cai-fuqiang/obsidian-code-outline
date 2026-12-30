@@ -3,7 +3,7 @@ import { Notice } from "obsidian";
 import { coversCall } from "../definition-search";
 import { DefinitionModal, filePath, localCallDefinitions } from "../definitions";
 import { IndexModal } from "../index-modal";
-import { linkLocation } from "../link-report";
+import { linkLocation } from "../flow-navigation";
 import { OutlineModal, type FormValue } from "../modal";
 import type { Entry } from "../outline";
 import { fileRange } from "../ranges";
@@ -22,7 +22,7 @@ export function createDefinitions(ctx: Context) {
     const within=ctx.reader?.view===view?ctx.reader:undefined;
     const modal=new IndexModal(ctx.app,"谁引用了它 · "+entry.title,async()=>{
       const current=ctx.tree(view).byId.get(entry.id)?.entry;
-      if(!current || !definitionNode(current) || current.ref.url!==entry.ref.url)throw Error("定义节点已变化，请重新选择。");
+      if(!current || filePath(view)!==path || current.ref.url!==entry.ref.url)throw Error("源码节点已变化，请重新选择。");
       const snapshot=await ctx.index.refresh(view);
       return {...snapshot,nodes:ctx.index.incoming(snapshot,path,entry.id)};
     },node=>ctx.openIndexed(node,view,within),"",false,undefined,undefined,undefined,{
@@ -47,6 +47,7 @@ export function createDefinitions(ctx: Context) {
             if(!links.length)all.createDiv({text:"没有找到引用。"});
           }catch(e){all.textContent=String(e);}
         };
+        if(!definitionNode(entry))queueMicrotask(()=>notes.click());
       }
     });
     modal.open();

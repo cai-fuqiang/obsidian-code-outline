@@ -5,17 +5,27 @@ import {sameRevision} from "./field-access";
 import {literalLines,parseEntries} from "./formats";
 import {targetParts} from "./kinds";
 import {label} from "./ranges";
-import {parseReferences} from "./reference-format";
+import {parseReferences,type ReferenceLink} from "./reference-format";
 import type {ReferenceCatalog} from "./reference-catalog";
 import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
 /** One occurrence per link. Keep a second call to the same function visible. */
-export function noteReferences(text:string,from:number,to:number){
+export function canvasNote(path:string,flow:string,l:ReferenceLink){
+  const key=encodeURIComponent(JSON.stringify([path,flow,l.id])).replaceAll("-","%2D");
+  return "<!-- co-occurrence "+key+" -->"+(l.context?.markdown?"\n"+l.context.markdown:"");
+}
+export function noteReferences(text:string,from:number,to:number,path="",notes:(string|undefined)[]=[]){
   const skip=literalLines(text),entries=parseEntries(text);
   const result:string[]=[];
   // Links in the summary author's prose are not additional flow steps.
+  const steps=new Map<number,string>();
   const contexts=parseReferences(text).flatMap(block=>{
+    if(block.id)for(const l of block.links){
+      if(l.from<from||l.to>to)continue;
+      if(block.conflict)throw Error(block.conflict);
+      steps.set(l.from,canvasNote(path,block.id,l));
+    }
     const spans=block.context?[{from:block.from,to:block.context.to}]:[];
     for(const link of block.links)if(link.context)spans.push({from:link.to,to:link.context.to});
     return spans;
@@ -28,7 +38,7 @@ export function noteReferences(text:string,from:number,to:number){
     while(offset<l.from)if(text[offset++]==="\n")line++;
     while(entry<entries.length&&entries[entry].to<=l.from)entry++;
     if(skip.has(line)||entries[entry]?.from<=l.from)continue;
-    result.push(l.link);
+    result.push(l.link);notes.push(steps.get(l.from));
   }
   return result;
 }
@@ -73,7 +83,7 @@ export function extendCanvas(raw:string,flow:CanvasData){
     if(n.type!=="text"||typeof n.text!=="string")return;
     const link=wikiLinks(n.text)[0]?.link;
     const url=n.text.match(/\]\(((?:https:\/\/github\.com\/|co-git:\/\/)[^\s)]+#L\d+(?:-L\d+)?)\)/)?.[1];
-    if(link&&url)return JSON.stringify([link,url,n.text.match(/<!-- co-step id=([\w-]+) -->/)?.[1]]);
+    if(link&&url)return JSON.stringify([link,url,n.text.match(/<!-- co-occurrence (\S+) -->/)?.[1]]);
   };
   for(const item of [...data.nodes,...data.edges]){
     if(typeof item?.id!=="string"||used.has(item.id))throw Error("白板 ID 无效或重复。");

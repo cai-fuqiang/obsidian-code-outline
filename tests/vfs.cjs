@@ -53,9 +53,9 @@ async function read(start,end,branches) {
 async function callChain() {
   let requests=0;
   host.requestUrl=async()=>{requests++;return {status:200,text:raw}};
-  const doc=require("node:fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+  const doc=require("node:fs").readFileSync("examples/Code/linux/fs/namei.c.md","utf8");
   const plugin=new api.Plugin();plugin.onload();
-  const v=mount(doc,plugin.extension);
+  const v=require("./host.cjs").archiveEditor(plugin,doc,base+1);
   try {
     click(".co-read");await tick();
     for(const [id,number,fn] of [["co-more",2418,"walk_component"],["co-fast-call",2049,"lookup_fast"]]) {

@@ -1078,7 +1078,7 @@ export class FunctionReader extends CodeOutlineModal {
         }
         if(site)control(actions,"pencil-line","编辑调用点 "+site.title,()=>this.actions.edit(site));
         if(snippet)control(actions,"locate","定位逻辑块 "+label(snippet.ref),()=>show(snippet));
-        if(this.actions.references && (!entry.kind || entry.kind==="function"))control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
+        if(this.actions.references)control(actions,"git-merge","查看反向引用 "+entry.title,()=>this.actions.references?.(entry));
         const detail=layout?accessDetail(entry.detail):proseEditor(entry.detail).prose;
         if(card&&(entry.note||detail.trim()||entry.lineNotes.size)){
           annotationButton(actions,this.hostApp,this.file,entry);

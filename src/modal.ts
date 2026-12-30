@@ -166,7 +166,7 @@ export class OutlineModal extends CodeOutlineModal {
         if(!this.alive||token!==duplicateToken||kind!=="function"||ref.url!==parseRef(url.value.trim())?.url)return;
         if(!items.length)return;
         duplicates.hidden=false;
-        duplicates.textContent=`已有 ${items.length} 份相同源码区间的分析：${items.slice(0,3).map(n=>n.path+" · "+n.title).join("、")}。可通过全库源码节点搜索复用；也可继续创建独立分析。`;
+        duplicates.textContent=`已有 ${items.length} 份相同源码区间的分析：${items.slice(0,3).map(n=>n.path+" · "+n.title).join("、")}。请核对目标，复用已有分析。`;
       },()=>{});
     };
     const updateKind=(next?:Kind)=>{

@@ -89,3 +89,54 @@ test('new function form reuses an existing definition and inserts only its refer
   assert.match(q('.co-archive-info').textContent,/VFS\/Definition.md/);
   click('.co-modal .mod-cta');await tick();assert.match(view.state.doc.toString(),/\[\[VFS\/Definition#\^co-def/);
 });
+
+test("flow snapshots reuse unchanged notes, resolve each exact step range, and track live conflicts, moves and deletion",async t=>{
+  const app={workspace:{}},target="[[A#^co-def|同名]]";
+  const block=id=>["## "+id,"<!-- co-ref flow v=2 id="+id+" -->","- > "+target,
+    "- "+target+" <!-- co-step id=a -->","  > "+target,"  - "+target+" <!-- co-step id=b -->",
+    "- "+target+" <!-- co-step id=c -->","<!-- /co-ref -->"].join("\r\n");
+  const doc=[block("one"),block("two"),"!"+target,"~~~",block("example"),"~~~"].join("\r\n");
+  const data=vault(app,{"A.md":def(),"F.md":doc,"Plain.md":"## 讨论\n"+target});
+  const index=new api.VaultIndex(app),s=await index.refresh();
+  assert.deepEqual(s.flows.map(f=>[f.title,f.line,f.steps.length]),[["one",2,3],["two",10,3]]);
+  assert.equal(s.links.filter(l=>l.kind==="链接").length,5);
+  assert.equal(s.links.filter(l=>l.kind==="嵌入").length,1);
+  assert.equal(index.incoming(s,"A.md","co-def").length,0);
+  for(const f of s.flows){
+    assert.deepEqual(f.steps.map(l=>[l.step.id,l.step.depth,l.step.ordinal]),[["a",0,1],["b",1,2],["c",0,3]]);
+    for(const l of f.steps){assert.equal(doc.slice(l.from,l.to),target);assert.equal(l.node.entry.id,"co-def");}
+  }
+  data.files.delete("A.md");
+  const broken=await index.refresh();
+  assert.ok(broken.flows.every(f=>f.steps.every(l=>l.error==="目标缺失")));
+  assert.equal(data.reads.get("F.md"),1);
+  assert.equal(s.flows[0].steps[0].error,undefined);
+  data.files.delete("F.md");data.add("Move.md",doc);
+  assert.equal((await index.refresh()).flows[0].path,"Move.md");
+  const live=mount(block("two"),[],"Move.md"),other=mount(doc,[],"Move.md");
+  t.after(()=>{live.destroy();other.destroy();});
+  const first=await index.refresh(live);
+  assert.equal(first.flows.length,1);
+  const again=await index.refresh(live,"Move.md");
+  assert.equal(again.requestedText,live.state.doc.toString());
+  assert.equal(again.flows[0].steps[0].step,first.flows[0].steps[0].step);
+  live.dispatch({changes:{from:0,to:live.state.doc.line(1).to,insert:"## 更名"}});
+  assert.equal((await index.refresh(live)).flows[0].title,"更名");
+  app.workspace.getLeavesOfType=()=>[{view:{editor:{cm:other}}}];
+  const conflict=await index.refresh(live);
+  assert.deepEqual(conflict.conflicts,["Move.md"]);assert.equal(conflict.flows.length,0);
+  app.workspace.getLeavesOfType=()=>[];
+  data.files.delete("Move.md");
+  assert.equal((await index.refresh()).flows.length,0);
+});
+
+test("shipped VFS archive and both scenarios resolve in an otherwise empty vault",async()=>{
+  const app={workspace:{}},paths=["Code/linux/fs/namei.c.md","Flows/linux/缓存命中.md","Flows/linux/缓存未命中.md","VFS-缓存查找.md"];
+  vault(app,Object.fromEntries(paths.map(p=>[p,require("fs").readFileSync("examples/"+p,"utf8")])));
+  const index=new api.VaultIndex(app),s=await index.refresh();
+  assert.deepEqual(s.failed,[]);assert.ok(s.links.every(l=>!l.error));
+  assert.equal(s.nodes.filter(n=>n.entry.kind==="function").length,3);
+  assert.equal(s.flows.length,2);
+  for(const f of s.flows)assert.deepEqual(f.steps.slice(0,5).map(l=>l.node.entry.ref.start),[2343,2418,2036,2049,1656]);
+  assert.equal(index.incoming(s,paths[0],"co-lookup").length,1);
+});

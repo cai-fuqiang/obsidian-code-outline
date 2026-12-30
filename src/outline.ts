@@ -373,7 +373,7 @@ export function outlineExtension(
         setIcon(button(extras,"co-action","","编辑调用点",()=>edit(site,view)),"pencil-line");
       }
       if(snippet&&read)setIcon(button(extras,"co-action","","查看逻辑块 "+label(snippet.ref),()=>read(snippet,view)),"locate");
-      if(references && (!entry.kind || entry.kind==="function"))setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
+      if(references)setIcon(button(extras,"co-action co-references","","查看反向引用",()=>references(entry,view)),"git-merge");
       setIcon(button(extras, "co-action", "+", "添加源码", () => add(view, entry)), "plus");
       setIcon(button(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if(access&&(!decl||decl.field)){

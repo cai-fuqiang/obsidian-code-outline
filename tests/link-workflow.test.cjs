@@ -109,3 +109,17 @@ test("full search edits status, deleted definitions return to pending and retry 
   p.app.vault.cachedRead=read;assert.equal((await call()).linkError,undefined);
   docs.delete("Def.md");assert.equal((await call()).linkError,"目标缺失");
 });
+
+test("fragment reverse lookup separates prose from occurrences and refuses pasted duplicate IDs",async t=>{
+  const {open,p}=setup(t),v=open("Def.md");
+  const link="[[Def#^co-lock]]",flow=["<!-- co-ref flow v=2 id=f -->","- "+link+" <!-- co-step id=a -->",
+    "  > "+link,"<!-- /co-ref -->"].join("\n");
+  const target=open("Topic.md",flow+"\n"+flow);
+  p.references(v,api.parseEntries(def)[1]);await wait(100);
+  const results=[...document.querySelectorAll(".co-link-location")];
+  assert.equal(results.length,4);
+  assert.equal(results.filter(b=>b.disabled).length,2);
+  assert.equal(results.filter(b=>b.textContent.includes("正文链接")).length,2);
+  assert.ok((await p.index.refresh()).flows.every(f=>/ID 重复/.test(f.conflict)));
+  assert.equal(target.state.doc.toString(),flow+"\n"+flow);
+});

@@ -66,8 +66,6 @@ export class ArchiveService {
     const shared=withReuse(snapshot).nodes.filter(n=>n.shared&&contains(n.entry.ref,ref));
     const known=snapshot.nodes.filter(n=>managed(n.entry)&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
     const paths=Array.from(new Set(known.map(n=>n.path)));
-
-
     const other=snapshot.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!paths.includes(n.path));
     const base=folder||this.folder(ref);
     const fallback=archivePath(ref,base);
@@ -125,19 +123,19 @@ export class ArchiveService {
   }
 }
 
-export function archiveNotice(node:IndexedNode,open:()=>void,retry?:()=>void) {
+export function archiveNotice(node:IndexedNode,open:()=>void,retry?:()=>void,note="") {
   const message=createFragment();
   message.append((retry?"已归档，引用未插入。":"已归档 · ")+node.path+" ");
   const action=(label:string,run:()=>void)=>{
     const b=createEl("button");b.textContent=label;b.onclick=run;message.append(b);
   };
   action("打开归档",open);
-  action("复制引用",()=>void navigator.clipboard.writeText(blockLink(node.path,node.entry)).catch(()=>new Notice("复制失败")));
+  action("复制引用",()=>void navigator.clipboard.writeText(blockLink(node.path,node.entry)+(note?" "+note:"")).catch(()=>new Notice("复制失败")));
   if(retry)action("重试插入",retry);
   new Notice(message,retry?30000:8000);
 }
 
-export async function retryLink(app:App,node:IndexedNode) {
+export async function retryLink(app:App,node:IndexedNode,note="") {
   const view=app.workspace.getActiveViewOfType(MarkdownView);
   const file=app.vault.getFileByPath(node.path);
   if(!view||view.getMode()!=="source"||!file||view.file===file)throw Error("请在目标专题笔记的空白行重试。");
@@ -154,7 +152,7 @@ export async function retryLink(app:App,node:IndexedNode) {
     !cm.dom.isConnected||filePath(cm)!==path||cm.state.readOnly||cm.state.doc!==doc||!cm.state.selection.eq(selection)||
     app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/,""),path)?.path!==node.path)
     throw Error("当前位置不可写或引用目标不明确。");
-  const insert=blockLink(node.path,node.entry);
+  const insert=blockLink(node.path,node.entry)+(note?" "+note:"");
   verifyLinkInsert(doc.toString(),pos,insert);
   cm.dispatch({changes:{from:pos,insert},selection:{anchor:pos+insert.length},annotations:isolateHistory.of("full")});
 }

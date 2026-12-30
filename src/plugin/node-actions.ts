@@ -16,7 +16,6 @@ import { copyCard } from "../reference-insert";
 import { SplitOutlineModal } from "../split-outline";
 import { TransferModal } from "../transfer-modal";
 import type { OutlineTree } from "../tree";
-import { definitionNode } from "../vault-index";
 import { versionCopy } from "../version-copy";
 import { VersionModal } from "../version-modal";
 import type CodeOutlinePlugin from "../main";
@@ -48,7 +47,7 @@ export function createNodeActions(ctx: Context) {
         case "copyCard":return void copyCard({path:filePath(view),entry:n.entry});
         case "copyLink":return void navigator.clipboard.writeText(blockLink(filePath(view),n.entry)).then(()=>new Notice("已复制节点引用"),()=>new Notice("无法访问剪贴板"));
         case "access":return ctx.fieldAccess(view,n.entry);
-        case "incoming":return definitionNode(n.entry)?ctx.references(view,n.entry):ctx.noteLinks(view,{path:filePath(view),entry:n.entry});
+        case "incoming":return ctx.references(view,n.entry);
         case "associate":return ctx.linkDefinition(view,n.entry);
         case "later":{
           const parentId=n.parent?.entry.id||"";

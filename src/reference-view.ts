@@ -1,3 +1,4 @@
+import {canvasNote} from "./reference-canvas";
 import {LifeView} from "./lifecycle-view";
 import {copyFlow} from "./reference-format";
 import {FlowEditModal} from "./flow-edit";
@@ -281,7 +282,7 @@ export class ReferenceView {
       const snapshot=await this.index.refresh(m.view);
       if(!this.mounts.has(el))throw Error("摘录已变化，请重新打开。");
       return new ReferenceCatalog(this.app,snapshot.nodes);
-    },block.links.map(l=>"<!-- co-step id="+l.id+" -->"+(l.context?.markdown?"\n"+l.context.markdown:""))),"co-ref-board");
+    },block.links.map(l=>canvasNote(m.path,block.id!,l))),"co-ref-board");
     if(view)this.editButton(tools,view,block);
     const group=el.createEl("details",{cls:"co-ref-flow"});group.open=!folded;
     group.createEl("summary",{text:(block.title||"未命名流程")+" · "+nodes.length+" 步"});

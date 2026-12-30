@@ -182,7 +182,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
           if(action)row.createEl("button",{type:"button",text:"编辑原分析"}).onclick=()=>action(current,"edit");
           const via=entry.kind==="call"&&!expected?{call:{path:from,entry},definition:{path,entry:node.entry}}:undefined;
           const pick=row.createEl("label",{text:"摘录"});
-          dispose.push(basketCheck(pick,options.actions,current,via));
+          dispose.push(options.actions.basket.subscribe(basketCheck(pick,options.actions,current,via)));
         }
         if(expandable(e)){
           const visited=new Set(ancestors);

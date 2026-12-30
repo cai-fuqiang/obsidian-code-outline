@@ -48,12 +48,15 @@ export function registerCommands(ctx: Context) {
     if(!path||selection.ranges.length!==1){new Notice("请在一篇笔记中选择一段正文。");return;}
     const range=selection.main;
     if(selectionOnly&&range.empty){new Notice("选区已变化，请重新选择。");return;}
-    const links=noteReferences(doc.toString(),range.empty?0:range.from,range.empty?doc.length:range.to);
+    const notes:(string|undefined)[]=[];
+    let links:string[];
+    try{links=noteReferences(doc.toString(),range.empty?0:range.from,range.empty?doc.length:range.to,path,notes);}
+    catch(e){new Notice(String(e));return;}
     void previewReferences(ctx.app,path,links,async()=>{
       const snapshot=await ctx.index.refresh(view);
       if(!view.dom.isConnected||filePath(view)!==path||!view.state.doc.eq(doc))throw Error("笔记已变化，请重新选择引用。");
       return new ReferenceCatalog(ctx.app,snapshot.nodes);
-    });
+    },notes);
   };
   ctx.addCommand({id:"references-to-canvas",name:"从笔记引用生成白板流程图",callback:()=>fromReferences()});
   ctx.registerEvent(ctx.app.workspace.on("editor-menu",(menu,editor)=>{

@@ -143,3 +143,7 @@ body .co-knowledge [hidden] { display:none; }
 .co-inline-header, .co-inline-condition { font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 4px 8px; }
 .co-inline-header button, .co-inline-row button:not(.co-inline-name) { font-size: var(--font-ui-smaller); }
 .co-inline-row { flex-wrap: wrap; }
+
+.co-k-flow-title {display:flex;align-items:center;gap:4px;margin-top:6px;font-weight:600;}
+.co-k-flow-title [aria-pressed=true] {color:var(--text-accent);}
+.co-knowledge .co-k-flow-title button.co-k-node,.co-knowledge button.co-k-step {white-space:normal;overflow-wrap:anywhere;height:auto;}

@@ -158,3 +158,29 @@ test("inline references share the text line, expand independently and leave iden
   para.querySelector(".co-ref-trigger").click();assert.ok(para.querySelector(".co-ref-note"));
   for(const c of children)c.onunload();
 });
+
+test("flow library searches local context and jumps by flow and step ID after edits",async t=>{
+  const {open,p}=setup(t);
+  const block=id=>["## 场景"+id,"<!-- co-ref flow v=2 id="+id+" -->","- > 仅本次走读",
+    ...["a","b","c"].map(x=>"- "+link+" <!-- co-step id="+x+" -->\n  > 分量"+x),"<!-- /co-ref -->"].join("\n");
+  const v=open("Routes.md",block("one")+"\n"+block("two"));
+  const root=document.body.createDiv(),panel=new api.KnowledgePanel(root,p.library);
+  panel.mount();t.after(()=>panel.dispose());await wait(100);
+  root.querySelector('[data-mode="flows"]').click();
+  const search=root.querySelector("input");
+  search.value="场景two 仅本次 调用位置 分量b";search.oninput();
+  assert.equal(root.querySelectorAll(".co-k-step").length,3);
+  root.querySelector(".co-k-flow-title [aria-pressed]").click();
+  assert.equal(p.library.flowList("favorites").length,1);
+  const step=root.querySelectorAll(".co-k-step")[1];
+  v.dispatch({changes:{from:0,insert:"新段落\n\n"}});
+  root.querySelectorAll(".co-k-step")[0].click();
+  step.click();await wait(200);
+  assert.equal(v.dom.querySelectorAll(".co-step-selected").length,1);
+  const row=v.dom.querySelector(".co-step-selected");
+  assert.equal(row?.dataset.stepId,"b");assert.equal(row.closest(".co-reference").dataset.flowId,"two");
+  assert.equal(p.library.flowList("recent").length,1);
+  p.library.renameFlows("Routes.md","New.md");
+  assert.deepEqual(JSON.parse(p.library.flowList("favorites")[0]),["New.md","two"]);
+  assert.deepEqual(p.library.flowList("recent"),p.library.flowList("favorites"));
+});

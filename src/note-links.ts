@@ -1,4 +1,5 @@
 import {CodeOutlineModal} from "./modal-base";
+import {linkLocation} from "./flow-navigation";
 import {scanLinks} from "./vault-links";
 import {blockIdLines,duplicateMessage,parseEntries} from "./formats";
 import {ReferenceCatalog} from "./reference-catalog";
@@ -78,20 +79,21 @@ export class LinkReader extends CodeOutlineModal {
   private async render(body:HTMLElement) {
     const {source,service,incoming,host}=this;
     const path=source?filePath(source):"";
-    const notes=await service.snapshot();
-    if(!this.live)return;
-    body.empty();
     if(incoming){
-      for(const [from,text] of notes){
-        const links=linksIn(text,from,service.resolve).filter(l=>l.id===incoming.entry.id&&l.path===incoming.path);
-        for(const l of links){
-          const b=body.createEl("button",{text:l.kind+" · "+from+" · L"+l.line});
-          b.onclick=()=>{void host.workspace.openLinkText(from,incoming.path,true,{eState:{line:l.line}});this.close();};
-        }
+      const snapshot=await this.index.refresh(source);
+      if(!this.live)return;
+      body.empty();
+      if(snapshot.failed.length)body.createDiv({text:"检查不完整 · "+snapshot.failed.join("、")});
+      for(const l of snapshot.links||[]){
+        if(l.id===incoming.entry.id&&l.path===incoming.path)
+          linkLocation(host,body,l).addEventListener("click",()=>this.close());
       }
       if(!body.childElementCount)body.textContent="尚无笔记引用该节点。";
       return;
     }
+    const notes=await service.snapshot();
+    if(!this.live)return;
+    body.empty();
     if(!source||!notes.has(path))throw Error("原笔记已关闭。");
     const original=notes.get(path)!;
     const ids=new Map<string,ReturnType<typeof blockIdLines>>();
@@ -132,6 +134,7 @@ export class LinkReader extends CodeOutlineModal {
       const row=body.createDiv({cls:"co-link-item"});
       const context=lines[l.line-1];
       row.createDiv({cls:"co-parent-help",text:"L"+l.line+" · "+context.replace(/!?\[\[[^\]]+\]\]/g,"").trim()});
+      if(l.step?.flow.conflict){row.createDiv({text:l.step.flow.conflict});continue;}
       if(l.path&&show(row,l.path,l.id,new Set()))continue;
       if(l.kind==="字段"){
         row.createDiv({text:"请在来源节点的「关联字段」中修复。"});continue;
@@ -155,7 +158,7 @@ export function repairLink(host:App,index:VaultIndex,source:EditorView,original:
     const target=index.target(current,path);
     if(!target)throw Error("无法确认引用位置。");
     const insert="[["+target+l.alias+"]]";
-    if(!snapshot.links?.some(r=>r.source===path&&r.from===l.from&&r.to===l.to&&r.alias===l.alias))
+    if(!snapshot.links?.some(r=>r.source===path&&r.from===l.from&&r.to===l.to&&r.alias===l.alias&&!r.step?.flow.conflict))
       throw Error("原引用位置已变化，请重新打开。");
     const next=new OutlineTree(original.slice(0,l.from)+insert+original.slice(l.to));
     new OutlineTree(original).verifyProtected(next);
