@@ -3,6 +3,9 @@ import {canvasNote} from "./reference-canvas";
 import {LifeView} from "./lifecycle-view";
 import {copyFlow} from "./reference-format";
 import {FlowEditModal} from "./flow-edit";
+import {insertFlowCitation} from "./flow-citation-modal";
+import {citationParts,citationPath,citationSteps,selectFlow,type CitationPart} from "./flow-citation";
+import {openLocation} from "./flow-navigation";
 import type {ExcerptBasket} from "./excerpt-basket";
 import {App,editorInfoField,editorLivePreviewField,MarkdownRenderChild,Notice,type MarkdownPostProcessorContext} from "obsidian";
 import {StateField,type EditorState} from "@codemirror/state";
@@ -20,7 +23,7 @@ import {editorRange,label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
 import {parseReferences,type ReferenceBlock,type ReferenceLink} from "./reference-format";
 import type {SourceStore} from "./source";
-import type {IndexedNode,VaultIndex} from "./vault-index";
+import type {IndexedNode,IndexSnapshot,VaultIndex} from "./vault-index";
 
 type Mount={el:HTMLElement;path:string;block:ReferenceBlock;raw:string;view?:EditorView;
   signature?:string; disposers:Set<()=>void>};
@@ -185,10 +188,13 @@ export class ReferenceView {
       try{
         this.pendingMount=false;
         if(!this.mounts.size)return;
-        const {nodes}=await this.index.refresh();
+        const snapshot=await this.index.refresh();
         if(generation!==this.generation)return;
-        const catalog=new ReferenceCatalog(this.app,nodes);
-        for(const m of this.mounts.values())this.draw(m,catalog);
+        const catalog=new ReferenceCatalog(this.app,snapshot.nodes,snapshot.failed,snapshot.conflicts);
+        for(const m of this.mounts.values()){
+          if(m.block.cite)this.citation(m,catalog,snapshot);
+          else this.draw(m,catalog);
+        }
       }catch(e){if(generation===this.generation)new Notice("无法刷新源码引用 · "+String(e));}
     },this.pendingMount?0:delay);
   }
@@ -200,6 +206,82 @@ export class ReferenceView {
         source.state.sliceDoc(m.block.from,m.block.to)!==m.raw)throw Error("原文已变化，请重新打开。");
       repairLink(this.app,this.index,source,source.state.doc.toString(),link,()=>this.changed(0));
     }catch(e){new Notice(String(e));}
+  }
+  private citation(m:Mount,catalog:ReferenceCatalog,snapshot:IndexSnapshot){
+    const {el,block,view}=m,ref=block.cite!,link=block.links[0];
+    const path=citationPath(this.app,link.link,m.path);
+    let parts:CitationPart[]=[],error="",title="";
+    try{
+      const flow=selectFlow(snapshot,path,ref.flow);
+      title=flow.title;
+      parts=citationParts(catalog,citationSteps(flow,ref));
+    }catch(e){error=e instanceof Error?e.message:String(e);}
+    const signature=JSON.stringify([path,title,error,parts.map(({record,node,separator,call})=>[
+      record.step!.id,record.link,record.step!.ordinal,record.step!.note,separator,call,
+      node,node&&Array.from(node.entry.lineNotes),node&&catalog.definition(node),
+      node&&catalog.accesses(node).map(r=>[r.error,r.target?.path,r.target?.entry.ref.url])
+    ])]);
+    if(signature===m.signature)return;
+    const active=el.querySelector<HTMLElement>('[aria-expanded="true"][data-occurrence]')?.dataset.occurrence;
+    cleanup(m);el.empty();m.signature=signature;
+    el.addClass("co-citation");
+    const change=(host:HTMLElement)=>{
+      if(view&&!view.state.readOnly)button(host,"更改引用",()=>{
+        if(!this.mounts.has(el)||filePath(view)!==m.path||view.state.sliceDoc(block.from,block.to)!==m.raw){
+          new Notice("引用已变化，请重新打开。");return;
+        }
+        insertFlowCitation(this.app,this.index,view,block);
+      },"co-cite-change");
+    };
+    if(error){
+      el.onkeydown=null;
+      const broken=button(el,(link.alias.slice(1)||link.link)+" · "+error,()=>{
+        void this.app.workspace.openLinkText(link.link,m.path,true);
+      },"co-ref-trigger is-unresolved");
+      broken.disabled=!path;
+      change(el);view?.requestMeasure();return;
+    }
+    const panel=el.createSpan("co-ref-expanded co-entry");
+    const triggers:HTMLButtonElement[]=[];
+    let selected=-1;
+    const show=(index:number)=>{
+      cleanup(m);panel.empty();panel.hidden=index<0;selected=index;
+      triggers.forEach((b,i)=>b.setAttribute("aria-expanded",String(i===index)));
+      if(index>=0){
+        const {node,record}=parts[index],step=record.step!;
+        const actions=panel.createDiv("co-cite-actions");
+        actions.createSpan({text:title+" · 第 "+step.ordinal+" 步"});
+        button(actions,"完整分析",()=>void openLocation(this.app,record).catch(e=>new Notice(String(e))));
+        change(actions);
+        button(actions,"收起",()=>{show(-1);triggers[index].focus();});
+        if(step.note){
+          const renderer=noteRenderer(this.app,record.source);
+          m.disposers.add(renderer.unload);
+          renderer.markdown(panel.createDiv("co-ref-local"),step.note);
+        }
+        if(node)this.card(m,panel,{...record,depth:step.depth},node,catalog);
+        else panel.createDiv({cls:"is-error",text:"源码引用失效，请在完整分析中修复。"});
+      }
+      view?.requestMeasure();
+    };
+    for(const [i,{record,node,title,call,separator}] of parts.entries()){
+      if(separator)el.createSpan({cls:"co-cite-separator",text:separator});
+      const trigger=button(el,title,()=>show(selected===i?-1:i),"co-ref-trigger");
+      trigger.dataset.occurrence=record.step!.id;
+      trigger.classList.toggle("co-cite-call",call);
+      trigger.classList.toggle("is-unresolved",!node);
+      trigger.title="第 "+record.step!.ordinal+" 步 · "+(node?node.entry.ref.path+" "+label(node.entry.ref):"源码引用失效");
+      if(call)trigger.setAttribute("aria-label","调用位置 "+title);
+      triggers.push(trigger);
+    }
+    el.append(panel);
+    el.onkeydown=e=>{
+      if(e.key==="Escape"&&selected>=0){
+        e.stopPropagation();e.preventDefault();
+        const previous=selected;show(-1);triggers[previous].focus();
+      }
+    };
+    show(parts.findIndex(p=>p.record.step!.id===active));
   }
   private draw(m:Mount,catalog:ReferenceCatalog){
     const {el,view,block}=m;

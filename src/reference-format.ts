@@ -6,13 +6,23 @@ import {wikiLinks} from "./transfer";
 import type {IndexedNode} from "./vault-index";
 
 type FlowContext={markdown:string;to:number;life?:ReturnType<typeof readLife>};
+// A citation points to a flow occurrence, never to a position in its current list.
+export type FlowCitation={flow:string;first?:string;last?:string};
 export type ReferenceLink=ReturnType<typeof wikiLinks>[number]&{depth:number;id?:string;lineTo?:number;context?:FlowContext};
 export type ReferenceBlock={
+  cite?:FlowCitation;
   id?:string;title?:string;headerTo?:number;conflict?:string;
   kind:"inline"|"card"|"flow"; from:number; to:number; lineStart:number; lineEnd:number; links:ReferenceLink[];
   context?:FlowContext;
 };
 const inline="<!-- co-ref inline v=1 -->";
+const cite="<!-- co-ref cite v=1 ";
+export function citationText(file:string,alias:string,ref:FlowCitation){
+  if(!file||/[#|[\]\r\n]/.test(file))throw Error("无法生成流程笔记链接。");
+  const title=alias.replace(/[[\]|\r\n]/g," ").trim()||"流程";
+  const range=ref.first?" from="+ref.first+(ref.last?" to="+ref.last:""):"";
+  return "[["+file+"|"+title+"]]"+cite+"flow="+ref.flow+range+" -->";
+}
 const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=2 id=",end="<!-- /co-ref -->";
 export function referenceLink(node:IndexedNode,target?:string){
   // Cards and flow steps require one complete link at a fixed offset.
@@ -73,7 +83,7 @@ export function flowContextChange(text:string,block:ReferenceBlock,index:number|
 // Probe the marker positions through the same literal/comment scanner as native links.
 // Keep every offset intact, including CRLF and non-BMP titles.
 export function parseReferences(text:string):ReferenceBlock[]{
-  if(!text.includes(start)&&!text.includes(flow)&&!text.includes(inline))return [];
+  if(!text.includes(start)&&!text.includes(flow)&&!text.includes(inline)&&!text.includes(cite))return [];
   const skip=literalLines(text.replace(/\r\n/g,"\n"));
   const probe=text.replace(/^<!-- \/?co-ref(?: [^>\r\n]*)? -->$/gm,s=>"[[x]]".padEnd(s.length));
   const visible=new Map(wikiLinks(probe).map(l=>[l.from,l]));
@@ -121,11 +131,17 @@ export function parseReferences(text:string):ReferenceBlock[]{
       const id=suffix&&/^ <!-- co-step id=([\w-]+) -->$/.exec(suffix)?.[1];
       if(!link||!targetParts(link.link)||(open.kind==="flow"?!id:suffix!==""))open=undefined;
       else open.links.push({...link,depth,id:id||undefined,lineTo:from+line.length});
-    }else if(!nested&&line.includes(inline)){
+    }else if(!nested&&(line.includes(inline)||line.includes(cite))){
       for(const match of line.matchAll(/\[\[/g)){
         const at=from+match.index,link=visible.get(at);
-        if(!link||text[at-1]==="!"||!targetParts(link.link)||!text.startsWith(inline,link.to))continue;
-        result.push({kind:"inline",from:at,to:link.to+inline.length,lineStart:i,lineEnd:i,links:[{...link,depth:0}]});
+        if(!link||text[at-1]==="!")continue;
+        const base={kind:"inline" as const,from:at,lineStart:i,lineEnd:i,links:[{...link,depth:0}]};
+        if(targetParts(link.link)&&text.startsWith(inline,link.to)){
+          result.push({...base,to:link.to+inline.length});
+        }else if(!link.link.includes("#")&&text.startsWith(cite,link.to)){
+          const m=/^flow=([\w-]+)(?: from=([\w-]+)(?: to=([\w-]+))?)? -->/.exec(line.slice(link.to-from+cite.length));
+          if(m)result.push({...base,to:link.to+cite.length+m[0].length,cite:{flow:m[1],first:m[2],last:m[3]}});
+        }
       }
     }
   }

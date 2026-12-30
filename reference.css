@@ -148,3 +148,28 @@
 .co-excerpt-row[hidden] { display:none; }
 
 .co-ref-step.co-step-selected { outline: 2px solid var(--interactive-accent); background: var(--background-modifier-hover); }
+
+/* Blog citations live on the text baseline until a reader chooses a step. */
+.co-citation > button.co-ref-trigger {
+  font-family:var(--font-monospace);font-size:.94em;color:var(--text-accent);
+  border-color:currentColor;
+}
+.co-citation > button.co-ref-trigger[aria-expanded=true] {border-bottom-style:solid}
+.co-citation > button.co-cite-call {font-size:.82em;color:var(--text-muted)}
+.co-citation > button.co-ref-trigger.is-unresolved {color:var(--text-error)}
+.co-citation .co-cite-separator {color:var(--text-muted)}
+.co-citation .co-cite-actions {
+  display:flex;align-items:baseline;gap:.4em;flex-wrap:wrap;
+  color:var(--text-muted);font-size:.85em;margin-bottom:.45em;
+}
+.co-citation .co-cite-actions > span {flex:1 1 9em}
+.co-citation > button.co-cite-change {height:auto;padding:0 .35em;margin-inline-start:.35em;font-size:.85em}
+.co-cite-modal > label {display:grid;gap:4px;margin-top:.75em;font-size:var(--font-ui-small)}
+.co-cite-modal label {min-width:0}
+.co-cite-modal label[hidden] {display:none}
+.co-cite-modal .co-cite-preview {
+  font-family:var(--co-mono);color:var(--co-purple);background:var(--co-sub);
+  overflow-wrap:anywhere;line-height:1.8;padding:.7em 1em;border-radius:6px;
+  max-height:30vh;overflow:auto;
+}
+.co-cite-modal .is-error,.co-citation .is-error {color:var(--text-error)}

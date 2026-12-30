@@ -12,6 +12,7 @@ import { lastReading, readingState } from "../reading-state";
 import { noteReferences } from "../reference-canvas";
 import { ReferenceCatalog } from "../reference-catalog";
 import { insertReference } from "../reference-insert";
+import { insertFlowCitation } from "../flow-citation-modal";
 import type { IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
 
@@ -40,6 +41,9 @@ export function registerCommands(ctx: Context) {
   }});
   ctx.addCommand({id:"insert-reference",name:"插入源码引用",callback:()=>{
     const view=active();if(view)insertReference(ctx.app,ctx.index,view,active);
+  }});
+  ctx.addCommand({id:"insert-flow-citation",name:"插入流程引用",callback:()=>{
+    const view=active();if(view)insertFlowCitation(ctx.app,ctx.index,view);
   }});
 
   const fromReferences=(selectionOnly=false)=>{
