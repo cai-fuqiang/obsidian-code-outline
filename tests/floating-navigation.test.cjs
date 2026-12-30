@@ -1,0 +1,220 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {api,window,host,tick,warnings}=require("./host.cjs");
+const {setup,source,def,ref,wait}=require("./reference-fixture.cjs");
+const path="runtime/src/manager.rs";
+const rust=[
+  "pub struct Manager {","    id: u32,","}","impl Manager {",
+  "    pub fn new() {}","    fn cleanup() {}","}",
+  "impl Handler for Manager {","    fn cleanup() {}","}",
+  "pub async unsafe fn start() {}","pub(crate) fn local() {}","fn private() {}",
+  "pub const LIMIT: usize=5;","pub fn late() {}","fn main() {}"
+].join("\n");
+const row=(id,name,range,kind,depth=0,extra="",file=path)=>
+  "  ".repeat(depth)+"- ["+name+"]("+ref(range,"a",file)+") <!-- co-type "+kind+" --> "+extra+"^co-"+id;
+const note=[
+  row("mgr","runtime::manager::Manager","1-L10","class"),
+  row("struct","struct runtime::manager::Manager","1-L3","struct",1,"<!-- co-decl struct Manager 1 3 --> "),
+  row("id","Manager.id",2,"block",2,"<!-- co-field Manager.id 2 2 --> "),
+  row("new","Manager::new()",5,"function",1),
+  row("cleanup","Manager::cleanup()",6,"function",1),
+  row("handler","<Manager as Handler>::cleanup()",9,"function",1),
+  row("start","start()",11,"function"),row("local","local()",12,"function"),
+  row("private","private()",13,"function"),row("limit","LIMIT",14,"global"),
+  row("main","main()",16,"function"),row("offline","offline()",2,"function",0,"","unread.rs")
+].join("\n");
+function q(root,sel){const e=root.querySelector(sel);assert.ok(e,sel+" in "+root.textContent?.slice(0,300));return e}
+const click=(root,sel)=>q(root,sel).click();
+const text=(root,t)=>{const b=[...root.querySelectorAll('button,summary')].find(b=>b.textContent.includes(t));assert(b,t+" in "+root.textContent);b.click()};
+const input=(root,value)=>{const i=q(root,"input");i.value=value;i.dispatchEvent(new window.Event("input"))};
+const escape=(el,composing=false)=>el.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape",isComposing:composing,bubbles:true,cancelable:true}));
+const titles=root=>[...root.querySelectorAll(".co-k-text")].map(e=>e.textContent);
+function panel(t,p){
+  const root=document.body.createDiv(),panel=new api.KnowledgePanel(root,p.library);
+  panel.mount();t.after(()=>{panel.dispose();root.remove()});return {root,panel};
+}
+test("Rust definitions use pinned cache, group impls, hide fields, retain unknown and restricted functions",async t=>{
+  const {p,docs}=setup(t);
+  docs.clear();docs.set("Rust.md",note);
+  let requests=0;
+  host.requestUrl=async()=>{requests++;return {status:200,text:rust}};
+  await p.store.get(api.parseRef(ref(1,"a",path)));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  assert.equal(requests,1);
+  assert.deepEqual(titles(root),["Manager","start()","LIMIT"]);
+  q(root,'.co-k-node[data-kind="class"]').click();
+  assert.deepEqual(titles(root),["new()","cleanup()","cleanup()"]);
+  assert.match(root.textContent,/公开方法/);assert.match(root.textContent,/impl Handler/);
+  assert.match(root.textContent,/内部方法/);
+  text(root,"字段");await tick();assert(titles(root).includes("id"));
+  click(root,'[aria-label="返回上一层"]');
+  assert.deepEqual(titles(root),["Manager","start()","LIMIT"]);
+  click(root,'[data-layout="tree"]');
+  text(root,"manager.rs");
+  text(root,"受限函数");await tick();assert(titles(root).includes("local()"));
+  text(root,"内部函数");await tick();assert(titles(root).includes("private()"));
+  click(root,'[aria-label="返回上一层"]');text(root,"unread.rs");
+  text(root,"可见性未知");await tick();assert(titles(root).includes("offline()"));
+  for(const name of ["Manager.id","private","Handler","offline"]){
+    input(root,name);assert.ok(titles(root).length,name);
+  }
+  input(root,"");assert.match(root.textContent,/unread\.rs/);
+  assert.equal(requests,1);assert.equal(docs.get("Rust.md"),note);
+  click(root,'[aria-label="返回上一层"]');click(root,'[data-layout="entries"]');
+  assert.deepEqual(titles(root),["main()"]);
+  click(root,'[aria-label="筛选"]');click(root,'[aria-label="完整浏览"]');
+  assert.ok(root.querySelector('[data-layout="list"]').textContent==="列表");
+});
+test("entry view at screenshot scale has 8 roots, 152 isolated nodes on demand only",async t=>{
+  const {p,docs}=setup(t);
+  docs.clear();
+  const rows=[];
+  for(let i=0;i<213;i++){
+    rows.push(row("f"+i,"func"+i+"()","1-L20","function"));
+    if(i<53)rows.push(row("c"+i,"call()",3,"call",1,"[[#^co-f"+(i+8)+"|函数定义]] "));
+  }
+  docs.set("Scale.md",rows.join("\n"));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  click(root,'[data-layout="entries"]');
+  assert.equal(titles(root).length,8);
+  assert.doesNotMatch(root.textContent,/未建立关系|func61\(/);
+  text(root,"关系检查");await tick();
+  assert.match(root.textContent,/未建立关系152/);
+  text(root,"未建立关系");await tick();text(root,"继续显示");assert.equal(titles(root).length,160);
+  const n=(await p.index.refresh()).nodes.find(n=>n.entry.id==="co-f61");
+  await p.library.entries.set(n,"内部入口");await wait();
+  assert.match(root.textContent,/内部入口/);
+  input(root,"内部入口");assert.deepEqual(titles(root),["func61()"]);
+});
+test("reader overlay previews a call then navigates across notes, closes and resumes at the target",async t=>{
+  const {p,open}=setup(t);
+  host.requestUrl=async()=>({status:200,text:"x\n".repeat(50)});
+  const cm=open("Code/Caller.md"),other=open("Def.md");
+  const reader=p.read(cm,api.parseEntries(source)[0]);
+  const root=reader.contentEl,btn=q(root,'[aria-label="浮动大纲"]');
+  const floating=()=>q(root,'.co-floating-nav');
+  const show=async()=>{btn.click();await wait();return floating()};
+  const pane=await show();
+  assert.match(pane.textContent,/直接调用/);
+  assert.deepEqual(titles(pane),["__d_move()"]);
+  click(pane,".co-k-drill");
+  assert.equal(reader.currentEntry().id,"co-move");
+  assert.match(pane.textContent,/内部逻辑/);
+  assert.doesNotMatch(pane.textContent,/获取父目录锁/);
+  input(pane,"根目录");assert.deepEqual(titles(pane),["if (IS_ROOT(dentry))"]);
+  escape(q(pane,"input"),true);assert.equal(q(pane,"input").value,"根目录");
+  escape(q(pane,"input"));assert.equal(q(pane,"input").value,"");
+  escape(q(pane,"input"));assert.equal(btn.getAttribute("aria-expanded"),"false");
+  assert.equal(p.reader,reader);assert.equal(document.activeElement,btn);
+  await show();assert.match(pane.textContent,/内部逻辑/);
+  click(pane,'[aria-label="返回上一层"]');
+  click(pane,".co-k-node");await wait();
+  assert.equal(p.reader,reader);assert.equal(reader.currentEntry().id,"co-def");
+  assert.equal(root.querySelector(".co-floating-nav"),null);
+  await show();assert.match(pane.textContent,/内部逻辑/);
+  click(pane,'[aria-label="返回上一层"]');assert.match(pane.textContent,/直接调用/);
+  click(pane,'.co-k-row .co-k-link');await wait();
+  assert.equal(reader.currentEntry().id,"co-call");
+  assert.equal(cm.state.doc.toString(),source);assert.equal(other.state.doc.toString(),def);
+});
+test("floating outline cycles, isolates workspace state and cleans up on unload",async t=>{
+  const {p,open}=setup(t);
+  const cm=open("Code/Caller.md");cm.dispatch({selection:{anchor:source.indexOf("d_move()")}});
+  const toggle=p.commands.find(c=>c.id==="floating-outline").callback;
+  for(let i=0;i<20;i++){toggle();toggle();}
+  assert.equal(p.library.panels.size,0);
+  toggle();await wait();const box=q(document,".co-floating-nav");
+  assert.match(box.textContent,/直接调用/);
+  input(box,"加锁");q(box,".co-k-results").scrollTop=37;
+  const outside=document.body.createEl("button");let clicks=0;
+  outside.onclick=()=>clicks++;
+  outside.click();assert.equal(clicks,0);assert(!box.isConnected);
+  outside.click();assert.equal(clicks,1);
+  toggle();await wait();assert.equal(q(box,"input").value,"加锁");
+  assert.equal(q(box,".co-k-results").scrollTop,37);
+  p.onunload();assert.equal(p.library.panels.size,0);assert(!box.isConnected);
+});
+test("multiple call sites remain selectable and stale links do not close the overlay",async t=>{
+  const {p,docs}=setup(t);
+  docs.set("Code/Caller.md",source+"\n  - [again()]("+ref(5)+") <!-- co-type call --> [[Def#^co-def|函数定义]] ^co-extra");
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  click(root,'[aria-label="浮动大纲"]');await wait();
+  const box=q(root,".co-floating-nav");
+  click(box,'[aria-label="查看调用 d_move()"]');
+  assert.deepEqual(titles(box),["__d_move()"]);
+  text(box,"2 处");
+  const count=warnings.length;
+  docs.set("Def.md",def.replace("9-L32","10-L32"));p.index.clear();
+  text(box,"L5");await wait();
+  assert.ok(box.isConnected);
+  assert.ok(warnings.length>count);assert.match(warnings.at(-1),/变化|更换|失效/);
+});
+
+test("uncached homonyms stay separate and a version switch drops the old drill-down",async t=>{
+  const {p,docs}=setup(t);
+  docs.clear();
+  const sample=(id,method)=>[row(id,"Manager","1-L10","class"),row(id+"m",method+"()",2,"function",1)].join("\n");
+  docs.set("One.md",sample("one","create"));
+  docs.set("Two.md",sample("two","destroy"));
+  docs.set("Three.md",sample("three","other").replaceAll("a".repeat(40),"b".repeat(40)));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  p.library.select("test/linux@"+"a".repeat(40));
+  assert.deepEqual(titles(root),["Manager","Manager"]);
+  click(root,'[title*="One.md"][data-kind="class"]');
+  assert.deepEqual(titles(root),["create()"]);
+  p.library.select("test/linux@"+"b".repeat(40));
+  assert.deepEqual(titles(root),["Manager"]);
+  click(root,'[data-kind="class"]');assert.deepEqual(titles(root),["other()"]);
+  docs.delete("Three.md");p.index.clear();await browser.reload();
+  assert.equal(root.querySelector(".co-k-detail-title"),null);
+  assert.doesNotMatch(root.textContent,/create\(\)|destroy\(\)/);
+});
+test("search in a focused panel restores the selected result and file details, with a restricted Rust filter",async t=>{
+  const {p,docs}=setup(t);docs.clear();docs.set("Rust.md",note);
+  host.requestUrl=async()=>({status:200,text:rust});
+  await p.store.get(api.parseRef(ref(1,"a",path)));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  const kind=q(root,'select[aria-label="节点类型"]');
+  kind.value="restricted";kind.onchange();assert.deepEqual(titles(root),["local()"]);
+  kind.value="";kind.onchange();
+  click(root,'[data-layout="tree"]');text(root,"manager.rs");input(root,"cleanup");
+  const field=q(root,"input");
+  field.dispatchEvent(new window.KeyboardEvent("keydown",{key:"ArrowDown"}));
+  const old=q(root,".is-selected").title;
+  click(root,".co-k-row:has(.is-selected) .co-k-drill");
+  click(root,'[aria-label="返回上一层"]');
+  assert.equal(field.value,"cleanup");assert.equal(q(root,".is-selected").title,old);
+  escape(field);assert.match(root.textContent,/manager\.rs/);
+});
+test("cycles reuse the earlier function page and cannot create endless nested rows",async t=>{
+  const {p,docs}=setup(t);docs.clear();
+  docs.set("Cycle.md",[
+    row("x","x()","1-L4","function"),row("xy","y()",2,"call",1,"[[#^co-y|函数定义]] "),
+    row("y","y()","5-L8","function"),row("yx","x()",6,"call",1,"[[#^co-x|函数定义]] ")
+  ].join("\n"));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  input(root,"co-x");click(root,'[aria-label="查看调用 x()"]');
+  for(let i=0;i<3;i++){
+    click(root,".co-k-drill");assert.match(root.textContent,/循环/);
+    click(root,".co-k-drill");assert.deepEqual(titles(root),["y()"]);
+  }
+  click(root,'[aria-label="返回上一层"]');assert.equal(q(root,"input").value,"co-x");
+});
+test("explicit pin survives a new reader, and comparison layout stays unchanged on toggling",async t=>{
+  const {open,p}=setup(t);
+  host.requestUrl=async()=>({status:200,text:"x\n".repeat(40)});
+  const view=open("Code/Caller.md"),target=open("Def.md");
+  const reader=p.read(view,api.parseEntries(source)[0]);
+  click(reader.contentEl,'[aria-label="固定左侧大纲"]');
+  assert(q(reader.contentEl,".co-reader-shell").classList.contains("co-show-tree"));
+  reader.close();
+  const next=p.read(view,api.parseEntries(source)[0]);
+  next.openComparison({view:target,entry:api.parseEntries(def)[0]});
+  const shell=q(next.contentEl,".co-reader-shell");
+  assert(shell.classList.contains("co-show-tree"));
+  assert(shell.classList.contains("co-compare-active"));
+  const grid=shell.className,secondary=q(shell,".co-compare-pane");
+  next.toggleFloating();await wait();
+  assert.equal(shell.className,grid);
+  click(shell,'[aria-label="关闭浮动大纲"]');
+  assert.equal(shell.className,grid);assert(secondary.isConnected);
+});

@@ -1,4 +1,7 @@
-import { Notice } from "obsidian";
+import {identity} from "../knowledge-search";
+import {parseEntries} from "../formats";
+import type {EditorView} from "@codemirror/view";
+import { MarkdownView, Notice } from "obsidian";
 import { ANNOTATION_VIEW, annotationView } from "../annotation-window";
 import { EDITOR_VIEW, editorView } from "../editor-window";
 import {Excerpt,type Choice} from "../excerpt";
@@ -73,6 +76,21 @@ export function createWorkspace(ctx: Context) {
     ctx.addCommand({id:"manage-shares",name:"管理与更新分享",callback:()=>ctx.sharing.manage()});
     ctx.addCommand({id:"open-excerpt-basket",name:"打开摘录篮",callback:()=>openBasket()});
     const showLibrary=()=>void ctx.library.show().catch(e=>new Notice(String(e)));
+    ctx.addCommand({id:"floating-outline",name:"切换浮动大纲",callback:()=>{
+      if(ctx.reader)return ctx.reader.toggleFloating();
+      const md=ctx.app.workspace.getActiveViewOfType(MarkdownView);
+      const cm=(md?.editor as {cm?:EditorView}|undefined)?.cm;
+      const path=md?.file?.path;
+      const doc=cm?.dom.ownerDocument??ctx.app.workspace.activeLeaf?.view.containerEl.ownerDocument??document;
+      let context="";
+      if(cm&&path){
+        const pos=cm.state.selection.main.head;
+        const nodes=parseEntries(cm.state.doc.toString());
+        const entry=nodes.find(n=>n.from<=pos&&pos<=n.to)??nodes.find(n=>n.from>=pos)??nodes.at(-1);
+        if(entry)context=identity({path,entry});
+      }
+      ctx.library.toggleFloating(doc.body,undefined,context);
+    }});
     ctx.addCommand({id:"knowledge-library",name:"打开源码知识库",callback:showLibrary});
     ctx.addCommand({id:"knowledge-search",name:"聚焦源码知识库搜索",callback:()=>void ctx.library.show(true).catch(e=>new Notice(String(e)))});
     ctx.addRibbonIcon("library","打开源码知识库",showLibrary);

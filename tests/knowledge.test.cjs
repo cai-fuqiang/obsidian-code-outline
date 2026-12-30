@@ -14,6 +14,8 @@ function setup(t) {
   const app={workspace:{getLeavesOfType:()=>[]},vault:{getName:()=>'Demo',getMarkdownFiles:()=>Object.keys(docs).map(path=>({path,stat:{mtime:1,size:docs[path].length}})),cachedRead:async f=>docs[f.path]}};
   const index=new api.VaultIndex(app),opened=[];
   const library=new api.KnowledgeLibrary(app,index,async n=>{opened.push(n);library.remember(n)});
+  // Existing tests exercise the retained full catalogue and its nested entry tree.
+  library.save("navigation","full");
   const el=document.body.createDiv();
   const panel=new api.KnowledgePanel(el,library);
   panel.mount();

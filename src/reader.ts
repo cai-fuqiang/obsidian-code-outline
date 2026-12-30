@@ -3,6 +3,7 @@ import {breadcrumbs,continuation,flowPath} from "./reader-path";
 import {shortRustTitle} from "./rust-titles";
 import type {SymbolSelection} from "./symbols";
 import {drawRoute,type EntryService} from "./entry-paths";
+import type {KnowledgeLibrary} from "./knowledge";
 import {identity} from "./knowledge-search";
 import type {Route} from "./reading-entries";
 import type {IndexedNode} from "./vault-index";
@@ -47,6 +48,7 @@ type Frame=Destination & {
   details:Set<string>; past:Stop[]; future:Stop[]; listTop:number;
 };
 type Actions = {
+  library?:KnowledgeLibrary;
   entries?:EntryService;
   saveFlow?:()=>void;
   excerpts?:BasketControls;
@@ -84,6 +86,10 @@ export class FunctionReader extends CodeOutlineModal {
   private live=false;
   private selecting=false;
   private treePreference?:boolean;
+  private floatButton?:HTMLElement;
+  toggleFloating(){
+    if(this.live)this.actions.library?.toggleFloating(this.shell,this.floatButton,identity(this.currentNode()),this.scope);
+  }
   private via?:Arrival;
   private unsubscribe?:()=>void;
   private checkUpdates:(()=>void)[]=[];
@@ -175,12 +181,19 @@ export class FunctionReader extends CodeOutlineModal {
     host.addClass("co-reader","co-entry");
     const bar=host.createDiv({cls:"co-reader-bar"});
     this.crumbs=bar.createDiv({cls:"co-crumbs"});
+    if(this.actions.library){
+      this.floatButton=control(bar,"panel-left-open","浮动大纲",()=>this.toggleFloating());
+      this.floatButton.setAttribute("aria-expanded","false");bar.prepend(this.floatButton);
+      const pinned=this.actions.library.preference("readerPinned");
+      this.treePreference=pinned==="true"?true:undefined;
+    }
     const toggle=control(bar,"panel-left","切换大纲",()=>{
-      const visible=this.list.ownerDocument.defaultView?.getComputedStyle(this.list).display!=="none";
+      const visible=this.actions.library?this.shell.classList.contains("co-show-tree"):
+        this.list.ownerDocument.defaultView?.getComputedStyle(this.list).display!=="none";
       this.treePreference=!visible;
+      if(!this.selecting)this.actions.library?.save("readerPinned",String(this.treePreference));
       this.showTree(this.treePreference);
     });
-    bar.prepend(toggle);
     const back=control(bar,"arrow-left","后退",()=>this.past.length ? this.travel(this.past,this.future) : this.returnTo(this.trail.length-1));
     const forward=control(bar,"arrow-right","前进",()=>this.future.length ? this.travel(this.future,this.past) : this.forwardRoot());
     this.updateButtons=()=>{back.disabled=!this.past.length && !this.trail.length;forward.disabled=!this.future.length && !this.ahead.length;};
@@ -189,6 +202,10 @@ export class FunctionReader extends CodeOutlineModal {
     more.createEl("summary",{text:"更多",attr:{"aria-label":"更多阅读操作"}});
     const tools=more.createDiv("co-reader-options-list");
     tools.onclick=()=>{more.open=false;};
+    if(this.actions.library){
+      toggle.setAttribute("aria-label","固定左侧大纲");
+      tools.prepend(toggle);
+    }else bar.prepend(toggle);
     more.onkeydown=event=>{
       if(more.open&&event.key==="Escape"){
         event.preventDefault();event.stopPropagation();more.open=false;more.querySelector("summary")?.focus();
@@ -235,6 +252,8 @@ export class FunctionReader extends CodeOutlineModal {
     if(this.actions.saveFlow)control(bar,"list-plus","保存当前阅读路径为流程",this.actions.saveFlow);
     if(this.actions.excerpts)this.excerptControls(bar,this.actions.excerpts);
     control(bar,"x","退出阅读",()=>this.close());
+    shell.classList.toggle("co-floating-default",!!this.actions.library);
+    this.showTree(this.treePreference);
     this.list=shell.createDiv({cls:"co-reader-list"});
     const divider=shell.createDiv({cls:"co-divider"});
     divider.setAttribute("role","separator");
@@ -412,6 +431,7 @@ export class FunctionReader extends CodeOutlineModal {
 
   // Without a manual preference, let the responsive layout decide outside selection.
   private showTree(visible:boolean|undefined){
+    this.contentEl.querySelector('[title="切换大纲"]')?.setAttribute("aria-pressed",String(visible===true));
     this.shell.classList.toggle("co-hide-tree",visible===false);
     this.shell.classList.toggle("co-show-tree",visible===true);
   }
@@ -1170,6 +1190,7 @@ export class FunctionReader extends CodeOutlineModal {
 
   onClose() {
     this.live=false;
+    this.actions.library?.dismiss(this.shell);
     this.pathObserver?.disconnect();
     this.actions.entries?.listeners.delete(this.drawEntryRoute);
     this.unsubscribe?.();this.checkUpdates=[];

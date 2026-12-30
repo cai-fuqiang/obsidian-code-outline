@@ -84,7 +84,7 @@ export class EntryService {
     if(!valid())return;
     if(route)graph.verify(route);
     const fresh=graph.catalog.current(node);
-    if(fresh.entry.kind!==node.entry.kind||fresh.entry.unsafeMetadata)throw Error("节点角色或元数据已变化，请刷新。");
+    if(fresh.entry.kind!==node.entry.kind||fresh.entry.rustMethod!==node.entry.rustMethod||fresh.entry.unsafeMetadata)throw Error("节点角色或元数据已变化，请刷新。");
     const revision=this.revision;
     await this.navigate({node:fresh,route,line,action,target,valid:()=>{
       if(!valid())return false;

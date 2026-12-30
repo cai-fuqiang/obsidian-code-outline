@@ -136,6 +136,31 @@ export class SourceStore {
     });
   }
 
+  // Navigation can inspect already-read files, without invoking Git or HTTP.
+  private localCache=new Map<string,{lines:string[];size:number}>();
+  private cacheKey(ref:Ref){return ref.repo.toLowerCase()+"/"+ref.sha+"/"+ref.path;}
+  // One key scan bounds IndexedDB reads by cache size even in a large vault.
+  async cachedKeys(){
+    const db=await this.open();
+    const keys=new Set([...this.localCache.keys(),...this.memory.keys()]);
+    if(db)await new Promise<void>(resolve=>{
+      try{
+        const req=db.transaction("files","readonly").objectStore("files").getAllKeys();
+        req.onsuccess=()=>{for(const k of req.result)keys.add(String(k));resolve();};
+        req.onerror=()=>resolve();
+      }catch{resolve();}
+    });
+    return (ref:Ref)=>keys.has(this.cacheKey(ref));
+  }
+  async cached(ref:Ref){
+    const key=this.cacheKey(ref);
+    const local=this.localCache.get(key);
+    if(local)return local.lines;
+    if(ref.repo.startsWith("local:"))return;
+    const text=this.memory.get(key)??await this.read(key);
+    return text===undefined?undefined:splitSource(text);
+  }
+
   async get(ref: Ref, checkRange=true): Promise<string[]> {
     const internal=ref.repo.startsWith("local:")||ref.url.startsWith("co-git://");
     const map=this.local?.mapping(ref.repo);
@@ -146,6 +171,14 @@ export class SourceStore {
       catch(e){if(internal||!map.fallback)throw e;}
       if(lines){
         if(checkRange&&!snippet(lines,ref).length)throw Error("链接行号超出本地提交中的文件范围。");
+        const key=this.cacheKey(ref);
+        this.localCache.delete(key);
+        this.localCache.set(key,{lines,size:lines.reduce((sum,row)=>sum+row.length+1,0)});
+        let size=0,count=0;
+        for(const [id,file] of [...this.localCache].reverse()){
+          size+=file.size;
+          if(size>MAX_CHARS||++count>MAX_ENTRIES)this.localCache.delete(id);
+        }
         return lines;
       }
     }
@@ -153,7 +186,7 @@ export class SourceStore {
   }
 
   private async remote(ref:Ref):Promise<string[]> {
-    const key = ref.repo.toLowerCase() + "/" + ref.sha + "/" + ref.path;
+    const key=this.cacheKey(ref);
     const cached = this.memory.get(key);
     if (cached !== undefined) return splitSource(cached);
     let job = this.pending.get(key);
@@ -186,7 +219,7 @@ export class SourceStore {
 
   close(): void {
     this.generation++;
-    this.memory.clear();
+    this.localCache.clear();this.memory.clear();
     this.pending.clear();
     void this.db?.then(db => db?.close());
     this.db = null;
@@ -194,7 +227,7 @@ export class SourceStore {
 
   async clear(): Promise<void> {
     this.generation++;
-    this.memory.clear();
+    this.localCache.clear();this.memory.clear();
     this.pending.clear();
     const db = await this.open();
     if (!db) return;

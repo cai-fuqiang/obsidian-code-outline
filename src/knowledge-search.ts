@@ -35,7 +35,7 @@ export function fileLabels(nodes:IndexedNode[]){
   return new Map([...files].map(([key,labels])=>[key,labels.find(s=>counts.get(s)===1)||key]));
 }
 
-export function searchRecord(node:IndexedNode,business?:string){
+export function searchRecord(node:IndexedNode,business?:string,qualified?:string){
   const title=node.entry.title;
   const lower=title.toLowerCase();
   const offset=/^(?:(?:pub|async|unsafe|struct|fn|enum|class|union|function)\s+)+/i.exec(title)?.[0].length||0;
@@ -48,7 +48,7 @@ export function searchRecord(node:IndexedNode,business?:string){
     lower,offset,name:lower.slice(offset).replace(/\(\)$/,""),initials,
     short:initials.map(i=>lower[i]).join(""),
     path:(fileKey(node)+"\n"+node.path).toLowerCase(),
-    fields:searchFields(node).filter((v):v is string=>!!v).map(text=>({text,lower:text.toLowerCase()}))};
+    fields:[...searchFields(node),qualified].filter((v):v is string=>!!v).map(text=>({text,lower:text.toLowerCase()}))};
 }
 export type RecordData=ReturnType<typeof searchRecord>;
 export type Hit={record:RecordData;score:number;positions:number[];excerpt:string;priority:number};
@@ -65,7 +65,7 @@ function rank(record:RecordData,terms:string[],priority:number):Hit|undefined{
       score=Math.max(score,1.5);positions.push(...initials);continue;
     }
     if(index!==-1){
-      score=Math.max(score,term===name||term===lower?0:index===offset||index===0?1:2);
+      score=Math.max(score,term===name||term===lower||name.endsWith("::"+term)?0:index===offset||index===0?1:2);
       for(let i=0;i<term.length;i++)positions.push(index+i);
       continue;
     }
@@ -99,14 +99,14 @@ function rank(record:RecordData,terms:string[],priority:number):Hit|undefined{
   return {record,score,positions,excerpt,priority};
 }
 
-export function ranked(records:RecordData[],terms:string[],favorites:Set<string>,recent:string[]){
+export function ranked(records:RecordData[],terms:string[],favorites:Set<string>,recent:string[],category?:(node:IndexedNode)=>number){
   const hits:Hit[]=[];
   const order=new Map(recent.map((id,i)=>[id,i+1]));
   for(const record of records){
     const hit=rank(record,terms,favorites.has(record.id)?0:order.get(record.id)??recent.length+1);
     if(hit)hits.push(hit);
   }
-  return hits.sort((a,b)=>a.score-b.score||a.priority-b.priority||compare(a.record.file,b.record.file)||
+  return hits.sort((a,b)=>a.score-b.score||(category?category(a.record.node)-category(b.record.node):0)||a.priority-b.priority||compare(a.record.file,b.record.file)||
     a.record.node.entry.ref.start-b.record.node.entry.ref.start||compare(a.record.node.path,b.record.node.path));
 }
 

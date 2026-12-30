@@ -30,6 +30,7 @@ function* items(list:SyntaxNode) {
   }
 }
 
+export type RustVisibility="public"|"restricted"|"private";
 export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref};
 export function methodEvidence(members:readonly {method?:MethodEvidence}[]=[]){
   const methods=new Map<string,ReadonlySet<string>>();
@@ -43,7 +44,7 @@ export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustCla
 // Parse the whole file so a selection inside a comment, macro or method can
 // never turn into a top-level item just because its surrounding lines are gone.
 function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSymbol[],
-  parsed?:{root:SyntaxNode;functions:Map<number,Pick<RustSymbol,"title"|"method">>}):RustClass[] {
+  parsed?:{root:SyntaxNode;functions:Map<number,Pick<RustSymbol,"title"|"method">>},visibility?:Map<string,RustVisibility>):RustClass[] {
   if(!/\.rs$/i.test(selection.path)||selection.end>lines.length)return [];
   const source=Text.of(lines),text=lines.join("\n");
   const start=source.line(selection.start).from,end=source.line(selection.end).to;
@@ -53,6 +54,10 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
   const path=(n?:SyntaxNode|null):string=>{
     if(n?.name==="GenericType")return path(n.firstChild);
     return n?.name==="TypeIdentifier"||n?.name==="ScopedTypeIdentifier"?raw(n).replace(/\s/g,""):"";
+  };
+  const record=(item:SyntaxNode,title:string)=>{
+    const vis=item.getChild("Vis");
+    visibility?.set(range(item).url+" "+title,!vis?"private":vis.getChild("(")?"restricted":"public");
   };
   const groups=new Map<string,RustClass>();
   const aliases=new Map<string,ClassMember>();
@@ -82,6 +87,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
         const name=raw(item.getChild(macro?"Identifier":"BoundIdentifier"));
         if(name&&(!fn||item.getChild("Block"))){
           const symbol:RustSymbol={kind:fn?"function":macro?"macro":"global",title:scope+name+(fn?"()":""),ref};
+          if(fn)record(item,symbol.title);
           standalone.push(symbol);
           if(symbol.kind==="function")parsed?.functions.set(item.from,symbol);
         }
@@ -128,6 +134,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
           if(!id)continue;
           const kind=fn&&member.getChild("Block")?"function":constant?"global":"block";
           const symbol:ClassMember={kind,title:owner+"::"+raw(id)+(fn?"()":""),ref:range(member)};
+          if(fn)record(member,symbol.title);
           members.push(symbol);
           if(kind==="function")parsed?.functions.set(member.from,symbol);
         }
@@ -177,10 +184,10 @@ export function ambiguousRustRange(count:number,stored:readonly {rustMethod?:str
 
 // Index once per pinned file, including inline modules. Line numbers alone
 // cannot disambiguate several symbols on the same line.
-export function rustSymbols(lines:string[],ref:Ref){
+export function rustSymbols(lines:string[],ref:Ref,visibility?:Map<string,RustVisibility>){
   const symbols:RustSymbol[]=[];
   if(!lines.length||!/\.rs$/i.test(ref.path))return symbols;
-  for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols)){
+  for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols,undefined,visibility)){
     symbols.push({kind:"class",title:group.name,ref:group.ref});
     for(const member of group.members){
       symbols.push({...member,owner:group.name});

@@ -42,7 +42,7 @@ export function createReading(ctx: Context) {
     }
     ctx.reader?.close();
     const reader:FunctionReader=new FunctionReader(ctx.app,view,ctx.store,owner,{
-      saveFlow:()=>ctx.compose("path"),entries:ctx.library.entries,orders:ctx.orders,excerpts:{original,basket:ctx.basket,open:ctx.openBasket},
+      library:ctx.library,saveFlow:()=>ctx.compose("path"),entries:ctx.library.entries,orders:ctx.orders,excerpts:{original,basket:ctx.basket,open:ctx.openBasket},
       group:(fields,name)=>{
         const view=reader.view,tree=ctx.tree(view);
         const parentId=tree.byId.get(fields[0].id)?.parent?.entry.id;
@@ -110,7 +110,7 @@ export function createReading(ctx: Context) {
     const reader=ctx.reader;
     const dest=await resolveIndexedNode(ctx.app,node.path,node.entry.id,reader?.view);
     if(!valid())return;
-    if(ctx.reader!==reader||dest.entry.ref.url!==node.entry.ref.url||dest.entry.kind!==node.entry.kind)
+    if(ctx.reader!==reader||dest.entry.ref.url!==node.entry.ref.url||dest.entry.kind!==node.entry.kind||dest.entry.rustMethod!==node.entry.rustMethod)
       throw Error("阅读窗口或节点已变化，请刷新。");
     if(action==="tree"){
       const state=new TreeState();state.center=node;state.dir="in";
@@ -120,6 +120,11 @@ export function createReading(ctx: Context) {
     // A route line focuses the site inside its caller. Making the site the
     // outline root would also prevent merging it with its nested definition.
     let root=dest.entry;
+    const field=declaration(dest.entry);
+    if(field?.field&&!route){
+      const parent=ctx.tree(dest.view).byId.get(dest.entry.id)?.parent?.entry;
+      if(parent&&declaration(parent)?.qualified===field.name&&contains(parent.ref,dest.entry.ref))root=parent;
+    }
     if(route&&line!==undefined&&node.entry.kind==="call"){
       const edges=route.selected?[...route.edges,route.selected]:route.edges;
       const from=edges.find(e=>e.site.path===node.path&&e.site.entry.id===node.entry.id)?.from;
@@ -140,7 +145,7 @@ export function createReading(ctx: Context) {
   async function openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {
     const destination=await resolveIndexedNode(ctx.app,node.path,node.entry.id,source);
     if(node.shared)return shared(destination.view,node.entry.id,node.entry.ref.sha,node.entry.ref.url);
-    if(destination.entry.ref.url!==node.entry.ref.url)throw Error("源码节点已变化，请重新搜索。");
+    if(destination.entry.ref.url!==node.entry.ref.url||destination.entry.kind!==node.entry.kind||destination.entry.rustMethod!==node.entry.rustMethod)throw Error("源码节点已变化，请重新搜索。");
     if(within && ctx.reader===within)within.openDestination(destination);
     else read(destination.view,destination.entry);
   }

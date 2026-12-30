@@ -1,3 +1,7 @@
+import {FocusIndex,cachedSymbols,isType,shortName,type Page} from "./focus-index";
+import {FocusPages} from "./focus-pages";
+import type {Edge} from "./call-tree";
+import type {SourceStore} from "./source";
 import {rustCaption} from "./rust-titles";
 import {EntryService,type EntryVisit} from "./entry-paths";
 import type {ReadingGraph,Route} from "./reading-entries";
@@ -9,7 +13,7 @@ import {declaration} from "./declarations";
 import {withReuse} from "./reuse";
 import {readingVersionChanged,rowsFor} from "./outline";
 import type {EditorView} from "@codemirror/view";
-import {App,ItemView,Notice,setIcon,type WorkspaceLeaf} from "obsidian";
+import {App,ItemView,Notice,Scope,setIcon,type WorkspaceLeaf} from "obsidian";
 import {analysisStatuses,matchesWork,statusLabel,type WorkFilter} from "./analysis-state";
 import {kinds} from "./kinds";
 import {groupId,pending} from "./archive";
@@ -70,6 +74,8 @@ function outlineOwners(nodes:IndexedNode[]){
   return owners;
 }
 
+type Frame={page?:Page;query:string;selected:number;top:number;row?:string};
+type Floating={close:(jump?:boolean)=>void;context:string};
 type Layout="list"|"tree"|"entries";
 type Matching=Map<IndexedNode,IndexedNode[]>;
 const iconButton=(host:HTMLElement,icon:string,title:string,action:()=>void)=>{
@@ -86,6 +92,13 @@ function matchesFlow(f:IndexedFlow,terms:string[]){
 }
 
 export class KnowledgePanel {
+  private compact:boolean;
+  private focus?:FocusIndex;
+  private page?:Page;
+  private prior:Frame[]=[];
+  private context="";
+  private versionAtOpen="";
+  private jumpId=0;
   private live=false;
   private token=0;
   private timer?:number;
@@ -103,7 +116,7 @@ export class KnowledgePanel {
   private get version(){return this.library.version;}
   private get source(){return this.mode==="tree";}
   private get searching(){return this.source&&!!this.query;}
-  private get scope(){return JSON.stringify([this.mode,this.layout,this.version,this.status,this.kind]);}
+  private get scope(){return JSON.stringify([this.mode,this.layout,this.version,this.status,this.kind,...(this.compact?["compact",this.page]:[])]);}
   private scroll=new Map<string,number>();
   private lastScope="";
   private lastEntries=false;
@@ -126,12 +139,14 @@ export class KnowledgePanel {
   private picker!:HTMLSelectElement;
   private typePicker!:HTMLSelectElement;
   private filterButton!:HTMLButtonElement;
-  constructor(private root:HTMLElement,private library:KnowledgeLibrary){
+  constructor(private root:HTMLElement,private library:KnowledgeLibrary,private floating?:Floating){
+    this.compact=!!floating||library.preference("navigation")!=="full";
+    this.versionAtOpen=library.version;
     this.byType=library.preference("fileOrder")==="type";
-    const layout=library.preference("layout");
+    const layout=this.compact?library.preference("compactLayout")||library.preference("layout"):library.preference("layout");
     this.layout=layout==="tree"||layout==="entries"?layout:"list";
     try{
-      const entries:unknown=JSON.parse(library.preference("folds")||"[]");
+      const entries:unknown=floating?[]:JSON.parse(library.preference("folds")||"[]");
       if(Array.isArray(entries))for(const item of entries){
         if(Array.isArray(item)&&typeof item[0]==="string"&&typeof item[1]==="boolean")this.expand.set(item[0],item[1]);
       }
@@ -140,11 +155,20 @@ export class KnowledgePanel {
   mount(){
     this.live=true;
     const root=this.root;
+    if(this.search){
+      this.library.panels.add(this);
+      void this.reload();return;
+    }
     root.empty();root.addClass("co-knowledge");
     const head=root.createDiv({cls:"co-k-head"});
     const search=this.search=head.createEl("input",{type:"search",attr:{placeholder:"搜索节点、路径、注释…","aria-label":"搜索源码知识库"}});
     search.oninput=()=>this.applyQuery();
     search.onkeydown=e=>this.keydown(e);
+    if(this.floating)iconButton(head,"x","关闭浮动大纲",()=>this.floating?.close());
+    else{
+      const toggle=iconButton(head,"panel-left-open","浮动大纲",()=>this.library.toggleFloating(root,toggle,this.library.current));
+      toggle.setAttribute("aria-expanded","false");
+    }
     iconButton(head,"refresh-cw","重建索引",()=>{this.library.index.clear();void this.reload();});
     this.filters=root.createDiv({cls:"co-k-filters"});
     const selects=root.createDiv({cls:"co-k-selects"});
@@ -159,11 +183,27 @@ export class KnowledgePanel {
     const status=this.options.createEl("select",{attr:{"aria-label":"分析状态"}});
     for(const [value,text] of [["all","全部状态"],...Object.entries(analysisStatuses).map(([id,item])=>[id,item.label]),["unlinked","未关联调用"],["broken","失效调用"],["unset","未标记"]])
       status.createEl("option",{text}).value=value;
-    status.onchange=()=>{this.status=status.value as WorkFilter;this.render();};
+    status.onchange=()=>{this.status=status.value as WorkFilter;this.page=undefined;this.prior=[];this.render();};
     const kind=this.typePicker=this.options.createEl("select",{attr:{"aria-label":"节点类型"}});
-    for(const [value,text] of [["","全部类型"],...Object.entries(kinds).map(([id,k])=>[id,k.label]),["field","字段"],["plain","普通节点"]])
+    for(const [value,text] of [["","全部类型"],...Object.entries(kinds).map(([id,k])=>[id,k.label]),["field","字段"],["plain","普通节点"],["restricted","Rust 受限函数"]])
       kind.createEl("option",{text}).value=value;
-    kind.onchange=()=>{this.kind=kind.value;this.render();};
+    kind.onchange=()=>{this.kind=kind.value;this.page=undefined;this.prior=[];this.render();};
+    if(!this.floating){
+      const switcher=iconButton(this.options,"list-tree","完整浏览",()=>{
+        this.compact=!this.compact;
+        this.library.save("navigation",this.compact?"compact":"full");
+        this.page=undefined;this.prior=[];
+        const next=this.library.preference(this.compact?"compactLayout":"layout");
+        this.layout=next==="tree"||next==="entries"?next:"list";
+        update();this.render();
+      });
+      const update=()=>{
+        switcher.textContent=this.compact?"完整浏览":"精简浏览";
+        switcher.title=switcher.textContent;
+        switcher.setAttribute("aria-label",switcher.textContent);
+      };
+      update();
+    }
     this.tools=root.createDiv("co-k-tools");
     this.message=root.createDiv({cls:"co-k-message",attr:{"aria-live":"polite"}});
     this.result=root.createDiv({cls:"co-k-results"});
@@ -187,13 +227,22 @@ export class KnowledgePanel {
       bar.createEl("button",{text:"检查失效引用"}).onclick=()=>this.library.review();
       return;
     }
-    if(this.source&&!this.query){
+    if(this.source&&!this.query&&this.compact&&this.page){
+      iconButton(bar,"arrow-left","返回上一层",()=>this.back());
+      const home=bar.createEl("button",{text:"定义"});
+      home.onclick=()=>this.home();
+      const labels=this.prior.flatMap(f=>f.page?[this.pageName(f.page)]:[]);
+      if(labels.length>1)bar.createSpan({text:"… › ",attr:{title:labels.join(" › ")}});
+      const prev=labels.at(-1);
+      if(prev)bar.createSpan({cls:"co-k-parent",text:prev+" ›",attr:{title:prev}});
+      bar.createSpan({cls:"co-k-parent",text:"file" in this.page?"文件":"type" in this.page?"类型":"函数"});
+    }else if(this.source&&!this.query){
       for(const id of ["list","tree","entries"] as const){
-        const b=bar.createEl("button",{type:"button",text:id==="list"?"列表":id==="tree"?"目录树":"调用入口",attr:{"aria-pressed":String(id===this.layout)}});
+        const b=bar.createEl("button",{type:"button",text:id==="list"?(this.compact?"定义":"列表"):id==="tree"?(this.compact?"文件":"目录树"):"调用入口",attr:{"aria-pressed":String(id===this.layout)}});
         b.dataset.layout=id;
-        b.onclick=()=>{this.layout=id;this.library.save("layout",id);this.render();};
+        b.onclick=()=>{this.layout=id;if(!this.floating)this.library.save(this.compact?"compactLayout":"layout",id);this.render();};
       }
-      if(this.layout!=="entries"){
+      if(!this.compact&&this.layout!=="entries"){
         const order=bar.createEl("select",{cls:"co-file-order",attr:{"aria-label":"文件内排序"}});
         order.createEl("option",{text:"源码顺序"}).value="line";
         order.createEl("option",{text:"类型分组"}).value="type";
@@ -224,7 +273,7 @@ export class KnowledgePanel {
     this.mode="tree";this.render();this.search.focus();this.search.select();
   }
   private applyQuery(){
-    this.library.entries.invalidate();
+    this.jumpId++;this.library.entries.invalidate();
     this.query=this.search.value.trim();
     this.selected=0;
     this.render();
@@ -250,10 +299,14 @@ export class KnowledgePanel {
     row.addClass("is-selected");row.scrollIntoView?.({block:"nearest"});
     this.search.setAttribute("aria-activedescendant",row.id);
   }
-  dispose(){
+  suspend(){
+    this.jumpId++;
     this.saveScroll();
     this.live=false;this.token++;window.clearTimeout(this.timer);
-    this.library.panels.delete(this);this.root.empty();
+    this.library.panels.delete(this);
+  }
+  dispose(){
+    this.suspend();this.library.dismiss(this.root);this.root.empty();
   }
   schedule(){
     window.clearTimeout(this.timer);
@@ -265,24 +318,47 @@ export class KnowledgePanel {
     try{
       const physical=await this.library.index.refresh();
       if(!this.live||token!==this.token)return;
+      const snapshot=withReuse(physical);
+      const symbols=this.library.store?await cachedSymbols(snapshot.nodes,this.library.store,()=>this.live&&this.token===token):undefined;
+      if(!this.live||token!==this.token)return;
+      this.snapshot=snapshot;
       const graph=this.graph=this.library.entries.build(physical);
-      const snapshot=this.snapshot=withReuse(physical);
+      this.focus=new FocusIndex(snapshot.nodes,graph,symbols);
       this.owners=outlineOwners(snapshot.nodes);
-      this.records=snapshot.nodes.map(n=>searchRecord(n,graph.manual.has(n)?this.library.entries.marks.get(identity(n)):undefined));
-      this.byId=new Map(this.records.map(r=>[r.id,r.node]));
+      this.records=snapshot.nodes.map(n=>searchRecord(n,graph.manual.has(n)?this.library.entries.marks.get(identity(n)):undefined,symbols?.get(n)?.symbol.title));
+      this.byId=this.focus.byId;
       this.labels=fileLabels(snapshot.nodes);
       const versions=new Map<string,string>();
       for(const node of snapshot.nodes){
         const key=revision(node);
-        if(!versions.has(key)||node.version)versions.set(key,(node.version?node.version+" · ":"")+node.entry.ref.sha.slice(0,8)+" · "+node.entry.ref.repo);
+        if(!versions.has(key)||node.version){
+          const {sha,repo}=node.entry.ref;
+          const rev=sha.slice(0,8);
+          const alias=node.version?.split(" · ").filter(s=>s!==rev).join(" · ");
+          versions.set(key,repo+" · "+(alias?alias+" · ":"")+rev);
+        }
       }
       this.picker.empty();
       this.picker.createEl("option",{text:"全部版本"}).value="";
       for(const [key,text] of versions)this.picker.createEl("option",{text}).value=key;
+      if(this.floating&&this.versionAtOpen!==this.version){
+        this.context="";this.page=undefined;this.prior=[];this.versionAtOpen=this.version;
+      }
+      if(this.floating&&this.floating.context!==this.context){
+        this.context=this.floating.context;
+        const current=this.byId.get(this.context);
+        if(current&&!current.duplicateId&&(!this.version||revision(current)===this.version)){
+          const next=this.focus.context(current);
+          if(JSON.stringify(next)!==JSON.stringify(this.page)||this.query)this.enter(next,false);
+        }else{
+          this.query=this.search.value="";
+          this.page=undefined;this.prior=[];
+        }
+      }
       this.render();
     }catch(e){if(this.live&&token===this.token)this.message.textContent=String(e);}
   }
-  private node(host:HTMLElement,node:IndexedNode,versionOnly=false,hit?:Hit){
+  private node(host:HTMLElement,node:IndexedNode,versionOnly=false,hit?:Hit,captionOverride?:string){
     const {entry:e,path}=node;
     const rev=e.ref.sha.slice(0,8),alias=node.version;
     const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
@@ -301,7 +377,8 @@ export class KnowledgePanel {
     const g=this.graph!,service=this.library.entries;
     const manual=g.manual.has(node),business=manual?service.marks.get(id):"";
     const caption=rustCaption(e);
-    const title=versionOnly?version:caption?.name??e.title;
+    const title=versionOnly?version:captionOverride??caption?.name??e.title;
+    row.dataset.identity=id;
     const description=[type,path,e.ref.path+" "+label(e.ref),version,e.ref.sha,
       node.linkError,e.status&&statusLabel(e.status),e.note,accessDetail(e.detail)].filter(Boolean).join("\n");
     b.title=e.title+"\n"+description;
@@ -336,12 +413,28 @@ export class KnowledgePanel {
       highlight(context.createSpan(),text,positions);
       b.setAttribute("aria-label",title+" · "+context.textContent);
     }
-    if(!hit&&!versionOnly&&caption?.module)body.createSpan({cls:"co-k-context",text:caption.module});
+    if(!this.compact&&!hit&&!versionOnly&&caption?.module)body.createSpan({cls:"co-k-context",text:caption.module});
     if(this.source&&e.status){
       const status=statusLabel(e.status);
       b.createSpan({cls:"co-k-state",attr:{title:status,"aria-label":status,"data-status":e.status}});
     }
-    b.onclick=()=>void this.library.open(node).catch(err=>new Notice(String(err)));
+    b.onclick=()=>this.open(node);
+    if(this.compact&&this.source){
+      if(!hit&&isType(node)){
+        b.onclick=()=>this.enter({type:this.focus!.typeKey(node)});
+        b.createSpan({cls:"co-k-count",text:"›"});
+      }
+      const collision=this.focus?.collisions.get(shortName(node));
+      if(!hit&&!this.page&&collision&&collision.length>1){
+        const same=collision.filter(n=>fileKey(n)===fileKey(node));
+        const sameLocation=same.filter(n=>n.entry.ref.url===e.ref.url);
+        const text=(sameLocation.length>1?path+"#^"+e.id:this.labels.get(fileKey(node))??e.ref.path)+
+          (same.length>1&&sameLocation.length<2?" · "+rev+" L"+e.ref.start:"");
+        row.createSpan({cls:"co-k-disambiguate",text,attr:{title:text}});
+      }
+      if(e.kind==="function"&&!node.shared&&!node.duplicateId)
+        iconButton(row,"chevron-right","查看调用 "+e.title,()=>this.enter({node:id})).addClass("co-k-drill");
+    }
     if(this.source&&(e.kind==="function"||e.kind==="call")){
       const info=g.info(node),fn=e.kind==="function";
       const summary=fn?[g.role(node),info.up+" 个调用函数",info.down+" 个下游",...info.issues].join(" · "):"调用现场 L"+e.ref.start;
@@ -366,11 +459,101 @@ export class KnowledgePanel {
     }
     return b;
   }
-  private entryView(host:HTMLElement,visible:Set<IndexedNode>,target?:IndexedNode){
-    const graph=this.graph!,service=this.library.entries,tree=graph.tree;
-    host.addClass("co-k-entries");
-    const sections=graph.sections();
-    const marked=new Set([...graph.manual].map(identity));
+  private kindMatches(n:IndexedNode){
+    return this.kind==="restricted"?this.focus?.evidence.get(n)?.visibility==="restricted":nodeKind(n)===this.kind;
+  }
+  private pageName(page:Page){
+    if("file" in page)return this.focus?.files.get(page.file)?.[0]?.entry.ref.path.split("/").at(-1)??"文件";
+    if("type" in page)return this.focus?.names.get(page.type)?.split("::").at(-1)??"类型";
+    const n=this.byId.get(page.node);return n?shortName(n):"函数";
+  }
+  private validPage(page:Page){
+    const idx=this.focus!;
+    const n="file" in page?idx.files.get(page.file)?.[0]:"type" in page?
+      idx.types.get(page.type)?.[0]??idx.methods.get(page.type)?.[0]:idx.byId.get(page.node);
+    return !!n&&("file" in page||!n.duplicateId)&&(!this.version||revision(n)===this.version)&&(!("node" in page)||n.entry.kind==="function");
+  }
+  private enter(page:Page,draw=true){
+    if(!this.validPage(page)){new Notice("目标不可用或块 ID 重复，请重新查找。");return;}
+    const cycle=this.prior.findIndex(f=>f.page&&JSON.stringify(f.page)===JSON.stringify(page));
+    if(cycle>=0){
+      this.prior.length=cycle+1;
+      this.back();return;
+    }
+    if(this.page&&!this.query&&JSON.stringify(page)===JSON.stringify(this.page))return;
+    this.jumpId++;
+    const active=this.root.ownerDocument.activeElement?.closest<HTMLElement>("[data-identity]");
+    this.prior.push({page:this.page,query:this.query,selected:this.selected,top:this.result.scrollTop,row:active?.dataset.identity});
+    this.page=page;this.mode="tree";this.query=this.search.value="";this.selected=0;
+    if(draw){
+      this.render();
+      this.tools.querySelector("button")?.focus({preventScroll:true});
+    }
+  }
+  private home(){
+    this.jumpId++;this.page=undefined;this.layout="list";this.prior=[];this.render();
+  }
+  private back(){
+    this.jumpId++;
+    const frame=this.prior.pop();
+    this.page=frame?.page;
+    this.search.value=this.query=frame?.query??"";
+    this.render();
+    if(!frame)return;
+    this.result.scrollTop=frame.top;
+    if(this.query){
+      this.selected=Math.min(frame.selected,Math.max(0,this.hits.length-1));
+      this.render();this.search.focus({preventScroll:true});
+    }else{
+      const row=[...this.result.querySelectorAll<HTMLElement>("[data-identity]")].find(r=>r.dataset.identity===frame.row);
+      (row?.matches("button")?row:row?.querySelector("button"))?.focus({preventScroll:true});
+    }
+  }
+  escape(){
+    if(this.search.value){this.search.value="";this.applyQuery();return;}
+    if(!this.options.hidden){this.filterButton.click();this.filterButton.focus();return;}
+    this.floating?.close();
+  }
+  private open(node:IndexedNode,edge?:Edge,line?:number){
+    const id=++this.jumpId,version=this.version,guard=this.library.entries.guard();
+    const valid=()=>this.live&&this.jumpId===id&&this.version===version&&guard();
+    const go=async()=>{
+      if(node.duplicateId)throw Error("块 ID 重复，请先核对目标。");
+      if(edge){
+        const route={root:edge.from,edges:[edge]};
+        await this.library.entries.visit(node,route,line,valid);
+      }else if(this.floating&&!node.shared){
+        await this.library.entries.visit(node,undefined,undefined,valid);
+      }else await this.library.open(node);
+      if(valid())this.floating?.close(true);
+    };
+    void go().catch(err=>{if(valid())new Notice(String(err));});
+  }
+  private drawCompact(host:HTMLElement,nodes:Set<IndexedNode>){
+    const idx=this.focus!;
+    const browser=new FocusPages(idx,{
+      row:(body,n,caption)=>this.node(body,n,false,undefined,caption),
+      open:(n,edge,line)=>this.open(n,edge,line),
+      enter:page=>this.enter(page),
+      group:(parent,title,count,fill,open)=>{
+        const key=(parent.dataset.group??this.scope)+"/"+JSON.stringify(title);
+        this.folder(parent,key,title,"",count,open,body=>{
+          body.dataset.group=key;fill(body);
+        });
+      },
+      batch:(parent,list,draw)=>this.batch(parent,list,draw,-1,parent.dataset.group),
+      repair:body=>this.repairs(body),
+      visited:n=>[this.page,...this.prior.map(f=>f.page)].some(p=>p&&"node" in p&&p.node===identity(n))
+    });
+    if(this.page)browser.detail(host,this.page);
+    else if(this.kind||this.status!=="all")this.batch(host,[...nodes],n=>this.node(host,n));
+    else if(this.layout==="tree")browser.files(host,[...nodes]);
+    else if(this.layout==="entries")browser.entries(host,nodes,this.library.entries.marks.size-idx.graph.manual.size);
+    else browser.definitions(host,[...nodes]);
+  }
+  private repairs(host:HTMLElement){
+    const service=this.library.entries;
+    const marked=new Set([...this.graph!.manual].map(identity));
     for(const [id,name] of service.marks)if(!marked.has(id)){
       const [path,block,url]=parseIdentity(id);
       const row=host.createDiv("co-k-row");
@@ -378,8 +561,13 @@ export class KnowledgePanel {
       iconButton(row,"link","重新绑定入口",()=>service.repair(id));
       iconButton(row,"x","移除失效入口",()=>service.remove(id));
     }
+  }
+  private entryView(host:HTMLElement,visible:Set<IndexedNode>,target?:IndexedNode){
+    const graph=this.graph!,service=this.library.entries,tree=graph.tree;
+    host.addClass("co-k-entries");
+    const sections=graph.sections();
+    this.repairs(host);
     const pinned=target&&visible.has(target)&&!Array.from(sections.values()).some(nodes=>nodes.includes(target));
-    if(pinned){host.createDiv({cls:"co-k-owner",text:"当前节点"});this.node(host,target);}
     const draw=(box:HTMLElement,branch:CallBranch,route:Route,back=false)=>{
       const {node}=branch,key=this.scope+"/"+branch.key;
       const b=this.node(box,node),row=b.parentElement!;
@@ -436,14 +624,14 @@ export class KnowledgePanel {
     if(this.lastEntries)this.library.save("scroll:"+this.lastScope,String(this.result.scrollTop));
   }
   private persistFolds(){
-    this.library.save("folds",JSON.stringify([...this.expand].slice(-500)));
+    if(!this.floating)this.library.save("folds",JSON.stringify([...this.expand].slice(-500)));
   }
   private folder(parent:HTMLElement,key:string,title:string,icon:string,count:number,defaultOpen:boolean,
       fill:(container:HTMLElement)=>void,full=title,force=false){
     const d=parent.createEl("details");
     const summary=d.createEl("summary");
     setIcon(summary.createSpan({cls:"co-k-chevron"}),"chevron-right");
-    setIcon(summary.createSpan({cls:"co-k-glyph"}),icon);
+    if(icon)setIcon(summary.createSpan({cls:"co-k-glyph"}),icon);
     summary.createSpan({cls:"co-k-label",text:title});
     summary.createSpan({cls:"co-k-count",text:String(count)});
     summary.title=full;
@@ -576,10 +764,13 @@ export class KnowledgePanel {
     const reason=!id?"本次会话尚未打开节点":!node||node.duplicateId?"节点已变化或块 ID 重复，请重新查找":
       this.version&&this.version!==revision(node)?"请在版本选择器中选择 "+node.entry.ref.repo+" · "+node.entry.ref.sha.slice(0,8):
       !matchesWork(node.entry,this.status,node.linkError)?"请移除状态筛选":
-      this.kind&&nodeKind(node)!==this.kind?"请移除类型筛选":"";
+      this.kind&&!this.kindMatches(node)?"请移除类型筛选":"";
     if(reason){
       if(explicit)new Notice(reason);
       this.render();return;
+    }
+    if(this.compact&&explicit&&node&&this.focus){
+      this.enter(this.focus.context(node));return;
     }
     this.reveal=id;this.render();
     this.currentRow?.scrollIntoView?.({block:"nearest"});
@@ -633,6 +824,16 @@ export class KnowledgePanel {
   }
   render(){
     if(!this.live)return;
+    if(!this.focus)return;
+    if(this.versionAtOpen!==this.version){
+      this.page=undefined;this.prior=[];this.versionAtOpen=this.version;
+    }
+    if(this.page&&!this.validPage(this.page)){
+      while(this.page&&!this.validPage(this.page))this.page=this.prior.pop()?.page;
+      new Notice("原目标已变化，已返回可用页面。");
+    }
+    this.root.classList.toggle("co-k-compact",this.compact);
+    if(this.floating)this.filters.hidden=true;
     if(this.version&&![...this.picker.options].some(o=>o.value===this.version))
       this.picker.createEl("option",{text:"当前版本无记录 · "+this.version.slice(-40,-32)}).value=this.version;
     this.picker.value=this.version;
@@ -643,7 +844,7 @@ export class KnowledgePanel {
     this.lastSearch=searchKey;
     this.saveScroll();
     this.lastScope=this.query?"":this.scope;
-    this.lastEntries=this.layout==="entries";
+    this.lastEntries=!this.compact&&this.layout==="entries";
     const scroll=sameSearch?result.scrollTop:this.scroll.get(this.lastScope)||Number(this.library.preference("scroll:"+this.lastScope))||0;
     this.currentRow=undefined;this.nextPage=undefined;
     this.search.removeAttribute("aria-activedescendant");
@@ -655,8 +856,8 @@ export class KnowledgePanel {
     const records=this.records.filter(r=>(!this.version||r.revision===this.version)&&matchesWork(r.node.entry,this.status,r.node.linkError));
     const flows=(this.snapshot.flows||[]).filter(f=>matchesFlow(f,terms));
     const base=(terms.length?records.filter(r=>terms.every(term=>r.fields.some(f=>f.lower.includes(term)))):records).map(r=>r.node);
-    const scoped=this.kind?records.filter(r=>r.kind===this.kind):records;
-    const hits=this.query?ranked(scoped,terms,this.favorites,this.library.recent):undefined;
+    const scoped=this.kind?records.filter(r=>this.kindMatches(r.node)):records;
+    const hits=this.query?ranked(scoped,terms,this.favorites,this.library.recent,this.compact?n=>this.focus!.priority(n):undefined):undefined;
     this.hits=this.searching&&hits?hits:[];
     const searching=!!this.query||this.status!=="all";
     const filtered=searching||!!this.version||this.source&&!!this.kind;
@@ -692,7 +893,7 @@ export class KnowledgePanel {
       recent,pending:base.filter(n=>matchesWork(n.entry,"pending",n.linkError)),question:base.filter(n=>n.entry.status==="question")
     };
     for(const [name,text] of [["tree","源码"],["flows","流程"],["topics","专题"],["recent","最近"],["pending","待办"],["question","疑问"]]){
-      const b=this.filters.createEl("button",{type:"button",text:text+" "+(name==="flows"?flows.length:name==="topics"?topics.size:views[name].length)});
+      const b=this.filters.createEl("button",{type:"button",text:this.compact&&name!=="pending"&&name!=="question"?text:text+" "+(name==="flows"?flows.length:name==="topics"?topics.size:views[name].length)});
       b.dataset.mode=name;
       b.setAttribute("aria-pressed",String(this.mode===name));
       b.onclick=()=>{this.mode=name;this.selected=0;this.render();};
@@ -727,9 +928,10 @@ export class KnowledgePanel {
       (rows.length?(!this.source?rows.length+" 条记录":hits?hits.length+" 条匹配":
         rows.length+(entryLayout?" 个函数定义":" 个主节点")+(searching||this.kind?" · "+catalogue.size+" 条匹配":"")):
       !this.snapshot.nodes.length?"暂无记录，粘贴源码永久链接开始":"没有符合条件的记录"+(filtered?"，请检查关键词、版本和筛选":""));
+    if(this.compact&&this.source&&!hits&&catalogue.size)this.message.textContent=warning+(failed?failed+" 篇笔记读取失败":"");
     if(this.source&&this.graph){
       if(this.graph.catalog.warning)this.message.append(" · "+this.graph.catalog.warning);
-      if(!hits&&!this.graph.targets.size&&this.graph.functions.length&&!this.graph.manual.size)
+      if(!this.compact&&!hits&&!this.graph.targets.size&&this.graph.functions.length&&!this.graph.manual.size)
         this.message.append(" · 暂无已确认调用，点 ↑ 标记阅读入口或关联调用点。");
     }
     if(this.source&&hits){
@@ -742,6 +944,8 @@ export class KnowledgePanel {
           this.search.setAttribute("aria-activedescendant",button.id);
         }
       },this.selected);
+    }else if(this.source&&this.compact){
+      this.drawCompact(result.createDiv("co-k-catalog"),catalogue);
     }else if(this.source){
       if(this.layout!=="entries")this.shortcuts(catalogue,recent.filter(n=>catalogue.has(n)));
       const catalog=result.createDiv("co-k-catalog");
@@ -758,6 +962,82 @@ export class KnowledgePanel {
 }
 
 export class KnowledgeLibrary {
+  // Retain session state per host, but only keep live listeners while visible.
+  private sessions=new WeakMap<HTMLElement,{panel:KnowledgePanel;box:HTMLElement;state:Floating}>();
+  private overlays=new Map<Document,{host:HTMLElement;close:(jump?:boolean)=>void}>();
+  dismiss(host:HTMLElement){
+    const active=this.overlays.get(host.ownerDocument);
+    if(active?.host===host)active.close();
+    this.sessions.delete(host);
+  }
+  closeFloating(){for(const item of this.overlays.values())item.close();}
+  toggleFloating(host:HTMLElement,trigger?:HTMLElement,context="",parent?:Scope){
+    const doc=host.ownerDocument,win=doc.defaultView!;
+    const active=this.overlays.get(doc);
+    if(active){
+      active.close();
+      if(active.host===host)return;
+    }
+    let session=this.sessions.get(host);
+    if(!session){
+      const box=doc.createElement("div");
+      box.className="co-floating-nav";
+      box.setAttribute("role","region");
+      box.setAttribute("aria-label","浮动大纲");
+      const state:Floating={context,close:()=>{}};
+      const panel=new KnowledgePanel(box,this,state);
+      session={box,panel,state};this.sessions.set(host,session);
+    }
+    const {box,state,panel}=session;
+    const returnTo=trigger??doc.activeElement as HTMLElement|null;
+    const controller=new win.AbortController();
+    const options={capture:true,signal:controller.signal};
+    // Obsidian dispatches modal shortcuts before DOM capture handlers.
+    const scope=this.app.keymap?new Scope(parent??this.app.scope):undefined;
+    const close=(jump=false)=>{
+      if(controller.signal.aborted)return;
+      if(scope)this.app.keymap.popScope(scope);
+      controller.abort();
+      this.overlays.delete(doc);
+      panel.suspend();box.remove();
+      trigger?.setAttribute("aria-expanded","false");
+      if(jump){
+        const source=host.querySelector<HTMLElement>(".co-reader-source");
+        if(source){source.tabIndex=-1;source.focus({preventScroll:true});}
+      }else returnTo?.focus?.({preventScroll:true});
+    };
+    state.context=context;state.close=close;
+    this.overlays.set(doc,{host,close});
+    host.append(box);panel.mount();
+    trigger?.setAttribute("aria-expanded","true");
+    box.querySelector("input")?.focus({preventScroll:true});
+    const ownsEvent=(target:EventTarget|null)=>{
+      const element=target as HTMLElement|null;
+      const modal=element?.closest?.(".modal-container,.modal");
+      return (!modal||modal.contains(box))&&!element?.closest?.(".menu,.suggestion-container,.popover");
+    };
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape"||!ownsEvent(event.target))return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if(!event.isComposing)panel.escape();
+      return false;
+    };
+    if(scope){
+      scope.register(null,"Escape",escape);
+      this.app.keymap.pushScope(scope);
+    }else win.addEventListener("keydown",escape,options);
+    const outside=(event:Event)=>{
+      const target=event.target as Node;
+      return !box.contains(target)&&!trigger?.contains(target)&&ownsEvent(target);
+    };
+    doc.addEventListener("pointerdown",e=>{
+      if(outside(e)){e.preventDefault();e.stopImmediatePropagation();}
+    },options);
+    doc.addEventListener("click",e=>{
+      if(outside(e)){e.preventDefault();e.stopImmediatePropagation();close();}
+    },options);
+    win.addEventListener("pagehide",()=>close(),options);
+  }
   panels=new Set<KnowledgePanel>();
   recent:string[]=[];
   version="";
@@ -796,7 +1076,7 @@ export class KnowledgeLibrary {
   private key:string;
   readonly entries:EntryService;
   constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>,
-    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void){
+    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void,readonly store?:SourceStore){
     this.entries=new EntryService(app,index,navigate??(request=>open(request.node)));
     this.entries.listeners.add(()=>this.panels.forEach(p=>void p.reload()));
     favorites.onChange=()=>this.panels.forEach(panel=>panel.render());
