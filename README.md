@@ -1,4 +1,4 @@
-# Code Outline 1.8.5
+# Code Outline 1.8.6
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 

@@ -8,9 +8,9 @@ import {blockIdLines,checkBlockId,type Entry} from "./formats";
 import {targetParts} from "./kinds";
 import {noteRenderer} from "./note-renderer";
 import {renderPreview} from "./preview";
-import {label} from "./ranges";
+import {label,sameFile} from "./ranges";
 import {shortRustTitles} from "./rust-titles";
-import type {SourceStore} from "./source";
+import type {Ref,SourceStore} from "./source";
 import {OutlineTree} from "./tree";
 import {definitionNode} from "./vault-index";
 
@@ -42,6 +42,31 @@ async function resolve(app:App,view:EditorView,from:string,target:string){
   const tree=new OutlineTree(text),node=tree.byId.get(part.id);
   if(!node||node.entry.unsafeMetadata||!definitionNode(node.entry))throw Error("定义已失效，请检查关联");
   return {path,tree,node};
+}
+
+// Keep just enough of each path to distinguish files like api/mod.rs and vm/mod.rs.
+function locationName(ref:Ref,other:Ref){
+  const parts=ref.path.split("/"),peer=other.path.split("/");
+  const file=parts.at(-1)!;
+  if(ref.repo!==other.repo)return ref.repo+"/"+file;
+  if(ref.path===other.path)return ref.sha===other.sha?file:file+"@"+ref.sha.slice(0,8);
+  let count=1;
+  while(count<parts.length&&parts.at(-count)===peer.at(-count))count++;
+  return parts.slice(-count).join("/");
+}
+
+function definitionRoute(header:HTMLElement,source:Ref,target:Ref){
+  const same=sameFile(source,target);
+  const route=header.createSpan("co-inline-route");
+  const full=(ref:Ref)=>ref.repo+"@"+ref.sha.slice(0,8)+"/"+ref.path;
+  route.title=full(source)+" L"+source.start+" → "+(same?"":full(target)+" ")+label(target);
+  const origin=route.createSpan();
+  origin.createSpan({cls:"co-inline-file",text:locationName(source,target)});
+  origin.createSpan({text:" L"+source.start});
+  const destination=route.createSpan();
+  destination.createSpan({text:" → "});
+  if(!same)destination.createSpan({cls:"co-inline-file",text:locationName(target,source)});
+  destination.createSpan({text:(same?"":" ")+label(target)});
 }
 
 type Options={actions?:BasketControls;app:App;view:EditorView;store:SourceStore;open:Set<string>;embedded?:boolean};
@@ -120,7 +145,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       const containers=new Map<string,HTMLElement>();
       panel.empty();
       const header=panel.createDiv("co-inline-header");
-      header.createSpan({text:entry.ref.path+" L"+entry.ref.start+" → "+node.entry.ref.path+" "+label(node.entry.ref)});
+      definitionRoute(header,entry.ref,node.entry.ref);
       header.createEl("button",{type:"button",text:"返回现场"}).onclick=()=>{toggle.click();toggle.focus();};
       for(const n of nodes){
         const e=n.entry;

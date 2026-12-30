@@ -67,6 +67,28 @@ test("nested methods move bottom-up, preserving real calls, fallback references 
  assert.equal(reference.entry.kind,"block");assert.equal(reference.parent,get("root"));
  assert(undo(view));assert.equal(tree().text,stack);assert(redo(view));assert.equal(tree().text,result.text);
 });
+test("inline routes keep line numbers and distinguish same-named files and revisions",async t=>{
+ const file="src/runtime-rs/crates/runtimes/virt_container/src/factory/vm.rs";
+ const site=node(0,"site","new_hypervisor()",190,"call","[[Target#^co-def|函数定义]]").replace("dragonball/src/vm.rs",file);
+ const def=node(0,"def","new_hypervisor()","113-L145");
+ const {view,docs}=setup(t,site,{"Target.md":def});
+ const toggle=q(".co-inline-toggle",view.dom);
+ for(const [path,sha,expected] of [
+   [file,"a","vm.rs L190 → L113–145"],
+   ["src/ops/hypervisor.rs","a","vm.rs L190 → hypervisor.rs L113–145"],
+   ["src/api/factory/vm.rs","a","src/factory/vm.rs L190 → api/factory/vm.rs L113–145"],
+   [file,"b","vm.rs@aaaaaaaa L190 → vm.rs@bbbbbbbb L113–145"],
+ ]){
+   docs.set("Target.md",def.replace("dragonball/src/vm.rs",path).replace("a".repeat(40),sha.repeat(40)));
+   toggle.click();await tick();
+   const route=q(".co-inline-route",view.dom);
+   assert.equal(route.textContent,expected);
+   assert(route.title.includes(file+" L190"));
+   if(path!==file)assert(route.title.includes(path+" L113–145"));
+   q(".co-inline-header button",view.dom).click();
+   assert.equal(toggle.getAttribute("aria-expanded"),"false");
+ }
+});
 test("linked rows keep the outline columns and relative depth across nested calls",async t=>{
  const {view,preview,apply}=setup(t);
  await preview();await apply();
@@ -117,6 +139,7 @@ test("inline expansion follows multiple hops in place, source and detail are rea
  p.read(view,tree().byId.get("co-root").entry);await tick();
  q('.co-reader [data-node="co-site"] .co-inline-toggle').click();await tick();
  assert(q('.co-reader [data-definition-id="co-save"]'));
+ assert.equal(q(".co-reader .co-inline-route").textContent,"vm.rs L2 → L6–8");
  assert.equal(p.reader.root.id,"co-root");assert.equal(p.reader.trail.length,0);
  assert.equal(tree().text,text);
 });
