@@ -434,6 +434,7 @@
 }
 .co-preview a.co-file:hover, .co-preview a.co-preview-number:hover {color:var(--co-purple)}
 .co-preview .co-sha {font-family:var(--co-mono);font-size:.95em;color:var(--co-soft)}
+.co-preview .co-source-origin {white-space:nowrap;font-size:.9em;color:var(--co-soft)}
 .co-preview .co-preview-actions {margin-left:auto;display:flex;align-items:center;gap:.08em}
 .co-preview button.co-preview-icon {padding:.29em .5em;line-height:1.45}
 .co-preview .co-context {display:flex;flex-wrap:wrap;gap:.32em;align-items:center;padding:.3em .65em;border-bottom:1px solid var(--co-line)}
@@ -971,6 +972,18 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-class-related details button {display:block;text-align:left;max-width:100%;overflow-wrap:anywhere}
 .co-class-results {max-height:20vh;overflow:auto;overflow-wrap:anywhere;font-size:.9em}
 .co-class-results > div {border-top:1px solid var(--co-line);padding-top:.35em}
+.co-rust-members {display:flex;flex-direction:column;gap:.65em;overflow-wrap:anywhere}
+.co-rust-tools {display:flex;align-items:center;gap:.5em;flex-wrap:wrap}
+.co-rust-tools input,.co-rust-reason {min-width:12em;flex:1;width:100%}
+.co-rust-candidates,.co-rust-review,.co-rust-existing {max-height:24vh;overflow:auto;flex:none}
+.co-rust-candidates button,.co-rust-review button:not(.mod-cta) {
+  height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start;
+  display:block;width:100%;padding:.45em .6em;margin:2px 0
+}
+.co-rust-review label,.co-rust-convert label {display:flex;gap:.5em;align-items:baseline;padding:.4em 0}
+.co-rust-review > *,.co-rust-existing button {margin:.3em .4em .3em 0}
+.co-rust-status,.co-rust-existing > div {padding:.55em;background:var(--co-sub);border-radius:6px}
+.co-rust-existing > div+div {margin-top:.5em}
 .co-class-part {position:sticky;top:0;background:var(--co-sub);padding:.35em 0;font-weight:600;overflow-wrap:anywhere}
 .co-class-members label {border-top:1px solid var(--co-line);padding:.4em 0}
 .co-class-members span {flex:1;overflow-wrap:anywhere;font-family:var(--co-mono)}
@@ -1246,6 +1259,18 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-editor-body {display:grid;grid-template-columns:1.12fr 1fr;min-height:0;flex:1;gap:1.15em}
 .co-editor-fields,.co-editor-source {min-width:0;min-height:0;overflow:auto;padding:0 5px .8em;overscroll-behavior:contain}
 .co-editor-source {display:flex;flex-direction:column}
+.co-git-binding {flex:none;margin-top:.65em;font-size:.9em}
+.co-binding-row,.co-binding-actions {display:flex;align-items:center;gap:.65em}
+.co-binding-row > :first-child {flex:none;font-weight:550}
+.co-binding-path {flex:1;min-width:0;overflow-wrap:anywhere;user-select:text;color:var(--co-mut)}
+.co-git-binding button {height:auto;padding:.35em .65em;box-shadow:none;font:inherit;cursor:pointer}
+.co-git-binding .co-binding-edit {flex:none;background:none;color:var(--co-purple)}
+.co-git-binding .co-binding-edit:hover {background:var(--co-tint)}
+.co-binding-editor {padding:.75em;margin-top:.35em;background:var(--co-sub);border:1px solid var(--co-line);border-radius:7px}
+.co-modal .co-binding-editor label {margin:0 0 .6em;font-size:1em;overflow-wrap:anywhere}
+.co-modal label.co-binding-fallback {flex-direction:row;align-items:center;font-weight:400;color:var(--co-mut)}
+.co-binding-error:not(:empty) {color:var(--text-error);margin-bottom:.5em;overflow-wrap:anywhere}
+.co-git-binding .co-binding-save {color:var(--text-on-accent);background:var(--interactive-accent)}
 .co-editor-source .co-form-preview {flex:1;min-height:12em;display:flex;flex-direction:column}
 .co-editor-source .co-form-preview:empty {display:none}
 .co-editor-source .co-preview {margin:0;display:flex;flex-direction:column;max-height:100%;overflow:auto}
