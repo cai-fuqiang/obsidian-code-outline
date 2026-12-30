@@ -60,6 +60,9 @@
 .co-entry .co-row-empty-note > .co-left {grid-column:1/-2}
 .co-entry .co-row:hover { background:var(--co-sub); }
 .co-entry .co-row.co-open { background:var(--co-tint); }
+.co-entry.co-located > .co-body > .co-row {
+  background:var(--co-tint); box-shadow:inset 3px 0 var(--co-purple),inset 0 0 0 1px var(--co-purple);
+}
 .co-entry .co-left { display:flex; align-items:center; min-width:0; padding-left:min(65%,var(--co-offset)); }
 /* Align each child with the parent guide even when a source panel is open. */
 .co-entry .co-child {position:relative}
@@ -1717,7 +1720,9 @@ body .co-knowledge [hidden] { display:none; }
 }
 .co-knowledge button.co-k-node.is-selected {background:var(--background-modifier-hover); outline:1px solid var(--interactive-accent); outline-offset:-1px;}
 .co-knowledge mark {background:var(--text-highlight-bg); color:var(--text-normal); font-weight:600;}
-.co-knowledge button.co-k-star {padding:5px; flex:none;}
+.co-knowledge button.co-k-star, .co-knowledge button.co-k-read {padding:5px; flex:none;}
+.co-knowledge button.co-k-read {order:4;}
+.co-knowledge button.co-k-read svg {width:14px; height:14px;}
 .co-knowledge button.co-k-star[aria-pressed=true] {color:var(--color-yellow);}
 .co-knowledge button.co-k-star[aria-pressed=true] svg {fill:currentColor;}
 @media (hover:hover) {

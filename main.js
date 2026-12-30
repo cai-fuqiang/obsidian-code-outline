@@ -12731,6 +12731,7 @@ var linksResolved = import_state3.StateEffect.define();
 var toggle = import_state3.StateEffect.define();
 var readingVersionChanged = import_state3.StateEffect.define();
 var revealParents = import_state3.StateEffect.define();
+var locateRow = import_state3.StateEffect.define();
 var allRows = import_state3.StateEffect.define();
 var showFlow = import_state3.StateEffect.define();
 var blockAction = import_state3.StateEffect.define();
@@ -12768,7 +12769,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
   const cleanup2 = /* @__PURE__ */ new WeakMap();
   const refreshRow = /* @__PURE__ */ new WeakMap();
   class OutlineWidget extends import_view.WidgetType {
-    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "", methods) {
+    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "", methods, located = false) {
       super();
       this.scope = scope;
       this.row = row;
@@ -12788,13 +12789,15 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       this.tabs = tabs;
       this.reading = reading;
       this.methods = methods;
+      this.located = located;
     }
     eq(other) {
-      return other instanceof OutlineWidget && this.methods === other.methods && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
+      return other instanceof OutlineWidget && this.located === other.located && this.methods === other.methods && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
     }
     updateDOM(dom, _view, previous) {
       const refresh = refreshRow.get(dom);
       if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
+      dom.classList.toggle("co-located", this.located);
       refresh(this.detailOpen, this.anyDetail, this.numbered, this.methods);
       return true;
     }
@@ -12813,6 +12816,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const { entry, depth, hasChildren, site, snippet: snippet2 } = this.row;
       const host = createDiv();
       host.className = "co-entry";
+      if (this.located) host.classList.add("co-located");
       host.style.setProperty("--co-depth", String(depth));
       host.dataset.coId = entry.id;
       if (site) host.dataset.coSite = site.id;
@@ -13407,7 +13411,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           flow2,
           tabs || void 0,
           reading,
-          row.first ? methodState : void 0
+          row.first ? methodState : void 0,
+          !!ui.located && (entry.id === ui.located || row.site?.id === ui.located || row.snippet?.id === ui.located)
         );
         if (callout) items2.push(widget);
         else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
@@ -13453,12 +13458,13 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       let changed2 = loading || resolved || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian15.editorLivePreviewField, false) !== tr2.state.field(import_obsidian15.editorLivePreviewField, false);
       const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
       if (focus) changed2 = true;
-      if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents) || e.is(locateRow))) return value;
       const ui = loading ? initial(tr2.state, scope) : {
         scope,
         filtered: new Set(value.filtered),
         backlinks: resolved ? incoming(tr2.state) : value.backlinks,
         revealed: value.revealed,
+        located: tr2.docChanged ? void 0 : value.located,
         full: new Set(value.full),
         versions: new Map(value.versions),
         flow: new Map(value.flow),
@@ -13476,6 +13482,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         const root2 = rows.find((r) => r.entry.id === block)?.entry;
         const key3 = root2 && groupId(root2);
         if (key3 && root2) ui.versions.set(key3, root2.id);
+        return block;
       };
       if (focus) activate(focus.id);
       if (focus && ui.filtered.size) ui.revealed = focus.id;
@@ -13490,14 +13497,14 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           ui.flow.set(block, state);
           changed2 = true;
         }
-        if (effect.is(revealParents)) {
-          activate(effect.value[0]);
+        if (effect.is(revealParents) || effect.is(locateRow)) {
+          const block = activate(effect.value[0]);
+          if (effect.is(locateRow)) ui.located = effect.value[0];
           if (ui.filtered.size) ui.revealed = effect.value[0];
           for (const id2 of effect.value.slice(1)) {
             ui.tree.delete(id2);
             ui.inline.delete(id2);
           }
-          const block = rowsFor(entriesFor(tr2.state)).find((r) => effect.value[0] === r.entry.id)?.block;
           if (block) {
             ui.group.delete(block);
             ui.raw.delete(block);
@@ -13571,7 +13578,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     provide: (f) => import_view.EditorView.decorations.from(f, (value) => value.decorations)
   });
   const persist = import_view.EditorView.updateListener.of((update) => {
-    if (!update.transactions.some((tr2) => tr2.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
+    if (!update.transactions.some((tr2) => tr2.effects.some((e) => e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents) || e.is(locateRow)))) return;
     const ui = update.state.field(field);
     saveFolds(ui.scope, entriesFor(update.state), ui);
   });
@@ -16798,7 +16805,7 @@ var FocusPages = class {
   }
   call(host, edges) {
     const target = edges[0].to;
-    const b = this.actions.row(host, target);
+    const b = this.actions.row(host, target, void 0, true);
     const row = b.parentElement;
     const choices = host.createDiv("co-k-sites");
     const cycle = this.actions.visited(target);
@@ -18256,6 +18263,9 @@ var _KnowledgePanel = class _KnowledgePanel {
   get searching() {
     return this.source && !!this.query;
   }
+  get outlineJump() {
+    return this.source && !this.floating && (this.compact || this.layout !== "entries" || this.searching) ? this.library.locateOutline : void 0;
+  }
   get scope() {
     return JSON.stringify([this.mode, this.layout, this.version, this.status, this.kind, ...this.compact ? ["compact", this.page] : []]);
   }
@@ -18518,7 +18528,7 @@ var _KnowledgePanel = class _KnowledgePanel {
       if (this.live && token === this.token) this.message.textContent = String(e);
     }
   }
-  node(host, node, versionOnly = false, hit, captionOverride) {
+  node(host, node, { versionOnly, hit, captionOverride, viaCall } = {}) {
     const { entry: e, path } = node;
     const rev = e.ref.sha.slice(0, 8), alias = node.version;
     const version2 = (node.shared ? "共享 · " : "") + (alias && alias !== rev ? alias + " · " + rev : rev);
@@ -18590,8 +18600,15 @@ var _KnowledgePanel = class _KnowledgePanel {
       b.createSpan({ cls: "co-k-state", attr: { title: status, "aria-label": status, "data-status": e.status } });
     }
     b.onclick = () => this.open(node);
+    const typePage = this.compact && this.source && !hit && isType(node);
+    if (this.outlineJump && !node.shared && !node.duplicateId && !viaCall) {
+      const hint = typePage ? "查看类型成员" : "在笔记大纲中定位";
+      b.title = hint + " · " + b.title;
+      b.setAttribute("aria-description", hint + "\n" + description);
+      iconButton(row, "book-open", "在阅读器中打开 " + e.title, () => this.open(node, { reader: true })).addClass("co-k-read");
+    }
     if (this.compact && this.source) {
-      if (!hit && isType(node)) {
+      if (typePage) {
         b.onclick = () => this.enter({ type: this.focus.typeKey(node) });
         b.createSpan({ cls: "co-k-count", text: "›" });
       }
@@ -18720,9 +18737,9 @@ var _KnowledgePanel = class _KnowledgePanel {
     }
     this.floating?.close();
   }
-  open(node, edge, line2) {
-    const id = ++this.jumpId, version2 = this.version, guard2 = this.library.entries.guard();
-    const valid2 = () => this.live && this.jumpId === id && this.version === version2 && guard2();
+  open(node, { edge, line: line2, reader } = {}) {
+    const id = ++this.jumpId, scope = this.scope, guard2 = this.library.entries.guard();
+    const valid2 = () => this.live && this.jumpId === id && this.scope === scope && guard2();
     const go = async () => {
       if (node.duplicateId) throw Error("块 ID 重复，请先核对目标。");
       if (edge) {
@@ -18730,6 +18747,8 @@ var _KnowledgePanel = class _KnowledgePanel {
         await this.library.entries.visit(node, route, line2, valid2);
       } else if (this.floating && !node.shared) {
         await this.library.entries.visit(node, void 0, void 0, valid2);
+      } else if (!reader && !node.shared && this.outlineJump) {
+        await this.outlineJump(node, valid2);
       } else await this.library.open(node);
       if (valid2()) this.floating?.close(true);
     };
@@ -18740,8 +18759,8 @@ var _KnowledgePanel = class _KnowledgePanel {
   drawCompact(host, nodes) {
     const idx = this.focus;
     const browser = new FocusPages(idx, {
-      row: (body, n, caption) => this.node(body, n, false, void 0, caption),
-      open: (n, edge, line2) => this.open(n, edge, line2),
+      row: (body, n, captionOverride, viaCall) => this.node(body, n, { captionOverride, viaCall }),
+      open: (n, edge, line2) => this.open(n, { edge, line: line2 }),
       enter: (page) => this.enter(page),
       group: (parent, title, count, fill, open) => {
         const key3 = (parent.dataset.group ?? this.scope) + "/" + JSON.stringify(title);
@@ -18928,7 +18947,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const render = (host, owner, versionOnly = false) => {
       const hits = matching.get(owner);
       const children = hits.filter((n) => n !== owner);
-      if (hits.includes(owner)) this.node(host, owner, versionOnly);
+      if (hits.includes(owner)) this.node(host, owner, { versionOnly });
       else host.createDiv({ cls: "co-k-owner", text: versionOnly ? owner.version || owner.entry.ref.sha.slice(0, 8) : owner.entry.title });
       if (children.length) {
         const group = host.createDiv({ cls: "co-k-indent co-k-matches", attr: { role: "group", "aria-label": owner.entry.title } });
@@ -19214,7 +19233,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     if (this.source && hits) {
       this.selected = anchor ? Math.max(0, hits.findIndex((hit) => hit.record.id === anchor)) : 0;
       this.nextPage = this.batch(result, hits, (hit, i) => {
-        const button6 = this.node(result, hit.record.node, false, hit);
+        const button6 = this.node(result, hit.record.node, { hit });
         button6.id = this.panelId + "-" + i;
         if (i === this.selected) {
           button6.addClass("is-selected");
@@ -19244,13 +19263,14 @@ var _KnowledgePanel = class _KnowledgePanel {
 _KnowledgePanel.count = 0;
 var KnowledgePanel = _KnowledgePanel;
 var KnowledgeLibrary = class {
-  constructor(app, index, open, favorites = new Favorites(app), navigate, compose, store) {
+  constructor(app, index, open, favorites = new Favorites(app), navigate, compose, store, locateOutline) {
     this.app = app;
     this.index = index;
     this.open = open;
     this.favorites = favorites;
     this.compose = compose;
     this.store = store;
+    this.locateOutline = locateOutline;
     // Retain session state per host, but only keep live listeners while visible.
     this.sessions = /* @__PURE__ */ new WeakMap();
     this.overlays = /* @__PURE__ */ new Map();
@@ -25066,6 +25086,7 @@ function createArchiveActions(ctx) {
 }
 
 // src/plugin/reader-actions.ts
+var import_view6 = require("@codemirror/view");
 var import_obsidian50 = require("obsidian");
 
 // src/reader-path.ts
@@ -27135,6 +27156,39 @@ function createReading(ctx) {
     if (reader && !same) reader.openDestination({ view: dest.view, entry: root2 }, void 0, true);
     active.selectRoute(route, target, line2, same ? void 0 : dest.entry);
   }
+  async function locateOutline(node, valid2) {
+    const { workspace, vault } = ctx.app;
+    const file2 = vault.getFileByPath(node.path);
+    if (!file2 || file2.extension !== "md") throw Error("笔记已移动或删除，请重新搜索。");
+    const active = workspace.getActiveViewOfType(import_obsidian50.MarkdownView);
+    const current = active?.getMode() === "source" ? active.editor.cm : void 0;
+    const view = await editorForFile(ctx.app, file2, current);
+    if (!valid2()) return;
+    const leaf = workspace.getLeavesOfType("markdown").find((l) => l.view.editor?.cm === view);
+    if (!leaf) throw Error("目标笔记已关闭，请重新打开。");
+    await workspace.revealLeaf(leaf);
+    if (!valid2()) return;
+    if (!view.dom.isConnected || filePath(view) !== node.path) throw Error("笔记已切换，请重新搜索。");
+    checkBlockId(view.state.doc.toString(), node.path, node.entry.id);
+    const target = ctx.tree(view).byId.get(node.entry.id);
+    if (!target || target.entry.ref.url !== node.entry.ref.url || target.entry.kind !== node.entry.kind || target.entry.rustMethod !== node.entry.rustMethod) throw Error("源码节点已变化，请重新搜索。");
+    const { entry } = target;
+    const scroll = import_view6.EditorView.scrollIntoView(entry.from, { y: "center" });
+    if (view.state.field(import_obsidian50.editorLivePreviewField, false)) {
+      const ids2 = [entry.id];
+      for (let parent = target.parent; parent; parent = parent.parent) ids2.push(parent.entry.id);
+      view.dispatch({ effects: [locateRow.of(ids2), scroll] });
+      view.requestMeasure({
+        read: () => view.dom.querySelector(".co-located > .co-body > .co-row"),
+        write: (row) => {
+          if (valid2()) row?.scrollIntoView?.({ block: "nearest" });
+        }
+      });
+    } else {
+      view.dispatch({ selection: { anchor: entry.from }, effects: scroll });
+    }
+    ctx.library.remember({ path: node.path, entry });
+  }
   async function openIndexed(node, source, within) {
     const destination2 = await resolveIndexedNode(ctx.app, node.path, node.entry.id, source);
     if (node.shared) return shared(destination2.view, node.entry.id, node.entry.ref.sha, node.entry.ref.url);
@@ -27164,7 +27218,7 @@ function createReading(ctx) {
       new import_obsidian50.Notice(String(e));
     }
   }
-  return { original, read: read2, shared, visitEntry, openIndexed, overview, favorite };
+  return { original, read: read2, shared, visitEntry, locateOutline, openIndexed, overview, favorite };
 }
 
 // src/plugin/definition-actions.ts
@@ -30787,7 +30841,7 @@ function registerCommands(ctx) {
 }
 
 // src/plugin/editor.ts
-var import_view6 = require("@codemirror/view");
+var import_view7 = require("@codemirror/view");
 var import_obsidian63 = require("obsidian");
 function registerEditor(ctx) {
   ctx.registerEditorExtension([
@@ -30819,7 +30873,7 @@ function registerEditor(ctx) {
       (entry, view) => void ctx.favorite(view, entry),
       (entry, view) => void ctx.fields.jumpToType(view, entry)
     ),
-    import_view6.EditorView.updateListener.of((update) => {
+    import_view7.EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         ctx.noteRevision++;
         ctx.refs.changed();
@@ -30827,7 +30881,7 @@ function registerEditor(ctx) {
         ctx.library.changed();
       }
     }),
-    import_view6.EditorView.domEventHandlers({
+    import_view7.EditorView.domEventHandlers({
       paste: (event, view) => {
         if (!view.state.field(import_obsidian63.editorLivePreviewField, false)) return false;
         const selection = view.state.selection;
@@ -31014,7 +31068,8 @@ var CodeOutlinePlugin = class extends import_obsidian65.Plugin {
       this.favorites,
       this.reading.visitEntry,
       () => this.compose(),
-      this.store
+      this.store,
+      this.reading.locateOutline
     );
     this.orders = new OrderControls(this.app, this.order);
     this.archives = new ArchiveService(
