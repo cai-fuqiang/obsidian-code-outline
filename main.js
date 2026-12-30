@@ -11177,17 +11177,16 @@ function locationName(ref, other) {
   return parts2.slice(-count).join("/");
 }
 function definitionRoute(header2, source, target) {
-  const same = sameFile(source, target);
   const route = header2.createSpan("co-inline-route");
   const full = (ref) => ref.repo + "@" + ref.sha.slice(0, 8) + "/" + ref.path;
-  route.title = full(source) + " L" + source.start + " → " + (same ? "" : full(target) + " ") + label(target);
+  route.title = full(source) + " L" + source.start + " → " + full(target) + " " + label(target);
   const origin2 = route.createSpan();
   origin2.createSpan({ cls: "co-inline-file", text: locationName(source, target) });
   origin2.createSpan({ text: " L" + source.start });
   const destination2 = route.createSpan();
   destination2.createSpan({ text: " → " });
-  if (!same) destination2.createSpan({ cls: "co-inline-file", text: locationName(target, source) });
-  destination2.createSpan({ text: (same ? "" : " ") + label(target) });
+  destination2.createSpan({ cls: "co-inline-file", text: locationName(target, source) });
+  destination2.createSpan({ text: " " + label(target) });
 }
 function annotationDefinitions(app, view, store, actions) {
   if (!app) return;
@@ -11265,12 +11264,16 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
       dispose.push(renderer.unload);
       const containers = /* @__PURE__ */ new Map();
       panel.empty();
-      const header2 = panel.createDiv("co-inline-header");
-      definitionRoute(header2, entry.ref, node.entry.ref);
-      header2.createEl("button", { type: "button", text: "返回现场" }).onclick = () => {
+      const local = sameFile(entry.ref, node.entry.ref);
+      const back = () => {
         toggle2.click();
         toggle2.focus();
       };
+      if (!local) {
+        const header2 = panel.createDiv("co-inline-header");
+        definitionRoute(header2, entry.ref, node.entry.ref);
+        header2.createEl("button", { type: "button", text: "返回现场" }).onclick = back;
+      }
       for (const n of nodes) {
         const e = n.entry;
         const outer = n === node ? panel : containers.get(n.parent.entry.id);
@@ -11341,8 +11344,9 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
         if (e.note) renderer.markdown(note2, e.note);
         else row.addClass("co-inline-no-note");
         const actions = row.createDiv("co-inline-actions");
-        const tool = (icon2, title, run) => {
-          const button5 = actions.createEl("button", { type: "button", attr: { title, "aria-label": title } });
+        const tools = actions.createSpan("co-inline-tools");
+        const tool = (icon2, title, run, parent = tools) => {
+          const button5 = parent.createEl("button", { type: "button", attr: { title, "aria-label": title } });
           (0, import_obsidian11.setIcon)(button5, icon2);
           button5.onclick = run;
           return button5;
@@ -11356,20 +11360,22 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
             more.title = body.hidden ? "显示详情" : "隐藏详情";
             more.setAttribute("aria-label", more.title);
             more.setAttribute("aria-expanded", String(!body.hidden));
-          });
+          }, actions);
           more.setAttribute("aria-expanded", "false");
           renderer.markdown(body, detail);
         }
+        if (local && n === node) tool("corner-up-left", "返回现场", back);
         if (options.actions) {
           const current = { path, entry: e };
           const action = options.actions.original;
           if (action && n === node) tool("arrow-up-right", "进入定义", () => action(current, "read"));
           if (action) tool("pencil", "编辑原分析", () => action(current, "edit"));
           const via = entry.kind === "call" && !expected ? { call: { path: from, entry }, definition: { path, entry: node.entry } } : void 0;
-          const pick = actions.createSpan("co-inline-pick");
+          const pick = tools.createSpan("co-inline-pick");
           dispose.push(options.actions.basket.subscribe(basketCheck(pick, options.actions, current, via)));
         }
         const link = actions.createEl("button", { type: "button", cls: "co-inline-link", text: label(e.ref), attr: { title: "打开原节点 · " + path } });
+        if (local && n === node) link.title += "\n" + entry.ref.path + " L" + entry.ref.start + " → " + label(e.ref);
         link.onclick = () => void app.workspace.openLinkText(path + "#^" + e.id, from, true);
         if (slot) {
           const visited = new Set(ancestors);
