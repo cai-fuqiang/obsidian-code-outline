@@ -1,4 +1,4 @@
-# Code Outline 1.10.0
+# Code Outline 1.11.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -36,7 +36,9 @@ The reader starts at full width. Click **浮动大纲** or bind **切换浮动�
 
 Each reference stores the repository, commit, file path and line range. Click the line range to expand the source. Select a smaller range to add a child note. You can keep a short explanation next to the code and put longer Markdown notes in the detail editor.
 
-For Rust, paste a permalink covering a complete `struct` and its `impl` blocks, or just a complete `impl`. Choose **Rust class** as the node type, review the suggested fields and methods, and save. The parent keeps the selected range. Each child links to its own lines. For methods sharing a line, select the qualified names in the Class preview. A line link alone cannot identify the method. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
+For Rust, paste a permalink and choose **Rust class**. From a single line you can select the enclosing declaration or implementation. Review the fields and methods by block, then save. Each child keeps its own source range. For methods sharing a line, select the qualified names in the Class preview. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
+
+Keep distant `impl` blocks in separate ranges. Use **查找其他文件的实现** to find implementations in the same crate at the pinned commit and copy their permalinks for separate archiving. The floating outline and knowledge panel group recorded methods by receiver and trait, preserving each source location. Explicit local imports, including grouped imports and aliases, can connect modules. Glob imports, macros and custom module paths may need manual review.
 
 When several Rust methods share a line, choose the saved definition by its qualified name and block ID, or paste its block link. Repository search offers reuse only for the matching implementation. If it is missing, add the method from the Class preview. Renaming a saved method keeps its source identity.
 

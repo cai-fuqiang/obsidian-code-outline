@@ -660,3 +660,79 @@ for(const route of ["link","deep"]){
     assert(undo(view));assert.equal(tree().text,changed);
   });
 }
+
+test("a partial Rust selection can preview one impl, then all parts without including other types",async t=>{
+  const {p,view,tree}=setup(t);
+  const source=["struct Other;","pub struct VirtSandbox { sid: String }","impl Other {fn wrong() {}}",
+    "impl VirtSandbox {","    pub async fn new() {}","}","#[async_trait]","impl Sandbox for VirtSandbox {",
+    "    async fn start(&self) {}","}"];
+  host.requestUrl=async()=>({status:200,text:source.join("\n")});
+  p.add(view,undefined,ref(9).url);change(".co-type","class");await tick();
+  assert.match(q(".co-class-related button").textContent,/完整 impl Sandbox for VirtSandbox/);
+  q(".co-class-related button").click();await tick();
+  assert.equal(q(".co-editor-source input").value,ref("8-L10").url);
+  assert.equal(q(title).value,"crate::VirtSandbox");
+  assert.equal(document.querySelectorAll(".co-class-members input").length,1);
+  q(".co-class-related button").click();await tick();
+  assert.equal(q(".co-editor-source input").value,ref("2-L10").url);
+  assert.deepEqual([...document.querySelectorAll(".co-class-part")].map(h=>h.textContent),[
+    "struct VirtSandbox · L2","impl VirtSandbox · L4–6","impl Sandbox for VirtSandbox · L8–10"]);
+  assert.equal(tree().nodes.length,0);
+  save();await tick();
+  assert.deepEqual(tree().nodes.map(n=>[n.entry.title,n.entry.ref.start,n.entry.ref.end]),[
+    ["crate::VirtSandbox",2,10],["struct crate::VirtSandbox",2,2],["crate::VirtSandbox.sid",2,2],
+    ["crate::VirtSandbox::new()",5,5],["<crate::VirtSandbox as Sandbox>::start()",9,9]]);
+  assert(undo(view));assert.equal(tree().text,"");
+});
+
+test("explicit crate imports, aliases, inline modules and super paths resolve the receiver outside the selection",()=>{
+  const path="runtime/virt_container/src/sandbox/startup.rs";
+  const source=["use super::{SandboxInner, VirtSandbox};",
+    "use crate::{sandbox::{VirtSandbox as VS}, other::Different};",
+    "impl VirtSandbox { pub(super) async fn start(&self) {} }",
+    "impl crate::sandbox::VirtSandbox { fn prepare() {} }",
+    "impl Persist for VS { fn save(&self) {} }",
+    "mod child { impl super::super::VirtSandbox { fn stop(&self) {} } }",
+    "mod unrelated { struct VirtSandbox; impl VirtSandbox {fn stop() {}} }",
+    "mod unknown { use super::*; impl VirtSandbox {fn stop() {}} }"];
+  const groups=api.rustClasses(source,ref("3-L8",path));
+  assert.deepEqual(groups.map(g=>g.name),["virt_container::sandbox::VirtSandbox",
+    "virt_container::sandbox::startup::unrelated::VirtSandbox","virt_container::sandbox::startup::unknown::VirtSandbox"]);
+  const name=groups[0].name;
+  assert.deepEqual(groups[0].members.map(m=>m.title),[name+"::start()",name+"::prepare()","<"+name+" as Persist>::save()",name+"::stop()"]);
+  const clash=["use crate::first::Vm;","use crate::second::Vm;","impl Vm {fn f() {}}"];
+  assert.equal(api.rustClasses(clash,ref(3,path))[0].name,"virt_container::sandbox::startup::Vm");
+});
+
+test("an isolated method parse error does not erase valid siblings or turn an unfinished impl into a class",()=>{
+  const source=["impl Vm {"," fn first() {}"," fn damaged() { let x = ; }"," fn last() {}","}"];
+  const groups=api.rustClasses(source,ref("1-L5"));
+  assert.deepEqual(groups[0].members.map(m=>m.title),["crate::Vm::first()","crate::Vm::last()"]);
+  assert.deepEqual(api.rustClasses(source.slice(0,4),ref("1-L4")),[]);
+});
+
+test("Rust class search runs only on request and exposes pinned impl links without changing the draft",async t=>{
+  const path="virt_container/src/sandbox.rs",base=ref(1,path);
+  const {p,view,tree}=setup(t,"",base.url);
+  const sibling="virt_container/src/sandbox/startup.rs";
+  const calls=[];
+  host.requestUrl=async({url})=>{
+    calls.push(url);
+    if(url.includes("/git/trees/"))return {status:200,text:JSON.stringify({tree:[
+      path,sibling,"virt_container/src/other.rs","unrelated/src/sandbox/startup.rs"
+    ].map(path=>({type:"blob",size:300,path}))})};
+    if(url.endsWith(path))return {status:200,text:"pub struct VirtSandbox;"};
+    if(url.endsWith(sibling))return {status:200,text:["use super::VirtSandbox;","#[async_trait]",
+      "impl Sandbox for VirtSandbox {"," #[instrument] async fn start(&self) {}","}"].join("\n")};
+    return {status:200,text:"struct VirtSandbox; impl VirtSandbox {fn wrong() {}}"};
+  };
+  p.add(view,undefined,base.url);change(".co-type","class");await tick();
+  assert.equal(calls.length,1);
+  await q(".co-class-related button").onclick();
+  assert.equal(calls.length,4);assert(!calls.some(s=>s.includes("unrelated")));
+  assert.match(q(".co-class-results").textContent,/impl Sandbox for VirtSandbox.*sandbox\/startup.rs L3–5.*start\(\)/);
+  assert.doesNotMatch(q(".co-class-results").textContent,/wrong/);
+  assert.ok(q(".co-class-results button").title.endsWith(ref("3-L5",sibling).url));
+  assert.equal(q(".co-editor-source input").value,base.url);
+  assert.equal(tree().nodes.length,0);
+});

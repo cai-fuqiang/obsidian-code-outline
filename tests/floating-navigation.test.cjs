@@ -218,3 +218,50 @@ test("explicit pin survives a new reader, and comparison layout stays unchanged 
   click(shell,'[aria-label="关闭浮动大纲"]');
   assert.equal(shell.className,grid);assert(secondary.isConnected);
 });
+
+test("separate Rust class ranges and imported methods share one type page and remain reachable by file",async t=>{
+  const {p,docs}=setup(t);docs.clear();
+  const base="runtime/virt_container/src/sandbox",main=base+".rs",startup=base+"/startup.rs",persist=base+"/persist.rs";
+  const name="virt_container::sandbox::VirtSandbox";
+  const sources=new Map([
+    [main,["pub struct VirtSandbox {"," sid: String,","}","fn unrelated() {}","impl VirtSandbox {"," pub fn new() {}","}"]],
+    [startup,["use super::{SandboxInner, VirtSandbox};","impl VirtSandbox {"," pub(super) async fn start(&self) {}","}"]],
+    [persist,["use crate::sandbox::VirtSandbox;","#[async_trait]","impl Persist for VirtSandbox {"," async fn save(&self) {}","}"]]
+  ]);
+  docs.set("A.md",row("start","start()",3,"function",0,"",startup));
+  docs.set("B.md",[row("persist","virt_container::sandbox::persist::VirtSandbox","2-L5","class",0,"",persist),
+    row("save","save()",4,"function",1,"",persist)].join("\n"));
+  docs.set("Main.md",[row("decl",name,"1-L3","class",0,"",main),
+    row("virt","struct "+name,"1-L3","struct",1,"<!-- co-decl struct VirtSandbox 1 3 --> ",main),
+    row("sid",name+".sid",2,"block",2,"<!-- co-field VirtSandbox.sid 2 2 --> ",main),
+    row("impl",name,"5-L7","class",0,"",main),row("new",name+"::new()",6,"function",1,"",main)].join("\n"));
+  let requests=0;
+  host.requestUrl=async({url})=>{requests++;return {status:200,text:[...sources].find(([path])=>url.endsWith(path))[1].join("\n")}};
+  for(const path of sources.keys())await p.store.get(api.parseRef(ref(1,"a",path)));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  assert.deepEqual(titles(root),["VirtSandbox"]);
+  click(root,'[data-kind="class"]');
+  assert.deepEqual(titles(root),["new()","save()","start()"]);
+  assert.match(root.textContent,/impl Persist/);assert.match(root.textContent,/受限方法/);
+  assert.match(root.textContent,/sandbox\/startup.rs L3/);assert.match(root.textContent,/sandbox.rs · L1/);
+  text(root,"字段");await tick();assert(titles(root).includes("sid"));
+  text(root,"其他定义位置");await tick();assert.match(root.textContent,/impl VirtSandbox · src\/sandbox.rs L5–7/);
+  click(root,'[aria-label="返回上一层"]');click(root,'[data-layout="tree"]');text(root,"startup.rs");
+  text(root,"VirtSandbox");assert(titles(root).includes("save()"));
+  assert.equal(requests,3);
+});
+
+test("offline Rust archives join corroborated qualified parts without merging another crate or revision",async t=>{
+  const {p,docs}=setup(t);docs.clear();
+  const name="runtime::manager::Manager";
+  const saved=[row("decl",name,"1-L3","class"),row("struct","struct "+name,"1-L3","struct",1),
+    row("impl",name,"5-L7","class"),row("f",name+"::new()",6,"function",1),
+    row("trait",name,"8-L10","class"),row("g","<"+name+" as Handler>::cleanup()",9,"function",1)].join("\n");
+  docs.set("A.md",saved);
+  docs.set("B.md",saved.replaceAll(path,"other/"+path).replaceAll("new()","other()"));
+  docs.set("C.md",saved.replaceAll("a".repeat(40),"b".repeat(40)).replaceAll("new()","old()"));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  assert.deepEqual(titles(root),["Manager","Manager","Manager"]);
+  click(root,'[title*="A.md"][data-kind="class"]');
+  assert.deepEqual(titles(root).sort(),["cleanup()","new()"]);assert.match(root.textContent,/impl Handler/);
+});

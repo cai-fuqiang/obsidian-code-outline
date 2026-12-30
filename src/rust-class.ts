@@ -5,6 +5,7 @@ import type {Declaration} from "./declarations";
 import type {FieldDraft} from "./modal";
 import {contains,fileRange,expanded} from "./ranges";
 import {modulePath,rustCallName} from "./rust-titles";
+import {rustReceiver} from "./rust-imports";
 import {scanRust} from "./rust-structure";
 import type {Kind} from "./kinds";
 import type {Ref} from "./source";
@@ -21,7 +22,8 @@ export type ClassMember={
   fields?:Omit<FieldDraft,"id">[];
 };
 export type ClassDraft=Omit<ClassMember,"fields">&{id:string;fields?:FieldDraft[]};
-export type RustClass={name:string;ref:Ref;members:ClassMember[]};
+type RustPart={ref:Ref;label:string;members:ClassMember[]};
+export type RustClass={name:string;ref:Ref;members:ClassMember[];parts:RustPart[]};
 
 function* items(list:SyntaxNode) {
   for(let node=list.firstChild;node;node=node.nextSibling){
@@ -30,8 +32,17 @@ function* items(list:SyntaxNode) {
   }
 }
 
+function damaged(item:SyntaxNode,skipMethods=false){
+  let error=false;
+  item.cursor().iterate(n=>{
+    if(skipMethods&&n.name==="FunctionItem")return false;
+    if(n.type.isError)error=true;
+  });
+  return error;
+}
+
 export type RustVisibility="public"|"restricted"|"private";
-export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref};
+export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref;parts?:RustPart[]};
 export function methodEvidence(members:readonly {method?:MethodEvidence}[]=[]){
   const methods=new Map<string,ReadonlySet<string>>();
   for(const {method} of members)if(method)methods.set(method.url,method.peers);
@@ -62,7 +73,9 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
   const groups=new Map<string,RustClass>();
   const aliases=new Map<string,ClassMember>();
   function visit(list:SyntaxNode,scope:string) {
-    for(const item of items(list)){
+    const entries=Array.from(items(list));
+    const receiver=rustReceiver(entries,scope,text);
+    for(const item of entries){
       if(item.from>=end)break;
       if(item.to<=start)continue;
       const body=item.getChild("DeclarationList");
@@ -78,10 +91,9 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
       if(!ordinary&&!["StructItem","EnumItem","ImplItem","TraitItem"].includes(item.name))continue;
       const ref=range(item);
       if(!contains(selection,ref))continue;
-      // Error recovery may synthesize closing delimiters for incomplete input.
-      let invalid=false;
-      item.cursor().iterate(n=>{if(n.type.isError)invalid=true;});
-      if(invalid)continue;
+      // Incomplete containers are unsafe. Within a complete impl, a syntax
+      // error isolated to one method should not hide its valid siblings.
+      if(damaged(item,!!body))continue;
       if(ordinary){
         const macro=item.name==="MacroDefinition",fn=item.name==="FunctionItem";
         const name=raw(item.getChild(macro?"Identifier":"BoundIdentifier"));
@@ -98,14 +110,16 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
       const types=Array.from(items(item)).filter(n=>path(n));
       const name=impl?path(types.at(-1)):raw(item.getChild("TypeIdentifier"));
       if(!name||impl&&(!body||types.length!==(separator?2:1)))continue;
-      // A scoped impl already names a path. Do not prepend the current
-      // module to an explicitly qualified receiver.
-      const qualified=name.includes("::")?name:scope+name;
-      const key=scope+(trait?"trait ":"")+name;
-      const group=groups.get(key)??{name:(trait?"trait ":"")+qualified,ref,members:[] as ClassMember[]};
+      const qualified=impl?receiver(name):scope+name;
+      const key=(trait?"trait ":"")+qualified;
+      const group:RustClass=groups.get(key)??{name:key,ref,members:[],parts:[]};
       group.ref=expanded(group.ref,ref);
       groups.set(key,group);
-      const members=group.members;
+      const members:ClassMember[]=[];
+      const traitName=separator?raw(types[0]).replace(/\s+/g," "):undefined;
+      const label=impl?"impl "+(traitName?traitName+" for ":"")+name:
+        (trait?"trait ":item.name==="StructItem"?"struct ":"enum ")+name;
+      group.parts.push({ref,label,members});
       if(item.name==="StructItem"){
         const identifier=name.replace(/^r#/,"");
         const declaration=/^[A-Za-z_]\w*$/.test(identifier)?{name:identifier,root:ref,ref}:undefined;
@@ -129,6 +143,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
         const owner=separator?"<"+qualified+" as "+path(types[0])+">":qualified;
         for(const member of items(body)){
           const fn=member.name==="FunctionItem",constant=member.name==="ConstItem";
+          if(fn&&damaged(member))continue;
           if(!fn&&!constant&&!["TypeItem","AssociatedType"].includes(member.name))continue;
           const id=member.getChild(fn||constant?"BoundIdentifier":"TypeIdentifier");
           if(!id)continue;
@@ -139,6 +154,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
           if(kind==="function")parsed?.functions.set(member.from,symbol);
         }
       }
+      group.members.push(...members);
     }
   }
   const prefix=modulePath(selection.path);
@@ -188,7 +204,7 @@ export function rustSymbols(lines:string[],ref:Ref,visibility?:Map<string,RustVi
   const symbols:RustSymbol[]=[];
   if(!lines.length||!/\.rs$/i.test(ref.path))return symbols;
   for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols,undefined,visibility)){
-    symbols.push({kind:"class",title:group.name,ref:group.ref});
+    symbols.push({kind:"class",title:group.name,ref:group.ref,parts:group.parts});
     for(const member of group.members){
       symbols.push({...member,owner:group.name});
       for(const field of member.fields||[])
@@ -210,7 +226,7 @@ export function rustSuggestion(lines:string[],ref:Ref,kind?:Kind){
   if(kind!=="call")return rustDefinition(symbols,ref,kind||"function");
   const text=scanRust(lines).clean.slice(ref.start-1,ref.end).join(" ");
   const methods=symbols.filter(s=>s.kind==="function"&&contains(s.ref,ref));
-  const receiver=methods.length===1?/^((?:\w+::)*[A-Z]\w*)::\w+\(\)$/.exec(methods[0].title)?.[1]:undefined;
+  const receiver=methods.length===1?methods[0].owner?.replace(/^trait /,""):undefined;
   const name=rustCallName(text,ref.path,receiver);
   if(!name)return;
   if(/^[A-Z]\w*::\w+$/.test(name)){

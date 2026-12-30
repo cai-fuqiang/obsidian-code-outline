@@ -2,6 +2,7 @@ import {relationIndex} from "./relations";
 import {accessDetail} from "./field-access";
 import {bucket,FocusIndex,isType,shortName,sourceFile,type Page} from "./focus-index";
 import {compare,identity,nodeKind,revision} from "./knowledge-search";
+import {label} from "./ranges";
 import type {Edge} from "./call-tree";
 import type {IndexedNode as Node} from "./vault-index";
 
@@ -29,19 +30,21 @@ export class FocusPages{
   private group(host:HTMLElement,title:string,items:Node[],open=false,caption?:(n:Node)=>string){
     if(items.length)this.actions.group(host,title,items.length,body=>this.rows(body,items,caption),open);
   }
-  private typeRow(host:HTMLElement,id:string,collision:boolean){
+  private typeRow(host:HTMLElement,id:string,collision:boolean,example:Node){
     const name=this.index.names.get(id)!;
-    const ref=this.index.methods.get(id)![0].entry.ref;
+    const ref=example.entry.ref;
     const short=name.split("::").at(-1)!;
     const b=button(host,(collision?name+" · "+ref.sha.slice(0,8):short)+"  ›",()=>this.actions.enter({type:id}),"co-k-node co-k-file");
     b.title=name+" · "+ref.path+" · "+ref.sha;
   }
   definitions(host:HTMLElement,nodes:Node[],file=false){
-    const groups=new Map<string,Node[]>(),virtual=new Set<string>();
+    const groups=new Map<string,Node[]>(),virtual=new Map<string,Node>();
+    const visible=new Set(nodes);
     for(const n of nodes){
       const id=this.index.parents.get(n);
       if(id){
-        if(!this.index.types.has(id))virtual.add(id);
+        const primary=this.index.types.get(id)?.[0];
+        if(!primary||!visible.has(primary))virtual.set(id,n);
         continue;
       }
       const section=this.index.section(n);
@@ -58,10 +61,10 @@ export class FocusPages{
       if(key==="类型"&&virtual.size){
         const counts=new Map<string,number>();
         const short=(id:string)=>this.index.names.get(id)!.split("::").at(-1)!;
-        for(const id of virtual)counts.set(short(id),(counts.get(short(id))??0)+1);
+        for(const id of virtual.keys())counts.set(short(id),(counts.get(short(id))??0)+1);
         this.actions.group(host,key,list.length+virtual.size,body=>{
           this.rows(body,list);
-          for(const id of virtual)this.typeRow(body,id,counts.get(short(id))!>1);
+          for(const [id,n] of virtual)this.typeRow(body,id,counts.get(short(id))!>1,n);
         },true);
       }else this.group(host,key,list,["类型","公开函数","函数","其他定义"].includes(key));
     }
@@ -127,10 +130,16 @@ export class FocusPages{
       const name=idx.names.get(page.type)!;
       this.title(host,name,types[0],methods[0]);
       const groups=new Map<string,Node[]>();
+      const multiple=new Set([...types,...methods].map(sourceFile)).size>1;
+      const location=(n:Node)=>(multiple?n.entry.ref.path.split("/").slice(-2).join("/")+" ":"")+label(n.entry.ref);
       for(const n of methods)bucket(groups,idx.methodGroup(n),n);
       const rank=(key:string)=>key==="公开方法"?0:key.startsWith("impl ")?1:key==="受限方法"?2:3;
       for(const [key,list] of [...groups].sort(([a],[b])=>rank(a)-rank(b)||compare(a,b))){
-        this.group(host,key,list.sort(order),true,n=>shortName(n).replace(/^<.+ as .+>::|^(?:\w+::)+/,""));
+        list.sort((a,b)=>compare(a.entry.ref.path,b.entry.ref.path)||order(a,b));
+        this.actions.group(host,key,list.length,body=>this.actions.batch(body,list,n=>{
+          const row=this.actions.row(body,n,shortName(n).replace(/^<.+ as .+>::|^(?:\w+::)+/,""));
+          if(multiple)row.querySelector(".co-k-body")?.createSpan({cls:"co-k-context",text:location(n)});
+        }),true);
       }
       const children=types.flatMap(n=>idx.children.get(n)??[]).filter(n=>!idx.parents.has(n));
       this.group(host,"字段",children.filter(n=>nodeKind(n)==="field"),false,n=>shortName(n).replace(/^.*\./,""));
@@ -143,7 +152,11 @@ export class FocusPages{
       this.group(host,"关联类型",[...related]);
       this.group(host,"其他成员",children.filter(n=>nodeKind(n)!=="field"));
       if(types.length>1)this.actions.group(host,"其他定义位置",types.length-1,body=>{
-        for(const n of types.slice(1))button(body,n.entry.title+" · L"+n.entry.ref.start,()=>this.actions.open(n));
+        for(const n of types.slice(1)){
+          const parts=idx.evidence.get(n)?.symbol.parts;
+          const part=parts?.find(p=>p.ref.url===n.entry.ref.url);
+          button(body,(part?.label??n.entry.title)+" · "+location(n),()=>this.actions.open(n));
+        }
       },false);
       this.notes(host,types);return;
     }

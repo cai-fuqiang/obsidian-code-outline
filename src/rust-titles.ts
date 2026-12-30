@@ -1,6 +1,11 @@
 import {sameFile} from "./ranges";
 import type {Entry} from "./formats";
 
+export function rustSourceRoot(path:string){
+  const parts=path.split("/");
+  return parts.slice(0,parts.lastIndexOf("src")+1).join("/");
+}
+
 // A file-based reading hint, not resolution of Rust types or trait dispatch.
 export function modulePath(path:string){
   if(!/\.rs$/i.test(path))return;

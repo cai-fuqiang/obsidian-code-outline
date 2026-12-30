@@ -5,7 +5,8 @@ import {requestUrl} from "obsidian";
 import {gitDefinitionFiles} from "./local-git";
 import {fileRange} from "./ranges";
 import {parseRef,type Ref,type SourceStore} from "./source";
-import {ambiguousRustRange,rustFunctionNodes,type MethodEvidence} from "./rust-class";
+import {ambiguousRustRange,rustClasses,rustFunctionNodes,type MethodEvidence} from "./rust-class";
+import {modulePath,rustSourceRoot} from "./rust-titles";
 import {identicalRange,type IndexedNode} from "./vault-index";
 import {sameRevision} from "./field-access";
 
@@ -63,7 +64,8 @@ export function sourceDefinitions(ref:Ref,lines:string[],name?:string,parsed?:Tr
     let id:SyntaxNode|null, owner="";
     if(rust){
       id=node.getChild("BoundIdentifier");
-      const container=node.parent?.parent;
+      const item=node.parent?.name==="AttributeItem"?node.parent:node;
+      const container=item.parent?.parent;
       if(container && ["TraitItem","ImplItem"].includes(container.name))owner=header(text,container);
     }else{
       if(node.parent?.name!=="Program")return;
@@ -180,8 +182,46 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
   const files=[...new Set([...known,...paths])].filter(path=>path!==call.path&&path.includes(filter)&&(rust?/\.rs$/i:/\.[ch]$/i).test(path))
     .map(path=>({path,rank:score(path)})).sort((a,b)=>a.rank-b.rank).map(x=>x.path);
   const results=call.path.includes(filter)?sourceDefinitions(call,lines,name,parsed).filter(hit=>!coversCall(hit.ref,call)):[];
-  let done=0,failed=lines.length?0:1;
-  return {source,hint,results,warning,total:files.length,get done(){return done;},get failed(){return failed;},
+  const batch=sourceBatch(store,call,files,source,lines.length?0:1,(ref,content)=>{
+    results.push(...sourceDefinitions(ref,content,name));
+  });
+  return Object.assign(batch,{hint,results,warning});
+}
+
+export async function rustClassPlan(store:SourceStore,ref:Ref,owner:string){
+  const root=rustSourceRoot(ref.path),name=owner.split("::").at(-1)!;
+  const prefix=modulePath(ref.path)?.split("::")[0];
+  if(!prefix||!owner.startsWith(prefix+"::")||!/^\w+$/.test(name))throw Error("无法确认所属 crate。");
+  const map=store.local?.mapping(ref.repo),internal=ref.repo.startsWith("local:");
+  if(internal&&!map)throw Error("请先绑定本机 Git 仓库。");
+  let paths:string[]|undefined,source="本地 Git",warning="";
+  if(map){
+    try{paths=await gitDefinitionFiles(ref,map,name,"type");}
+    catch(e){if(internal||!map.fallback)throw e;}
+  }
+  if(!paths){
+    source="GitHub";
+    ({paths,warning}=await githubTree(ref));
+  }
+  const dir=root+"/"+owner.split("::").slice(1,-1).join("/");
+  const rank=(path:string)=>path===dir+".rs"||path===dir+"/mod.rs"?0:path.startsWith(dir+"/")?1:2;
+  const files=paths.filter(path=>path!==ref.path&&path.endsWith(".rs")&&rustSourceRoot(path)===root)
+    .sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
+  const results:{ref:Ref;label:string;methods:string[]}[]=[];
+  const batch=sourceBatch(store,ref,files,source,0,(file,lines)=>{
+    if(!lines.some(line=>line.includes(name)))return;
+    const group=rustClasses(lines,fileRange(file,1,lines.length)).find(g=>g.name===owner);
+    for(const part of group?.parts??[]){
+      const methods=part.members.filter(m=>m.kind==="function").map(m=>m.title.split("::").at(-1)!);
+      results.push({ref:part.ref,label:part.label,methods});
+    }
+  });
+  return Object.assign(batch,{results,warning});
+}
+
+function sourceBatch(store:SourceStore,call:Ref,files:string[],source:string,failed:number,collect:(ref:Ref,lines:string[])=>void){
+  let done=0;
+  return {source,total:files.length,get done(){return done;},get failed(){return failed;},
     async more(active:()=>boolean,progress:()=>void){
       let next=done;
       const limit=Math.min(files.length,done+(source==="GitHub"?24:64));
@@ -191,7 +231,7 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
           if(ref)try{
             const content=await store.get(ref);
             if(!active())return;
-            results.push(...sourceDefinitions(ref,content,name));
+            collect(ref,content);
           }catch{failed++;}
           done++;progress();
         }

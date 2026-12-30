@@ -1,7 +1,8 @@
 import {fileKey,identity,nodeKind,revision} from "./knowledge-search";
 import type {ReadingGraph} from "./reading-entries";
 import {rustSymbols,type RustVisibility,type RustSymbol} from "./rust-class";
-import {rustCaption} from "./rust-titles";
+import {modulePath,rustCaption,rustSourceRoot} from "./rust-titles";
+import {contains} from "./ranges";
 import type {SourceStore} from "./source";
 import type {IndexedNode as Node} from "./vault-index";
 
@@ -19,6 +20,27 @@ export function bucket<T>(groups:Map<string,T[]>,key:string,item:T){
 
 // Match symbols against a pinned file, never against a display name alone.
 type Evidence={symbol:RustSymbol;visibility?:RustVisibility};
+function ownerKey(n:Node,name:string){
+  const path=n.entry.ref.path,root=modulePath(path)?.split("::")[0];
+  // The display prefix is derived from the crate directory. Keep the entire
+  // directory path so two workspace crates with the same basename stay apart.
+  if(root&&name.replace(/^trait /,"").startsWith(root+"::")){
+    return JSON.stringify([revision(n),rustSourceRoot(path),name]);
+  }
+  return JSON.stringify([sourceFile(n),name]);
+}
+
+// In an offline archive, require a qualified Class and a matching direct
+// child at the same source, never just two matching display titles.
+function savedOwner(parent:Node,child:Node){
+  const name=parent.entry.title,e=child.entry;
+  if(!/^(?:[a-z_]\w*::)+[A-Z]\w*$/.test(name)||!contains(parent.entry.ref,e.ref))return;
+  if(nodeKind(child)==="struct"&&e.title==="struct "+name)return name;
+  if(e.kind==="function"){
+    const m=/^(?:<([\w:]+) as [\w:]+>|([\w:]+))::\w+\(\)$/.exec(e.rustMethod??e.title);
+    if(m&&(m[1]??m[2])===name)return name;
+  }
+}
 export async function cachedSymbols(nodes:Node[],store:SourceStore,valid:()=>boolean){
   const files=new Map<string,Node[]>(),result=new Map<Node,Evidence>();
   for(const n of nodes)if(rust(n)&&(n.entry.kind==="function"||isType(n)))bucket(files,sourceFile(n),n);
@@ -31,11 +53,17 @@ export async function cachedSymbols(nodes:Node[],store:SourceStore,valid:()=>boo
     const lines=await store.cached(ref);
     if(!lines?.length||!valid())continue;
     const visibility=new Map<string,RustVisibility>(),byLine=new Map<string,RustSymbol[]>();
-    for(const s of rustSymbols(lines,ref,visibility))bucket(byLine,s.kind+":"+s.ref.start,s);
+    const classes:RustSymbol[]=[];
+    for(const s of rustSymbols(lines,ref,visibility)){
+      if(s.kind==="class")classes.push(s);
+      bucket(byLine,s.kind+":"+s.ref.start,s);
+    }
     for(const n of group){
       const e=n.entry;
-      const matches=(byLine.get(nodeKind(n)+":"+e.ref.start)??[]).filter(s=>
-        (e.ref.start===e.ref.end||s.ref.end===e.ref.end)&&(!e.rustMethod||e.rustMethod===s.title));
+      const matches=e.kind==="class"?classes.filter(s=>s.parts?.some(part=>
+        contains(e.ref,part.ref)||e.ref.start===e.ref.end&&e.ref.start===part.ref.start)):
+        (byLine.get(nodeKind(n)+":"+e.ref.start)??[]).filter(s=>
+          (e.ref.start===e.ref.end||s.ref.end===e.ref.end)&&(!e.rustMethod||e.rustMethod===s.title));
       const symbol=matches.length===1?matches[0]:matches.find(s=>s.title===e.title&&matches.filter(m=>m.title===s.title).length===1);
       if(symbol)result.set(n,{symbol,visibility:visibility.get(symbol.ref.url+" "+symbol.title)});
     }
@@ -54,15 +82,16 @@ export class FocusIndex{
   readonly collisions=new Map<string,Node[]>();
   readonly byId=new Map<string,Node>();
   constructor(readonly nodes:Node[],readonly graph:ReadingGraph,readonly evidence=new Map<Node,Evidence>()){
-    const key=(n:Node,name:string)=>JSON.stringify([sourceFile(n),name]);
     // A saved Class parent is evidence even without the whole impl in cache.
     // Keep unrelated same-name records separate when only their titles match.
     const inferred=new Map<Node,string>();
-    for(const [n,{symbol}] of evidence){
-      if(!symbol.owner)continue;
-      const owner=graph.catalog.ancestors(n).find(p=>p.entry.kind==="class"&&sourceFile(p)===sourceFile(n));
-      if(owner&&symbol.owner.split("::").at(-1)===typeName(owner).split("::").at(-1))
-        inferred.set(owner,symbol.owner);
+    for(const n of nodes){
+      if(!rust(n)||!["function","struct"].includes(nodeKind(n)))continue;
+      const owner=graph.catalog.ancestors(n)[0];
+      if(owner?.entry.kind!=="class"||sourceFile(owner)!==sourceFile(n))continue;
+      const name=evidence.get(n)?.symbol.owner??(!evidence.has(n)&&savedOwner(owner,n));
+      if(name&&name.split("::").at(-1)===typeName(owner).split("::").at(-1))
+        inferred.set(owner,name);
     }
     for(const n of nodes){
       this.byId.set(identity(n),n);
@@ -72,7 +101,7 @@ export class FocusIndex{
       const parent=graph.catalog.ancestors(n).find(p=>p.entry.kind==="class"&&sourceFile(p)===sourceFile(n));
       const member=parent&&n.entry.kind!=="class"&&["struct","block"].includes(nodeKind(n))&&
         typeName(n).split("::").at(-1)===typeName(parent).split("::").at(-1);
-      const id=member?this.keys.get(parent)!:verified?key(n,verified):identity(n);
+      const id=member?this.keys.get(parent)!:verified?ownerKey(n,verified):identity(n);
       this.keys.set(n,id);
       if(!this.names.has(id))this.names.set(id,verified??typeName(n));
       bucket(this.types,id,n);
@@ -86,14 +115,16 @@ export class FocusIndex{
       }
       if(e.kind!=="function"||!rust(n))continue;
       const owner=evidence.get(n)?.symbol.owner;
-      const id=owner?key(n,owner):parent&&isType(parent)?this.keys.get(parent):undefined;
+      const id=owner?ownerKey(n,owner):parent&&isType(parent)&&!evidence.has(n)?this.keys.get(parent):undefined;
       if(!id)continue;
       if(owner)this.names.set(id,owner);
       this.parents.set(n,id);
       bucket(this.methods,id,n);
     }
     for(const [id,rows] of this.types){
-      const primary=rows.find(n=>n.entry.kind==="class")??rows[0];
+      const declaration=rows.find(n=>nodeKind(n)==="struct");
+      const primary=declaration&&rows.find(n=>n.entry.kind==="class"&&contains(n.entry.ref,declaration.entry.ref))
+        ||declaration||rows.find(n=>n.entry.kind==="class")||rows[0];
       this.types.set(id,[primary,...rows.filter(n=>n!==primary)]);
       for(const n of rows)if(n!==primary)this.parents.set(n,id);
     }

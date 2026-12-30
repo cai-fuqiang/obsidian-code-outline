@@ -129,3 +129,25 @@ cquit
   await bridge.tick();write(name,raw);await bridge.tick();
   assert.equal(writes,1);assert.equal(fs.readFileSync(path.join(root,name+".done"),"utf8"),raw);
 });
+
+test("Rust class search follows local imports at the selected commit and excludes dirty files and other modules",async t=>{
+  const {git,write,ref,local}=fixture(t);
+  write("src/vm.rs","pub struct Vm;");
+  write("src/save.rs","use crate::vm::Vm as VM;\nimpl Persist for VM {\n #[instrument] fn save(&self) {}\n}");
+  write("src/other.rs","struct Vm; impl Vm {fn stop() {}}");
+  git("add","src");git("commit","-qm","impl");
+  const sha=git("rev-parse","HEAD");
+  write("src/save.rs","impl Wrong { fn unexpected() {} }");
+  let requests=0;
+  const store=new api.SourceStore(async()=>{requests++;return "";});store.local=local;
+  const file=api.sourceFile(ref(sha),"src/vm.rs");
+  const plan=await api.rustClassPlan(store,file,"crate::vm::Vm");
+  await plan.more(()=>true,()=>{});
+  assert.equal(plan.failed,0);
+  assert.deepEqual(plan.results.map(r=>[r.ref.path,r.ref.sha,r.ref.start,r.ref.end,r.methods]),
+    [["src/save.rs",sha,2,4,["save()"]]]);
+  assert.equal(requests,0);
+  const [hit]=api.sourceDefinitions(plan.results[0].ref,["use crate::vm::Vm as VM;","impl Persist for VM {"," #[instrument] fn save(&self) {}","}"]);
+  assert.equal(hit.owner,"impl Persist for VM");
+  assert.equal(hit.qualified,"<crate::vm::Vm as Persist>::save()");
+});

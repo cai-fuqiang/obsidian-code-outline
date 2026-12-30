@@ -54,11 +54,12 @@ async function verifiedCommit(ref:Ref,map:Mapping){
   return root;
 }
 
-export async function gitDefinitionFiles(ref:Ref,map:Mapping,name:string){
+export async function gitDefinitionFiles(ref:Ref,map:Mapping,name:string,kind:"function"|"type"="function"){
   if(!/^[A-Za-z_]\w*$/.test(name))throw Error("函数名无效。");
   const root=await verifiedCommit(ref,map);
   const rust=/\.rs$/i.test(ref.path);
-  const pattern=rust?"fn[[:space:]]+(r#)?"+name+"([^[:alnum:]_]|$)":"(^|[^[:alnum:]_])"+name+"[[:space:]]*(\\(|$)";
+  const pattern=kind==="type"?"(^|[^[:alnum:]_])"+name+"([^[:alnum:]_]|$)":
+    rust?"fn[[:space:]]+(r#)?"+name+"([^[:alnum:]_]|$)":"(^|[^[:alnum:]_])"+name+"[[:space:]]*(\\(|$)";
   const matches=await git(root,["grep","-I","-z","-l","-E","-e",pattern,ref.sha,"--",...rust?["*.rs"]:["*.c","*.h"]],"无法搜索本地提交",true);
   return matches.split("\0").filter(s=>s.startsWith(ref.sha+":")).map(s=>s.slice(ref.sha.length+1));
 }
