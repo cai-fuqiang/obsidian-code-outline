@@ -21,6 +21,20 @@ export type ArchiveContext={
   service:ArchiveService;origin?:string;bind?:{text:string;id:string};source?:EditorView;only?:boolean;
   done:(node:IndexedNode,link:boolean,again:boolean,reopen?:boolean,note?:string)=>void;
 };
+// Interactive reuse can show historical notes. An unattended delivery
+// may ignore them only when appending to a verified physical definition
+// or one of its unambiguous children in the sole managed archive.
+export function canImportDraft(plan:DestinationPlan){
+  const {exact,sameRange,parents,ambiguous,fn,declarations,structure,symbol,stored,rustConflict}=plan.analysis;
+  if(plan.ambiguous||plan.offline||ambiguous||rustConflict||exact.length>1||declarations.length>1||stored.length)
+    return false;
+  if(!symbol&&!declarations.length&&(structure||(!fn&&!parents.length&&!exact.length)))return false;
+  if(fn&&sameRange.length!==exact.length)return false;
+  if(!plan.other.length)return true;
+  return plan.onlyMixed&&plan.paths.length===1&&plan.exists&&!!fn&&exact.length===1&&
+    (exact[0].kind==="function"||parents.length>0);
+}
+
 export class ArchiveService {
   private tail=Promise.resolve();
   constructor(private app:App,private store:SourceStore,private index:VaultIndex,
@@ -73,7 +87,6 @@ export class ArchiveService {
       else if(managed(entry)&&sameFileIdentity(entry.ref,ref))candidates.add(path);
     }
     const paths=[...candidates].filter(path=>!conflicts.has(path));
-    const other=snapshot.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!paths.includes(n.path));
     const base=folder||this.folder(ref);
     const fallback=archivePath(ref,base);
     const chosen=selected&&paths.includes(selected)?selected:undefined;
@@ -89,7 +102,9 @@ export class ArchiveService {
     let analysis;
     try{analysis=inspectArchive(content,ref,lines,this.manual(path));}
     catch(e){throw Error(path+"\n"+(e instanceof Error?e.message:String(e)));}
-    return {analysis,path,paths,other:[...shared,...other.filter(n=>n.path!==path)],base,folder,exists:!!file,ambiguous:!chosen&&paths.length>1,offline:!lines};
+    const other=[...shared,...snapshot.nodes.filter(n=>n.path!==path&&!paths.includes(n.path)&&identicalRange(n.entry.ref,ref))];
+    const onlyMixed=other.length>0&&other.every(n=>!n.shared&&candidates.has(n.path)&&conflicts.has(n.path));
+    return {analysis,path,paths,other,onlyMixed,base,folder,exists:!!file,ambiguous:!chosen&&paths.length>1,offline:!lines};
   }
   async reuse(node:IndexedNode) {
     const snapshot=withReuse(await this.index.refresh());

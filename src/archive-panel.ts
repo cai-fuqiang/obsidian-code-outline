@@ -56,6 +56,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       const {parents,fn,exact,ambiguous,groups,group,structure}=p.analysis;
       info.textContent=(p.exists?"归档到 ":"新建 ")+p.path+"\n"+
         (fn?fn.title+" "+label(fn.ref):structure?"struct "+structure.name:parents.at(-1)?.title||"原选区")+"  ·  "+r.sha.slice(0,8)+"  ›  "+label(r)+
+        (p.analysis.rustAmbiguous?"  ·  无法唯一确定 Rust 方法，请从 Class 选择成员。":"")+
         (p.offline?"  ·  无源码缓存，可刷新重试或保存原选区":"");
       if(p.other.length){
         const external=select("other",p.other.some(n=>n.shared)?"该区间已有共享分析":"其他笔记有相同区间");

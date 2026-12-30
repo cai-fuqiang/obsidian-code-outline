@@ -9,7 +9,11 @@ import {scanRust} from "./rust-structure";
 import type {Kind} from "./kinds";
 import type {Ref} from "./source";
 
+// Only a parser result can supply the complete set of identities at a
+// pinned range. Persist just the selected qualified name in Markdown.
+export type MethodEvidence={url:string;qualified:string;peers:ReadonlySet<string>};
 export type ClassMember={
+  method?:MethodEvidence;
   kind:"struct"|"function"|"block"|"global";
   title:string;
   ref:Ref;
@@ -26,7 +30,12 @@ function* items(list:SyntaxNode) {
   }
 }
 
-export type RustSymbol={kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref};
+export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref};
+export function methodEvidence(members:readonly {method?:MethodEvidence}[]=[]){
+  const methods=new Map<string,ReadonlySet<string>>();
+  for(const {method} of members)if(method)methods.set(method.url,method.peers);
+  return methods;
+}
 export function rustClasses(lines:string[],selection:Ref,aliasesIn?:Ref):RustClass[] {
   return readRust(lines,selection,aliasesIn);
 }
@@ -121,6 +130,18 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
   }
   const prefix=modulePath(selection.path);
   visit(parser.parse(text).topNode,prefix?prefix+"::":"");
+  const methods=new Map<string,ClassMember[]>();
+  for(const group of groups.values())for(const m of group.members){
+    if(m.kind!=="function")continue;
+    const list=methods.get(m.ref.url)??[];
+    list.push(m);methods.set(m.ref.url,list);
+  }
+  for(const [url,list] of methods){
+    if(list.length<2)continue;
+    const peers=new Set(list.map(m=>m.title));
+    if(peers.size!==list.length)continue; // No unique identity for every member.
+    for(const m of list)m.method={url,qualified:m.title,peers};
+  }
   if(standalone)standalone.push(...aliases.values());
   if(aliasesIn&&aliases.size)for(const group of groups.values()){
     const scope=group.name.slice(0,group.name.lastIndexOf(":")+1);
@@ -144,7 +165,7 @@ export function rustSymbols(lines:string[],ref:Ref){
   for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols)){
     symbols.push({kind:"class",title:group.name,ref:group.ref});
     for(const member of group.members){
-      symbols.push(member);
+      symbols.push({...member,owner:group.name});
       for(const field of member.fields||[])
         symbols.push({kind:"field",title:group.name+"."+field.field,ref:field.ref});
     }

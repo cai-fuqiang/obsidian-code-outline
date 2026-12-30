@@ -6,7 +6,7 @@ import {App,Notice} from "obsidian";
 import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
 import {parseRef,type Ref} from "./source";
-import type {ArchiveService} from "./archive-service";
+import {canImportDraft,type ArchiveService} from "./archive-service";
 import {matchDeclaration} from "./archive";
 import type {VaultIndex,IndexSnapshot} from "./vault-index";
 
@@ -47,9 +47,8 @@ export function decodeDraft(raw:string):Draft {
 
 export async function importDraft(service:ArchiveService,{ref,note}:Draft,active:()=>boolean) {
   const plan=await service.prepare(ref);
-  const {exact,parents,ambiguous,fn,group,declarations,structure}=plan.analysis;
-  if(plan.ambiguous||exact.length>1||ambiguous||declarations.length>1||plan.analysis.stored.length||plan.offline||
-    (!plan.analysis.symbol&&!declarations.length&&(structure||(!fn&&!parents.length&&!exact.length)))||plan.other.length)
+  const {exact,parents,group,declarations}=plan.analysis;
+  if(!canImportDraft(plan))
     throw Error("归属不明确，请在 Obsidian 确认");
   if(!active())throw Error("已停止联动");
   // Recover an interrupted delivery without appending the same note twice.

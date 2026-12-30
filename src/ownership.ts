@@ -27,6 +27,7 @@ export function verifyIdentity(entries:Entry[],ref:Ref,path=""){
 type Node=OutlineTree["nodes"][number];
 export type OwnershipCheck={
   path?:string;
+  rustMethods?:ReadonlyMap<string,ReadonlySet<string>>;
   verifiedMembers?:boolean;
   intermediate?:boolean;
   transferred?:ReadonlyMap<string,Node>;
@@ -70,17 +71,20 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
   if(p?.kind==="struct")throw Error("结构体下只允许所属字段。");
   if(!hasDeclaration(entry)&&!pending(entry)&&["call","flow","block"].includes(entry.kind||"")){
     const owner=functionOwner(parent),prior=functionOwner(original?.parent);
-    if(!owner||!verifiedMembers&&prior&&(transfer||owner.id!==prior.id)&&owner.ref.url!==prior.ref.url)
+    if(!owner||!verifiedMembers&&prior&&(transfer||owner.id!==prior.id)&&
+      (owner.ref.url!==prior.ref.url||owner.rustMethod!==prior.rustMethod))
       throw Error("片段须保留在所属函数定义内。专题请使用普通引用、卡片或流程步骤。");
   }
 }
 
 // Identity comes from the original evidence even when replacing the only root.
 // Prose and native link rewrites do not change ownership.
-export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMembers,path="",transferred}:OwnershipCheck){
+export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMembers,path="",transferred,rustMethods}:OwnershipCheck){
   const changed=new Set<Node>();
   for(const node of next.nodes){
     const {entry,parent}=node,old=before.byId.get(entry.id);
+    if(old&&old.entry.rustMethod!==entry.rustMethod&&entry.kind==="function")
+      throw Error("Rust 方法来源已变化，请从 Class 重新选择。");
     if(!old||old.parent?.entry.id!==parent?.entry.id||old.entry.ref.url!==entry.ref.url||
        old.entry.kind!==entry.kind||old.parent?.entry.kind!==parent?.entry.kind||
        (parent&&changed.has(parent)&&functionOwner(old.parent)?.id!==functionOwner(parent)?.id)||
@@ -94,7 +98,19 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
       if(original)verifyIdentity(before.nodes.map(n=>n.entry),owner.ref,path);
       verifyIdentity(next.nodes.map(n=>n.entry),owner.ref,path);
     }
-    const seen=new Map<string,Node>();
+    const seen=new Map<string,Node[]>();
+    // A transfer of an entire Class preserves an existing sibling pair.
+    // Introducing a new pair requires proof for BOTH names from this parse.
+    const distinct=(left:Node,right:Node)=>{
+      const a=left.entry,b=right.entry;
+      if(a.kind!=="function"||!a.rustMethod||!b.rustMethod||a.rustMethod===b.rustMethod||
+        a.ref.url!==b.ref.url||!/\.rs$/i.test(a.ref.path))return false;
+      const peers=rustMethods?.get(a.ref.url);
+      if(peers?.has(a.rustMethod)&&peers.has(b.rustMethod))return true;
+      const x=transferred?.get(a.id),y=transferred?.get(b.id);
+      return x?.parent?.entry.kind==="class"&&x.parent===y?.parent&&
+        x.entry.rustMethod===a.rustMethod&&y.entry.rustMethod===b.rustMethod;
+    };
     for(const n of next.nodes){
       const old=before.byId.get(n.entry.id);
       if(old&&old.entry.ref.sha!==n.entry.ref.sha)
@@ -110,18 +126,18 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
       }
       const key=definitionKey(n);
       if(!key)continue;
-      const other=seen.get(key);
-      if(other){
+      const others=seen.get(key)??[];
+      for(const other of others){
         const moved=(node:Node)=>{
           const prior=before.byId.get(node.entry.id);
           return !prior||definitionKey(prior)!==key;
         };
-        if(moved(n)||moved(other)){
+        if((moved(n)||moved(other))&&!distinct(n,other)){
           const existing=moved(n)?other.entry:n.entry;
           throw Error("已有相同定义："+path+"#^"+existing.id+" · "+existing.title+" "+label(existing.ref));
         }
       }
-      seen.set(key,n);
+      others.push(n);seen.set(key,others);
     }
   }
   for(const node of next.nodes){

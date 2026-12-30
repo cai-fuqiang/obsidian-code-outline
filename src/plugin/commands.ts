@@ -122,7 +122,7 @@ export function registerCommands(ctx: Context) {
     const tree=ctx.tree(view);
     new MethodOrganizationModal(ctx.app,view,ctx.store,ctx.transfers,plan=>{
       const [id,parent]=plan.parents.entries().next().value!;
-      return ctx.writes.commit(view,tree,()=>plan.edits[0].changes,id,parent,undefined,true,plan.parents,undefined,true);
+      return ctx.writes.commit(view,tree,()=>plan.edits[0].changes,id,parent,undefined,true,plan.parents,undefined,plan.rustMembers);
     },()=>{ctx.index.clear();ctx.library.changed();}).open();
   }});
   ctx.addCommand({id:"qualify-rust-titles",name:"补全本篇 Rust 节点标题",callback:()=>{

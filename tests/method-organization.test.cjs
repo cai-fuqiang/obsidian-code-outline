@@ -216,3 +216,21 @@ test("one batch can mix new local classes with existing external ones and restor
  assert.equal(new api.OutlineTree(docs.get("Device.md")).byId.get("co-flush").parent.entry.id,"co-device");
  await cmd("recover-transfer");assert.deepEqual(docs,original,String(warnings.at(-1)));
 });
+
+test("same-line methods organize by verified identity and skip an unmarked namesake",async t=>{
+ const source=["fn caller() {}","struct Vm;","impl Vm { fn start() {} fn stop() {} }"];
+ const marker=name=>"<!-- co-rust-method "+encodeURIComponent("dragonball::vm::Vm::"+name+"()")+" -->";
+ const text=[node(0,"caller","caller()",1),node(1,"start","其他显示名",3,"function",marker("start")),
+   node(1,"stop","start()",3,"function",marker("stop"))].join("\n");
+ const {tree,preview,apply,view,cmd}=setup(t,text);
+ host.requestUrl=async()=>({status:200,text:source.join("\n")});
+ await preview();await apply();
+ const after=tree(),a=after.byId.get("co-start"),b=after.byId.get("co-stop");
+ assert.equal(a.parent,b.parent);assert.equal(a.parent.entry.kind,"class");
+ assert.equal(a.entry.rustMethod,"dragonball::vm::Vm::start()");
+ assert.equal(b.entry.rustMethod,"dragonball::vm::Vm::stop()");
+ assert(undo(view));
+ view.dispatch({changes:{from:0,to:text.length,insert:text.replace(marker("start"),"").replace(marker("stop"),"")}});
+ await cmd();
+ assert.match(q(".co-method-organize").textContent,/未匹配唯一/);
+});

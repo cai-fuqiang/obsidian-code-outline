@@ -2,7 +2,7 @@ import {declaration} from "./declarations";
 import {blockIdLines,nodeText,type Entry} from "./formats";
 import type {FormValue} from "./modal";
 import {expanded,fileRange} from "./ranges";
-import {rustClasses,type ClassMember} from "./rust-class";
+import {methodEvidence,rustClasses,type ClassMember} from "./rust-class";
 import {legacyRustName} from "./rust-titles";
 import {allocateId,applyText} from "./transfer";
 import {OutlineTree,retab} from "./tree";
@@ -43,6 +43,7 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
   for(const member of group.members){
     if(member.kind==="struct")continue;
     const matches=(existing.get(member.ref.url)||[]).filter(({entry:e})=>
+      member.method?e.kind==="function"&&e.rustMethod===member.method.qualified:
       e.kind===member.kind||!e.kind||e.kind==="block");
     if(!matches.length){missing.push(member);continue;}
     for(const n of matches)if(n.parent===root)moved.add(n.entry.id);
@@ -54,7 +55,7 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
   };
   qualify(entry,struct.title);
   for(const {entry:e} of methods){
-    const candidates=group.members.filter(m=>m.kind===e.kind&&m.ref.url===e.ref.url&&legacyRustName(e.title,m.title,e.ref.path));
+    const candidates=group.members.filter(m=>m.kind===e.kind&&m.ref.url===e.ref.url&&m.method?.qualified===e.rustMethod&&legacyRustName(e.title,m.title,e.ref.path));
     if(candidates.length===1)qualify(e,candidates[0].title);
   }
   for(const {entry:e} of fields){
@@ -110,19 +111,19 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
     if(complete)for(const member of missing){
       const child=fresh();
       parents.set(child,classId);
-      children.push({start:member.ref.start,text:nodeText({kind:member.kind,title:member.title,ref:member.ref,parentId:classId,note:"",detail:"",lineNotes:new Map()},child,nested)});
+      children.push({start:member.ref.start,text:nodeText({...member,fields:undefined,parentId:classId,note:"",detail:"",lineNotes:new Map()},child,nested)});
     }
     children.sort((a,b)=>a.start-b.start);
     const insert=[nodeText(draft,classId,indent),retab(structure.join("\n"),indent,nested),...children.map(c=>c.text)].join("\n");
     const change={from:entry.from,to:root.end,insert};
     const next=new OutlineTree(applyText(tree.text,[change]));
-    tree.verifyProtected(next,{verifiedMembers:true});
+    tree.verifyProtected(next,{verifiedMembers:true,rustMethods:methodEvidence(group.members)});
     const added=1+newFields.length+(complete?missing.length:0);
     if(next.nodes.length!==tree.nodes.length+added||
        next.byId.get(classId)?.entry.kind!=="class"||next.byId.get(id)?.entry.ref.url!==target.url||
        [...parents].some(([child,parent])=>next.byId.get(child)?.parent?.entry.id!==parent||next.byId.get(child)?.entry.unsafeMetadata))
       throw Error("转换会影响节点归属，请检查大纲缩进和声明范围。");
-    return {change,parents,classId,parentId};
+    return {change,parents,classId,parentId,rustMembers:group.members};
   };
   return {name:group.name,struct,ref,renames,methods:methods.map(n=>n.entry),missing,missingFields,build};
 }

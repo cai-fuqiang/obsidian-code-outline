@@ -421,3 +421,138 @@ test("permalink structure and constant suggestions use their Rust scope and resp
   save();await tick();
   assert.equal(tree().nodes[1].entry.title,"最大数量");
 });
+
+const traitPair=["trait A { fn run(); }","trait B { fn run(); }","struct Vm;",
+  "impl A for Vm { fn run() {} } impl B for Vm { fn run() {} }"];
+const pairNames=["<crate::Vm as A>::run()","<crate::Vm as B>::run()"];
+async function pairForm(t,source=traitPair,doc=""){
+  const range=ref((source.length-1)+"-L"+source.length);
+  const env=setup(t,doc,range.url),{p,view,tree}=env;
+  host.requestUrl=async()=>({status:200,text:source.join("\n")});
+  if(doc){
+    p.edit(view,tree().nodes[0].entry);await tick();q(".co-class-split").click();
+  }else{
+    p.add(view,undefined,range.url);change(".co-type","class");await tick();
+  }
+  return {...env,boxes:[...document.querySelectorAll(".co-class-members input")]};
+}
+for(const [source,names] of [[traitPair,pairNames],
+  [["struct Vm;","impl Vm { fn start() {} fn stop() {} }"],["crate::Vm::start()","crate::Vm::stop()"]]]){
+  test("same-line Rust Class saves both methods and restores IDs in one undo/redo: "+names.join(", "),async t=>{
+    const {tree,view,boxes}=await pairForm(t,source);
+    assert.deepEqual(boxes.map(b=>b.nextElementSibling.textContent),["struct crate::Vm",...names]);
+    assert(boxes.every(b=>b.checked));
+    save();await tick();
+    const saved=tree(),[root,,a,b]=saved.nodes;
+    assert.equal(saved.nodes.length,4,String(warnings.at(-1)));
+    assert.equal(root.entry.kind,"class");
+    assert.equal(saved.nodes[1].entry.kind,"struct");
+    assert.equal(saved.byId.size,4);
+    for(const [i,n] of [a,b].entries()){
+      assert.equal(n.parent,root);assert.equal(n.entry.kind,"function");
+      assert.equal(n.entry.title,names[i]);assert.equal(n.entry.ref.url,ref(source.length).url);
+      assert.equal(saved.byId.get(n.entry.id),n);
+    }
+    assert(undo(view));assert.equal(tree().text,"");assert(redo(view));
+    assert.equal(tree().text,saved.text);assert.equal(tree().byId.size,4);
+  });
+}
+
+test("same-line Rust reopens, adds B after renamed A and retains independent notes and links",async t=>{
+  const first=await pairForm(t);
+  first.boxes[2].click();save();await tick();
+  const a=first.tree().nodes[2].entry;
+  first.p.edit(first.view,a);await tick();
+  q(title).value=pairNames[1];q(title).dispatchEvent(new window.Event("input"));
+  document.querySelectorAll(title)[1].value="A 说明";
+  save();await tick();
+  first.p.forms.annotate(first.view,first.tree().byId.get(a.id).entry,4,"A 批注");
+  const old=first.tree().text+"\n\n外链 [[#^"+a.id+"|A]]";
+  const second=await pairForm(t,traitPair,old);
+  assert.deepEqual(second.boxes.map(b=>b.disabled),[true,true,false]);
+  assert.deepEqual(second.boxes.map(b=>b.checked),[false,false,true]);
+  save();await tick();
+  const methods=second.tree().nodes.filter(n=>n.entry.kind==="function");
+  assert.equal(methods.length,2,String(warnings.at(-1)));
+  const b=methods.find(n=>n.entry.id!==a.id).entry;
+  second.p.edit(second.view,b);await tick();document.querySelectorAll(title)[1].value="B 说明";save();await tick();
+  second.p.forms.annotate(second.view,b,4,"B 批注");
+  const final=await pairForm(t,traitPair,second.tree().text+" [[#^"+b.id+"|B]]");
+  assert.deepEqual(final.boxes.map(b=>b.disabled),[true,true,true]);
+  const tree=final.tree();
+  const snapshot=await final.p.index.refresh(final.view);
+  assert.deepEqual(snapshot.links.map(l=>l.node?.entry.rustMethod),pairNames);
+  for(const [entry,alias] of [[a,"A"],[b,"B"]]){
+    const current=tree.byId.get(entry.id).entry;
+    assert.equal(current.lineNotes.get(4),alias+" 批注");
+    assert.equal(current.note,alias+" 说明");
+    assert.equal(current.title,pairNames[1]);
+    assert(tree.text.includes("[[#^"+entry.id+"|"+alias+"]]"));
+  }
+  assert.equal(tree.byId.size,4);
+});
+
+test("same-line Rust permalink cannot append to the only recorded member, even under its other title",async t=>{
+  const {tree,p,boxes}=await pairForm(t);
+  boxes[2].click();save();await tick();
+  const text=tree().text,r=ref(4);
+  const value={title:pairNames[1],ref:r,note:"for B",detail:"",lineNotes:new Map(),kind:"function",parentId:""};
+  for(const lines of [traitPair,undefined,["","","","impl Vm { fn broken("]]){
+    assert.throws(()=>api.archiveEdit(api.inspectArchive(text,r,lines),value,{}),/Class/);
+  }
+  await assert.rejects(api.importDraft(p.archives,value,()=>true),/归属|Class/);
+  assert.equal(tree().text,text);
+  const before=tree(),copy=text.split("\n").find(l=>l.includes(pairNames[0])).replace(pairNames[0],"另一标题").replace(/\^co-\S+$/,"^co-clone");
+  assert.throws(()=>before.verifyProtected(new api.OutlineTree(text.trimEnd()+"\n"+copy),{verifiedMembers:true}),/相同定义|方法/);
+});
+
+test("same-line Rust conversion verifies existing evidence before adding missing methods",async t=>{
+  const struct="- [Vm]("+ref(3).url+") <!-- co-type struct --> <!-- co-decl struct Vm 3 3 --> ^co-vm";
+  const {p,view,tree}=setup(t,struct,ref(3).url);
+  host.requestUrl=async()=>({status:200,text:traitPair.join("\n")});
+  const convert=async()=>{
+    p.order(view,tree().byId.get("co-vm").entry,{type:"convertClass"});await tick();
+    q(convertSave).click();await tick();
+  };
+  await convert();
+  assert.deepEqual(tree().nodes.slice(2).map(n=>n.entry.rustMethod),pairNames);
+  const line=tree().text.split("\n").find(l=>l.includes(pairNames[0])).replace(pairNames[0],"改名");
+  assert(undo(view));
+  view.dispatch({changes:{from:struct.length,insert:"\n"+line}});
+  await convert();
+  assert.deepEqual(tree().nodes.slice(2).map(n=>n.entry.rustMethod),pairNames);
+  assert.equal(tree().nodes[2].entry.title,"改名");
+});
+
+test("same-line Rust missing or unverified identities never authorize a second definition",async t=>{
+  const {tree,boxes}=await pairForm(t);
+  boxes[2].click();save();await tick();
+  const doc=tree().text.replace(/ <!-- co-rust-method \S+ -->/,"");
+  const entry=new api.OutlineTree(doc).nodes[2].entry;
+  assert.equal(entry.rustMethod,undefined);
+  const line=doc.split("\n").find(l=>l.includes(pairNames[0]));
+  const clone=line.replace(pairNames[0],pairNames[1]).replace(/\^co-\S+$/,"<!-- co-rust-method fake%3A%3Arun() --> ^co-clone");
+  assert.throws(()=>tree().verifyProtected(new api.OutlineTree(tree().text.trimEnd()+"\n"+clone),{verifiedMembers:true}),/已有相同定义/);
+  const env=await pairForm(t,traitPair,doc);
+  save();await tick();
+  assert.equal(env.tree().text,doc);
+  assert.match(String(warnings.at(-1)),/已有相同定义|方法/);
+});
+
+test("same-line Rust archive rechecks split evidence against the destination preview",()=>{
+  const range=ref("3-L4"),group=api.rustClasses(traitPair,range)[0];
+  const value={kind:"class",ref:range,title:group.name,note:"",detail:"",lineNotes:new Map(),parentId:"",
+    classMembers:group.members.map((m,i)=>({...m,id:"co-row"+i}))};
+  for(const source of [undefined,[...traitPair.slice(0,3),"impl A for Vm { fn run() {} }"]]){
+    assert.throws(()=>api.archiveEdit(api.inspectArchive("",range,source),value,{}),/方法|预览/);
+  }
+  const saved=api.archiveEdit(api.inspectArchive("",range,traitPair),value,{});
+  const fragment="    - [解释]("+ref(4).url+") <!-- co-type block --> ^co-fragment";
+  const before=new api.OutlineTree(saved.text.trimEnd()+"\n"+fragment);
+  const after=new api.OutlineTree(saved.text.replace("^co-row1","^co-row1\n"+fragment));
+  assert.throws(()=>before.verifyProtected(after),/所属函数/);
+  const moved=api.planTransfer(new Map([["A.md",saved.text],["B.md",""]]),
+    {source:"A.md",destination:"B.md",id:saved.entry.id,mode:"move"},()=>undefined);
+  const dest=moved.edits.find(e=>e.path==="B.md");
+  assert.deepEqual(api.parseEntries(dest.after).slice(2).map(e=>e.rustMethod),pairNames);
+});

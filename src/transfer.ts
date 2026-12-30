@@ -1,3 +1,4 @@
+import {methodEvidence,type ClassMember} from "./rust-class";
 import {verifyIdentity,verifyPlacement} from "./ownership";
 import {blockIdLines,duplicateMessage} from "./formats";
 import { OutlineTree } from "./tree";
@@ -89,7 +90,7 @@ function linkEdit(link:WikiLink,value:string):TextChange|undefined {
 }
 
 /** Plan against a read-only snapshot; preserve unrelated bytes and verify structure. */
-export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferChoice,resolve:ResolveLink,allocate:(used:ReadonlySet<string>)=>string=allocateId,verifiedMethod=false):TransferPlan {
+export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferChoice,resolve:ResolveLink,allocate:(used:ReadonlySet<string>)=>string=allocateId,verifiedMethod?:ClassMember):TransferPlan {
   const {source,destination,id,mode}=choice;
   if(source===destination)throw Error("请选择另一篇笔记。");
   const srcText=notes.get(source),destText=notes.get(destination);
@@ -98,7 +99,7 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
   const exported=src.exportSubtree(id,source);
   verifyIdentity(dest.nodes.map(n=>n.entry),exported.root.entry.ref,destination);
   const parent=choice.asChild?dest.byId.get(choice.anchor||""):undefined;
-  verifyPlacement(exported.root.entry,parent,{original:exported.root,verifiedMembers:verifiedMethod,transfer:true});
+  verifyPlacement(exported.root.entry,parent,{original:exported.root,verifiedMembers:!!verifiedMethod,transfer:true});
   const srcIds=blockIdLines(srcText),destIds=blockIdLines(destText),used=new Set(destIds.keys());
   if(choice.anchor){
     const rows=destIds.get(choice.anchor);
@@ -170,7 +171,7 @@ export function planTransfer(notes:ReadonlyMap<string,string>,choice:TransferCho
     if(before===after)continue;
     const prev=path===source?src:path===destination?dest:new OutlineTree(before),next=new OutlineTree(after);
     const transferred=path===destination?new Map(exported.nodes.map(n=>[idMap.get(n.entry.id)!,n])):undefined;
-    prev.verifyProtected(next,{verifiedMembers:verifiedMethod,path,transferred});
+    prev.verifyProtected(next,{verifiedMembers:!!verifiedMethod,rustMethods:verifiedMethod?methodEvidence([verifiedMethod]):undefined,path,transferred});
     const expected=new Map(prev.nodes.map(n=>[n.entry.id,{parent:n.parent?.entry.id||"",ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata}]));
     if(path===source&&mode==="move")for(const old of idMap.keys())expected.delete(old);
     if(path===destination)for(const n of exported.nodes)expected.set(idMap.get(n.entry.id)!,{parent:n===exported.root?insert.parentId:idMap.get(n.parent!.entry.id)!,ref:n.entry.ref.url,status:n.entry.status,unknown:n.entry.unknownMetadata});

@@ -6,6 +6,7 @@ import { correctedMarker, declaration, declarationMarker, hasDeclaration } from 
 import { filePath } from "../definitions";
 import type { FormValue } from "../modal";
 import { revealParents } from "../outline";
+import { methodEvidence, type ClassMember } from "../rust-class";
 import type { Ref } from "../source";
 import type { SplitContext } from "../split-outline";
 import { OutlineTree } from "../tree";
@@ -34,13 +35,13 @@ export function createOutlineWrites(ctx: Context) {
   }
 
   function commit(view: EditorView, tree: OutlineTree, build: () => ReturnType<OutlineTree["edit"]>,
-    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>, form?:FormValue,verifiedMethods=false): boolean {
+    id: string, parentId: string, deleting?: "only" | "subtree", keepPosition = false, reassigned?: ReadonlyMap<string,string>, form?:FormValue,rustMembers?:ClassMember[]): boolean {
     if (!unchanged(view, tree.text)) return false;
     try {
       const edits = view.state.changes(build());
       const next = new OutlineTree(edits.apply(view.state.doc).toString());
-      const verifiedMembers=verifiedMethods||!!form?.classMembers?.length||!!reassigned&&next.byId.get(id)?.entry.kind==="class";
-      tree.verifyProtected(next,{verifiedMembers,path:filePath(view)});
+      const verifiedMembers=!!rustMembers||!!form?.classMembers?.length||!!reassigned&&next.byId.get(id)?.entry.kind==="class";
+      tree.verifyProtected(next,{verifiedMembers,rustMethods:methodEvidence(rustMembers??form?.classMembers),path:filePath(view)});
       const current = tree.byId.get(id);
       const expected = new Map<string,string>();
       for (const node of tree.nodes) {

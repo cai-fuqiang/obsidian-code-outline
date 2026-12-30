@@ -27,7 +27,7 @@ import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
 export type FieldDraft = {id:string; field:string; fieldType:string; note:string; ref:Ref};
-export type FormValue = Semantics & { classMembers?:ClassDraft[]; existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { method?:ClassDraft["method"]; classMembers?:ClassDraft[]; existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends CodeOutlineModal {

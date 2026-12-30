@@ -5,6 +5,7 @@ import type { Ref } from "../source";
 
 export type Entry = Semantics & {
   id: string;
+  rustMethod?: string;
   fieldGroup?: string;
   fieldType?: string;
   implementations?: number; // Resolved in the vault snapshot only.

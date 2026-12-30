@@ -396,3 +396,36 @@ test('mixed candidate cannot block a fresh archive, occupied default names the c
   assert.equal(texts.get(path),mixed);
   assert.equal((await p.archives.prepare(r,undefined,'Other')).path,'Other/fs/namei.c.md');
 });
+
+const vfs=require("./vfs-archive.cjs");
+for(const first of [false,true])for(const target of vfs.targets)
+  test("VFS automatic import "+target.id+" with mixed note indexed "+(first?"first":"last"),async t=>{
+    const {p,texts,files}=setup(t);
+    host.requestUrl=async()=>({status:200,text:vfs.lines.join("\n")});
+    for(const [name,text] of vfs.files)await p.app.vault.create(name,text);
+    const send=async note=>{
+      const plan=await p.archives.prepare(target.ref);
+      assert.deepEqual(plan.paths,[path]);
+      assert.deepEqual(plan.analysis.exact.map(e=>e.id),[target.id]);
+      assert.deepEqual(plan.other.map(n=>n.path),texts.has("Mix.md")?["Mix.md"]:[]);
+      await api.importDraft(p.archives,{ref:target.ref,note},()=>true);
+    };
+    await send("原库");
+    await p.app.vault.create("Mix.md",vfs.mixed);
+    if(first){
+      const all=p.app.vault.getMarkdownFiles;
+      p.app.vault.getMarkdownFiles=()=>all().reverse();
+    }
+    p.index.clear();
+    await send("加入混排");const saved=texts.get(path);
+    await send("加入混排");assert.equal(texts.get(path),saved);
+    const entries=api.parseEntries(saved);
+    assert.equal(entries.length,api.parseEntries(vfs.files.get(path)).length);
+    const e=entries.find(n=>n.id===target.id);
+    assert.equal(e.detail,"原库\n\n加入混排");
+    assert.equal(e.note,target.note);assert.equal(e.target,target.target);
+    assert.equal(texts.get("Mix.md"),vfs.mixed);
+    files.delete("Mix.md");texts.delete("Mix.md");p.index.clear();
+    await send("移除混排");
+    assert.equal(api.parseEntries(texts.get(path)).find(n=>n.id===target.id).detail,e.detail+"\n\n移除混排");
+  });

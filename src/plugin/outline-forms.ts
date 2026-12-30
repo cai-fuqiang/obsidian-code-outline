@@ -90,7 +90,7 @@ export function createOutlineForms(ctx: Context) {
     }
     new ClassConversionModal(ctx.app,ctx.store,tree,entry.id,plan=>{
       if(filePath(view)!==path){new Notice("原笔记已切换，请重新打开。");return false;}
-      const saved=ctx.writes.commit(view,tree,()=>[plan.change],plan.classId,plan.parentId,undefined,false,plan.parents);
+      const saved=ctx.writes.commit(view,tree,()=>[plan.change],plan.classId,plan.parentId,undefined,false,plan.parents,undefined,plan.rustMembers);
       if(saved)done?.();
       return saved;
     }).open();

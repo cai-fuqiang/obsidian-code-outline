@@ -132,7 +132,7 @@ export class OutlineTree {
     };
     for(const member of value.classMembers){
       const entry=check(member.id,id,member.ref);
-      if(entry.kind!==member.kind||entry.title!==member.title||declaration(entry)?.name!==member.declaration?.name)
+      if(entry.kind!==member.kind||entry.rustMethod!==member.method?.qualified||entry.title!==member.title||declaration(entry)?.name!==member.declaration?.name)
         throw Error("成员无法安全写入，请核对拆分预览。");
       for(const field of member.fields||[]){
         const child=check(field.id,member.id,field.ref);

@@ -153,3 +153,98 @@ qa!
   assert.match(read('stale'),/缓冲区|HEAD/);
   assert.deepEqual(JSON.parse(read('marks')).map(s=>s.lnum),[2]);
 });
+
+const vfs=require("./vfs-archive.cjs");
+function delivery(t,env){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"co-vfs-"));
+  const bridge=new api.EditorBridge(env.app,env.index,env.service,()=>assert.fail("unexpected review"));
+  bridge.folder=dir;
+  t.after(()=>{bridge.stop();fs.rmSync(dir,{recursive:true,force:true});});
+  return async(id,ref,note)=>{
+    const file=path.join(dir,"note-"+id+".json"),raw=JSON.stringify({id,url:ref.url,note});
+    fs.writeFileSync(file,raw);await bridge.tick();
+    assert(!fs.existsSync(file)&&!fs.existsSync(file+".working"));
+    const suffixes=[".done",".review"].filter(s=>fs.existsSync(file+s));
+    assert.equal(suffixes.length,1);
+    assert.equal(fs.readFileSync(file+suffixes[0],"utf8"),raw);
+    return suffixes[0];
+  };
+}
+test("VFS bridge receipts replay both original ranges once and leave both flows and mixed note intact",async t=>{
+  const env=vfs.vaultFixture(),{docs,app}=env,send=delivery(t,env);
+  docs.set("Mix.md",vfs.mixed);
+  const before=docs.get(vfs.path).replace("^co-fast-call","^co-fast-call\n    - [L2049]("+vfs.targets[0].ref.url+") 💬 行批注");
+  docs.set(vfs.path,before);
+  const original=api.parseEntries(before);
+  for(const {id,ref} of vfs.targets){
+    const note="来自编辑器 "+id;
+    assert.equal(await send(id,ref,note),".done");
+    const saved=docs.get(vfs.path);
+    assert.equal(await send(id,ref,note),".done");
+    assert.equal(await send("retry-"+id,ref,note),".done");
+    assert.equal(docs.get(vfs.path),saved);
+  }
+  const entries=api.parseEntries(docs.get(vfs.path));
+  assert.deepEqual(entries.map(e=>e.id),original.map(e=>e.id));
+  for(const e of entries){
+    const old=original.find(n=>n.id===e.id);
+    assert.deepEqual([e.note,e.lineNotes,e.target],[old.note,old.lineNotes,old.target]);
+    assert.equal(e.detail,vfs.targets.some(n=>n.id===e.id)?"来自编辑器 "+e.id:old.detail);
+  }
+  const r=api.parseRef(vfs.targets[0].ref.url.split("#")[0]+"#L1691");
+  assert.equal(await send("fresh",r,"新增位置"),".done");
+  const reopened=await new api.VaultIndex(app).refresh();
+  assert.deepEqual(reopened.failed,[]);assert.deepEqual(reopened.flows.map(f=>f.steps.length),[8,8]);
+  assert.deepEqual(reopened.links.filter(l=>l.error),[]);
+  for(const flow of reopened.flows)for(const {id} of vfs.targets)
+    assert(flow.steps.some(s=>s.node.path===vfs.path&&s.node.entry.id===id));
+  assert(reopened.nodes.some(n=>n.path===vfs.path&&n.entry.note==="新增位置"));
+  for(const [name,text] of vfs.files)if(name!==vfs.path)assert.equal(docs.get(name),text);
+  assert.equal(docs.get("Mix.md"),vfs.mixed);
+});
+
+for(const issue of ["two archives","only mixed","other analysis","shared","wrong kind","ambiguous methods",
+  "occupied path","conflicting editors","offline","index failure","save failure"]){
+  test("VFS bridge keeps input for review without a success receipt: "+issue,async t=>{
+    const env=vfs.vaultFixture(),{docs,app,service,leaves}=env;
+    docs.set("Mix.md",vfs.mixed);
+    let {ref}=vfs.targets[0];
+    const original=docs.get(vfs.path);
+    switch(issue){
+      case "two archives":docs.set("Another.md",original);break;
+      case "only mixed":docs.delete(vfs.path);break;
+      case "other analysis":docs.set("Notes.md","- [解释]("+ref.url+") ^co-independent");break;
+      case "shared":{
+        const whole=vfs.targets[1].ref;
+        const older=api.parseRef(whole.url.replace(whole.sha,"b".repeat(40)));
+        ref=whole;
+        docs.set(vfs.path,original+"\n\n- [older]("+older.url+") <!-- co-type function --> "+api.reuseMarker(older,whole,"")+" ^co-old");
+        assert((await service.prepare(ref)).other.some(n=>n.shared));
+        break;
+      }
+      case "wrong kind":docs.set(vfs.path,original.replace("<!-- co-type call --> [[#^co-lookup|函数定义]]","<!-- co-type block -->"));break;
+      case "ambiguous methods":{
+        const rust=["struct Vm;","impl Vm { fn start() {} fn stop() {} }"];
+        service.store=new api.SourceStore(async()=>rust.join("\n"));
+        ref=api.parseRef(ref.url.replace("fs/namei.c#L2049","src/lib.rs#L2"));
+        break;
+      }
+      case "occupied path":docs.set(vfs.path,vfs.mixed);break;
+      case "conflicting editors":{
+        for(const text of [original,original+"\n草稿"]){
+          const cm=require("./host.cjs").mount(text,[],vfs.path);
+          leaves.push({view:{file:app.vault.getFileByPath(vfs.path),getMode:()=>"source",editor:{cm}}});
+          t.after(()=>cm.destroy());
+        }
+        break;
+      }
+      case "offline":service.store=new api.SourceStore(async()=>{throw Error("offline")});break;
+      case "index failure":app.vault.cachedRead=async()=>{throw Error("read failed")};break;
+      case "save failure":app.vault.process=async()=>{throw Error("disk full")};break;
+    }
+    const before=new Map(docs);
+    assert.equal(await delivery(t,env)("draft",ref,"等待确认"),".review");
+    assert.deepEqual(docs,before);
+    if(issue==="save failure")assert.match(String(require("./host.cjs").warnings.at(-1)),/disk full/);
+  });
+}

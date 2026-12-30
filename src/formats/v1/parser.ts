@@ -22,6 +22,7 @@ export function parseV1({lines,skip}:ScannedNote): Entry[] {
       id, title: title.replace(/\\([[\]\\])/g, "$1"), ...parseMetadata(body),
       detail:"", ref, lineNotes:new Map(), indent, from:line.from, to:line.to,
     };
+    if(entry.rustMethod&&(entry.kind!=="function"||!/\.rs$/i.test(ref.path)))entry.unsafeMetadata=true;
     const details: string[] = [];
     let detailIndent: string | undefined;
     let j = i + 1;

@@ -1,7 +1,7 @@
 import {blockIdLines,nodeText,type Entry} from "./formats";
 import {targetParts} from "./kinds";
 import {contains,expanded,fileRange,label,sameFile} from "./ranges";
-import {rustClasses,type RustClass} from "./rust-class";
+import {methodEvidence,rustClasses,type ClassMember,type RustClass} from "./rust-class";
 import {scanRust} from "./rust-structure";
 import {legacyRustName} from "./rust-titles";
 import type {Ref,SourceStore} from "./source";
@@ -12,10 +12,15 @@ import {definitionNode} from "./vault-index";
 type Node=OutlineTree["nodes"][number];
 type Anchor={path:string;entry:Entry;parent?:string};
 export type Method={
-  node:Node;title:string;group:RustClass;classes:Anchor[];duplicates:Anchor[];
+  node:Node;title:string;member:ClassMember;group:RustClass;classes:Anchor[];duplicates:Anchor[];
   site?:Entry;line?:Ref;key:string;
 };
 export type Selection={method:Method;path:string;anchor?:string;merge?:string};
+export function mergeCandidate(method:Method,entry:Entry){
+  const origin=method.node.entry;
+  return entry.kind==="function"&&entry.ref.url===origin.ref.url&&
+    (origin.rustMethod?entry.rustMethod===origin.rustMethod:!entry.rustMethod&&legacyRustName(entry.title,method.title,entry.ref.path));
+}
 type Snapshot=ReadonlyMap<string,string>;
 const fileKey=(ref:Ref)=>ref.url.split("#")[0];
 
@@ -83,7 +88,7 @@ export async function findMethods(notes:Snapshot,source:string,store:SourceStore
       const e=node.entry,parent=node.parent!;
       const skip=(why:string)=>skipped.push(e.title+" "+label(e.ref)+" · "+why);
       const exact=members.get(e.ref.url)??[];
-      const match=exact.length>1?exact.filter(({m})=>legacyRustName(e.title,m.title,e.ref.path)):exact;
+      const match=exact.filter(({m})=>m.method?m.method.qualified===e.rustMethod:!e.rustMethod&&exact.length===1);
       if(match.length!==1){skip("未匹配唯一的完整方法");continue;}
       const {group,m}=match[0];
       if(!e.kind&&!legacyRustName(e.title,m.title,e.ref.path)){skip("待确认的旧节点");continue;}
@@ -110,9 +115,10 @@ export async function findMethods(notes:Snapshot,source:string,store:SourceStore
           line=undefined;
         }
       }
-      const duplicates=definitions.get(e.ref.url)!.filter(d=>d.path!==source||d.entry.id!==e.id);
+      const duplicates=definitions.get(e.ref.url)!.filter(d=>(d.path!==source||d.entry.id!==e.id)&&
+        (!m.method||!d.entry.rustMethod||!m.method.peers.has(d.entry.rustMethod)||d.entry.rustMethod===m.method.qualified));
       const key=JSON.stringify([fileKey(e.ref),group.name,group.ref.start]);
-      methods.push({node,title:m.title,group,classes:anchors,duplicates,site,line,key});
+      methods.push({node,member:m,title:m.title,group,classes:anchors,duplicates,site,line,key});
     }
   }
   // Two definitions may claim the same unlinked call. Leave both as
@@ -126,7 +132,7 @@ export async function findMethods(notes:Snapshot,source:string,store:SourceStore
   return {methods,skipped};
 }
 
-export type MethodPlan=TransferWrites & {destinations:Map<string,Set<string>>;references:number;created:number;
+export type MethodPlan=TransferWrites & {rustMembers:ClassMember[];destinations:Map<string,Set<string>>;references:number;created:number;
   parents:Map<string,string>;verify:(current:Map<string,string>)=>void};
 
 function changeNote(path:string,before:string,after:string):NoteEdit{
@@ -141,6 +147,7 @@ function changeNote(path:string,before:string,after:string):NoteEdit{
 export function organizeMethods(notes:Snapshot,source:string,selected:Selection[],resolve:ResolveLink,
   allocated:string[]=[]):MethodPlan{
   if(!selected.length)throw Error("请勾选要整理的方法。");
+  const rustMembers=selected.map(s=>s.method.member);
   const scratch=new Map(notes),used=new Set<string>(),targets=new Map<string,string>();
   const destinations=new Map<string,Set<string>>();
   let references=0,cursor=0,created=0;
@@ -197,8 +204,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
     if(!cls||cls.entry.kind!=="class"||!sameFile(cls.entry.ref,e.ref))throw Error("请为同一类型选择同一个 Class。");
     if(merge){
       const canonical=dest.byId.get(merge);
-      if(!canonical||canonical.parent!==cls||canonical.entry.kind!=="function"||
-        canonical.entry.ref.url!==e.ref.url||!legacyRustName(canonical.entry.title,title,e.ref.path)||
+      if(!canonical||canonical.parent!==cls||!mergeCandidate(method,canonical.entry)||
         blockIdLines(dest.text).get(merge)?.length!==1)
         throw Error("合并目标必须是所选 Class 下唯一匹配的同一方法。");
       merged.set(e.id,{path,id:merge});
@@ -240,7 +246,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
       write(source,without,[insert.change]);
     }else{
       const plan=planTransfer(scratch,{source,destination:path,id:e.id,anchor:parent,asChild:true,mode:"move"},resolve,
-        ()=>{throw Error("目标笔记存在同 ID 节点，请先处理冲突 · "+e.title);},true);
+        ()=>{throw Error("目标笔记存在同 ID 节点，请先处理冲突 · "+e.title);},method.member);
       references+=plan.references;
       for(const edit of plan.edits)scratch.set(edit.path,edit.after);
     }
@@ -280,7 +286,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
     const before=notes.get(path)!;
     if(after===before)continue;
     const prev=new OutlineTree(before),next=read(path);
-    prev.verifyProtected(next,{verifiedMembers:true,path});
+    prev.verifyProtected(next,{verifiedMembers:true,rustMethods:methodEvidence(rustMembers),path});
     const ids=blockIdLines(after),added=new Set<string>();
     for(const n of next.nodes){
       if(!prev.byId.has(n.entry.id)){
@@ -306,5 +312,5 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
       throw Error("链接解析已变化，请重新预览。");
   };
   return {choice:{mode:"move",source},sourceGuard:{path:source,before:text,after:text,changes:[]},
-    edits,parents,destinations,verify,references,created};
+    edits,parents,destinations,verify,references,created,rustMembers};
 }

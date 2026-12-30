@@ -1,5 +1,5 @@
 import {definitionName} from "./symbols";
-import {rustSuggestion,rustClasses} from "./rust-class";
+import {methodEvidence,rustSymbols,type RustSymbol} from "./rust-class";
 import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
@@ -28,7 +28,7 @@ export function blockLink(path:string,e:Entry) {
   return "[["+path.replace(/\.md$/,"")+"#^"+e.id+"|"+title+"]]";
 }
 export type Definition={ref:Ref;title:string;unique:boolean};
-export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>):Definition|undefined {
+export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>,symbols?:RustSymbol[]):Definition|undefined {
   if(!supportsStructure(ref.path))return;
   const scan=parsed||scanSource(lines,ref.path);
   const fn=scan.functionAt(ref.start);
@@ -42,7 +42,10 @@ export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC
   const name=nameOf(fn);
   if(!name)return;
   const range=fileRange(ref,fn.start,fn.close.line);
-  return {ref:range,title:rustSuggestion(lines,range,"function")||name+"()",
+  const rust=symbols??rustSymbols(lines,range);
+  const matches=rust.filter(s=>s.kind==="function"&&contains(s.ref,ref));
+  if(matches.length>1)return;
+  return {ref:range,title:matches.find(s=>identicalRange(s.ref,range))?.title||name+"()",
     unique:scan.pairs.filter(p=>p.functionBody && nameOf(p)===name).length===1};
 }
 
@@ -63,7 +66,10 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   if(!ownerId)verifyIdentity(roots,ref);
   const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
-  const fn=lines && enclosing(lines,ref,scan);
+  const rust=lines?rustSymbols(lines,ref):[];
+  const rustMethods=methodEvidence(rust);
+  const rustFunctions=rust.filter(s=>s.kind==="function"&&contains(s.ref,ref));
+  const fn=lines && enclosing(lines,ref,scan,rust);
   const result:DeclarationScan=lines&&scan&&!fn?scanDeclarations(lines,ref,scan):{declarations:[]};
   // Previously confirmed manual declarations remain discoverable even when
   // the source is offline. A stored interval alone never proves uniqueness.
@@ -97,10 +103,8 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const globalName=!fn&&!result.structure&&selected&&/[;]\s*$/.test(selected.at(-1)!)&&
     !scan?.pairs.some(pair=>pair.open.line<ref.start&&pair.close.line>=ref.start)?definitionName("global",selected):undefined;
   const symbol:Kind|undefined=macro?"macro":globalName?"global":undefined;
-  const classOwners=fn&&lines&&/\.rs$/i.test(ref.path)&&!functions.length?
-    rustClasses(lines,fileRange(ref,1,lines.length)).filter(g=>g.members.some(m=>m.kind==="function"&&
-      m.title===fn.title&&identicalRange(m.ref,fn.ref))).flatMap(g=>roots.filter(e=>e.kind==="class"&&
-      contains(e.ref,fn.ref)&&e.title===g.name)):[];
+  const classOwners=fn&&!functions.length?rustFunctions.filter(m=>m.owner&&identicalRange(m.ref,fn.ref))
+    .flatMap(m=>roots.filter(e=>e.kind==="class"&&contains(e.ref,fn.ref)&&e.title===m.owner)):[];
   const sameRange=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)&&
     (!fn||n.entry.kind==="function"||functions.includes(owner(n)!))).map(n=>n.entry);
   const candidates=roots.filter(e=>e.kind==="function" && e.ref.repo===ref.repo && e.ref.path===ref.path &&
@@ -110,7 +114,10 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     (e.title===fn.title||/\.rs$/i.test(ref.path)&&legacyRustName(e.title,fn.title,ref.path))&&
     !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
   const group=fn?.unique&&matching.length===1?groupId(matching[0]):undefined;
-  const ambiguous=classOwners.length>1||functions.length>1||parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
+  const rustAmbiguous=/\.rs$/i.test(ref.path)&&(
+    rustFunctions.length>1||functions.length>1||functions.some(n=>n.entry.rustMethod)||
+    (!!fn||!!functions.length)&&!rustFunctions.length);
+  const ambiguous=rustAmbiguous||classOwners.length>1||functions.length>1||parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
   const inbox=roots.find(e=>sameFile(e.ref,ref)&&pending(e));
   const title=macro||globalName||(lines?suggestTitle(lines,ref):label(ref));
   const kind:Kind=symbol??(fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
@@ -119,7 +126,7 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const exact=sameRange.filter(e=>e.kind===expectedKind);
   const rustConflict=fn&&/\.rs$/i.test(ref.path)&&functions.some(({entry:e})=>
     e.title.includes("::")&&e.title!==fn.title&&!legacyRustName(e.title,fn.title,ref.path));
-  return {tree,ref,ownerId,rustConflict,sameRange,classOwners,symbol,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
+  return {tree,ref,ownerId,rustMethods,rustAmbiguous,rustConflict,sameRange,classOwners,symbol,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
 }
 export type Analysis=ReturnType<typeof inspectArchive>;
 
@@ -138,12 +145,18 @@ export function matchDeclaration(a:Analysis,d:Declaration) {
 
 export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const {tree,parents,inbox,declarations}=a;
+  if(a.rustAmbiguous&&value.kind!=="class")throw Error("该范围无法唯一确定 Rust 方法，请从 Class 选择成员。");
   if(!choice.inbox&&a.rustConflict)throw Error("同一范围有不同限定名，请核对方法归属。");
   for(const member of value.classMembers||[]){
-    if(tree.nodes.some(n=>n.entry.kind===member.kind&&identicalRange(n.entry.ref,member.ref)&&n.entry.title===member.title))
+    const peers=a.rustMethods.get(member.ref.url);
+    if(member.kind==="function"&&(peers||member.method)&&
+      (!member.method||!peers?.has(member.method.qualified)))
+      throw Error("无法复核同行 Rust 方法，请刷新预览并从 Class 重新选择。");
+    if(tree.nodes.some(n=>n.entry.kind===member.kind&&identicalRange(n.entry.ref,member.ref)&&
+      (member.kind==="function"?!member.method||!n.entry.rustMethod||n.entry.rustMethod===member.method.qualified:n.entry.title===member.title)))
       throw Error("成员已有分析，请取消勾选或按所属 Class 整理："+member.title);
   }
-  const fn=choice.inbox?undefined:a.fn;
+  const fn=choice.inbox||value.kind==="class"?undefined:a.fn;
   if(a.symbol&&!value.kind&&!choice.inbox)value={...value,kind:a.symbol,title:value.title||a.title,style:kindStyle(a.symbol)};
   const kind=choice.inbox?"block":fn&&identicalRange(fn.ref,a.ref)?"function":value.kind||a.kind;
   const exact=a.sameRange.filter(e=>e.kind===kind);
@@ -161,7 +174,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const fresh=()=>{const id=allocateId(ids);ids.add(id);return id};
   let id=existing?.id||fresh(), changes:TextChange[]=[], added=0;
   const parent=choice.inbox?undefined:parents.find(p=>p.id===choice.parent)||(!a.ambiguous?parents[0]:undefined);
-  if(!d&&!existing&&!choice.inbox&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
+  if(!d&&!existing&&!choice.inbox&&value.kind!=="class"&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
   let expected=d?"":parent?.id||"";
   if(value.fields?.length){
     if(!d||d.field)throw Error("请先选择数据结构。");
@@ -263,7 +276,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   }
   if(tree.text.includes("\r\n"))changes=changes.map(c=>({...c,insert:c.insert.replace(/\r?\n/g,"\r\n")}));
   const text=applyText(tree.text,changes), next=new OutlineTree(text), result=next.byId.get(id);
-  tree.verifyProtected(next,{verifiedMembers:!!value.classMembers?.length||!!a.classOwners.length});
+  tree.verifyProtected(next,{rustMethods:a.rustMethods,verifiedMembers:!!value.classMembers?.length||!!a.classOwners.length});
   const members=tree.verifyClassMembers(next,id,value);
   if(!result||result.entry.unsafeMetadata||!identicalRange(result.entry.ref,ref)||
      (d&&declaration(result.entry)?.qualified!==(d.field?d.name+"."+d.field:d.name))||

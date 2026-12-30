@@ -1,8 +1,7 @@
-import {legacyRustName} from "./rust-titles";
 import {Notice,type App} from "obsidian";
 import type {EditorView} from "@codemirror/view";
 import {filePath} from "./definitions";
-import {findMethods,organizeMethods,type Method,type MethodPlan,type Selection} from "./method-organization";
+import {findMethods,mergeCandidate,organizeMethods,type Method,type MethodPlan,type Selection} from "./method-organization";
 import {CodeOutlineModal} from "./modal-base";
 import {contains,label} from "./ranges";
 import type {SourceStore} from "./source";
@@ -98,8 +97,7 @@ export class MethodOrganizationModal extends CodeOutlineModal{
               mode.createEl("option",{text:"保留两份独立分析"}).value="keep";
               const dest=classes[Number(target.value)];
               if(target.value&&dest)for(const d of duplicates){
-                if(d.path===dest.path&&d.parent===dest.entry.id&&d.entry.kind==="function"&&
-                  legacyRustName(d.entry.title,m.title,d.entry.ref.path))
+                if(d.path===dest.path&&d.parent===dest.entry.id&&mergeCandidate(m,d.entry))
                   mode.createEl("option",{text:"合并为补充分析 · "+d.entry.title+" · "+d.entry.id}).value=d.entry.id;
               }
               mode.hidden=mode.options.length<2;

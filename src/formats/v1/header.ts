@@ -24,7 +24,7 @@ function parts(body:string) {
 
 export function parseMetadata(body:string) {
   const {rawNote,tokens}=parts(body);
-  let fieldGroup:string|undefined, fieldType:string|undefined;
+  let rustMethod:string|undefined, fieldGroup:string|undefined, fieldType:string|undefined;
   let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
   const unknownMetadata:string[]=[];
   let unsafeMetadata=/<!--\s*co-/.test(rawNote);
@@ -33,6 +33,12 @@ export function parseMetadata(body:string) {
     if(key==="type") {
       if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
       else {kind=value as Kind;target=link;}
+    } else if(key==="rust-method"){
+      try{
+        const name=decodeURIComponent(value);
+        if(rustMethod||link||!name.endsWith("()")||!name.includes("::")||/[\r\n\0]/.test(name))unsafeMetadata=true;
+        else rustMethod=name;
+      }catch{unsafeMetadata=true;}
     } else if(key==="fieldset"||key==="datatype") {
       try {
         const name=decodeURIComponent(value);
@@ -52,7 +58,7 @@ export function parseMetadata(body:string) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  return {kind,target,status,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+  return {kind,target,status,rustMethod,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
 export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
@@ -71,8 +77,14 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const datatype=changeType&&fieldType?" <!-- co-datatype "+encodeURIComponent(fieldType).replaceAll("-","%2D")+" -->":"";
   if (!current || !original) {
     const decl=value.declaration?declarationMarker(value.declaration,value.selection||value.ref):"";
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+" ^"+id;
+    const method=value.method;
+    if(method&&(value.kind!=="function"||method.url!==value.ref.url||!method.peers.has(method.qualified)))
+      throw Error("Rust 方法与拆分预览不符，请从 Class 重新选择。");
+    const marker=method?" <!-- co-rust-method "+encodeURIComponent(method.qualified).replaceAll("-","%2D")+" -->":"";
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+marker+" ^"+id;
   }
+  if(current.rustMethod&&current.ref.url!==value.ref.url)
+    throw Error("请从 Class 重新选择 Rust 方法，不能直接改绑同行方法。");
   const resize=hasDeclaration(current)&&current.ref.url!==value.ref.url;
   if(resize||hasDeclaration(current)&&current.kind!==value.kind){
     const prior=declaration(current),next=value.declaration;
@@ -98,6 +110,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   let body=value.note===current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0]||" ")+value.note : "";
   if (!keepStyle && !tokens.some(t=>t[1]==="style")) body+=custom;
   for(const [raw,key] of tokens) {
+    if(key==="rust-method"&&value.kind!=="function")continue;
     if(key==="type" && !keepType) body+=type;
     else if(key==="style" && !keepStyle) body+=custom;
     else if(key==="datatype" && changeType) body+=datatype;

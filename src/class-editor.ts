@@ -23,7 +23,6 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
     prior.push(e);saved.set(e.ref.url,prior);
   }
   const structures=descendants.filter(e=>declaration(e)?.field==="");
-  const methods=new Set(descendants.filter(e=>e.kind==="function").map(e=>e.ref.url));
   const choices=new Map<HTMLInputElement,ClassMember>();
   const show=()=>{
     picker.hidden=groups.length<2;
@@ -36,11 +35,9 @@ export function classEditor(form:HTMLElement,existingTitle:string|undefined,desc
       hint.textContent=!loaded?"请等待源码加载，或取消自动拆分。":"未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
       return;
     }
-    const methodCounts=new Map<string,number>();
-    for(const m of group.members)if(m.kind==="function")methodCounts.set(m.ref.url,(methodCounts.get(m.ref.url)??0)+1);
     for(const member of group.members){
-      const prior=saved.get(member.ref.url)?.some(e=>e.kind===member.kind&&legacyRustName(e.title,member.title,e.ref.path))||
-        (member.kind==="function"&&methodCounts.get(member.ref.url)===1&&methods.has(member.ref.url))||
+      const prior=saved.get(member.ref.url)?.some(e=>e.kind===member.kind&&
+        (member.kind==="function"?e.rustMethod===member.method?.qualified:legacyRustName(e.title,member.title,e.ref.path)))||
         (!!member.declaration&&structures.some(e=>declaration(e)?.name===member.declaration?.name&&
           sameFile(e.ref,member.ref)&&e.ref.start<=member.ref.end&&e.ref.end>=member.ref.start));
       const row=list.createEl("label");
