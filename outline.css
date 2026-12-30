@@ -60,6 +60,9 @@
 .co-entry .co-row-empty-note > .co-left {grid-column:1/-2}
 .co-entry .co-row:hover { background:var(--co-sub); }
 .co-entry .co-row.co-open { background:var(--co-tint); }
+.co-entry.co-located > .co-body > .co-row {
+  background:var(--co-tint); box-shadow:inset 3px 0 var(--co-purple),inset 0 0 0 1px var(--co-purple);
+}
 .co-entry .co-left { display:flex; align-items:center; min-width:0; padding-left:min(65%,var(--co-offset)); }
 /* Align each child with the parent guide even when a source panel is open. */
 .co-entry .co-child {position:relative}

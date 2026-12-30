@@ -1,4 +1,4 @@
-# Code Outline 1.13.0
+# Code Outline 1.14.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -31,6 +31,8 @@ To cite a saved flow in a blog post, place the cursor in a paragraph and run **�
 The reader starts at full width. Click **浮动大纲** or bind **切换浮动大纲** to a hotkey. Select a type to see its methods, click the chevron beside a function to preview its direct calls, or click its name to jump and dismiss the panel. **Esc** clears a search before closing the panel. Use **更多 → 固定左侧大纲** to keep the original reading outline visible.
 
 **源码知识库** opens with definitions, files and entry points. Rust visibility comes from cached source at the selected revision. Use **文件** or search to find private functions and entries whose visibility is unknown. The filter menu offers **完整浏览** for the original views.
+
+In the docked **源码** sidebar, click a method, field or search result to reveal and highlight its row in the note. Click the book icon to open the reader. On a type page, **定位定义** jumps to the type itself.
 
 ## Reading and annotating code
 

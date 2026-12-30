@@ -1,11 +1,12 @@
-import type { EditorView } from "@codemirror/view";
-import { Notice } from "obsidian";
+import { EditorView } from "@codemirror/view";
+import { editorLivePreviewField, MarkdownView, Notice } from "obsidian";
 import { TreeState } from "../call-tree";
 import { declaration } from "../declarations";
-import { filePath, resolveIndexedNode } from "../definitions";
+import { editorForFile, filePath, resolveIndexedNode } from "../definitions";
+import { checkBlockId } from "../formats";
 import type { EntryVisit } from "../entry-paths";
 import { IndexModal } from "../index-modal";
-import type { Entry } from "../outline";
+import { locateRow, type Entry } from "../outline";
 import { contains } from "../ranges";
 import { FunctionReader } from "../reader";
 import { ReadingMap } from "../reading-map";
@@ -142,6 +143,43 @@ export function createReading(ctx: Context) {
     active.selectRoute(route,target,line,same?undefined:dest.entry);
   }
 
+  async function locateOutline(node:IndexedNode,valid:()=>boolean) {
+    const {workspace,vault}=ctx.app;
+    const file=vault.getFileByPath(node.path);
+    if(!file||file.extension!=="md")throw Error("笔记已移动或删除，请重新搜索。");
+    const active=workspace.getActiveViewOfType(MarkdownView);
+    const current=active?.getMode()==="source"?(active.editor as {cm?:EditorView}).cm:undefined;
+    const view=await editorForFile(ctx.app,file,current);
+    if(!valid())return;
+    const leaf=workspace.getLeavesOfType("markdown").find(l=>
+      (l.view as {editor?:{cm?:EditorView}}).editor?.cm===view);
+    if(!leaf)throw Error("目标笔记已关闭，请重新打开。");
+    await workspace.revealLeaf(leaf);
+    if(!valid())return;
+
+    // Opening a tab may have changed the live document or its offsets.
+    if(!view.dom.isConnected||filePath(view)!==node.path)throw Error("笔记已切换，请重新搜索。");
+    checkBlockId(view.state.doc.toString(),node.path,node.entry.id);
+    const target=ctx.tree(view).byId.get(node.entry.id);
+    if(!target||target.entry.ref.url!==node.entry.ref.url||target.entry.kind!==node.entry.kind||
+       target.entry.rustMethod!==node.entry.rustMethod)throw Error("源码节点已变化，请重新搜索。");
+    const {entry}=target;
+    const scroll=EditorView.scrollIntoView(entry.from,{y:"center"});
+    if(view.state.field(editorLivePreviewField,false)){
+      const ids=[entry.id];
+      for(let parent=target.parent;parent;parent=parent.parent)ids.push(parent.entry.id);
+      view.dispatch({effects:[locateRow.of(ids),scroll]});
+      // A callout can be one tall CodeMirror widget containing many rows.
+      view.requestMeasure({
+        read:()=>view.dom.querySelector<HTMLElement>(".co-located > .co-body > .co-row"),
+        write:row=>{if(valid())row?.scrollIntoView?.({block:"nearest"});}
+      });
+    }else{
+      view.dispatch({selection:{anchor:entry.from},effects:scroll});
+    }
+    ctx.library.remember({path:node.path,entry});
+  }
+
   async function openIndexed(node:IndexedNode,source?:EditorView,within?:FunctionReader) {
     const destination=await resolveIndexedNode(ctx.app,node.path,node.entry.id,source);
     if(node.shared)return shared(destination.view,node.entry.id,node.entry.ref.sha,node.entry.ref.url);
@@ -172,5 +210,5 @@ export function createReading(ctx: Context) {
     }catch(e){new Notice(String(e));}
   }
 
-  return { original, read, shared, visitEntry, openIndexed, overview, favorite };
+  return { original, read, shared, visitEntry, locateOutline, openIndexed, overview, favorite };
 }

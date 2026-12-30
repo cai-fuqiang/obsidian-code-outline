@@ -41,6 +41,7 @@ type ViewState = {
   filtered: Set<string>;
   backlinks: ReturnType<typeof backlinks>;
   revealed?: string;
+  located?: string;
   flow: Map<string,FlowState>;
   versions: Map<string,string>;
   lastSource: Set<string>;
@@ -53,6 +54,7 @@ const linksResolved=StateEffect.define<null>();
 const toggle = StateEffect.define<Toggle>();
 export const readingVersionChanged=StateEffect.define<null>();
 export const revealParents = StateEffect.define<string[]>();
+export const locateRow = StateEffect.define<string[]>();
 export const allRows = StateEffect.define<"raw" | "outline" | "restoreSource" | "hideSource" | "expand" | "fold" | "details" | "hideDetails">();
 
 const showFlow = StateEffect.define<{block:string; state:FlowState}>();
@@ -131,14 +133,16 @@ export function outlineExtension(
       readonly tabs?:{entry:Entry;label:string}[],
       readonly reading="",
       readonly methods?:MethodFilter,
+      readonly located=false,
     ) { super(); }
     eq(other: WidgetType): boolean {
-      return other instanceof OutlineWidget && this.methods===other.methods && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
+      return other instanceof OutlineWidget && this.located===other.located && this.methods===other.methods && this.numbered===other.numbered && this.detailOpen===other.detailOpen && this.anyDetail===other.anyDetail && this.sameContent(other);
     }
     updateDOM(dom:HTMLElement,_view:EditorView,previous?:WidgetType) {
       // A detail toggle must not rebuild the code panel or discard an input draft.
       const refresh=refreshRow.get(dom);
       if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
+      dom.classList.toggle("co-located",this.located);
       refresh(this.detailOpen,this.anyDetail,this.numbered,this.methods);
       return true;
     }
@@ -175,6 +179,7 @@ export function outlineExtension(
       const { entry, depth, hasChildren, site, snippet } = this.row;
       const host = createDiv();
       host.className = "co-entry";
+      if(this.located)host.classList.add("co-located");
       host.style.setProperty("--co-depth", String(depth));
       host.dataset.coId = entry.id;
       if(site)host.dataset.coSite=site.id;
@@ -683,7 +688,8 @@ export function outlineExtension(
         const folded=ui.tree.has(entry.id)||!!(row.site&&row.site.id===row.parent&&ui.tree.has(row.site.id));
         const widget = new OutlineWidget(ui.scope, row, !folded&&showSource(row), folded, ui.detail.has(entry.id),
           raw ? state.doc.sliceString(from, entry.to) : null, row.first ? toolbar : "",
-          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined,reading,row.first?methodState:undefined);
+          row.first ? title : "",groupClosed,row.first && detail,linked.get(entry.id) || [],ui.inline.has(entry.id),collapsed,numbered,flow,tabs||undefined,reading,row.first?methodState:undefined,
+          !!ui.located && (entry.id===ui.located || row.site?.id===ui.located || row.snippet?.id===ui.located));
         if (callout) items.push(widget);
         else ranges.push(Decoration.replace({block:true,widget}).range(from,rows[i].entry.to));
       }
@@ -718,9 +724,10 @@ export function outlineExtension(
         tr.startState.field(editorLivePreviewField, false) !== tr.state.field(editorLivePreviewField, false);
       const focus=tr.selection && entriesFor(tr.state).find(e=>e.from<=tr.selection!.main.head&&e.to>=tr.selection!.main.head);
       if(focus)changed=true;
-      if (!changed && !tr.effects.some(e => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
+      if (!changed && !tr.effects.some(e => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents) || e.is(locateRow))) return value;
       const ui = loading ? initial(tr.state,scope) : {scope,
         filtered:new Set(value.filtered),backlinks:resolved?incoming(tr.state):value.backlinks,revealed:value.revealed,
+        located:tr.docChanged?undefined:value.located,
         full:new Set(value.full), versions:new Map(value.versions),flow:new Map(value.flow), group:new Set(value.group), inline:new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
       const activate=(id:string)=>{
         const rows=rowsFor(entriesFor(tr.state));
@@ -728,6 +735,7 @@ export function outlineExtension(
         const root=rows.find(r=>r.entry.id===block)?.entry;
         const key=root&&groupId(root);
         if(key&&root)ui.versions.set(key,root.id);
+        return block;
       };
       if(focus)activate(focus.id);
       if(focus&&ui.filtered.size)ui.revealed=focus.id;
@@ -743,11 +751,11 @@ export function outlineExtension(
           ui.flow.set(block,state);
           changed=true;
         }
-        if (effect.is(revealParents)) {
-          activate(effect.value[0]);
+        if (effect.is(revealParents) || effect.is(locateRow)) {
+          const block=activate(effect.value[0]);
+          if(effect.is(locateRow))ui.located=effect.value[0];
           if(ui.filtered.size)ui.revealed=effect.value[0];
           for (const id of effect.value.slice(1)) { ui.tree.delete(id); ui.inline.delete(id); }
-          const block = rowsFor(entriesFor(tr.state)).find(r => effect.value[0] === r.entry.id)?.block;
           if (block) { ui.group.delete(block);ui.raw.delete(block);ui.flow.delete(block); }
           changed = true;
         }
@@ -804,7 +812,7 @@ export function outlineExtension(
   });
   const persist = EditorView.updateListener.of(update => {
     if (!update.transactions.some(tr => tr.effects.some(e =>
-      e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents)))) return;
+      e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents) || e.is(locateRow)))) return;
     const ui = update.state.field(field);
     saveFolds(ui.scope,entriesFor(update.state),ui);
   });

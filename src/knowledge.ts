@@ -116,6 +116,10 @@ export class KnowledgePanel {
   private get version(){return this.library.version;}
   private get source(){return this.mode==="tree";}
   private get searching(){return this.source&&!!this.query;}
+  private get outlineJump(){
+    return this.source&&!this.floating&&(this.compact||this.layout!=="entries"||this.searching)
+      ?this.library.locateOutline:undefined;
+  }
   private get scope(){return JSON.stringify([this.mode,this.layout,this.version,this.status,this.kind,...(this.compact?["compact",this.page]:[])]);}
   private scroll=new Map<string,number>();
   private lastScope="";
@@ -358,7 +362,8 @@ export class KnowledgePanel {
       this.render();
     }catch(e){if(this.live&&token===this.token)this.message.textContent=String(e);}
   }
-  private node(host:HTMLElement,node:IndexedNode,versionOnly=false,hit?:Hit,captionOverride?:string){
+  private node(host:HTMLElement,node:IndexedNode,
+    {versionOnly,hit,captionOverride,viaCall}:{versionOnly?:boolean;hit?:Hit;captionOverride?:string;viaCall?:boolean}={}){
     const {entry:e,path}=node;
     const rev=e.ref.sha.slice(0,8),alias=node.version;
     const version=(node.shared?"共享 · ":"")+(alias&&alias!==rev?alias+" · "+rev:rev);
@@ -419,8 +424,15 @@ export class KnowledgePanel {
       b.createSpan({cls:"co-k-state",attr:{title:status,"aria-label":status,"data-status":e.status}});
     }
     b.onclick=()=>this.open(node);
+    const typePage=this.compact&&this.source&&!hit&&isType(node);
+    if(this.outlineJump&&!node.shared&&!node.duplicateId&&!viaCall){
+      const hint=typePage?"查看类型成员":"在笔记大纲中定位";
+      b.title=hint+" · "+b.title;
+      b.setAttribute("aria-description",hint+"\n"+description);
+      iconButton(row,"book-open","在阅读器中打开 "+e.title,()=>this.open(node,{reader:true})).addClass("co-k-read");
+    }
     if(this.compact&&this.source){
-      if(!hit&&isType(node)){
+      if(typePage){
         b.onclick=()=>this.enter({type:this.focus!.typeKey(node)});
         b.createSpan({cls:"co-k-count",text:"›"});
       }
@@ -514,9 +526,9 @@ export class KnowledgePanel {
     if(!this.options.hidden){this.filterButton.click();this.filterButton.focus();return;}
     this.floating?.close();
   }
-  private open(node:IndexedNode,edge?:Edge,line?:number){
-    const id=++this.jumpId,version=this.version,guard=this.library.entries.guard();
-    const valid=()=>this.live&&this.jumpId===id&&this.version===version&&guard();
+  private open(node:IndexedNode,{edge,line,reader}:{edge?:Edge;line?:number;reader?:boolean}={}){
+    const id=++this.jumpId,scope=this.scope,guard=this.library.entries.guard();
+    const valid=()=>this.live&&this.jumpId===id&&this.scope===scope&&guard();
     const go=async()=>{
       if(node.duplicateId)throw Error("块 ID 重复，请先核对目标。");
       if(edge){
@@ -524,6 +536,8 @@ export class KnowledgePanel {
         await this.library.entries.visit(node,route,line,valid);
       }else if(this.floating&&!node.shared){
         await this.library.entries.visit(node,undefined,undefined,valid);
+      }else if(!reader&&!node.shared&&this.outlineJump){
+        await this.outlineJump(node,valid);
       }else await this.library.open(node);
       if(valid())this.floating?.close(true);
     };
@@ -532,8 +546,8 @@ export class KnowledgePanel {
   private drawCompact(host:HTMLElement,nodes:Set<IndexedNode>){
     const idx=this.focus!;
     const browser=new FocusPages(idx,{
-      row:(body,n,caption)=>this.node(body,n,false,undefined,caption),
-      open:(n,edge,line)=>this.open(n,edge,line),
+      row:(body,n,captionOverride,viaCall)=>this.node(body,n,{captionOverride,viaCall}),
+      open:(n,edge,line)=>this.open(n,{edge,line}),
       enter:page=>this.enter(page),
       group:(parent,title,count,fill,open)=>{
         const key=(parent.dataset.group??this.scope)+"/"+JSON.stringify(title);
@@ -679,7 +693,7 @@ export class KnowledgePanel {
     const render=(host:HTMLElement,owner:IndexedNode,versionOnly=false)=>{
       const hits=matching.get(owner)!;
       const children=hits.filter(n=>n!==owner);
-      if(hits.includes(owner))this.node(host,owner,versionOnly);
+      if(hits.includes(owner))this.node(host,owner,{versionOnly});
       else host.createDiv({cls:"co-k-owner",text:versionOnly?owner.version||owner.entry.ref.sha.slice(0,8):owner.entry.title});
       if(children.length){
         const group=host.createDiv({cls:"co-k-indent co-k-matches",attr:{role:"group","aria-label":owner.entry.title}});
@@ -937,7 +951,7 @@ export class KnowledgePanel {
     if(this.source&&hits){
       this.selected=anchor?Math.max(0,hits.findIndex(hit=>hit.record.id===anchor)):0;
       this.nextPage=this.batch(result,hits,(hit,i)=>{
-        const button=this.node(result,hit.record.node,false,hit);
+        const button=this.node(result,hit.record.node,{hit});
         button.id=this.panelId+"-"+i;
         if(i===this.selected){
           button.addClass("is-selected");
@@ -1076,7 +1090,8 @@ export class KnowledgeLibrary {
   private key:string;
   readonly entries:EntryService;
   constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>,
-    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void,readonly store?:SourceStore){
+    readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void,readonly store?:SourceStore,
+    readonly locateOutline?:(node:IndexedNode,valid:()=>boolean)=>Promise<void>){
     this.entries=new EntryService(app,index,navigate??(request=>open(request.node)));
     this.entries.listeners.add(()=>this.panels.forEach(p=>void p.reload()));
     favorites.onChange=()=>this.panels.forEach(panel=>panel.render());

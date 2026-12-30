@@ -85,7 +85,9 @@ body .co-knowledge [hidden] { display:none; }
 }
 .co-knowledge button.co-k-node.is-selected {background:var(--background-modifier-hover); outline:1px solid var(--interactive-accent); outline-offset:-1px;}
 .co-knowledge mark {background:var(--text-highlight-bg); color:var(--text-normal); font-weight:600;}
-.co-knowledge button.co-k-star {padding:5px; flex:none;}
+.co-knowledge button.co-k-star, .co-knowledge button.co-k-read {padding:5px; flex:none;}
+.co-knowledge button.co-k-read {order:4;}
+.co-knowledge button.co-k-read svg {width:14px; height:14px;}
 .co-knowledge button.co-k-star[aria-pressed=true] {color:var(--color-yellow);}
 .co-knowledge button.co-k-star[aria-pressed=true] svg {fill:currentColor;}
 @media (hover:hover) {

@@ -7,7 +7,7 @@ import type {Edge} from "./call-tree";
 import type {IndexedNode as Node} from "./vault-index";
 
 type Actions={
-  row:(host:HTMLElement,n:Node,caption?:string)=>HTMLButtonElement;
+  row:(host:HTMLElement,n:Node,caption?:string,viaCall?:boolean)=>HTMLButtonElement;
   open:(n:Node,edge?:Edge,line?:number)=>void;
   enter:(page:Page)=>void;
   group:(host:HTMLElement,title:string,count:number,fill:(body:HTMLElement)=>void,open:boolean)=>void;
@@ -198,7 +198,7 @@ export class FocusPages{
   }
   private call(host:HTMLElement,edges:Edge[]){
     const target=edges[0].to;
-    const b=this.actions.row(host,target);
+    const b=this.actions.row(host,target,undefined,true);
     const row=b.parentElement!;
     const choices=host.createDiv("co-k-sites");
     const cycle=this.actions.visited(target);

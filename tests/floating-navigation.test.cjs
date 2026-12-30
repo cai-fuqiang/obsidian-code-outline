@@ -1,5 +1,5 @@
 const test=require("node:test"),assert=require("node:assert/strict");
-const {api,window,host,tick,warnings}=require("./host.cjs");
+const {api,window,host,tick,warnings,setLive}=require("./host.cjs");
 const {setup,source,def,ref,wait}=require("./reference-fixture.cjs");
 const path="runtime/src/manager.rs";
 const rust=[
@@ -63,6 +63,90 @@ test("Rust definitions use pinned cache, group impls, hide fields, retain unknow
   assert.deepEqual(titles(root),["main()"]);
   click(root,'[aria-label="筛选"]');click(root,'[aria-label="完整浏览"]');
   assert.ok(root.querySelector('[data-layout="list"]').textContent==="列表");
+});
+test("sidebar method names reveal the exact filtered row, while the book still opens the reader",async t=>{
+  const {p,docs,open}=setup(t);docs.clear();
+  const cm=open("Rust.md",note),shown=[];
+  p.app.workspace.revealLeaf=async leaf=>shown.push(leaf.view.editor.cm);
+  host.requestUrl=async()=>({status:200,text:rust});
+  await p.store.get(api.parseRef(ref(1,"a",path)));
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  click(root,'[data-kind="class"]');
+  click(cm.dom,".co-method-filter");
+  click(cm.dom,'[data-co-id="co-mgr"] .co-arrow');
+  click(cm.dom,".co-group-toggle");
+  assert(!cm.dom.querySelector('[data-co-id="co-new"]'));
+  text(root,"new()");await tick();
+  assert.equal(shown[0],cm);
+  assert.equal(p.reader,undefined);
+  assert.equal(q(cm.dom,".co-located").dataset.coId,"co-new");
+  assert.equal(q(root,'[aria-current="true"]').textContent,"new()");
+  assert.equal(q(cm.dom,".co-method-filter").getAttribute("aria-pressed"),"true");
+  assert(!cm.dom.querySelector('[data-co-id="co-cleanup"]'));
+  const methods=()=>[...root.querySelectorAll(".co-k-node")].filter(b=>b.textContent==="cleanup()");
+  assert.equal(methods().length,2);
+  methods().find(b=>b.title.includes("Manager::cleanup()")).click();
+  methods().find(b=>b.title.includes("as Handler")).click();
+  await tick();
+  assert.equal(cm.dom.querySelectorAll(".co-located").length,1);
+  assert.equal(q(cm.dom,".co-located").dataset.coId,"co-handler");
+  assert(!cm.dom.querySelector('[data-co-id="co-new"]'));
+  text(root,"定位定义");await tick();
+  assert.equal(q(cm.dom,".co-located").dataset.coId,"co-mgr");
+  assert.equal(cm.state.doc.toString(),note);
+  click(root,".co-k-read");await wait();
+  assert.equal(p.reader.currentEntry().id,"co-new");
+});
+test("sidebar search opens a closed note, rechecks live positions and respects source mode",async t=>{
+  const {p,open}=setup(t);
+  open("Code/Caller.md");
+  let cm,shown;
+  p.app.workspace.getLeaf=kind=>{
+    assert.equal(kind,"tab");
+    return {async openFile(file){
+      cm=open(file.path);this.view=p.active;
+    }};
+  };
+  p.app.workspace.revealLeaf=async leaf=>{
+    shown=leaf.view.file.path;
+    cm.dispatch({changes:{from:0,insert:"intro\n"},effects:setLive.of(false)});
+  };
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  input(root,"根目录");
+  q(root,"input").dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+  await tick();
+  assert.equal(shown,"Def.md");
+  assert.equal(cm.state.selection.main.head,api.parseEntries("intro\n"+def).at(-1).from);
+  assert.equal(p.reader,undefined);
+});
+test("sidebar locates a merged call in the existing outline and clears the prior highlight",async t=>{
+  const {p,open}=setup(t);
+  const saved=[row("root","run()","1-L20","function"),
+    row("site","build()",4,"call",1,"[[#^co-build|函数定义]] "),
+    row("build","build()","25-L30","function",1)].join("\n");
+  const cm=open("Merged.md",saved);
+  p.app.workspace.revealLeaf=async()=>{};
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  const select=async id=>{
+    input(root,id);click(root,".co-k-node");await tick();
+    assert.equal(cm.dom.querySelectorAll(".co-located").length,1);
+    return q(cm.dom,".co-located");
+  };
+  click(cm.dom,'[title="逻辑浏览"]');
+  assert.equal((await select("co-site")).dataset.coId,"co-build");
+  assert.equal((await select("co-root")).dataset.coId,"co-root");
+  assert.equal(cm.state.doc.toString(),saved);
+});
+test("a changed permalink while revealing the note cannot highlight the wrong node",async t=>{
+  const {p,open}=setup(t),cm=open("Def.md");
+  const {root,panel:browser}=panel(t,p);await browser.reload();
+  p.app.workspace.revealLeaf=async()=>{
+    cm.dispatch({changes:{from:0,to:cm.state.doc.length,insert:def.replace("L13-L15","L14-L15")}});
+  };
+  input(root,"根目录");click(root,".co-k-node");await tick();
+  assert.match(warnings.at(-1),/源码节点已变化/);
+  assert(!cm.dom.querySelector(".co-located"));
+  assert.equal(p.library.current,"");
 });
 test("entry view at screenshot scale has 8 roots, 152 isolated nodes on demand only",async t=>{
   const {p,docs}=setup(t);

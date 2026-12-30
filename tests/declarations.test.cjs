@@ -146,7 +146,11 @@ test('archive preview, manual choice, cancel, replay, index rebuild and double-p
   const input=el.querySelector('input');input.value='dentry.d_inode';input.dispatchEvent(new window.Event('input'));
   const result=el.querySelector('.co-k-node');
   assert.equal(result.dataset.kind,'field');
+  p.app.workspace.revealLeaf=async leaf=>assert.equal(leaf.view.editor.cm,v);
   result.click();await tick();
+  assert.equal(p.reader,undefined);
+  assert.equal(v.dom.querySelector('.co-located').dataset.coId,api.parseEntries(texts.get(path)).find(e=>e.title==='d_inode').id);
+  el.querySelector('.co-k-read').click();await tick();
   assert.equal(p.reader.root.title,'struct dentry');
   assert.deepEqual([...document.querySelectorAll('.co-reader .co-target')].map(e=>+e.dataset.line),[5,6]);
   assert.equal(v.state.doc.toString(),texts.get(path));
