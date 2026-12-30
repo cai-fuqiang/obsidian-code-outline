@@ -57,6 +57,7 @@
   display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(10em,1.21fr) 12em;
   min-height:2.09em; position:relative; border-radius:6px;
 }
+.co-entry .co-row-empty-note > .co-left {grid-column:1/-2}
 .co-entry .co-row:hover { background:var(--co-sub); }
 .co-entry .co-row.co-open { background:var(--co-tint); }
 .co-entry .co-left { display:flex; align-items:center; min-width:0; padding-left:min(65%,var(--co-offset)); }
@@ -117,6 +118,7 @@
 @container (max-width: 620px) {
   .co-entry .co-body {--co-step:12px}
   .co-entry .co-row, .co-inline-row {grid-template-columns:minmax(0,1fr) auto;min-height:3.7em;padding:.2em 0}
+  .co-entry .co-row.co-row-empty-note {min-height:2.09em}
   .co-entry .co-note {grid-column:1/-1;grid-row:2;padding:.1em .3em .25em calc(var(--co-offset) + 1.85em);color:var(--co-soft);font-size:.9em}
   .co-entry .co-actions {grid-column:2;grid-row:1}
   .co-entry .co-guide {opacity:.65}
@@ -194,8 +196,8 @@
 .co-entry button.co-analysis-status {color:var(--co-status-color);padding:.15em .4em;font-size:.76em;background:color-mix(in srgb,var(--co-status-color) 12%,transparent);}
 
 /* Keep the reading columns steady as editing affordances appear. */
-.co-entry .co-row:not(:hover,:focus-within) :is(.co-grip,.co-note-empty,.co-source-toggle[aria-expanded="false"]) {opacity:0}
-.co-entry .co-note-empty,.co-entry .co-row:not(:hover,:focus-within) .co-ref {color:var(--co-mut)}
+.co-entry .co-row:not(:hover,:focus-within) :is(.co-grip,.co-source-toggle[aria-expanded="false"]) {opacity:0}
+.co-entry .co-row:not(:hover,:focus-within) .co-ref {color:var(--co-mut)}
 .co-entry .co-row:not(:hover,:focus-within) .co-ref span {visibility:hidden}
 /* Keep definition and call rows quiet until their source is open. */
 .co-entry .co-row:is([data-kind=function],[data-kind=call]) {min-height:2.32em}
@@ -219,9 +221,6 @@
 .co-entry .co-left :is(button.co-call-target,button.co-site-location):hover {color:var(--co-current);background:var(--co-hover)}
 @media (hover:hover) {
   .co-entry .co-row:not(:hover,:focus-within) .co-left :is(.co-call-target,.co-site-location) {opacity:0;pointer-events:none}
-}
-@container (min-width:621px) {
-  .co-entry .co-row.co-row-empty-note {grid-template-columns:minmax(0,1fr) 7em 12em}
 }
 
 /* A flow shows one level. Keep notes, source anchors and drill-down controls aligned. */
@@ -1937,6 +1936,31 @@ body > .co-knowledge.co-floating-nav {position:fixed;top:var(--header-height,40p
 .co-excerpt-row[hidden] { display:none; }
 
 .co-ref-step.co-step-selected { outline: 2px solid var(--interactive-accent); background: var(--background-modifier-hover); }
+
+/* Blog citations live on the text baseline until a reader chooses a step. */
+.co-citation > button.co-ref-trigger {
+  font-family:var(--font-monospace);font-size:.94em;color:var(--text-accent);
+  border-color:currentColor;
+}
+.co-citation > button.co-ref-trigger[aria-expanded=true] {border-bottom-style:solid}
+.co-citation > button.co-cite-call {font-size:.82em;color:var(--text-muted)}
+.co-citation > button.co-ref-trigger.is-unresolved {color:var(--text-error)}
+.co-citation .co-cite-separator {color:var(--text-muted)}
+.co-citation .co-cite-actions {
+  display:flex;align-items:baseline;gap:.4em;flex-wrap:wrap;
+  color:var(--text-muted);font-size:.85em;margin-bottom:.45em;
+}
+.co-citation .co-cite-actions > span {flex:1 1 9em}
+.co-citation > button.co-cite-change {height:auto;padding:0 .35em;margin-inline-start:.35em;font-size:.85em}
+.co-cite-modal > label {display:grid;gap:4px;margin-top:.75em;font-size:var(--font-ui-small)}
+.co-cite-modal label {min-width:0}
+.co-cite-modal label[hidden] {display:none}
+.co-cite-modal .co-cite-preview {
+  font-family:var(--co-mono);color:var(--co-purple);background:var(--co-sub);
+  overflow-wrap:anywhere;line-height:1.8;padding:.7em 1em;border-radius:6px;
+  max-height:30vh;overflow:auto;
+}
+.co-cite-modal .is-error,.co-citation .is-error {color:var(--text-error)}
 
 .modal.co-share-dialog{width:min(96vw,1500px);max-width:none;height:92vh;max-height:96vh}
 .co-share-dialog .modal-content{display:flex;flex-direction:column;gap:10px;min-height:0;height:100%}
