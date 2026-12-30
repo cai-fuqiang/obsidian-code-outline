@@ -365,13 +365,26 @@
 .co-inline-row.co-open {background:color-mix(in srgb,var(--co-current) 9%,var(--co-sub));box-shadow:inset 3px 0 var(--co-current)}
 .co-inline-row.co-open .co-inline-heading :is(.co-inline-name,.co-node-icon) {color:var(--co-current)}
 .co-inline-heading button.co-inline-name:hover {color:var(--co-purple);background:none}
-.co-inline-actions,.co-inline-pick {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.co-inline-actions,.co-inline-tools,.co-inline-pick {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.co-inline-actions {position:relative;justify-self:end;max-width:100%}
 .co-inline-actions button {padding:.2em .26em;color:var(--co-soft);font-size:.88em}
 .co-inline-actions button:is(:hover,[aria-expanded=true]) {color:var(--co-purple);background:var(--co-tint)}
 .co-inline-actions input.co-excerpt-check {margin:0 .2em;cursor:pointer}
 .co-inline-actions button.co-inline-link {
   font-size:.87em;color:var(--co-mut);white-space:nowrap;font-variant-numeric:tabular-nums;
-  padding:.2em 2.3em .2em .38em;min-width:6em;justify-content:flex-end;
+  padding:.2em 2.3em .2em .38em;min-width:8em;justify-content:flex-end;
+}
+/* Reveal editing controls from the line number, without moving the title or notes. */
+@media (hover:hover) {
+  @container co-definition (width > 32em) {
+    .co-inline-tools {
+      position:absolute;right:100%;z-index:1;flex-wrap:nowrap;width:max-content;
+      background:var(--co-sub);border-radius:6px;
+    }
+  }
+  .co-inline-actions:not(:hover,:focus-within) .co-inline-tools {opacity:0;pointer-events:none}
+  .co-inline-actions:has(.co-excerpt-check:checked) .co-inline-link {color:var(--co-purple);background:var(--co-tint)}
+  .co-inline-actions:has(.co-excerpt-check:indeterminate) .co-inline-link {color:var(--text-warning)}
 }
 .co-inline-detail {
   margin:.3em 0 .6em min(48%,calc(var(--co-offset) + 1.8em));padding-left:.72em;

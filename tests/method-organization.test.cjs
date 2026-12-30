@@ -74,18 +74,27 @@ test("inline routes keep line numbers and distinguish same-named files and revis
  const {view,docs}=setup(t,site,{"Target.md":def});
  const toggle=q(".co-inline-toggle",view.dom);
  for(const [path,sha,expected] of [
-   [file,"a","vm.rs L190 → L113–145"],
+   [file,"a",null],
    ["src/ops/hypervisor.rs","a","vm.rs L190 → hypervisor.rs L113–145"],
    ["src/api/factory/vm.rs","a","src/factory/vm.rs L190 → api/factory/vm.rs L113–145"],
    [file,"b","vm.rs@aaaaaaaa L190 → vm.rs@bbbbbbbb L113–145"],
  ]){
    docs.set("Target.md",def.replace("dragonball/src/vm.rs",path).replace("a".repeat(40),sha.repeat(40)));
    toggle.click();await tick();
-   const route=q(".co-inline-route",view.dom);
-   assert.equal(route.textContent,expected);
-   assert(route.title.includes(file+" L190"));
-   if(path!==file)assert(route.title.includes(path+" L113–145"));
-   q(".co-inline-header button",view.dom).click();
+   if(expected){
+     const route=q(".co-inline-route",view.dom);
+     assert.equal(route.textContent,expected);
+     assert(route.title.includes(file+" L190"));
+     assert(route.title.includes(path+" L113–145"));
+     q(".co-inline-header button",view.dom).click();
+   }else{
+     assert.equal(view.dom.querySelector(".co-inline-header"),null);
+     const range=q(".co-inline-link",view.dom);
+     assert.equal(range.textContent,"L113–145");
+     assert(range.title.includes(file+" L190 → L113–145"));
+     q('.co-inline-tools [aria-label="返回现场"]',view.dom).click();
+   }
+   assert.equal(document.activeElement,toggle);
    assert.equal(toggle.getAttribute("aria-expanded"),"false");
  }
 });
@@ -115,7 +124,11 @@ test("linked rows keep the outline columns and relative depth across nested call
  assert.equal(q(".co-inline-note",rows[3]).textContent,"一个步骤");
  assert(q('.co-inline-actions [aria-label="进入定义"]',rows[0]));
  assert(q('.co-inline-actions [aria-label="编辑原分析"]',rows[3]));
- assert(q(".co-inline-actions .co-excerpt-check",rows[3]));
+ assert(q(".co-inline-tools .co-excerpt-check",rows[3]));
+ assert(q('.co-inline-actions > [aria-label="显示详情"]',rows[0]));
+ q('.co-inline-tools [aria-label="返回现场"]',rows[2]).click();
+ assert.equal(site.querySelectorAll(".co-inline-row").length,2);
+ assert.equal(q(".co-inline-toggle",site).getAttribute("aria-expanded"),"true");
 });
 test("inline expansion follows multiple hops in place, source and detail are read only, reader has its own tree",async t=>{
  const {view,preview,apply,tree,p}=setup(t);
@@ -140,7 +153,11 @@ test("inline expansion follows multiple hops in place, source and detail are rea
  p.read(view,tree().byId.get("co-root").entry);await tick();
  q('.co-reader [data-node="co-site"] .co-inline-toggle').click();await tick();
  assert(q('.co-reader [data-definition-id="co-save"]'));
- assert.equal(q(".co-reader .co-inline-route").textContent,"vm.rs L2 → L6–8");
+ assert.equal(document.querySelector(".co-reader .co-inline-header"),null);
+ assert.match(q(".co-reader .co-inline-link").title,/vm\.rs L2 → L6–8/);
+ q('.co-reader .co-inline-tools [aria-label="返回现场"]').click();
+ assert.equal(document.querySelector(".co-reader .co-inline-item"),null);
+ assert(q('[data-definition-id="co-default"]',view.dom));
  assert.equal(p.reader.root.id,"co-root");assert.equal(p.reader.trail.length,0);
  assert.equal(tree().text,text);
 });

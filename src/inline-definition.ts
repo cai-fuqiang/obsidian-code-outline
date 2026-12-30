@@ -56,17 +56,16 @@ function locationName(ref:Ref,other:Ref){
 }
 
 function definitionRoute(header:HTMLElement,source:Ref,target:Ref){
-  const same=sameFile(source,target);
   const route=header.createSpan("co-inline-route");
   const full=(ref:Ref)=>ref.repo+"@"+ref.sha.slice(0,8)+"/"+ref.path;
-  route.title=full(source)+" L"+source.start+" → "+(same?"":full(target)+" ")+label(target);
+  route.title=full(source)+" L"+source.start+" → "+full(target)+" "+label(target);
   const origin=route.createSpan();
   origin.createSpan({cls:"co-inline-file",text:locationName(source,target)});
   origin.createSpan({text:" L"+source.start});
   const destination=route.createSpan();
   destination.createSpan({text:" → "});
-  if(!same)destination.createSpan({cls:"co-inline-file",text:locationName(target,source)});
-  destination.createSpan({text:(same?"":" ")+label(target)});
+  destination.createSpan({cls:"co-inline-file",text:locationName(target,source)});
+  destination.createSpan({text:" "+label(target)});
 }
 
 type Options={actions?:BasketControls;app:App;view:EditorView;store:SourceStore;open:Set<string>;embedded?:boolean};
@@ -144,9 +143,13 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       dispose.push(renderer.unload);
       const containers=new Map<string,HTMLElement>();
       panel.empty();
-      const header=panel.createDiv("co-inline-header");
-      definitionRoute(header,entry.ref,node.entry.ref);
-      header.createEl("button",{type:"button",text:"返回现场"}).onclick=()=>{toggle.click();toggle.focus();};
+      const local=sameFile(entry.ref,node.entry.ref);
+      const back=()=>{toggle.click();toggle.focus();};
+      if(!local){
+        const header=panel.createDiv("co-inline-header");
+        definitionRoute(header,entry.ref,node.entry.ref);
+        header.createEl("button",{type:"button",text:"返回现场"}).onclick=back;
+      }
       for(const n of nodes){
         const e=n.entry;
         const outer=n===node?panel:containers.get(n.parent!.entry.id)!;
@@ -208,8 +211,9 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         if(e.note)renderer.markdown(note,e.note);
         else row.addClass("co-inline-no-note");
         const actions=row.createDiv("co-inline-actions");
-        const tool=(icon:string,title:string,run:()=>void)=>{
-          const button=actions.createEl("button",{type:"button",attr:{title,"aria-label":title}});
+        const tools=actions.createSpan("co-inline-tools");
+        const tool=(icon:string,title:string,run:()=>void,parent:HTMLElement=tools)=>{
+          const button=parent.createEl("button",{type:"button",attr:{title,"aria-label":title}});
           setIcon(button,icon);
           button.onclick=run;
           return button;
@@ -223,20 +227,22 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
             more.title=body.hidden?"显示详情":"隐藏详情";
             more.setAttribute("aria-label",more.title);
             more.setAttribute("aria-expanded",String(!body.hidden));
-          });
+          },actions);
           more.setAttribute("aria-expanded","false");
           renderer.markdown(body,detail);
         }
+        if(local&&n===node)tool("corner-up-left","返回现场",back);
         if(options.actions){
           const current={path,entry:e};
           const action=options.actions.original;
           if(action&&n===node)tool("arrow-up-right","进入定义",()=>action(current,"read"));
           if(action)tool("pencil","编辑原分析",()=>action(current,"edit"));
           const via=entry.kind==="call"&&!expected?{call:{path:from,entry},definition:{path,entry:node.entry}}:undefined;
-          const pick=actions.createSpan("co-inline-pick");
+          const pick=tools.createSpan("co-inline-pick");
           dispose.push(options.actions.basket.subscribe(basketCheck(pick,options.actions,current,via)));
         }
         const link=actions.createEl("button",{type:"button",cls:"co-inline-link",text:label(e.ref),attr:{title:"打开原节点 · "+path}});
+        if(local&&n===node)link.title+="\n"+entry.ref.path+" L"+entry.ref.start+" → "+label(e.ref);
         link.onclick=()=>void app.workspace.openLinkText(path+"#^"+e.id,from,true);
         if(slot){
           const visited=new Set(ancestors);
