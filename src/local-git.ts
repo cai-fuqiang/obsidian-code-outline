@@ -25,6 +25,17 @@ function git(root:string,args:string[],reason:string,allowNoMatch=false){
   });
 }
 
+async function githubRemotes(root:string){
+  const remotes=await git(root,["remote","-v"],"无法检查 GitHub 远端");
+  const names=new Set<string>();
+  for(const line of remotes.split("\n")){
+    const url=line.match(/^\S+\s+(\S+) \(fetch\)(?: \[.*\])?$/)?.[1];
+    const name=url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
+    if(name)names.add(name.replace(/\.git$/i,"").toLowerCase());
+  }
+  return names;
+}
+
 export async function verifyRepo(repo:string,root:string){
   if(!/^(?:local:)?(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo))throw Error("仓库名应为 owner/repo 或 local:团队代号/仓库代号。");
   if(!require("path").isAbsolute(root))throw Error("请填写 Git 工作树根目录的绝对路径。");
@@ -36,13 +47,7 @@ export async function verifyRepo(repo:string,root:string){
     const id=await git(root,["config","--local","--get","codeoutline.id"],"请先设置仓库本机 codeoutline.id");
     if("local:"+id.trim().toLowerCase()!==repo.toLowerCase())throw Error("内部仓库标识与 codeoutline.id 不符。");
   }else{
-    const remotes=await git(root,["remote","-v"],"无法检查 GitHub 远端");
-    const match=remotes.split("\n").some(line=>{
-      const url=line.match(/^\S+\s+(\S+) \(fetch\)(?: \[.*\])?$/)?.[1];
-      const name=url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
-      return name?.replace(/\.git$/i,"").toLowerCase()===repo.toLowerCase();
-    });
-    if(!match)throw Error("GitHub 远端与 "+repo+" 不匹配。");
+    if(!(await githubRemotes(root)).has(repo.toLowerCase()))throw Error("GitHub 远端与 "+repo+" 不匹配。");
   }
   return real;
 }
@@ -60,8 +65,15 @@ export async function gitDefinitionFiles(ref:Ref,map:Mapping,name:string,kind:"f
   const rust=/\.rs$/i.test(ref.path);
   const pattern=kind==="type"?"(^|[^[:alnum:]_])"+name+"([^[:alnum:]_]|$)":
     rust?"fn[[:space:]]+(r#)?"+name+"([^[:alnum:]_]|$)":"(^|[^[:alnum:]_])"+name+"[[:space:]]*(\\(|$)";
-  const matches=await git(root,["grep","-I","-z","-l","-E","-e",pattern,ref.sha,"--",...rust?["*.rs"]:["*.c","*.h"]],"无法搜索本地提交",true);
-  return matches.split("\0").filter(s=>s.startsWith(ref.sha+":")).map(s=>s.slice(ref.sha.length+1));
+  try{
+    const matches=await git(root,["grep","-I","-z","-l","-E","-e",pattern,ref.sha,"--",...rust?["*.rs"]:["*.c","*.h"]],"无法搜索本地提交",true);
+    return matches.split("\0").filter(s=>s.startsWith(ref.sha+":")).map(s=>s.slice(ref.sha.length+1));
+  }catch{
+    // A large grep can time out even when the pinned tree is readable.
+    // Let the same bounded batches parse local files before trying GitHub.
+    const tree=await git(root,["ls-tree","-rz","--name-only",ref.sha],"无法列出本地提交的文件");
+    return tree.split("\0").filter(path=>(rust?/\.rs$/i:/\.[ch]$/i).test(path));
+  }
 }
 
 export async function gitSource(ref:Ref,map:Mapping){
@@ -73,6 +85,7 @@ export async function gitSource(ref:Ref,map:Mapping){
 
 export class LocalGit {
   private key:string;
+  private remotes=new Map<string,Set<string>>();
   constructor(app:App){this.key="git:"+noteScope(app,"repos");}
   config():Config{
     let storage:Storage;
@@ -83,10 +96,34 @@ export class LocalGit {
       throw Error("本机 Git 映射格式无效。");
     return config;
   }
-  save(config:Config){writeState(window.localStorage,this.key,JSON.stringify(config));}
-  mapping(repo:string){return this.config().repos[repo.toLowerCase()];}
+  save(config:Config){
+    writeState(window.localStorage,this.key,JSON.stringify(config));
+    this.remotes.clear();
+  }
+  // Cache-only callers must not start Git. Direct bindings always win.
+  mapping(repo:string):Mapping|undefined{
+    const key=repo.toLowerCase(),{repos}=this.config();
+    if(repos[key]||key.startsWith("local:"))return repos[key];
+    for(const [name,map] of Object.entries(repos)){
+      const names=this.remotes.get(map.root);
+      if(names?.has(name)&&names.has(key))return map;
+    }
+  }
+  async resolve(repo:string){
+    const direct=this.mapping(repo);
+    if(direct||repo.startsWith("local:"))return direct;
+    // A fork and its upstream can share a checkout. Only reuse fetch
+    // remotes of a bound GitHub repository, never a matching basename.
+    const {repos}=this.config();
+    for(const [name,map] of Object.entries(repos)){
+      if(name.startsWith("local:")||this.remotes.has(map.root))continue;
+      const names=await githubRemotes(map.root).catch(()=>undefined);
+      if(names)this.remotes.set(map.root,names);
+    }
+    return this.mapping(repo);
+  }
   async location(ref:Ref){
-    const map=this.mapping(ref.repo);
+    const map=await this.resolve(ref.repo);
     if(!map)throw Error("尚未配置本机仓库映射。");
     const {root,data}=await gitSource(ref,map);
     const lines=data.replace(/\r?\n$/,"").split(/\r?\n/);

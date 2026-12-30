@@ -12,6 +12,7 @@
 }
 .co-preview a.co-file:hover, .co-preview a.co-preview-number:hover {color:var(--co-purple)}
 .co-preview .co-sha {font-family:var(--co-mono);font-size:.95em;color:var(--co-soft)}
+.co-preview .co-source-origin {white-space:nowrap;font-size:.9em;color:var(--co-soft)}
 .co-preview .co-preview-actions {margin-left:auto;display:flex;align-items:center;gap:.08em}
 .co-preview button.co-preview-icon {padding:.29em .5em;line-height:1.45}
 .co-preview .co-context {display:flex;flex-wrap:wrap;gap:.32em;align-items:center;padding:.3em .65em;border-bottom:1px solid var(--co-line)}

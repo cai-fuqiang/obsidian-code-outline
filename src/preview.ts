@@ -63,6 +63,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   const root = host.createDiv("co-preview");
   let alive = true;
   let lines: string[] = [];
+  let source="",sourceWarning="";
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const suggest=()=>onTitle?.(suggestTitle(lines,ref),snippet(lines,ref),lines);
   const choose = annotations?.selectRange;
@@ -303,6 +304,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     sha.textContent = ref.sha.slice(0, 8);
     sha.title = ref.sha;
     bar.appendChild(sha);
+    if(source){
+      const origin=bar.createSpan({cls:"co-source-origin",text:sourceWarning?"GitHub 回退":source});
+      origin.title=sourceWarning||ref.repo+" · "+ref.sha;
+    }
     const actions = createDiv();
     actions.className = "co-preview-actions";
     bar.appendChild(actions);
@@ -650,7 +655,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         try {prism=await loadPrism?.() || null;} catch {prism=null;}
         return prism;
       })();
-      const result = await store.get(ref);
+      const result = await store.get(ref,true,info=>{
+        if(alive&&revision===current){source=info.source;sourceWarning=info.warning;}
+      });
       if (!alive || revision !== current) return;
       if (!snippet(result, ref).length) throw new Error("链接行号超出文件范围");
       lines = result;

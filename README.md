@@ -1,4 +1,4 @@
-# Code Outline 1.12.0
+# Code Outline 1.12.1
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -54,7 +54,7 @@ Use **保存并继续** to keep inserting links or to keep archiving without lin
 
 ## Data and permissions
 
-- **GitHub**. Opening an uncached public reference can send its repository, commit and file path to GitHub. To read from a local checkout, map a trusted repository in the plugin settings.
+- **GitHub**. Use **配置本机 Git 仓库与编辑器** to bind a trusted checkout. Previews, archives, definition searches and Rust implementation searches prefer the linked commit in that checkout. An explicit binding takes priority over other matching GitHub fetch remotes, such as a fork and its upstream. A bound repository uses GitHub only when you allow fallback and a local operation fails. Opening an uncached, unbound public reference can send its repository, commit and file path to GitHub.
 - **Local files and processes**. Local Git reads files and runs Git with an argument list to look up commits and definitions. Optional Vim and Neovim integration exchanges an index, drafts and navigation requests under `~/.cache/code-outline/`. These files can contain note paths and annotations.
 - **Vault and clipboard**. The plugin lists and reads Markdown files to index references across notes. Copy actions write to your clipboard.
 - **Sharing**. Preview your selection before exporting a standalone HTML file. The file contains readable code and notes. Publishing to your own public GitHub Pages repository requires confirmation and the authenticated GitHub CLI. The plugin checks the public page against the uploaded content. [Sharing guide in Chinese](docs/how-to/share.md)

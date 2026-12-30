@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
 const {spawn,execFileSync}=require("node:child_process");
-const {api}=require("./host.cjs");
+const {api,host,archiveEditor,tick,window}=require("./host.cjs");
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"outline git "));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -42,6 +42,113 @@ test("pinned Git reads ignore cache, HEAD, dirty files and Git replacements, fal
   assert.equal(api.parseEntries(text)[0].lineNotes.get(2),"验证");
   store.local=undefined;await assert.rejects(store.get(internal),/未绑定/);
   assert.equal(requests,2);
+});
+test("preview, class search, function lookup and editor use a verified second remote without contacting GitHub",async t=>{
+  const {git,write,ref,local,map}=fixture(t);
+  git("remote","add","upstream","https://github.com/Org/Repo.git");
+  write("src/vm.rs","pub struct Vm;");
+  write("src/start.rs","use crate::vm::Vm;\nimpl Vm {\n fn start(&self) {}\n}");
+  git("add","src");git("commit","-qm","shared");
+  const base=api.sourceFile(ref(git("rev-parse","HEAD"),"1","https://github.com/org/repo"),"src/vm.rs");
+  write("src/vm.rs","pub struct Dirty;");write("src/start.rs","");
+  map.fallback=true;
+  const requests=t.mock.method(host,"requestUrl",async()=>({status:403}));
+  const p=new api.Plugin();p.onload();p.store.local=local;
+  const view=archiveEditor(p,"",base.url);
+  t.after(()=>{view.destroy();p.onunload();document.querySelectorAll(".modal").forEach(el=>el.remove());});
+  p.add(view,undefined,base.url);
+  const type=document.querySelector(".co-type");
+  type.value="class";type.dispatchEvent(new window.Event("change",{bubbles:true}));
+  for(let i=0;i<500&&!document.querySelector(".co-class-related button");i++)await tick();
+  assert.equal(document.querySelector(".co-source-origin")?.textContent,"本地 Git");
+  assert.match(document.querySelector(".co-preview-code").textContent,/struct Vm/);
+  await document.querySelector(".co-class-related button").onclick();
+  assert.match(document.querySelector(".co-class-results").textContent,/impl Vm.*start.rs.*start\(\)/);
+  assert.ok(document.querySelector(".co-class-results button").title.endsWith(api.sourceFile(base,"src/start.rs").url.replace("#L1","#L2-L4")));
+  const plan=await api.definitionPlan(p.store,base,"start",[]);
+  await plan.more(()=>true,()=>{});
+  assert.equal(plan.source,"本地 Git");
+  assert.deepEqual(plan.results.map(h=>h.ref.repo),["org/repo"]);
+  assert.equal((await local.location(base)).current,false);
+  assert.equal((await api.definitionPlan(p.store,base,"absent",[])).total,0);
+  assert.equal(requests.mock.callCount(),0);
+  assert.equal(await local.resolve("unrelated/repo"),undefined);
+  assert.equal(await local.resolve("local:org/repo"),undefined);
+});
+test("failed git grep still scans the pinned local tree before any permitted GitHub fallback",async t=>{
+  const {git,write,ref,local,map}=fixture(t);
+  write("src/target.c","int target(void) { return 1; }");
+  git("add","src");git("commit","-qm","local tree");
+  const call=ref(git("rev-parse","HEAD"),"1");
+  write("src/target.c","int dirty(void) {}");
+  const child=require("node:child_process"),exec=child.execFile;
+  let scanned=false;
+  t.mock.method(child,"execFile",(cmd,args,options,cb)=>{
+    if(args[2]==="grep")return cb(Error("timeout"));
+    if(args[2]==="ls-tree")scanned=true;
+    return exec(cmd,args,options,cb);
+  });
+  const requests=t.mock.method(host,"requestUrl",async()=>({status:403}));
+  map.fallback=true;
+  const store=new api.SourceStore();store.local=local;
+  const plan=await api.definitionPlan(store,call,"target",[]);
+  await plan.more(()=>true,()=>{});
+  assert.ok(scanned);
+  assert.equal(plan.source,"本地 Git");
+  assert.deepEqual(plan.results.map(h=>h.ref.path),["src/target.c"]);
+  assert.equal(requests.mock.callCount(),0);
+});
+test("closing during local discovery cancels both GitHub file and directory requests",async t=>{
+  const {local,ref}=fixture(t),store=new api.SourceStore();
+  const file=api.sourceFile(ref(),"src/vm.rs");
+  const requests=t.mock.method(host,"requestUrl",async()=>({status:403}));
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  local.resolve=()=>pending;
+  store.local=local;
+  const read=store.get(file),search=api.rustClassPlan(store,file,"crate::vm::Vm");
+  store.close();finish(undefined);
+  await assert.rejects(read,/取消/);
+  await assert.rejects(search,/取消/);
+  assert.equal(requests.mock.callCount(),0);
+});
+test("navigation caches follow binding changes and never expose an old download as local evidence",async t=>{
+  const {local,map,ref}=fixture(t);
+  const store=new api.SourceStore(async()=>"remote\ncache\n"),file=ref();
+  await store.get(file);
+  const check=async expected=>{
+    assert.equal((await store.cachedKeys())(file),expected!==undefined);
+    assert.equal((await store.cached(file))?.[1],expected);
+  };
+  await check("cache");
+  store.local=local;
+  await check(undefined);
+  await store.get(file);
+  await check("new");
+  map.root+="-another";
+  await check(undefined);
+  store.local=undefined;
+  await check("cache");
+});
+test("both searches and file reads respect local-only failures, explicit fallback and internal isolation",async t=>{
+  const {local,map,ref}=fixture(t);
+  const store=new api.SourceStore();store.local=local;
+  const file=api.sourceFile(ref("0".repeat(40)),"src/vm.rs");
+  const requests=t.mock.method(host,"requestUrl",async({url})=>url.includes("/git/trees/")?
+    {status:403}:{status:200,text:"struct Vm;"});
+  const search=r=>api.rustClassPlan(store,r,"crate::vm::Vm");
+  for(const r of [file,api.parseRef(file.url.replace("https://github.com/","co-git://"))]){
+    await assert.rejects(store.get(r),/缺少提交|未绑定/);
+    await assert.rejects(api.definitionPlan(store,r,"start",[]),/缺少提交|未绑定/);
+    await assert.rejects(search(r),/缺少提交|未绑定/);
+  }
+  assert.equal(requests.mock.callCount(),0);
+  map.fallback=true;
+  const plan=await api.definitionPlan(store,file,"start",[]);
+  assert.equal(plan.source,"GitHub");
+  assert.match(plan.warning,/缺少提交.*回退.*403/);
+  await assert.rejects(search(file),/缺少提交.*回退.*403/);
+  assert.equal(requests.mock.callCount(),3);
 });
 test("repository definition search reads C and Rust from the selected commit, never dirty files or the network",async t=>{
   const {git,write,ref,local}=fixture(t);

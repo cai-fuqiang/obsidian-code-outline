@@ -127,12 +127,24 @@ async function githubTree(call:Ref){
   return {paths,warning:data.truncated?"GitHub 返回的文件列表不完整。":""};
 }
 
+async function searchFiles(store:SourceStore,ref:Ref,name:string,kind:"function"|"type"){
+  const {value,source,warning}=await store.fromSource<{paths:string[];warning:string;knownOnly?:boolean}>(ref,
+    async map=>({paths:await gitDefinitionFiles(ref,map,name,kind),warning:""}),
+    async ()=>{
+      try{return await githubTree(ref);}
+      catch(error){
+        if(kind==="type")throw error;
+        return {paths:[],knownOnly:true,warning:(error instanceof Error?error.message:"无法读取 GitHub 目录")+"，仅检查已知路径。"};
+      }
+    });
+  return {...value,source,warning:warning+value.warning};
+}
+
 export async function definitionPlan(store:SourceStore,call:Ref,name:string,known:string[],filter=""){
   if(!/^[A-Za-z_]\w*$/.test(name))throw Error("请输入函数名，例如 save_vm。");
-  const map=store.local?.mapping(call.repo),internal=call.repo.startsWith("local:");
-  if(internal&&!map)throw Error("请先绑定本机 Git 仓库。");
   const rust=/\.rs$/i.test(call.path);
-  const lines=await store.get(call).catch(()=>[]);
+  let fileWarning="";
+  const lines=await store.get(call,true,info=>{fileWarning=info.warning;}).catch(()=>[]);
   const parsed=rust&&lines.length?rustParser.parse(lines.join("\n")):undefined;
   const hint=receiverHint(lines,call,name,parsed);
   const dir=call.path.slice(0,call.path.lastIndexOf("/")+1);
@@ -144,28 +156,19 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
       related.add(base+file.replace(/\.h$/,".c"));
     }
   }
-  let paths:string[]|undefined,warning="",source="本地 Git";
-  if(map){
-    try{paths=await gitDefinitionFiles(call,map,name);}
-    catch(e){if(internal||!map.fallback)throw e;}
-  }
-  if(!paths){
-    source="GitHub";
-    try{({paths,warning}=await githubTree(call));}
-    catch(e){
-      // The public tree API and Raw have independent availability. On a
-      // workspace-style Rust import, try the sibling crate's declared modules.
-      warning=(e instanceof Error?e.message:"无法读取 GitHub 目录")+"，仅检查已知路径。";
-      paths=[...related];
-      const prefix=call.path.match(/^((?:.*\/)?crates\/).+\/src\//)?.[1];
-      if(prefix && hint?.crate && !["self","crate","super"].includes(hint.crate)){
-        const dir=prefix+hint.crate+"/src/",lib=sourceFile(call,dir+"lib.rs");
-        if(lib){
-          paths.push(lib.path);
-          const root=await store.get(lib).catch(()=>[]);
-          for(const match of root.join("\n").matchAll(/^\s*pub\s+mod\s+(\w+)\s*;/gm)){
-            paths.push(dir+match[1]+"/mod.rs",dir+match[1]+".rs");
-          }
+  const {paths,source,warning,knownOnly}=await searchFiles(store,call,name,"function");
+  if(knownOnly){
+    // The public tree API and Raw have independent availability. On a
+    // workspace-style Rust import, try the sibling crate's declared modules.
+    paths.push(...related);
+    const prefix=call.path.match(/^((?:.*\/)?crates\/).+\/src\//)?.[1];
+    if(prefix && hint?.crate && !["self","crate","super"].includes(hint.crate)){
+      const dir=prefix+hint.crate+"/src/",lib=sourceFile(call,dir+"lib.rs");
+      if(lib){
+        paths.push(lib.path);
+        const root=await store.get(lib).catch(()=>[]);
+        for(const match of root.join("\n").matchAll(/^\s*pub\s+mod\s+(\w+)\s*;/gm)){
+          paths.push(dir+match[1]+"/mod.rs",dir+match[1]+".rs");
         }
       }
     }
@@ -182,33 +185,23 @@ export async function definitionPlan(store:SourceStore,call:Ref,name:string,know
   const files=[...new Set([...known,...paths])].filter(path=>path!==call.path&&path.includes(filter)&&(rust?/\.rs$/i:/\.[ch]$/i).test(path))
     .map(path=>({path,rank:score(path)})).sort((a,b)=>a.rank-b.rank).map(x=>x.path);
   const results=call.path.includes(filter)?sourceDefinitions(call,lines,name,parsed).filter(hit=>!coversCall(hit.ref,call)):[];
-  const batch=sourceBatch(store,call,files,source,lines.length?0:1,(ref,content)=>{
+  const batch=sourceBatch(store,call,files,source,warning||fileWarning,lines.length?0:1,(ref,content)=>{
     results.push(...sourceDefinitions(ref,content,name));
   });
-  return Object.assign(batch,{hint,results,warning});
+  return Object.assign(batch,{hint,results});
 }
 
 export async function rustClassPlan(store:SourceStore,ref:Ref,owner:string){
   const root=rustSourceRoot(ref.path),name=owner.split("::").at(-1)!;
   const prefix=modulePath(ref.path)?.split("::")[0];
   if(!prefix||!owner.startsWith(prefix+"::")||!/^\w+$/.test(name))throw Error("无法确认所属 crate。");
-  const map=store.local?.mapping(ref.repo),internal=ref.repo.startsWith("local:");
-  if(internal&&!map)throw Error("请先绑定本机 Git 仓库。");
-  let paths:string[]|undefined,source="本地 Git",warning="";
-  if(map){
-    try{paths=await gitDefinitionFiles(ref,map,name,"type");}
-    catch(e){if(internal||!map.fallback)throw e;}
-  }
-  if(!paths){
-    source="GitHub";
-    ({paths,warning}=await githubTree(ref));
-  }
+  const {paths,source,warning}=await searchFiles(store,ref,name,"type");
   const dir=root+"/"+owner.split("::").slice(1,-1).join("/");
   const rank=(path:string)=>path===dir+".rs"||path===dir+"/mod.rs"?0:path.startsWith(dir+"/")?1:2;
   const files=paths.filter(path=>path!==ref.path&&path.endsWith(".rs")&&rustSourceRoot(path)===root)
     .sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
   const results:{ref:Ref;label:string;methods:string[]}[]=[];
-  const batch=sourceBatch(store,ref,files,source,0,(file,lines)=>{
+  const batch=sourceBatch(store,ref,files,source,warning,0,(file,lines)=>{
     if(!lines.some(line=>line.includes(name)))return;
     const group=rustClasses(lines,fileRange(file,1,lines.length)).find(g=>g.name===owner);
     for(const part of group?.parts??[]){
@@ -216,12 +209,12 @@ export async function rustClassPlan(store:SourceStore,ref:Ref,owner:string){
       results.push({ref:part.ref,label:part.label,methods});
     }
   });
-  return Object.assign(batch,{results,warning});
+  return Object.assign(batch,{results});
 }
 
-function sourceBatch(store:SourceStore,call:Ref,files:string[],source:string,failed:number,collect:(ref:Ref,lines:string[])=>void){
+function sourceBatch(store:SourceStore,call:Ref,files:string[],source:string,warning:string,failed:number,collect:(ref:Ref,lines:string[])=>void){
   let done=0;
-  return {source,total:files.length,get done(){return done;},get failed(){return failed;},
+  return {source,total:files.length,get warning(){return warning;},get done(){return done;},get failed(){return failed;},
     async more(active:()=>boolean,progress:()=>void){
       let next=done;
       const limit=Math.min(files.length,done+(source==="GitHub"?24:64));
@@ -229,7 +222,7 @@ function sourceBatch(store:SourceStore,call:Ref,files:string[],source:string,fai
         while(next<limit && active()){
           const ref=sourceFile(call,files[next++]);
           if(ref)try{
-            const content=await store.get(ref);
+            const content=await store.get(ref,true,info=>{warning||=info.warning;});
             if(!active())return;
             collect(ref,content);
           }catch{failed++;}

@@ -254,10 +254,10 @@ export class RustMembersModal extends CodeOutlineModal{
         const owner=(await this.inspect(e)).owner;
         if(!owner)throw Error("无法确认类型，请粘贴实现的永久链接。");
         plan??=await rustClassPlan(this.ctx.store,e.ref,owner);
-        await plan.more(()=>this.live,()=>show("已检查 "+plan!.done+"/"+plan!.total+" 个文件"));
+        await plan.more(()=>this.live,()=>show(plan!.source+" · 已检查 "+plan!.done+"/"+plan!.total+" 个文件"));
         for(const h of plan.results)this.button(review,h.label+" · "+h.ref.path+" "+label(h.ref),()=>range(h.ref));
         more.textContent=plan.done<plan.total?"继续查找":"查看跨文件实现";
-        show("找到 "+plan.results.length+" 段 · "+plan.failed+" 个路径读取失败。"+plan.warning);
+        show(plan.source+" · 找到 "+plan.results.length+" 段 · "+plan.failed+" 个路径读取失败。"+plan.warning);
       },"co-rust-other");
     }
     reset();search();

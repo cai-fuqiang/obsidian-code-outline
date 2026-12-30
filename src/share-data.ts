@@ -120,9 +120,10 @@ export async function generate(selection:Selection,meta:{title:string;intro:stri
   for(const [key,{refs,names}] of groups){
     const r=refs[0],parts=union(refs);
     ranges.set(key,parts);
-    if(r.repo.startsWith("local:")||store.local?.mapping(r.repo))local.push(r.repo+" / "+r.path);
+    let mapped=r.repo.startsWith("local:")||!!store.local?.mapping(r.repo);
     try{
-      const file=await store.get(r,false);
+      const file=await store.get(r,false,info=>{mapped||=info.mapped;});
+      if(mapped)local.push(r.repo+" / "+r.path);
       const segments=parts.map(({start,end})=>{
         if(end>file.length)throw Error("超出文件范围 L"+end);
         const lines=file.slice(start-1,end);

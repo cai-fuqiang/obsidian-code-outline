@@ -1,5 +1,5 @@
 import {hasControlCharacter} from "./text-validation";
-import {gitSource,type LocalGit} from "./local-git";
+import {gitSource,type LocalGit,type Mapping} from "./local-git";
 import { requestUrl } from "obsidian";
 
 export type Ref = { repo: string; sha: string; path: string; start: number; end: number; url: string };
@@ -79,6 +79,8 @@ function splitSource(text: string): string[] {
 }
 
 const SOURCE_DB_VERSION = 1;
+type Origin={source:"本地 Git"|"GitHub";warning:string;mapped:boolean};
+const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 export class SourceStore {
   local?:LocalGit;
@@ -137,12 +139,12 @@ export class SourceStore {
   }
 
   // Navigation can inspect already-read files, without invoking Git or HTTP.
-  private localCache=new Map<string,{lines:string[];size:number}>();
+  private localCache=new Map<string,{root:string;lines:string[];size:number}>();
   private cacheKey(ref:Ref){return ref.repo.toLowerCase()+"/"+ref.sha+"/"+ref.path;}
   // One key scan bounds IndexedDB reads by cache size even in a large vault.
   async cachedKeys(){
     const db=await this.open();
-    const keys=new Set([...this.localCache.keys(),...this.memory.keys()]);
+    const keys=new Set(this.memory.keys());
     if(db)await new Promise<void>(resolve=>{
       try{
         const req=db.transaction("files","readonly").objectStore("files").getAllKeys();
@@ -150,39 +152,60 @@ export class SourceStore {
         req.onerror=()=>resolve();
       }catch{resolve();}
     });
-    return (ref:Ref)=>keys.has(this.cacheKey(ref));
+    return (ref:Ref)=>{
+      const key=this.cacheKey(ref);
+      if(!this.localCache.has(key)&&!keys.has(key))return false;
+      const map=this.local?.mapping(ref.repo);
+      return map?this.localCache.get(key)?.root===map.root:!ref.repo.startsWith("local:")&&keys.has(key);
+    };
   }
   async cached(ref:Ref){
     const key=this.cacheKey(ref);
-    const local=this.localCache.get(key);
-    if(local)return local.lines;
+    const map=this.local?.mapping(ref.repo),local=this.localCache.get(key);
+    if(map)return local?.root===map.root?local.lines:undefined;
     if(ref.repo.startsWith("local:"))return;
     const text=this.memory.get(key)??await this.read(key);
     return text===undefined?undefined:splitSource(text);
   }
 
-  async get(ref: Ref, checkRange=true): Promise<string[]> {
+  // File contents and repository searches share the same boundary. An empty
+  // local result is definitive. Only a failed operation can trigger fallback.
+  async fromSource<T>(ref:Ref,local:(map:Mapping)=>Promise<T>,github:()=>Promise<T>):Promise<Origin & {value:T}> {
+    const generation=this.generation;
     const internal=ref.repo.startsWith("local:")||ref.url.startsWith("co-git://");
-    const map=this.local?.mapping(ref.repo);
+    const map=await this.local?.resolve(ref.repo);
+    if(generation!==this.generation)throw Error("源码读取已取消。");
     if(internal&&!map)throw Error("内部仓库未绑定，请配置本机 Git 仓库。");
+    let warning="";
     if(map){
-      let lines:string[]|undefined;
-      try{lines=splitSource((await gitSource(ref,map)).data);}
-      catch(e){if(internal||!map.fallback)throw e;}
-      if(lines){
-        if(checkRange&&!snippet(lines,ref).length)throw Error("链接行号超出本地提交中的文件范围。");
-        const key=this.cacheKey(ref);
-        this.localCache.delete(key);
-        this.localCache.set(key,{lines,size:lines.reduce((sum,row)=>sum+row.length+1,0)});
-        let size=0,count=0;
-        for(const [id,file] of [...this.localCache].reverse()){
-          size+=file.size;
-          if(size>MAX_CHARS||++count>MAX_ENTRIES)this.localCache.delete(id);
-        }
-        return lines;
+      try{return {value:await local(map),source:"本地 Git",warning,mapped:true};}
+      catch(error){
+        if(internal||!map.fallback||generation!==this.generation)throw error;
+        warning="本地 Git 读取失败（"+message(error)+"），已回退 GitHub。";
       }
     }
-    return this.remote(ref);
+    try{return {value:await github(),source:"GitHub",warning,mapped:!!map};}
+    catch(error){if(warning)throw Error(warning+message(error));throw error;}
+  }
+
+  async get(ref:Ref,checkRange=true,origin?:(info:Origin)=>void):Promise<string[]> {
+    const generation=this.generation;
+    const {value:lines,...info}=await this.fromSource(ref,async map=>{
+      const {data}=await gitSource(ref,map);
+      const lines=splitSource(data),key=this.cacheKey(ref);
+      if(generation!==this.generation)return lines;
+      this.localCache.delete(key);
+      this.localCache.set(key,{root:map.root,lines,size:data.length});
+      let size=0,count=0;
+      for(const [id,file] of [...this.localCache].reverse()){
+        size+=file.size;
+        if(size>MAX_CHARS||++count>MAX_ENTRIES)this.localCache.delete(id);
+      }
+      return lines;
+    },()=>this.remote(ref));
+    if(info.source==="本地 Git"&&checkRange&&!snippet(lines,ref).length)throw Error("链接行号超出本地提交中的文件范围。");
+    origin?.(info);
+    return lines;
   }
 
   private async remote(ref:Ref):Promise<string[]> {
@@ -195,6 +218,7 @@ export class SourceStore {
       job = (async () => {
         let content = await this.read(key);
         if (content === undefined) {
+          if(generation!==this.generation)throw Error("源码读取已取消。");
           content = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
           if (generation === this.generation) await this.save(key, content);
         }

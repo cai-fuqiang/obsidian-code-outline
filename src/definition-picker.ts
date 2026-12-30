@@ -38,7 +38,7 @@ export function definitionPicker(root:HTMLElement,store:SourceStore,call:Entry,
     generation++;list.empty();more.hidden=true;
     const local=store.local?.mapping(call.ref.repo);
     status.textContent=call.ref.repo+" · "+call.ref.sha.slice(0,8)+" · "+
-      (local?local.fallback?"优先本地 Git，允许回退 GitHub":"仅本地 Git":call.ref.repo.startsWith("local:")?"请绑定本机 Git 仓库":"GitHub · 可在「配置本机 Git 仓库与编辑器」绑定本地目录");
+      (local?local.fallback?"优先本地 Git，允许回退 GitHub":"仅本地 Git":call.ref.repo.startsWith("local:")?"请绑定本机 Git 仓库":"优先检查本机 Git 绑定，未匹配时使用 GitHub");
   };
   reset();
   query.oninput=filter.oninput=reset;
