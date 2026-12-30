@@ -100,6 +100,15 @@ export class LocalGit {
     writeState(window.localStorage,this.key,JSON.stringify(config));
     this.remotes.clear();
   }
+  async bind(repo:string,dir:string,fallback:boolean,active=()=>true){
+    const name=repo.trim().toLowerCase();
+    const root=await verifyRepo(name,dir.trim());
+    if(!active())return false;
+    const config=this.config();
+    config.repos[name]={root,fallback:fallback&&!name.startsWith("local:")};
+    this.save(config);
+    return true;
+  }
   // Cache-only callers must not start Git. Direct bindings always win.
   mapping(repo:string):Mapping|undefined{
     const key=repo.toLowerCase(),{repos}=this.config();
@@ -161,9 +170,8 @@ export class GitSettings extends CodeOutlineModal {
     const dir=input("工作树根目录","绝对路径");
     const fallback=el.createEl("label",{text:"仅公开仓库允许回退到 GitHub（可能上传路径和提交号）"}).createEl("input",{type:"checkbox"});
     action(el,"验证并绑定",async()=>{
-      const name=repo.value.trim().toLowerCase(),allow=fallback.checked&&!name.startsWith("local:");
-      const root=await verifyRepo(name,dir.value.trim());
-      config.repos[name]={root,fallback:allow};this.local.save(config);this.onOpen();
+      await this.local.bind(repo.value,dir.value,fallback.checked);
+      this.onOpen();
     });
     for(const [name,map] of Object.entries(config.repos)){
       const row=el.createDiv("co-git-row");

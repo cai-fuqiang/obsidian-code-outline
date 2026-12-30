@@ -8,6 +8,7 @@ import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
 import {classEditor} from "./class-editor";
+import {gitBinding} from "./git-binding";
 import {legacyRustName} from "./rust-titles";
 import {rustSuggestion,type ClassDraft} from "./rust-class";
 import {structureEditor} from "./structure-editor";
@@ -89,6 +90,16 @@ export class OutlineModal extends CodeOutlineModal {
     const url = field("源码永久链接 · 从一行开始",source).createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
+    const repo=()=>parseRef(url.value.trim())?.repo;
+    const binding=this.store.local&&gitBinding(source,this.store.local,repo,()=>{
+      if(!this.alive||form.inert)return false;
+      if(!preview.querySelector<HTMLInputElement>(".co-line-input")?.value.trim())return true;
+      new Notice("请先保存或取消行批注，再更改本地目录。");
+      return false;
+    },()=>{
+      this.previewUrl="";
+      updatePreview();
+    });
     const preview = source.createDiv({ cls: "co-form-preview" });
     const title = field(this.newBlock ? "节点标题" : "标题").createEl("input", { type: "text" });
     title.value = this.initial.title || "";
@@ -357,6 +368,7 @@ export class OutlineModal extends CodeOutlineModal {
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
+      void binding?.(ref?.repo);
       checkDuplicates();
       review(ref);
       if ((ref?.url || "") === this.previewUrl) return;
@@ -412,6 +424,7 @@ export class OutlineModal extends CodeOutlineModal {
       });
     };
     url.addEventListener("input", () => {
+      void binding?.(repo());
       if (!this.manualTitle) title.value = "";
       if (this.timer) window.clearTimeout(this.timer);
       this.timer = window.setTimeout(updatePreview, 300);

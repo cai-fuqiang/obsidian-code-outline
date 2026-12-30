@@ -16,6 +16,75 @@ function fixture(t){
   local.config=()=>({session:"test",repos:{"demo/repo":map,"local:team/core":map}});
   return {root,git,write,old,sha,ref,local,map};
 }
+function archiveDialog(t){
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage"),data=new Map();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{
+    getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)
+  }});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  const {p,docs}=require("./reference-fixture.cjs").setup(t);
+  const requests=t.mock.method(host,"requestUrl",async()=>({status:403}));
+  const q=s=>document.querySelector(".co-node-editor "+s);
+  return {p,docs,q,requests};
+}
+test("archive binds the current Git repo inline, recovers a failed preview and preserves the draft",async t=>{
+  const {root,ref}=fixture(t),{p,docs,q,requests}=archiveDialog(t);
+  const before=[...docs],file=ref();
+  p.archiveOnly(undefined,{ref:file,note:"保留简注",title:"手写标题"});
+  await tick();
+  assert.match(q(".co-binding-path").textContent,/未绑定.*demo\/repo/);
+  assert.match(q(".co-form-preview").textContent,/403/);
+  const calls=requests.mock.callCount();
+  q(".co-binding-edit").click();
+  q(".co-binding-dir").value="relative";
+  await q(".co-binding-save").onclick();
+  assert.match(q(".co-binding-error").textContent,/绝对路径/);
+  assert.equal(p.store.local.mapping(file.repo),undefined);
+  q(".co-binding-dir").value=root;
+  await q(".co-binding-save").onclick();
+  for(let i=0;i<500&&(!q(".co-source-origin")||q(".co-archive-info").textContent.includes("正在定位"));i++)await tick();
+  const real=fs.realpathSync(root);
+  assert.deepEqual(new api.LocalGit(p.app).mapping(file.repo),{root:real,fallback:false});
+  assert.equal(q(".co-binding-path").textContent,real);
+  assert.ok(q(".co-binding-editor").hidden);
+  assert.equal(q(".co-source-origin").textContent,"本地 Git");
+  assert.match(q(".co-preview-code").textContent,/new/);
+  assert.match(q(".co-archive-info").textContent,/Code\/repo\/src\/file\.c\.md/);
+  assert.doesNotMatch(q(".co-archive-info").textContent,/无源码缓存/);
+  assert.equal(q(".co-editor-source input").value,file.url);
+  assert.equal(q(".co-editor-fields input").value,"手写标题");
+  assert.equal(q('input[placeholder*="重点"]').value,"保留简注");
+  assert.equal(requests.mock.callCount(),calls);
+  q(".co-binding-edit").click();
+  assert.equal(q(".co-binding-dir").value,real);
+  q(".co-binding-fallback input").checked=true;
+  await q(".co-binding-save").onclick();
+  assert.equal(p.store.local.mapping(file.repo).fallback,true);
+  assert.deepEqual([...docs],before);
+});
+test("changing links during verification drops the old binding and internal links stay local",async t=>{
+  const {root,ref,git,sha}=fixture(t),{p,q,requests}=archiveDialog(t);
+  git("config","--local","codeoutline.id","team/core");
+  p.archiveOnly(undefined,{ref:ref()});await tick();
+  q(".co-binding-edit").click();
+  q(".co-binding-dir").value=root;
+  const validating=q(".co-binding-save").onclick();
+  const url=q(".co-editor-source input");
+  url.value=ref(sha,"2","co-git://team/core").url;
+  url.dispatchEvent(new window.Event("input"));
+  await validating;
+  assert.equal(p.store.local.mapping("demo/repo"),undefined);
+  assert.match(q(".co-binding-path").textContent,/local:team\/core/);
+  const calls=requests.mock.callCount();
+  q(".co-binding-edit").click();
+  assert.ok(q(".co-binding-fallback").hidden);
+  q(".co-binding-dir").value=root;
+  await q(".co-binding-save").onclick();
+  for(let i=0;i<500&&!q(".co-source-origin");i++)await tick();
+  assert.equal(q(".co-source-origin").textContent,"本地 Git");
+  assert.equal(p.store.local.mapping("local:team/core").fallback,false);
+  assert.equal(requests.mock.callCount(),calls);
+});
 test("pinned Git reads ignore cache, HEAD, dirty files and Git replacements, fallback is explicit",async t=>{
   const {root,git,write,old,sha,ref,local,map}=fixture(t);
   let requests=0;
@@ -61,6 +130,7 @@ test("preview, class search, function lookup and editor use a verified second re
   type.value="class";type.dispatchEvent(new window.Event("change",{bubbles:true}));
   for(let i=0;i<500&&!document.querySelector(".co-class-related button");i++)await tick();
   assert.equal(document.querySelector(".co-source-origin")?.textContent,"本地 Git");
+  assert.equal(document.querySelector(".co-binding-path").textContent,map.root);
   assert.match(document.querySelector(".co-preview-code").textContent,/struct Vm/);
   await document.querySelector(".co-class-related button").onclick();
   assert.match(document.querySelector(".co-class-results").textContent,/impl Vm.*start.rs.*start\(\)/);

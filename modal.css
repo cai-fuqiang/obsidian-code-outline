@@ -336,6 +336,18 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-editor-body {display:grid;grid-template-columns:1.12fr 1fr;min-height:0;flex:1;gap:1.15em}
 .co-editor-fields,.co-editor-source {min-width:0;min-height:0;overflow:auto;padding:0 5px .8em;overscroll-behavior:contain}
 .co-editor-source {display:flex;flex-direction:column}
+.co-git-binding {flex:none;margin-top:.65em;font-size:.9em}
+.co-binding-row,.co-binding-actions {display:flex;align-items:center;gap:.65em}
+.co-binding-row > :first-child {flex:none;font-weight:550}
+.co-binding-path {flex:1;min-width:0;overflow-wrap:anywhere;user-select:text;color:var(--co-mut)}
+.co-git-binding button {height:auto;padding:.35em .65em;box-shadow:none;font:inherit;cursor:pointer}
+.co-git-binding .co-binding-edit {flex:none;background:none;color:var(--co-purple)}
+.co-git-binding .co-binding-edit:hover {background:var(--co-tint)}
+.co-binding-editor {padding:.75em;margin-top:.35em;background:var(--co-sub);border:1px solid var(--co-line);border-radius:7px}
+.co-modal .co-binding-editor label {margin:0 0 .6em;font-size:1em;overflow-wrap:anywhere}
+.co-modal label.co-binding-fallback {flex-direction:row;align-items:center;font-weight:400;color:var(--co-mut)}
+.co-binding-error:not(:empty) {color:var(--text-error);margin-bottom:.5em;overflow-wrap:anywhere}
+.co-git-binding .co-binding-save {color:var(--text-on-accent);background:var(--interactive-accent)}
 .co-editor-source .co-form-preview {flex:1;min-height:12em;display:flex;flex-direction:column}
 .co-editor-source .co-form-preview:empty {display:none}
 .co-editor-source .co-preview {margin:0;display:flex;flex-direction:column;max-height:100%;overflow:auto}

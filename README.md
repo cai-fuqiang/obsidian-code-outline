@@ -1,4 +1,4 @@
-# Code Outline 1.12.1
+# Code Outline 1.12.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -37,6 +37,8 @@ The reader starts at full width. Click **浮动大纲** or bind **切换浮动�
 Right-click a Rust type or method and choose **Rust 成员与归属** to check a range, reuse an existing block or find missing implementations. Save a new definition in its source file's archive, then confirm the block link in the original note. When the receiver cannot be resolved, record your reason for a manual association. A known conflict blocks the link. Use **批量建议** to review multiple candidates, or **检查成员归属** to inspect and repair existing links. Right-click a plain Rust node and choose **识别并转换 Rust 节点…** to convert it in place.
 
 Each reference stores the repository, commit, file path and line range. Click the line range to expand the source. Select a smaller range to add a child note. You can keep a short explanation next to the code and put longer Markdown notes in the detail editor.
+
+To use a local checkout, paste a permalink in **按源码归档**. On the **本地目录** row, click **配置**, enter the absolute path to the Git working tree root and click **验证并绑定**. The preview refreshes automatically. This row shows the current path and lets you change it with **更改**. The binding applies to this vault on this device.
 
 For Rust, paste a permalink and choose **Rust class**. From a single line you can select the enclosing declaration or implementation. Review the fields and methods by block, then save. Each child keeps its own source range. For methods sharing a line, select the qualified names in the Class preview. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
 
