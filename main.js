@@ -11596,8 +11596,15 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
         if (options.actions) {
           const current = { path, entry: e };
           const action = options.actions.original;
-          if (action && n === node) tool("arrow-up-right", "进入定义", () => action(current, "read"));
-          if (action) tool("pencil", "编辑原分析", () => action(current, "edit"));
+          if (action) {
+            if (shared) tool("arrow-up-right", "进入定义", () => action(current, "read"));
+            else {
+              const book = tool("book-open", n === node ? "进入定义" : "进入函数阅读", () => action(current, "source"), actions);
+              book.addClass("co-inline-read");
+              book.title = "进入函数阅读 · " + e.ref.path + " " + label(e.ref);
+            }
+            tool("pencil", "编辑原分析", () => action(current, "edit"));
+          }
           const via = entry.kind === "call" && !expected ? { call: { path: from, entry }, definition: { path, entry: node.entry } } : void 0;
           const pick = tools.createSpan("co-inline-pick");
           dispose.push(options.actions.basket.subscribe(basketCheck(pick, options.actions, current, via)));
@@ -25992,6 +25999,9 @@ var FunctionReader = class extends CodeOutlineModal {
     this.ahead = [];
     this.trail.push({ ...this.frame(), restoreList });
     this.switchRoot(dest);
+    this.focusSource(focus, line2);
+  }
+  focusSource(focus, line2) {
     this.accessLine = line2;
     this.locate(focus, void 0, false);
     this.actions.visited?.(this.view, focus);
@@ -27058,8 +27068,29 @@ var SharedReader = class extends CodeOutlineModal {
 function createReading(ctx) {
   function original(node, action) {
     if (action === "read") return void openIndexed(node, ctx.reader?.view, ctx.reader).catch((e) => new import_obsidian50.Notice(String(e)));
-    void resolveIndexedNode(ctx.app, node.path, node.entry.id, ctx.reader?.view).then((dest) => {
+    const reader = ctx.reader;
+    const valid2 = action === "source" ? reader?.navigationGuard() : void 0;
+    void resolveIndexedNode(ctx.app, node.path, node.entry.id, reader?.view).then((dest) => {
       if (node.shared || dest.entry.ref.url !== node.entry.ref.url) throw Error("目标已变化，请重新展开。");
+      if (action === "source") {
+        if (reader !== ctx.reader || valid2 && !valid2()) return;
+        const { view, entry } = dest;
+        if (entry.kind !== node.entry.kind || entry.rustMethod !== node.entry.rustMethod || entry.unsafeMetadata)
+          throw Error("目标已变化，请重新展开。");
+        let owner = entry;
+        if (entry.kind !== "function") {
+          const tree = ctx.tree(view);
+          for (let p = tree.byId.get(entry.id)?.parent; p; p = p.parent) {
+            if (p.entry.kind !== "function" || !contains(p.entry.ref, entry.ref)) continue;
+            checkBlockId(tree.text, node.path, p.entry.id);
+            owner = p.entry;
+            break;
+          }
+        }
+        if (reader) reader.openAccess({ view, entry: owner }, entry, entry.ref.start);
+        else read2(view, owner).focusSource(entry, entry.ref.start);
+        return;
+      }
       if (action === "edit") ctx.edit(dest.view, dest.entry);
       else ctx.linkDefinition(dest.view, dest.entry);
     }).catch((e) => new import_obsidian50.Notice(String(e)));
