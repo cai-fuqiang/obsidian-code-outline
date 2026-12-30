@@ -127,7 +127,7 @@ export class ExcerptBasket extends Excerpt {
   dispose(){this.listeners.clear();}
 }
 
-export type BasketControls={original?:(node:IndexedNode,action:"read"|"edit"|"link")=>void;basket:ExcerptBasket;open:(focus?:Choice)=>void};
+export type BasketControls={original?:(node:IndexedNode,action:"read"|"source"|"edit"|"link")=>void;basket:ExcerptBasket;open:(focus?:Choice)=>void};
 export function bindBasket(button:HTMLButtonElement,basket:ExcerptBasket){
   const badge=button.createSpan({cls:"co-basket-count",attr:{"aria-live":"polite"}});
   return basket.subscribe(()=>{

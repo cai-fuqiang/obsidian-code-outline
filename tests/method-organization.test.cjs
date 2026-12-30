@@ -139,6 +139,43 @@ test("same-name calls share a row with the linked definition without losing cont
  assert.equal(site.querySelector(".co-inline-item"),null);
  assert.equal(tree().text,doc);
 });
+test("the inline book reads the caller around the clicked line and keeps the definition separate",async t=>{
+ const doc=[node(0,"root","start()","1-L3"),
+   node(1,"site","MachineState::save()",2,"call","[[State#^co-save|函数定义]]")].join("\n");
+ const target=[node(0,"save","MachineState::save()","6-L8"),
+   node(1,"flow","if enabled",7,"flow"),
+   node(2,"inner","Device::flush()",7,"call","[[#^co-flush|函数定义]]"),
+   "",node(0,"flush","Device::flush()","12-L14")].join("\n");
+ const {p,view,tree}=setup(t,doc,{"State.md":target});
+ const other=mount(target,p.extension,"State.md");t.after(()=>other.destroy());
+ p.app.workspace.getLeavesOfType().push({view:{file:{path:"State.md"},editor:{cm:other},getMode:()=>"source"}});
+ const expand=async root=>{
+   q(".co-inline-toggle",root).click();await tick();
+   const row=q('[data-definition-id="co-inner"] .co-inline-row',root);
+   q(".co-inline-toggle",row).click();await tick();
+   const book=q(':scope > .co-inline-actions > .co-inline-read',row);
+   assert.equal(book.dataset.icon,"book-open");
+   assert.equal(book.getAttribute("aria-label"),"进入函数阅读");
+   assert(q(".co-inline-summary [aria-label=进入定义]",row));
+   book.click();await tick();await tick();
+ };
+ const check=()=>{
+   assert.equal(p.reader.view,other);
+   assert.equal(p.reader.root.id,"co-save");
+   assert.equal(p.reader.currentEntry().id,"co-inner");
+   assert.deepEqual([...document.querySelectorAll(".co-reader-source .co-preview-row")].map(r=>r.dataset.line),["6","7","8"]);
+   assert.equal(q(".co-reader-source .co-target").dataset.line,"7");
+ };
+ await expand(q('[data-co-id="co-site"]',view.dom));check();
+ p.reader.close();
+ p.read(view,tree().byId.get("co-root").entry);await tick();
+ const reader=p.reader;
+ await expand(q(".co-reader-list"));check();
+ assert.equal(p.reader,reader);
+ q('.co-reader [title="后退"]').click();await tick();
+ assert.equal(p.reader.root.id,"co-root");
+ assert.equal(tree().text,doc);assert.equal(other.state.doc.toString(),target);
+});
 test("annotated definitions keep separate rows and compact nested calls consume one level",async t=>{
  const {view,preview,apply}=setup(t);
  await preview();await apply();

@@ -381,9 +381,11 @@
 .co-inline-actions button {padding:.2em .26em;color:var(--co-soft);font-size:.88em}
 .co-inline-actions button:is(:hover,[aria-expanded=true]) {color:var(--co-purple);background:var(--co-tint)}
 .co-inline-actions input.co-excerpt-check {margin:0 .2em;cursor:pointer}
+.co-inline-actions button.co-inline-read {color:var(--co-mut)}
+.co-inline-row:is(:hover,:focus-within,.co-open) button.co-inline-read {color:var(--co-purple)}
 .co-inline-actions button.co-inline-link {
   font-size:.87em;color:var(--co-mut);white-space:nowrap;font-variant-numeric:tabular-nums;
-  padding:.2em 2.3em .2em .38em;min-width:8em;justify-content:flex-end;
+  padding:.2em 2.3em .2em .38em;min-width:7em;justify-content:flex-end;
 }
 /* Reveal editing controls from the line number, without moving the title or notes. */
 @media (hover:hover) {

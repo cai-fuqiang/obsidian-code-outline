@@ -1,4 +1,4 @@
-# Code Outline 1.14.1
+# Code Outline 1.14.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -54,7 +54,7 @@ Rust definitions use qualified titles in Markdown. Compact outlines show `save()
 
 Use **按所属 Class 整理 Rust 方法** to group nested method definitions in the current note by their Rust implementation. Preview the destination for each type, then confirm to move the selected subtrees to an existing class in the vault or a new one in this note. Duplicates are skipped by default. When a call cannot be identified, a definition reference preserves the reading position.
 
-Click the chevron beside a linked call in Live Preview, source annotations or the reader to expand the definition in place. When a call and its definition share a row, click the function name for the call site, **定义** or the destination filename for the definition source, and the adjacent line range for the original node. Use regular undo for a single note or **恢复上次跨笔记转移** for the latest multi-note operation in the current session.
+Click the chevron beside a linked call in Live Preview, source annotations or the reader to expand the definition in place. Click the book beside an expanded child’s line number to read the enclosing function with the selected line highlighted. When a call and its definition share a row, click the function name for the call site, **定义** or the destination filename for the definition source, and the adjacent line range for the original node. Use regular undo for a single note or **恢复上次跨笔记转移** for the latest multi-note operation in the current session.
 
 Use **保存并继续** to keep inserting links or to keep archiving without links. Each archive belongs to one repository and source path. Keep calls and branches under their function. Use a link, card or flow step to show them in a topic. The [advanced exercises](examples/advanced/README.md) cover field access, type graphs and conditional calls in a separate practice vault.
 

@@ -596,6 +596,10 @@ export class FunctionReader extends CodeOutlineModal {
     this.ahead=[];
     this.trail.push({...this.frame(),restoreList});
     this.switchRoot(dest);
+    this.focusSource(focus,line);
+  }
+
+  focusSource(focus:Entry,line?:number) {
     this.accessLine=line;
     this.locate(focus,undefined,false);
     this.actions.visited?.(this.view,focus);

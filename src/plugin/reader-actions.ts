@@ -24,10 +24,32 @@ type Context = Pick<CodeOutlinePlugin,
   "tree" | "writes">;
 
 export function createReading(ctx: Context) {
-  function original(node:IndexedNode,action:"read"|"edit"|"link"){
+  function original(node:IndexedNode,action:"read"|"source"|"edit"|"link"){
     if(action==="read")return void openIndexed(node,ctx.reader?.view,ctx.reader).catch(e=>new Notice(String(e)));
-    void resolveIndexedNode(ctx.app,node.path,node.entry.id,ctx.reader?.view).then(dest=>{
+    const reader=ctx.reader;
+    const valid=action==="source"?reader?.navigationGuard():undefined;
+    void resolveIndexedNode(ctx.app,node.path,node.entry.id,reader?.view).then(dest=>{
       if(node.shared||dest.entry.ref.url!==node.entry.ref.url)throw Error("目标已变化，请重新展开。");
+      if(action==="source"){
+        if(reader!==ctx.reader||valid&&!valid())return;
+        const {view,entry}=dest;
+        if(entry.kind!==node.entry.kind||entry.rustMethod!==node.entry.rustMethod||entry.unsafeMetadata)
+          throw Error("目标已变化，请重新展开。");
+        // The book beside a call reads its caller, even when the callee is expanded.
+        let owner=entry;
+        if(entry.kind!=="function"){
+          const tree=ctx.tree(view);
+          for(let p=tree.byId.get(entry.id)?.parent;p;p=p.parent){
+            if(p.entry.kind!=="function"||!contains(p.entry.ref,entry.ref))continue;
+            checkBlockId(tree.text,node.path,p.entry.id);
+            owner=p.entry;
+            break;
+          }
+        }
+        if(reader)reader.openAccess({view,entry:owner},entry,entry.ref.start);
+        else read(view,owner).focusSource(entry,entry.ref.start);
+        return;
+      }
       if(action==="edit")ctx.edit(dest.view,dest.entry);
       else ctx.linkDefinition(dest.view,dest.entry);
     }).catch(e=>new Notice(String(e)));

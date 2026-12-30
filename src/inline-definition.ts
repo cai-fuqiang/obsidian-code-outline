@@ -265,8 +265,15 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         if(options.actions){
           const current={path,entry:e};
           const action=options.actions.original;
-          if(action&&n===node)tool("arrow-up-right","进入定义",()=>action(current,"read"));
-          if(action)tool("pencil","编辑原分析",()=>action(current,"edit"));
+          if(action){
+            if(shared)tool("arrow-up-right","进入定义",()=>action(current,"read"));
+            else {
+              const book=tool("book-open",n===node?"进入定义":"进入函数阅读",()=>action(current,"source"),actions);
+              book.addClass("co-inline-read");
+              book.title="进入函数阅读 · "+e.ref.path+" "+label(e.ref);
+            }
+            tool("pencil","编辑原分析",()=>action(current,"edit"));
+          }
           const via=entry.kind==="call"&&!expected?{call:{path:from,entry},definition:{path,entry:node.entry}}:undefined;
           const pick=tools.createSpan("co-inline-pick");
           dispose.push(options.actions.basket.subscribe(basketCheck(pick,options.actions,current,via)));
