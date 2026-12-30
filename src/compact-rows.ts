@@ -31,7 +31,7 @@ function bodyId(site:Entry,child?:Row){
     return body.id;
 }
 
-function plain(entry:Entry){
+export function plain(entry:Entry){
   if(!entry.kind)return false;
   const style=kinds[entry.kind];
   return !entry.status&&!entry.detail&&!entry.lineNotes.size&&!entry.unknownMetadata.length&&
