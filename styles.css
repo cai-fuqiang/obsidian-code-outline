@@ -1032,7 +1032,7 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-modal .co-index-results[hidden] {display:none}
 .co-modal .co-link-location {height:auto;white-space:normal;overflow-wrap:anywhere;text-align:start;justify-content:flex-start;flex:1;min-height:2.4em}
 .co-broken-links .co-index-result-row {align-items:center;gap:.6em}
-.co-definition-match {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
+.co-definition-match, .co-modal .co-repo-reuse {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
 
 /* Reading map: compact local index and direct call neighbourhood. */
 .co-reading-map {container-type:inline-size}
