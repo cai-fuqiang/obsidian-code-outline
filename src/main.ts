@@ -80,7 +80,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.basket = new ExcerptBasket(this.app);
     this.refs = new ReferenceView(this.app, this.index, this.store,
       () => this.basket, () => this.noteRevision, (node, view) => this.openIndexed(node, view),
-      (path, block, view) => this.sharing.open(flowOrigin(path, block), view),done=>this.archiveOnly(undefined,{},done));
+      (path, block, view) => this.sharing.open(flowOrigin(path, block), view),sequence=>this.archiveOnly(undefined,{},undefined,sequence));
     this.transfers = new TransferService(this.app);
     this.library = new KnowledgeLibrary(this.app, this.index, node => this.openIndexed(node),
       this.favorites, this.reading.visitEntry, () => this.compose());

@@ -1,3 +1,4 @@
+import type {ArchiveSequence} from "./archive-service";
 import {IndexModal} from "./index-modal";
 import {matchLife,readLife} from "./lifecycle";
 import type {IndexedNode} from "./vault-index";
@@ -113,7 +114,7 @@ export class FlowEditModal extends CodeOutlineModal {
   private originalDoc;
   private path;
   constructor(private host:App,private view:EditorView,block:ReferenceBlock,private catalog:ReferenceCatalog,
-    private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void,private archive?:(done:(node:IndexedNode)=>void)=>void){
+    private index:VaultIndex,private basket:ExcerptBasket,private revision:()=>number,private closed:()=>void,private archive?:(sequence:ArchiveSequence)=>void){
     super(host);
     this.shouldRestoreSelection=false;
     this.originalDoc=view.state.doc;this.path=filePath(view);
@@ -211,8 +212,22 @@ export class FlowEditModal extends CodeOutlineModal {
           if(where==="replace"){draft.replace(i,node,target);changed(i);}
           else changed(draft.insert(i,where,referenceLink(node,target),node.entry.title,node));
         };
-        if(archive)this.archive?.(node=>{try{use(node);}catch(e){new Notice(String(e));}});
-        else new IndexModal(this.host,"搜索添加源码",()=>this.index.refresh(this.view),use).open();
+        if(archive){
+          let anchor=r;
+          this.archive?.({
+            check:()=>{
+              if(!this.live||this.busy||!rows.includes(anchor)||!this.view.dom.isConnected||
+                 this.view.state.readOnly||filePath(this.view)!==this.path||!this.view.state.doc.eq(this.originalDoc))
+                throw Error("流程已关闭、改变或插入位置失效，请重新打开。");
+            },
+            insert:node=>{
+              const target=this.index.target(node,this.path);
+              if(node.shared||!target)throw Error("无法确认来源，请选择原分析。");
+              const at=draft.insert(rows.indexOf(anchor),"after",referenceLink(node,target),node.entry.title,node);
+              anchor=rows[at];changed(at);
+            }
+          });
+        }else new IndexModal(this.host,"搜索添加源码",()=>this.index.refresh(this.view),use).open();
       };
       for(const [name,where] of [["前插","before"],["后插","after"],["子步骤","child"],["替换目标","replace"]] as const)
         add(tools,name,()=>pick(where));

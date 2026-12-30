@@ -4,7 +4,7 @@ const [input,dir,stage="B"]=process.argv.slice(2);
 const source=fs.readFileSync(input,"utf8");
 if(source.split("\n")[1682].trim()!=="return dentry;")throw Error("需要示例提交对应的 fs/namei.c");
 const store=new a.SourceStore(async()=>source),registry=a.emptyRegistry();
-const read=p=>fs.readFileSync("examples/"+p,"utf8");
+const read=p=>fs.readFileSync((p==="VFS-Call-Chain.md"||p==="VFS-Summary.md"?"tests/fixtures/mixed-vfs/":"examples/")+p,"utf8");
 const file="VFS-Call-Chain.md",md=read(file),flow=read("VFS-Summary.md"),walk=read("VFS-Path-Walk.md");
 const archive="Code/linux/fs/namei.c.md";
 const catalog=new a.ReferenceCatalog({},[...a.indexedEntries(file,md),...a.indexedEntries("Walk.md",walk),...a.indexedEntries(archive,read(archive))]);

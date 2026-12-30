@@ -1,6 +1,6 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {api,undo}=require("./host.cjs"),{setup,wait,ref}=require("./reference-fixture.cjs");
-const path="VFS-Call-Chain.md",doc=require("fs").readFileSync("examples/"+path,"utf8");
+const path="VFS-Call-Chain.md",doc=require("fs").readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8");
 function tree(text=doc){
  const nodes=api.parseEntries(text).map(entry=>({entry,path}));
  const catalog=new api.ReferenceCatalog({},nodes),get=id=>catalog.locate(path,"co-"+id);

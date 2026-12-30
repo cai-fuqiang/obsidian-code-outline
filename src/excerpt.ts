@@ -74,8 +74,8 @@ export class Excerpt {
   private positions=new Map<string,number>();
   private counts=new Map<string,number>();
   revision=0;
-  constructor(nodes:IndexedNode[]=[],notes:(string|undefined)[]=[]){
-    this.items=nodes.map((n,i)=>notes[i]?{...choice(n),canvasNote:notes[i]}:choice(n));
+  constructor(nodes:(IndexedNode&{via?:Arrival})[]=[],notes:(string|undefined)[]=[]){
+    this.items=nodes.map((n,i)=>notes[i]?{...choice(n,n.via),canvasNote:notes[i]}:choice(n,n.via));
     this.reindex();
   }
   protected reindex(){

@@ -1,10 +1,12 @@
 # 18 · 把目标定义和赋值依据一起送审
 
+使用[进阶示例](../../examples/advanced/README.md)，在独立练习库保留 Code 目录和两篇专题的相对位置。
+
 **怎样证明 ext4 使用了这个函数？** 先在编辑器收集两处位置，再回 Obsidian 核对。需要 [17 的本机联动](17-editors.md#可选联动)和检出 `adc218676eef25575469234709c2d87185ca223a` 的独立 Linux 工作树，至少有 `fs/namei.c` 与 `fs/ext4/namei.c`。沿用 17 的编辑器会话时，先用 `:cd /你的内核仓库绝对路径` 切到内核仓库根目录，执行 `:pwd` 核对。没有这个环境可只读 [06](06-conditions.md)。
 
 ## 从 L1732 设置起点
 
-1. **只在练习副本操作。** `VFS-Call-Chain` 已有三条。先从 L1732「源码关系」核对 ext4 的定义和赋值，把条件抄下，再解除这一条，保留函数定义，等文件保存。确保其他两条还在。
+1. **只在练习副本操作。** `Code/linux/fs/namei.c.md` 已有三条。先从 L1732「源码关系」核对 ext4 的定义和赋值，把条件抄下，再解除这一条，保留函数定义，等文件保存。确保其他两条还在。
 2. 编辑器打开 `:e fs/namei.c`。执行 `:1732CodeOutlineRelationStart`，核对是 `inode->i_op->lookup`。
 3. 用 `:CodeOutlineRelationStart show` 查看起点和已选数。`:CodeOutlineRelationStart clear` 或重设起点会清空暂存。下面三条收集路径任选一种，不必重复投递。
 

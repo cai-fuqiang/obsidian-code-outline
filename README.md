@@ -1,8 +1,8 @@
-# Code Outline 1.8.1
+# Code Outline 1.8.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
-[中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Examples](examples/VFS-Call-Chain.md)
+[中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Four-file example](#trace-two-scenarios-through-one-source-file)
 
 ## Quick start
 
@@ -14,7 +14,7 @@ Code Outline helps you read source code and write notes alongside it in Obsidian
    ```
 
 3. Click **选择当前函数** (Select current function). The preview should highlight lines 1656–1702 of `lookup_fast()`. Add a note, review the archive path and choose whether to insert a block link, and click **保存** (Save).
-4. To explore a complete call chain, copy [VFS-Call-Chain.md](examples/VFS-Call-Chain.md) into your vault. Hover over the first line range and click the book icon to open the reader.
+4. To explore both branches, follow the [four-file exercise](#trace-two-scenarios-through-one-source-file) in a separate practice vault.
 
 ## Trace two scenarios through one source file
 
@@ -36,7 +36,7 @@ Use **按所属 Class 整理 Rust 方法** to group nested method definitions in
 
 Click the chevron beside a linked call in Live Preview, source annotations or the reader to expand the definition in place. Follow nested calls, click a title for read-only source or click a line range to open the original node. Use regular undo for a single note or **恢复上次跨笔记转移** for the latest multi-note operation in the current session.
 
-Try [VFS Path Walk](examples/VFS-Path-Walk.md) to see line annotations. Open [VFS Summary](examples/VFS-Summary.md) alongside [VFS Call Chain](examples/VFS-Call-Chain.md) to follow links between notes. Keep the original filenames so the links resolve.
+Use **保存并继续** to keep inserting links or to keep archiving without links. Each archive belongs to one repository and source path. Keep calls and branches under their function. Use a link, card or flow step to show them in a topic. The [advanced exercises](examples/advanced/README.md) cover field access, type graphs and conditional calls in a separate practice vault.
 
 ## Data and permissions
 

@@ -1,0 +1,146 @@
+import {declaration,hasDeclaration} from "./declarations";
+import type {Entry} from "./formats";
+import {contains,label} from "./ranges";
+import type {Ref} from "./source";
+import type {OutlineTree} from "./tree";
+
+export const sameFileIdentity=(a:Ref,b:Ref)=>a.repo.toLowerCase()===b.repo.toLowerCase()&&a.path===b.path;
+export function groupId(e:Entry) {
+  return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
+}
+export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
+export const managed=(e:Entry)=>!e.indent&&["class","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
+
+const sourceName=(r:Ref)=>r.repo+"/"+r.path;
+export const definitionReference=(e:Entry)=>e.kind==="block"&&e.unknownMetadata.includes("<!-- co-definition-ref -->")&&
+  /^\[\[[^\[\]|]+#?\^co-[\w-]+\|函数定义\]\]/.test(e.note);
+
+export const conflictsWith=(e:Entry,ref:Ref)=>!definitionReference(e)&&!sameFileIdentity(e.ref,ref);
+export function verifyIdentity(entries:Entry[],ref:Ref,path=""){
+  const conflict=entries.find(e=>conflictsWith(e,ref));
+  if(conflict){
+    const reason=conflict.ref.repo.toLowerCase()===ref.repo.toLowerCase()?"跨越源码文件":"属于另一个仓库";
+    throw Error((path?path+" · ":"")+"目标已被其他源码占用，"+reason+"："+sourceName(conflict.ref)+" 与 "+sourceName(ref)+" 冲突，请更换归档目录。");
+  }
+}
+
+type Node=OutlineTree["nodes"][number];
+export type OwnershipCheck={
+  path?:string;
+  verifiedMembers?:boolean;
+  intermediate?:boolean;
+  transferred?:ReadonlyMap<string,Node>;
+};
+type PlacementCheck={original?:Node;verifiedMembers?:boolean;transfer?:boolean};
+function definitionKey({entry:e,parent}:Node){
+  const d=declaration(e),r=e.ref;
+  if(!d&&!["function","class","struct","macro","global"].includes(e.kind||""))return;
+  return JSON.stringify([r.repo.toLowerCase(),r.path,r.sha,r.start,r.end,e.kind,d?.qualified,d?.field?parent?.entry.id:undefined]);
+}
+
+function functionOwner(parent?:Node){
+  for(let n=parent;n;n=n.parent){
+    if(n.entry.kind==="function")return n.entry;
+    if(hasDeclaration(n.entry)||definitionReference(n.entry)||pending(n.entry)||
+       n.entry.kind&&!["call","flow","block"].includes(n.entry.kind))return;
+  }
+}
+
+// The source node is available before allocating transfer IDs. A wider interval
+// (even in the same revision) is not evidence of the same defining function.
+export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,verifiedMembers,transfer}:PlacementCheck){
+  if(definitionReference(entry))return;
+  const p=parent?.entry;
+  if(p&&!contains(p.ref,entry.ref))throw Error("选区跨越所属范围、文件或版本，请独立归档或重新选择。");
+  const d=declaration(entry);
+  if(d?.field){
+    if(!p||declaration(p)?.qualified!==d.name||
+       original?.parent&&original.parent.entry.ref.url!==p.ref.url&&(transfer||original.parent.entry.id!==p.id))
+      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+    return;
+  }
+  if(p?.kind==="class"){
+    if(!/\.rs$/i.test(entry.ref.path)||entry.kind&&!["function","struct","global","block"].includes(entry.kind)||
+       !verifiedMembers&&(transfer||original?.parent?.entry.id!==p.id))
+      throw Error("请使用按所属 Class 整理，核对实际成员。");
+    return;
+  }
+  if(p&&["function","class","macro","global"].includes(entry.kind||""))
+    throw Error("完整定义请独立归档，通过调用点关联。");
+  if(p?.kind==="struct")throw Error("结构体下只允许所属字段。");
+  if(!hasDeclaration(entry)&&!pending(entry)&&["call","flow","block"].includes(entry.kind||"")){
+    const owner=functionOwner(parent),prior=functionOwner(original?.parent);
+    if(!owner||!verifiedMembers&&prior&&(transfer||owner.id!==prior.id)&&owner.ref.url!==prior.ref.url)
+      throw Error("片段须保留在所属函数定义内。专题请使用普通引用、卡片或流程步骤。");
+  }
+}
+
+// Identity comes from the original evidence even when replacing the only root.
+// Prose and native link rewrites do not change ownership.
+export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMembers,path="",transferred}:OwnershipCheck){
+  const changed=new Set<Node>();
+  for(const node of next.nodes){
+    const {entry,parent}=node,old=before.byId.get(entry.id);
+    if(!old||old.parent?.entry.id!==parent?.entry.id||old.entry.ref.url!==entry.ref.url||
+       old.entry.kind!==entry.kind||old.parent?.entry.kind!==parent?.entry.kind||
+       (parent&&changed.has(parent)&&functionOwner(old.parent)?.id!==functionOwner(parent)?.id)||
+       (old.parent&&old.parent.entry.ref.url!==parent?.entry.ref.url&&contains(old.parent.entry.ref,old.entry.ref))||definitionReference(old.entry)!==definitionReference(entry))
+      changed.add(node);
+  }
+  if(changed.size){
+    const original=before.nodes.find(n=>managed(n.entry))?.entry;
+    const owner=original??next.nodes.find(n=>managed(n.entry))?.entry;
+    if(owner){
+      if(original)verifyIdentity(before.nodes.map(n=>n.entry),owner.ref,path);
+      verifyIdentity(next.nodes.map(n=>n.entry),owner.ref,path);
+    }
+    const seen=new Map<string,Node>();
+    for(const n of next.nodes){
+      const old=before.byId.get(n.entry.id);
+      if(old&&old.entry.ref.sha!==n.entry.ref.sha)
+        throw Error("请通过版本复制或迁移切换提交。");
+      if(old&&old.entry.ref.url!==n.entry.ref.url){
+        for(const [line,note] of old.entry.lineNotes){
+          if(line>=n.entry.ref.start&&line<=n.entry.ref.end)continue;
+          // A split may carry this annotation to a newly created sibling.
+          if(!next.nodes.some(s=>!before.byId.has(s.entry.id)&&s.parent===n.parent&&
+             contains(old.entry.ref,s.entry.ref)&&s.entry.lineNotes.get(line)===note))
+            throw Error("新范围不包含「"+old.entry.title+"」的行批注 L"+line+"。");
+        }
+      }
+      const key=definitionKey(n);
+      if(!key)continue;
+      const other=seen.get(key);
+      if(other){
+        const moved=(node:Node)=>{
+          const prior=before.byId.get(node.entry.id);
+          return !prior||definitionKey(prior)!==key;
+        };
+        if(moved(n)||moved(other)){
+          const existing=moved(n)?other.entry:n.entry;
+          throw Error("已有相同定义："+path+"#^"+existing.id+" · "+existing.title+" "+label(existing.ref));
+        }
+      }
+      seen.set(key,n);
+    }
+  }
+  for(const node of next.nodes){
+    const {entry,parent}=node;
+    const old=before.byId.get(entry.id);
+    if(changed.has(node)){
+      const origin=transferred?.get(entry.id);
+      const carried=origin?.parent&&parent&&transferred?.get(parent.entry.id)===origin.parent;
+      verifyPlacement(entry,parent,{original:origin??old,transfer:!!origin,
+        verifiedMembers:verifiedMembers||!!carried&&parent?.entry.kind==="class"});
+    }
+    if(!hasDeclaration(entry))continue;
+    if(old&&old.parent?.entry.id===parent?.entry.id&&old.entry.ref.url===entry.ref.url&&
+      old.parent?.entry.ref.url===parent?.entry.ref.url&&
+      before.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
+    const d=declaration(entry);
+    if(!d)throw Error("声明标记与源码范围不符，请检查 "+entry.title+" 的永久链接。");
+    if(d.field&&!changed.has(node))verifyPlacement(entry,parent,{original:old});
+    if(!d.field&&parent&&entry.kind!=="struct")
+      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+  }
+}

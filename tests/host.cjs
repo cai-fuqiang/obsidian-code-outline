@@ -94,3 +94,13 @@ module.exports.archiveEditor=function(p,text,url){
   p.active=view;
   return cm;
 };
+
+module.exports.auditFixture=function(){
+  const lines=['int f(void) {','  g();','  return 0;','}','','int g(void) {','  return 1;','}'];
+  const ref=(range,path='a.c',repo='lab/audit',sha='a')=>api.parseRef('https://github.com/'+repo+'/blob/'+sha.repeat(40)+'/src/'+path+'#L'+range);
+  const value=ref=>({ref,title:'',note:'',detail:'',lineNotes:new Map(),parentId:''});
+  const call=api.archiveEdit(api.inspectArchive('',ref(2),lines),value(ref(2)),{});
+  const g=api.archiveEdit(api.inspectArchive(call.text,ref('6-L8'),lines),value(ref('6-L8')),{bind:{text:call.text,id:call.entry.id}});
+  const path='Code/audit/src/a.c.md';
+  return {ref,lines,value,path,text:g.text,entries:api.parseEntries(g.text),third:api.blockLink(path,g.entry)};
+};

@@ -109,3 +109,20 @@ test('reparent matrix verifies every legal move and rejects descendant targets',
    }
  }
 });
+
+test('new fragment IDs and reparented subtrees must have a defining ancestor',()=>{
+ const {text,entries:[f,call]}=require('./host.cjs').auditFixture();
+ const lone=text.slice(call.from,call.to).trim();
+ assert.throws(()=>new api.OutlineTree('').verifyProtected(new api.OutlineTree(lone)),/所属/);
+ const before=new api.OutlineTree(text);
+ assert.throws(()=>before.verifyProtected(new api.OutlineTree(text.replace('co-type function','co-type global'))),/所属/);
+ assert.throws(()=>before.verifyProtected(new api.OutlineTree(text.replace(f.ref.url,f.ref.url.replace('1-L4','3-L4')))),/跨越/);
+});
+
+test('range correction cannot strand a line annotation as ordinary Markdown',()=>{
+ const {text,ref,entries:[,,g]}=require('./host.cjs').auditFixture();
+ const annotated=text.trimEnd()+'\n  - [L6]('+ref(6).url+') 💬 keep\n';
+ const tree=new api.OutlineTree(annotated);
+ assert.equal(tree.byId.get(g.id).entry.lineNotes.get(6),'keep');
+ assert.throws(()=>tree.verifyProtected(new api.OutlineTree(annotated.replace(g.ref.url,ref('7-L8').url))),/行批注/);
+});

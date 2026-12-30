@@ -14,6 +14,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   const mode=panel.createEl("select",{cls:"co-archive-mode",attr:{"aria-label":"保存位置"}});
   if(canLink)mode.createEl("option",{text:"按源码归档，插入引用"}).value="link";
   mode.createEl("option",{text:"仅归档"}).value="archive";
+  if(ctx.mode)mode.value=ctx.mode;
   const body=panel.createDiv({cls:"co-archive-body"});
   const info=body.createDiv({cls:"co-archive-info"});
   const options=body.createDiv({cls:"co-archive-options"});
@@ -117,6 +118,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
     const link=mode.value==="link";
     form.inert=true;
     try{
+      ctx.check?.(link);
       const other=choice("other");
       if(ctx.bind&&(value.kind!=="function"||other&&plan.other[Number(other)].entry.kind!=="function"))throw Error("请选择函数定义。");
       const localNote=choice("annotation")==="link"?value.note:"";

@@ -254,3 +254,31 @@ test('HTML layout controls preserve the outline and reserve network only for pre
  tool('Markdown');tool('大纲');await tick();assert.equal(branch().querySelectorAll('.co-preview-row').length,7);
  assert.equal(calls,1);assert.equal(v.state.doc.toString(),sample)
 })
+
+test('a single definition in a renamed archive cannot be rebound through the edit form',async t=>{
+ const {ref,lines,value}=require('./host.cjs').auditFixture(),r=ref('6-L8');
+ const {text,entry}=api.archiveEdit(api.inspectArchive('',r,lines),value(r),{});
+ host.requestUrl=async()=>({status:200,text:lines.join('\n')});
+ const p=new Plugin();p.onload();const v=mount(text,p.extension,'Renamed.md');
+ t.after(()=>{v.destroy();p.onunload();document.querySelectorAll('.co-modal').forEach(m=>m.remove())});
+ p.edit(v,entry);await tick();
+ const input=document.querySelector('.co-modal input');
+ input.value=ref('6-L8','b.c').url;input.dispatchEvent(new window.Event('input'));click(document,'.co-modal .mod-cta');
+ assert.equal(v.state.doc.toString(),text);assert.match(warnings.at(-1),/Renamed.md.*src\/b.c/s);assert(!undo(v));
+ input.value=ref('5-L8').url;input.dispatchEvent(new window.Event('input'));click(document,'.co-modal .mod-cta');
+ assert.equal(parseEntries(v.state.doc.toString())[0].ref.start,5);assert(undo(v));
+});
+
+test('one-shot archive receipt is consumed once across two dedicated saves',async t=>{
+ const {p,docs}=require('./reference-fixture.cjs').setup(t);
+ const {ref,lines,path}=require('./host.cjs').auditFixture();
+ host.requestUrl=async()=>({status:200,text:lines.join('\n')});
+ p.app.vault.process=async(f,fn)=>docs.set(f.path,fn(docs.get(f.path)));
+ const seen=[];p.archiveOnly(undefined,{ref:ref(2)},n=>seen.push(n.entry.id));await tick();
+ const q=s=>document.querySelector('.co-node-editor '+s);
+ require('./reference-fixture.cjs').byText(document,'保存并继续').click();await tick();await tick();
+ assert.equal(q('.co-archive-mode').options.length,1);
+ const input=q('.co-editor-source input');input.value=ref(3).url;input.dispatchEvent(new window.Event('input'));q('.co-archive-refresh').click();await tick();
+ q('.mod-cta').click();await tick();
+ const entries=api.parseEntries(docs.get(path));assert.equal(entries.length,3);assert.deepEqual(seen,[entries[1].id]);
+});

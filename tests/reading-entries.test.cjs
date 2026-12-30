@@ -1,6 +1,6 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {api}=require("./host.cjs"),{ref}=require("./reference-fixture.cjs");
-const vfs=require("fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+const vfs=require("fs").readFileSync("tests/fixtures/mixed-vfs/VFS-Call-Chain.md","utf8");
 const fn=(id,sha="a")=>"- [same()]("+ref("1-L99",sha)+") <!-- co-type function --> ^co-"+id;
 const call=(id,to,line=2)=>"  - [same()]("+ref(line)+") <!-- co-type call --> "+(to?"[[#^co-"+to+"|函数定义]] ":"")+"^co-"+id;
 function graph(doc=vfs,extra=[],failed=[]){

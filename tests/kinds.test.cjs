@@ -179,7 +179,7 @@ test("typed styles, Markdown and the target persist through annotation and split
   assert(undo(view));assert.equal(tree().text,before);
 });
 test("VFS sample reuses the same definition and jumps three levels in one reader",async t=>{
-  const doc=require("node:fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+  const doc=require("node:fs").readFileSync("tests/fixtures/mixed-vfs/VFS-Call-Chain.md","utf8");
   const {tree}=setup(t,doc);
   let requests=0;host.requestUrl=async()=>{requests++;return {status:200,text:"line\n".repeat(2436)}};
   assert.equal(tree().byId.get("co-more").entry.target,tree().byId.get("co-resume").entry.target);

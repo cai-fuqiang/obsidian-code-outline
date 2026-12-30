@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs");
 const {api,undo,window}=require("./host.cjs"),{setup,wait,byText}=require("./reference-fixture.cjs");
 const doc=fs.readFileSync("tests/fixtures/format-1/lifecycle.md","utf8");
-const path="VFS-Call-Chain.md",source=fs.readFileSync("examples/"+path,"utf8");
+const path="VFS-Call-Chain.md",source=fs.readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8");
 const parse=text=>api.parseReferences(text)[0];
 test("seven steps keep life separate through adjacent and same-step edits, moves, CRLF and examples",()=>{
  for(const sep of ["\n","\r\n"]){
@@ -32,8 +32,8 @@ test("qualified access pins operation, object, declaration, source and line, rej
  assert.equal(api.matchLife(life,[second,row]),row);
 });
 test("per-occurrence objects stay local, same expression can mean distinct objects, aliased expressions share one column",()=>{
- const seq=parse(fs.readFileSync("examples/VFS-Sequence.md","utf8"));
- const summary=parse(fs.readFileSync("examples/VFS-Summary.md","utf8"));
+ const seq=parse(fs.readFileSync("tests/fixtures/mixed-vfs/VFS-Sequence.md","utf8"));
+ const summary=parse(fs.readFileSync("tests/fixtures/mixed-vfs/VFS-Summary.md","utf8"));
  const all=b=>b.links.flatMap(l=>l.context?.life?.records||[]);
  assert.deepEqual(all(seq).map(r=>r.alias),["候选子项","父目录项","被移动项"]);
  assert.equal(all(seq)[2].category,"待验证");
@@ -52,7 +52,7 @@ test("remove only this occurrence and undo once",async t=>{
 test("two topics and repeated steps own different aliases, removing one record leaves the others intact",()=>{
  const b=parse(doc),[record]=b.links[5].context.life.records;
  const make=(text,i,alias)=>api.applyText(text,[api.flowContextChange(text,parse(text),i,parse(text).links[i].context.markdown,[{...record,alias}])]);
- const summary=make(fs.readFileSync("examples/VFS-Summary.md","utf8"),2,"RCU 父项");
+ const summary=make(fs.readFileSync("tests/fixtures/mixed-vfs/VFS-Summary.md","utf8"),2,"RCU 父项");
  const link=b.links[5],piece=doc.slice(link.from-6,link.context.to).replace(/co-step id=[\w-]+/,"co-step id=another");
  const copy=make(doc.slice(0,link.context.to)+"\n"+piece+doc.slice(link.context.to),6,"另一次查找");
  assert.equal(parse(copy).links[5].context.life.records[0].alias,"父目录项");
@@ -86,7 +86,7 @@ test("life diagnostics distinguish ambiguous, absent, changed and unreadable evi
 });
 test("resize into a real ordered list, filter, return to table and reopen the source step read-only",async t=>{
  const {open,docs}=setup(t);docs.set(path,source);
- const raw=fs.readFileSync("examples/VFS-Sequence.md","utf8"),v=open("Topic.md",raw);
+ const raw=fs.readFileSync("tests/fixtures/mixed-vfs/VFS-Sequence.md","utf8"),v=open("Topic.md",raw);
  const previous=global.ResizeObserver;
  let resize;global.ResizeObserver=class{constructor(f){this.f=f} observe(el){if(el.classList.contains("co-lifetime"))resize=this.f}disconnect(){}};
  t.after(()=>global.ResizeObserver=previous);

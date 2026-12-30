@@ -2,7 +2,7 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 const {api,window,undo,host,warnings}=require("./host.cjs");
 const {setup,wait}=require("./reference-fixture.cjs");
 const command=(p,id)=>p.commands.find(c=>c.id===id).callback();
-const sample=name=>fs.readFileSync("examples/VFS-"+name+".md","utf8");
+const sample=name=>fs.readFileSync("tests/fixtures/mixed-vfs/VFS-"+name+".md","utf8");
 const path="VFS-Call-Chain.md";
 const doc=sample("Call-Chain");
 function graph(){
@@ -60,7 +60,10 @@ test("relationship editor removes a single implementation, undo restores every s
   assert.match(document.querySelector(".co-map-out").textContent,/ASCII/);
 });
 test("batch changes status and moves selected subtrees as one isolated transaction",async t=>{
-  const {p,open}=setup(t),v=open(path,doc);
+  const mixed=new api.OutlineTree(doc);
+  assert.throws(()=>api.batchEdit(mixed,new Set(["co-check","co-valid"]),"done","co-lookup"),/fs\/namei.c.*冲突/);
+  const archive=fs.readFileSync("examples/Code/linux/fs/namei.c.md","utf8");
+  const {p,open}=setup(t),v=open(path,archive);
   command(p,"batch-organize");
   const q=selector=>document.querySelector(selector);
   for(const id of ["co-check","co-valid"])q('.co-batch-row input[value="'+id+'"]').click();
@@ -73,10 +76,10 @@ test("batch changes status and moves selected subtrees as one isolated transacti
     assert.equal(tree.byId.get(id).entry.status,"done");
   }
   assert.equal(tree.byId.get("co-parent-check").parent.entry.id,"co-rcu");
-  assert(undo(v));assert.equal(v.state.doc.toString(),doc);
+  assert(undo(v));assert.equal(v.state.doc.toString(),archive);
   assert.throws(()=>api.batchEdit(tree,new Set(["co-lookup"]),"done","co-rcu"),/后代/);
   assert.throws(()=>api.batchEdit(tree,new Set(["co-check","co-path"]),"done","co-rcu"),/同一大纲/);
-  assert.throws(()=>api.batchEdit(tree,new Set(["co-dseq"]),"keep",""),/字段/);
+  assert.throws(()=>api.batchEdit(new api.OutlineTree(fs.readFileSync("examples/advanced/Code/linux/include/linux/dcache.h.md","utf8")),new Set(["co-dseq"]),"keep",""),/字段/);
 });
 test("favorites search by question and detect moved or duplicated blocks before navigation",async t=>{
   const storage=new Map(),old=Object.getOwnPropertyDescriptor(window,"localStorage");

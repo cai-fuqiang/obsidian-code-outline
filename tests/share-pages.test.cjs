@@ -3,7 +3,7 @@ const {api:a}=require("./host.cjs"),fs=require("node:fs");
 const config={repo:"reader/notes",branch:"main",folder:"/docs",base:"https://reader.github.io/notes/"};
 const id=a.publicId(),target=a.destination(config,id);
 const url="/repos/reader/notes",path="VFS-Call-Chain.md";
-const source=fs.readFileSync("examples/"+path,"utf8");
+const source=fs.readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8");
 const registry=a.emptyRegistry(),origin={type:"tree",path,id:"co-lookup"};
 const asHTML=async(title,md=source)=>{
   const c=new a.ReferenceCatalog({},a.indexedEntries(path,md));

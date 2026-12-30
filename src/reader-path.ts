@@ -61,11 +61,11 @@ export function continuation(frames:PathFrame[],here:number,route:Route,current:
 export function flowPath(frames:PathFrame[],route?:Route){
   let start=frames.length-1;
   while(connected(frames,start))start--;
-  const walk:IndexedNode[]=[];
+  const walk:(IndexedNode&{via?:Arrival})[]=[];
   for(let i=start;i<frames.length;i++){
     const f=frames[i],site=frames[i+1]?.via?.call;
-    walk.push(...steps(f,i,f.branch.length?f.branch:[f.entry]));
-    if(site&&identity(walk.at(-1)!)!==identity(site))walk.push(site);
+    walk.push(...steps(f,i,f.branch.length?f.branch:[f.entry]).map(n=>({...n,via:f.via})));
+    if(site&&identity(walk.at(-1)!)!==identity(site))walk.push({...site,via:f.via});
   }
   if(!route||!walk.length)return walk;
   const prefix=[route.root,...route.edges.flatMap(e=>[e.site,e.to])];

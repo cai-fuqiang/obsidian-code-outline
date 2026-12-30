@@ -1,3 +1,4 @@
+import {conflictsWith,sameFileIdentity,verifyIdentity} from "./ownership";
 import {verifyLinkInsert} from "./reference-boundary";
 import {withReuse} from "./reuse";
 import {App,MarkdownView,Notice} from "obsidian";
@@ -14,7 +15,9 @@ import {identicalRange,type IndexedNode,type VaultIndex} from "./vault-index";
 import {checkBlockId,parseEntries} from "./formats";
 
 export type DestinationPlan=Awaited<ReturnType<ArchiveService["prepare"]>>;
+export type ArchiveSequence={check:()=>void;insert:(node:IndexedNode)=>void};
 export type ArchiveContext={
+  mode?:"link"|"archive";check?:(link:boolean)=>void;
   service:ArchiveService;origin?:string;bind?:{text:string;id:string};source?:EditorView;only?:boolean;
   done:(node:IndexedNode,link:boolean,again:boolean,reopen?:boolean,note?:string)=>void;
 };
@@ -64,14 +67,19 @@ export class ArchiveService {
     })]);
     if(snapshot.failed.length)throw Error("部分笔记读取失败，请重建索引后重试。");
     const shared=withReuse(snapshot).nodes.filter(n=>n.shared&&contains(n.entry.ref,ref));
-    const known=snapshot.nodes.filter(n=>managed(n.entry)&&n.entry.ref.repo.toLowerCase()===ref.repo.toLowerCase()&&n.entry.ref.path===ref.path);
-    const paths=Array.from(new Set(known.map(n=>n.path)));
+    const candidates=new Set<string>(),conflicts=new Set<string>();
+    for(const {entry,path} of snapshot.nodes){
+      if(conflictsWith(entry,ref))conflicts.add(path);
+      else if(managed(entry)&&sameFileIdentity(entry.ref,ref))candidates.add(path);
+    }
+    const paths=[...candidates].filter(path=>!conflicts.has(path));
     const other=snapshot.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!paths.includes(n.path));
     const base=folder||this.folder(ref);
     const fallback=archivePath(ref,base);
     const chosen=selected&&paths.includes(selected)?selected:undefined;
     const path=chosen||paths[0]||fallback;
-    if(path===fallback&&snapshot.nodes.some(n=>managed(n.entry)&&n.path.startsWith(base+"/")&&
+    if(conflicts.has(path))verifyIdentity(snapshot.nodes.filter(n=>n.path===path).map(n=>n.entry),ref,path);
+    if(path===fallback&&snapshot.nodes.some(n=>managed(n.entry)&&!candidates.has(n.path)&&n.path.startsWith(base+"/")&&
       n.entry.ref.repo.toLowerCase()!==ref.repo.toLowerCase()))throw Error("目录已用于另一个仓库，可改为 Code/"+ref.repo);
 
     if(path.split("/").some(s=>s.startsWith(".")||/[#|[\]]/.test(s)))throw Error("该笔记路径无法安全引用。");

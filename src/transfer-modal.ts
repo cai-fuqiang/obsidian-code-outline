@@ -1,3 +1,4 @@
+import {verifyIdentity,verifyPlacement} from "./ownership";
 import {CodeOutlineModal} from "./modal-base";
 import { App, Notice } from "obsidian";
 import type { EditorView } from "@codemirror/view";
@@ -33,21 +34,33 @@ export class TransferModal extends CodeOutlineModal {
     preview.disabled=apply.disabled=true;
     const clearPlan=()=>{plan=undefined;apply.disabled=true;summary.empty();};
     const fillAnchor=()=>{
-      clearPlan();anchor.empty();anchor.createEl("option",{text:"新建独立大纲（笔记末尾）"}).value="";
-      const content=snapshot?.get(dest.value);if(content===undefined)return;
-      const tree=new OutlineTree(content);
+      clearPlan();anchor.empty();preview.disabled=true;
+      const content=snapshot?.get(dest.value),original=snapshot?.get(source);
+      if(content===undefined||original===undefined){status.textContent="没有其他可用笔记。";return;}
+      const tree=new OutlineTree(content),node=new OutlineTree(original).byId.get(this.entry.id);
+      if(!node)return;
+      try{verifyIdentity(tree.nodes.map(n=>n.entry),node.entry.ref,dest.value);}
+      catch(e){status.textContent=String(e);return;}
+      let reason="";
+      const option=(label:string,value:string,parent?:typeof node)=>{
+        try{verifyPlacement(node.entry,parent,{original:node,transfer:true});}
+        catch(e){reason ||= e instanceof Error?e.message:String(e);return;}
+        anchor.createEl("option",{text:label}).value=value;
+      };
+      option("新建独立大纲（笔记末尾）","");
       for(const n of tree.nodes){
         if(n.entry.unsafeMetadata)continue;
-        if(n.block===n.entry.id)anchor.createEl("option",{text:"追加到大纲顶层 · "+n.entry.title}).value="top:"+n.entry.id;
-        anchor.createEl("option",{text:"　".repeat(Math.min(n.depth,10))+"作为子节点 · "+n.entry.title}).value="child:"+n.entry.id;
+        if(n.block===n.entry.id)option("追加到大纲顶层 · "+n.entry.title,"top:"+n.entry.id);
+        option("　".repeat(Math.min(n.depth,10))+"作为子节点 · "+n.entry.title,"child:"+n.entry.id,n);
       }
-      preview.disabled=false;
+      preview.disabled=!anchor.options.length;
+      status.textContent=preview.disabled?reason:"选择目标后预览。";
     };
     const fillDest=()=>{
       const old=dest.value,filter=search.value.toLowerCase();dest.empty();
       for(const path of [...(snapshot?.keys()||[])].filter(p=>p!==source&&p.toLowerCase().includes(filter)).sort())dest.createEl("option",{text:path}).value=path;
       if([...dest.options].some(o=>o.value===old))dest.value=old;
-      fillAnchor();preview.disabled=!dest.value;
+      fillAnchor();
     };
     search.oninput=fillDest;dest.onchange=fillAnchor;anchor.onchange=clearPlan;mode.onchange=clearPlan;
     const freeze=(state:boolean)=>{this.active=state;for(const el of [mode,search,dest,anchor,preview,cancel])el.disabled=state;apply.disabled=state||!plan;};
@@ -99,7 +112,7 @@ export class TransferModal extends CodeOutlineModal {
       const text=notes.get(source);
       const n=text!==undefined&&new OutlineTree(text).byId.get(this.entry.id);
       if(!n||n.entry.ref.url!==this.entry.ref.url||n.entry.from!==this.entry.from){status.textContent="源节点已变化，请重新选择。";return;}
-      snapshot=notes;fillDest();status.textContent=dest.value?"选择目标后预览。":"没有其他可用笔记。";
+      snapshot=notes;fillDest();
     },e=>{if(this.live)status.textContent=e instanceof Error?e.message:String(e);});
   }
   onClose(){this.live=false;this.contentEl.empty();}

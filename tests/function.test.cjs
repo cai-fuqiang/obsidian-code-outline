@@ -283,7 +283,10 @@ test("external snippet fallback does not let an old response override a newer se
   assert.equal(v.state.doc.toString(),moveDoc);
 });
 test("notes and new children in another function belong to the displayed definition",async t=>{
-  const {v}=setup(t,moveDoc);
+  const mixed=new api.OutlineTree(moveDoc);
+  const extra=dcache("new","test()","3270",3,"call");
+  assert.throws(()=>mixed.verifyProtected(new api.OutlineTree(moveDoc.replace("  - [else](",extra+"\n  - [else]("))),/other.c/);
+  const {v}=setup(t,moveDoc.split("\n").slice(0,-1).join("\n"));
   host.requestUrl=async()=>({status:200,text:sourceText});
   click(".co-read");await tick();
   selectNode("same");await tick();

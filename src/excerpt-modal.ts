@@ -13,7 +13,7 @@ import {IndexModal} from "./index-modal";
 import {parseRef} from "./source";
 
 type Options={compose?:boolean;stash?:ExcerptBasket;existing?:boolean;share?:(items:Choice[])=>void;index:VaultIndex;target:BasketTarget;focus?:Choice;finishReader:()=>void}|{path:string};
-type Format="existing"|"copy"|"insert"|"canvas"|"summary"|"append";
+type Format="stash"|"existing"|"copy"|"insert"|"canvas"|"summary"|"append";
 
 function canvasPath(app:App,source:string){
   const name=source.replace(/\.md$/i,"")+" - 源码流程图",ext=".canvas";
@@ -277,6 +277,11 @@ export class ExcerptModal extends CodeOutlineModal {
           r.node?.entry.note!==rows[i].node?.entry.note)){
           new Notice("节点或调用关系已变化，请核对摘录。");await this.render();return;
         }
+        if(format==="stash"&&options?.stash){
+          options.stash.appendReviewed(current);
+          this.close();
+          return;
+        }
         const steps=current.map(r=>({node:r.node!,depth:r.depth}));
         const board=()=>canvasData(snapshot,steps.map(r=>r.node),current.map(r=>r.item.canvasNote));
         if(format==="existing"&&options){
@@ -333,7 +338,7 @@ export class ExcerptModal extends CodeOutlineModal {
           await open();
         }
       }catch(e){
-        const error={existing:"未能加入流程",append:"未能追加白板",canvas:"未能创建白板",summary:"未能新建流程笔记",copy:"未能复制",insert:"未能插入"};
+        const error={stash:"未能暂存",existing:"未能加入流程",append:"未能追加白板",canvas:"未能创建白板",summary:"未能新建流程笔记",copy:"未能复制",insert:"未能插入"};
         if(this.live)new Notice(error[format]+"，已保留选择。"+String(e));
       }finally{
         this.busy=false;preview.inert=false;
@@ -351,11 +356,7 @@ export class ExcerptModal extends CodeOutlineModal {
     add("复制摘录","copy",!!options&&!options.target.insert);
     if(options){
       add("加入已有流程","existing",options.existing);
-      if(options.stash){
-        const stash=actions.createEl("button",{text:"暂存到摘录篮"});
-        stash.disabled=blocked;
-        stash.onclick=()=>{if(valid()){options.stash!.append(rows.map(r=>r.node!));this.close();}};
-      }
+      if(options.stash)add("暂存到摘录篮","stash");
       if(options?.share){
         const share=actions.createEl("button",{text:"导出分享页"});
         share.disabled=!rows.length;

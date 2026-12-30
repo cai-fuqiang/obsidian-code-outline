@@ -324,3 +324,20 @@ test("flow path only joins at the current route and preserves repeated calls",()
   frames.push(frame(target,{call:site,definition:target}));
   assert.deepEqual(api.flowPath(frames,route).map(n=>n.entry.id),["start","2418","target","2049","end","2418","target"]);
 });
+
+test("reading path stash reopens with preview depths and verifies stale arrivals before appending",async t=>{
+  const {p,a,b}=notes(t),[root,site]=api.parseEntries(source);
+  const r=p.read(a,root);await wait();await r.follow(site);await wait();
+  const {byText}=require("./reference-fixture.cjs");
+  const modal=()=>document.querySelector(".co-excerpt-modal");
+  const depths=()=>[...modal().querySelectorAll(".co-excerpt-row")].map(row=>Number(row.style.getPropertyValue("--step-depth")));
+  command(p,"save-reading-flow");await wait();
+  assert.deepEqual(depths(),[0,1,2]);
+  byText(modal(),"暂存到摘录篮").click();await wait();
+  command(p,"open-excerpt-basket");await wait();
+  assert.deepEqual(depths(),[0,1,2]);assert.match(modal().querySelector(".co-basket-via")?.textContent??"",/L3 进入/);byText(modal(),"继续选择").click();
+  command(p,"save-reading-flow");await wait();
+  b.dispatch({changes:{from:0,to:b.state.doc.length,insert:def.replace("9-L32","8-L32")}});
+  byText(modal(),"暂存到摘录篮").click();await wait();
+  assert.equal(p.basket.size,3);assert.ok(modal());assert.match(warnings.at(-1),/变化|失效/);
+});

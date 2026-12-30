@@ -164,7 +164,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
   };
   function write(path:string,tree:OutlineTree,changes:TextChange[]){
     const after=applyText(tree.text,changes),next=new OutlineTree(after);
-    tree.verifyProtected(next,true,true);
+    tree.verifyProtected(next,{intermediate:true});
     scratch.set(path,after);parsed.set(path,next);
     return next;
   }
@@ -280,7 +280,7 @@ export function organizeMethods(notes:Snapshot,source:string,selected:Selection[
     const before=notes.get(path)!;
     if(after===before)continue;
     const prev=new OutlineTree(before),next=read(path);
-    prev.verifyProtected(next,true);
+    prev.verifyProtected(next,{verifiedMembers:true,path});
     const ids=blockIdLines(after),added=new Set<string>();
     for(const n of next.nodes){
       if(!prev.byId.has(n.entry.id)){

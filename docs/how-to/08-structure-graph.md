@@ -1,6 +1,8 @@
 # 08 · 从一个字段展开到五张类型卡
 
-**为什么出现回环，却没多一张卡？** 先在 `VFS-Call-Chain` 的「父目录项和候选子项」点 `struct dentry` 的书本，找到 L85 的 `d_seq`。第二轮才换到 `VFS-Structures`。这里的一张卡代表一种类型，多个目录项可以同属一种类型。
+使用[进阶示例](../../examples/advanced/README.md)，在独立练习库保留 Code 目录和两篇专题的相对位置。
+
+**为什么出现回环，却没多一张卡？** 先在 `Code/linux/include/linux/dcache.h.md` 中点 `struct dentry` 的书本，找到 L85 的 `d_seq`。第二轮才换到 `Code/linux/include/linux/fs.h.md`。这里的一张卡代表一种类型，多个目录项可以同属一种类型。
 
 ## 只展开一个成员
 
@@ -17,7 +19,7 @@
 
 ## 读完整的结构图
 
-1. 打开同目录的 `VFS-Structures`，从 `struct file` 的「源码关系 → 展开关系图」开始。保留「双向」「全部关系」。
+1. 打开`Code/linux/include/linux/fs.h.md`，从 `struct file` 的「源码关系 → 展开关系图」开始。保留「双向」「全部关系」。
 2. 顺次在 `path`、`dentry`、`inode` 的类型标题下点「展开」。点「适应窗口」。
 3. 核对 **5 张卡、6 条关系**。`file.f_path` 内嵌 `path`，`path.dentry` 指向 `dentry`，`d_inode` 指向 `inode`，`i_sb` 指向 `super_block`。另两条就是前面读的保护和自指针。
 

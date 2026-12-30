@@ -1,11 +1,13 @@
 # 07 · 从 parent 找到字段声明
 
-**L1678 检查的是哪一个目录项？** `dentry.d_seq` 是结构体里声明的字段，`parent->d_seq` 是通过一个具体对象访问它。`VFS-Call-Chain` 已经记录这次校验，先不新增。
+使用[进阶示例](../../examples/advanced/README.md)，在独立练习库保留 Code 目录和两篇专题的相对位置。
+
+**L1678 检查的是哪一个目录项？** `dentry.d_seq` 是结构体里声明的字段，`parent->d_seq` 是通过一个具体对象访问它。`Code/linux/fs/namei.c.md` 已经记录这次校验，先不新增。
 
 ## 从已有访问来回走
 
-1. 在 `VFS-Call-Chain` 的「共享的函数定义」下，找到行号 **L1656–1702** 的 `lookup_fast()`。点它的书本，再点左栏「校验父目录项」。看右栏 L1678 的 `read_seqcount_retry(&parent->d_seq, nd->seq)`。
-2. 点该行「校验 dentry.d_seq」标签进入关联，点「校验 · parent · dentry.d_seq · L1678」这条记录查看字段定义。也可退出，在「父目录项和候选子项」下打开 `struct dentry` 的书本，点左栏 `d_seq`。确认 `include/linux/dcache.h` L85。
+1. 在 `Code/linux/fs/namei.c.md` 中，找到行号 **L1656–1702** 的 `lookup_fast()`。点它的书本，再点左栏「校验父目录项」。看右栏 L1678 的 `read_seqcount_retry(&parent->d_seq, nd->seq)`。
+2. 点该行「校验 dentry.d_seq」标签进入关联，点「校验 · parent · dentry.d_seq · L1678」这条记录查看字段定义。也可退出，在 `Code/linux/include/linux/dcache.h.md` 中打开 `struct dentry` 的书本，点左栏 `d_seq`。确认 `include/linux/dcache.h` L85。
 3. 在结构体阅读器中悬停在字段上或点状态点，再点「已记录访问」。选操作「校验」，搜索 `parent`，应只剩 L1678。点该项回访问行。想把它写进总结时，勾这条记录的「加入摘录篮」，再按 [10](10-basket.md) 输出。只读练习跳过勾选。
 4. 回列表清空筛选，选「全部操作」，勾「按生命周期排序」。看 L1677 初始化、L2237 读取、L1678 校验和 L2817 写入。可按函数、对象、说明和字段版本筛选。
 
@@ -25,7 +27,7 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 2. 在源码知识库搜 `dentry.d_seq`，核对仓库、提交、文件、类型与行号。重名不能只按末尾 `d_seq` 选。结构体阅读器的「查看全部源码」显示其他成员。可在声明行点「＋ 字段」，原有批注可「转为字段」。
 3. 点字段详情卡片中的「＋ 分组」，填「并发控制」，保存分组。切到「按分组」折叠、改名。清空组名可移出，切回「声明顺序」不会重排笔记。
 
-![固定链接 L85 命中示例已有字段，归档目标为 VFS-Call-Chain](../images/how-to/07-archive.png)
+![固定链接 L85 命中示例已有字段，新版归档目标为 dcache.h.md](../images/how-to/07-archive.png)
 
 一行有多个成员时先选具体字段。复杂联合体或宏可选「手动指定结构体与字段…」，填类型、结构体范围、字段路径和字段范围。不确定就「待归类」。转移请选整个结构体。
 

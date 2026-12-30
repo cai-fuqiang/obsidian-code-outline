@@ -112,6 +112,14 @@ export class ExcerptBasket extends Excerpt {
   }
   protected changed(){super.changed();this.save();}
   clear(){this.locked=false;super.clear();}
+  appendReviewed(rows:ReturnType<Excerpt["review"]>){
+    if(this.locked)throw Error("请先恢复草稿。");
+    if(!rows.length||rows.some((r,i)=>r.error||!r.node||!Number.isSafeInteger(r.depth)||
+       r.depth<0||r.depth>(rows[i-1]?.depth??-1)+1))throw Error("流程或来源已变化，请重新核对。");
+    const items=rows.map(({item,depth})=>({...structuredClone(item),depth}));
+    this.items.push(...items);
+    this.changed();
+  }
   append(nodes:IndexedNode[]){if(this.locked)throw Error("请先恢复草稿。");super.append(nodes);}
   toggle(node:IndexedNode,via?:Arrival){
     return !this.locked&&super.toggle(node,via);

@@ -1,4 +1,5 @@
-import {declaration,hasDeclaration} from "./declarations";
+import {verifyOwnership,type OwnershipCheck} from "./ownership";
+import {declaration} from "./declarations";
 import { blockIdLines, nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
 import { contains, label, RangeDraft, sameFile, sections } from "./ranges";
@@ -107,34 +108,10 @@ export class OutlineTree {
 
   // An edit in a neighboring block must not change the text or boundaries
   // of any protected list (including a version that uses unfamiliar syntax).
-  verifyProtected(next:OutlineTree,verifiedMembers=false,intermediate=false) {
+  verifyProtected(next:OutlineTree,check:OwnershipCheck={}) {
     const frozen=(tree:OutlineTree)=>tree.markers.filter(m=>!m.supported).map(m=>tree.text.slice(m.from,m.to));
     const before=frozen(this), after=frozen(next);
-    for(const {entry,parent} of next.nodes){
-      const old=this.byId.get(entry.id);
-      const changed=!old||old.parent?.entry.id!==parent?.entry.id||old.entry.ref.url!==entry.ref.url||
-        old.entry.kind!==entry.kind||old.parent?.entry.kind!==parent?.entry.kind||old.parent?.entry.ref.url!==parent?.entry.ref.url&&!!old.parent&&contains(old.parent.entry.ref,old.entry.ref);
-      if(changed&&parent&&!intermediate&&!entry.unknownMetadata.includes("<!-- co-definition-ref -->")){
-        const p=parent.entry;
-        if(!contains(p.ref,entry.ref))throw Error("选区跨越所属范围、文件或版本，请独立归档或重新选择。");
-        if(p.kind==="class"){
-          if(!/\.rs$/i.test(entry.ref.path)||entry.kind==="class"||entry.kind==="call"||
-            !verifiedMembers&&old&&old.parent?.entry.id!==p.id)throw Error("请使用按所属 Class 整理，核对实际成员。");
-        }else if(entry.kind==="function"||entry.kind==="class"||entry.kind==="macro"||entry.kind==="global"){
-          throw Error("完整定义请独立归档，通过调用点关联。");
-        }else if(p.kind==="struct"&&!declaration(entry)?.field)throw Error("结构体下只允许所属字段。");
-      }
-      if(!intermediate&&changed&&!parent&&old?.parent&&["call","flow","block"].includes(entry.kind||"")&&!hasDeclaration(entry))
-        throw Error("片段须保留在所属定义内。");
-      if(!hasDeclaration(entry))continue;
-      if(old&&old.parent?.entry.id===parent?.entry.id&&old.entry.ref.url===entry.ref.url&&
-        old.parent?.entry.ref.url===parent?.entry.ref.url&&
-        this.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
-      const d=declaration(entry);
-      if(!d)throw Error("声明标记与源码范围不符，请检查 "+entry.title+" 的永久链接。");
-      if(d.field?(!parent||declaration(parent.entry)?.qualified!==d.name||!contains(parent.entry.ref,entry.ref)):!!parent&&entry.kind!=="struct")
-        throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
-    }
+    if(!check.intermediate)verifyOwnership(this,next,check);
     if(before.length!==after.length || before.some((text,i)=>text!==after[i]))
       throw Error("操作会影响未知格式的大纲，已取消。");
   }

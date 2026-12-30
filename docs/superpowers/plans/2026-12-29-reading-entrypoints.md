@@ -8,7 +8,7 @@
 
 ## 1 · 先用现成笔记定义成功标准
 
-使用 [VFS 调用链](../../../examples/VFS-Call-Chain.md) 的副本。Kata 截图只提供了函数名和文件名，不能据此建立真实调用关系。
+使用 [VFS 调用链](../../../tests/fixtures/mixed-vfs/VFS-Call-Chain.md) 的副本。Kata 截图只提供了函数名和文件名，不能据此建立真实调用关系。
 
 | 任务 | 通过标准 |
 | --- | --- |

@@ -28,7 +28,7 @@
 
 ## 一次完整走读
 
-以项目的 [VFS 示例](../examples/VFS-Call-Chain.md) 为例，假设正在阅读 `torvalds/linux` 提交 `adc218676eef25575469234709c2d87185ca223a` 的 `fs/namei.c`。
+以项目的 [VFS 示例](../tests/fixtures/mixed-vfs/VFS-Call-Chain.md) 为例，假设正在阅读 `torvalds/linux` 提交 `adc218676eef25575469234709c2d87185ca223a` 的 `fs/namei.c`。
 
 1. 在 Vim 中将光标放到 [L1681](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/namei.c#L1681)。Neovim 按 `<leader>gy`，传统 Vim 执行 `:CodeOutlineCopy` 或使用自己的映射。可视模式下复制整个选区。
 2. 在 Obsidian 任意可编辑笔记的空白行粘贴，或用「添加源码」粘贴链接。首次选「按源码归档」，以后沿用本机偏好。表单焦点落在简注，输入“命中 dcache 后为什么还要验证？”。

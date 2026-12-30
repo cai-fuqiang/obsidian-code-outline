@@ -272,3 +272,127 @@ test("re-recording a whole definition selects its typed identity",()=>{
   assert.equal(first.text,second.text);
   assert.equal(second.entry.id,first.entry.id);
 });
+
+test('archive identity survives rejected form edits and both files remain writable',async t=>{
+  const {p,texts}=setup(t);
+  const {ref,lines,value,path,text,entries:[f,call,g],third}=require('./host.cjs').auditFixture();
+  host.requestUrl=async()=>({status:200,text:lines.join('\n')});
+  const file=await p.app.vault.create(path,text);
+  await p.app.vault.create('Third.md',third);
+  const cm=mount(text,p.extension,path);
+  p.active={file,editor:{cm},getMode:()=>'source',save:async()=>texts.set(path,cm.state.doc.toString())};
+  p.app.workspace.getLeavesOfType=()=>[{view:p.active}];
+  t.after(()=>cm.destroy());
+  for(const [target,reason] of [[ref('6-L8','b.c'),/src\/b.c/],[ref('6-L8','a.c','other/audit'),/other\/audit/],
+      [ref('6-L8','a.c','lab/audit','b'),/版本/],[f.ref,new RegExp(f.id)]]){
+    p.edit(cm,g);await tick();
+    const modal=document.querySelector('.co-modal'),url=modal.querySelector('input');
+    url.value=target.url;url.dispatchEvent(new window.Event('input'));
+    modal.querySelector('.mod-cta').click();await tick();
+    assert.equal(cm.state.doc.toString(),text);
+    assert.match(warnings.at(-1),reason);assert.equal(undo(cm),false);
+    assert.equal(texts.get('Third.md'),third);
+    modal.querySelector('.co-form-actions button:not(.co-danger-link)').click();
+  }
+  for(const name of ['a.c','b.c']){
+    const r=ref(3,name),plan=await p.archives.prepare(r,cm);
+    assert.equal(plan.path,'Code/audit/src/'+name+'.md');
+    await p.archives.save(plan,value(r),{});
+    assert.ok(api.parseEntries(texts.get(plan.path)).every(e=>e.ref.path===r.path));
+  }
+  assert.equal(api.parseEntries(texts.get(path)).find(e=>e.id===call.id).target,'#^'+g.id);
+});
+
+const archiveForm=()=>document.querySelector('.co-node-editor');
+const nextArchive=()=>[...archiveForm().querySelectorAll('button')].find(b=>b.textContent==='保存并继续').click();
+async function enterSecond(r){
+  const url=archiveForm().querySelector('.co-editor-source input');
+  assert.equal(url.value,'');assert.equal(archiveForm().querySelectorAll('input')[2].value,'');
+  url.value=r.url;url.dispatchEvent(new window.Event('input'));archiveForm().querySelector('.co-archive-refresh').click();await tick();await tick();
+}
+for(const mode of ['link','archive'])test('continue in prose keeps '+mode+' for two saves with independent undo',async t=>{
+  const {p,v,texts}=setup(t);
+  p.add(v,undefined,ref(4).url);await tick();
+  const select=archiveForm().querySelector('.co-archive-mode');
+  select.value=mode;select.onchange();await tick();
+  archiveForm().querySelectorAll('input')[2].value='first';
+  nextArchive();await tick();await tick();
+  await enterSecond(ref(6));
+  const second=archiveForm().querySelector('.co-archive-mode');
+  const selected=second.value;
+  archiveForm().querySelector('.mod-cta').click();await tick();
+  const entries=api.parseEntries(texts.get(path));assert.equal(entries.length,3);
+  assert.equal(entries[1].note,'first');assert.equal(entries[2].note,'');
+  const first=api.blockLink(path,entries[1])+'\n';
+  assert.equal(v.state.doc.toString(),mode==='link'?first+api.blockLink(path,entries[2]):'');
+  assert.equal(v.state.selection.main.head,v.state.doc.length);
+  assert.equal(selected,mode);assert.equal(second.options.length,2);
+  if(mode==='link'){assert(undo(v));assert.equal(v.state.doc.toString(),first);assert(undo(v));}
+  assert.equal(v.state.doc.length,0);assert.equal(undo(v),false);
+});
+test('continued link checks original editor before writing and retries only a failed insertion',async t=>{
+  const {p,v,texts}=setup(t);
+  p.add(v,undefined,ref(4).url);await tick();nextArchive();await tick();await tick();
+  await enterSecond(ref(4));archiveForm().querySelectorAll('input')[2].value='second';
+  const first=texts.get(path),active=p.active;
+  p.active=undefined;archiveForm().querySelector('.mod-cta').click();await tick();
+  assert.equal(texts.get(path),first);assert.match(warnings.at(-1),/原笔记/);
+  p.active=active;
+  const {StateEffect,EditorState}=require('@codemirror/state');
+  v.dispatch({selection:{anchor:0,head:1}});
+  archiveForm().querySelector('.mod-cta').click();await tick();
+  assert.equal(texts.get(path),first);assert.match(warnings.at(-1),/选区/);
+  const {Compartment}=require('@codemirror/state'),readOnly=new Compartment();
+  v.dispatch({selection:{anchor:v.state.doc.length},effects:StateEffect.appendConfig.of(readOnly.of(EditorState.readOnly.of(true)))});
+  archiveForm().querySelector('.mod-cta').click();await tick();
+  assert.equal(texts.get(path),first);assert.match(warnings.at(-1),/原笔记/);
+  v.dispatch({effects:readOnly.reconfigure([])});
+  const resolve=p.app.metadataCache.getFirstLinkpathDest;
+  p.app.metadataCache.getFirstLinkpathDest=()=>null;
+  archiveForm().querySelector('.mod-cta').click();await tick();
+  const saved=texts.get(path);assert.equal(api.parseEntries(saved)[1].detail,'second');
+  const notice=warnings.at(-1);assert.match(notice.textContent,/引用未插入/);
+  p.app.metadataCache.getFirstLinkpathDest=resolve;
+  [...notice.querySelectorAll('button')].find(b=>b.textContent==='重试插入').click();await tick();
+  assert.equal(texts.get(path),saved);assert.equal(v.state.doc.toString().split('[[').length,3);
+});
+
+test('four-file VFS vault stays writable beside a mixed note and both flows resolve back to the archive',async t=>{
+  const {p,texts}=setup(t),read=name=>require('node:fs').readFileSync('examples/'+name,'utf8');
+  const mixed=require('node:fs').readFileSync('tests/fixtures/mixed-vfs/VFS-Call-Chain.md','utf8');
+  for(const name of [path,'Flows/linux/缓存命中.md','Flows/linux/缓存未命中.md','VFS-缓存查找.md'])
+    await p.app.vault.create(name,read(name));
+  const target=api.parseEntries(texts.get(path)).find(e=>e.id==='co-lookup');
+  const lines=Array(2500).fill('');lines[1655]='int lookup_fast(void) {';lines[1701]='}';
+  lines[1685]='  if (status == -ECHILD) {';lines[1687]='  }';
+  host.requestUrl=async()=>({status:200,text:lines.join('\n')});
+  const check=async()=>{
+    const snap=await p.index.refresh();
+    assert.deepEqual(snap.failed,[]);assert.deepEqual(snap.flows.map(f=>f.steps.length),[8,8]);
+    assert.deepEqual(snap.links.filter(l=>l.error).map(l=>l.error),[]);
+    assert.equal(snap.flows.filter(f=>f.steps.some(s=>s.node.path===path&&s.node.entry.id===target.id)).length,2);
+  };
+  await check();
+  for(const line of [1686,1691]){
+    if(line===1691)await p.app.vault.create('AAA-mixed.md',mixed);
+    const r=api.parseRef(target.ref.url.split('#')[0]+'#L'+line);
+    const plan=await p.archives.prepare(r);
+    assert.deepEqual(plan.paths,[path]);assert.equal(plan.ambiguous,false);
+    const saved=await p.archives.save(plan,value(r),{parent:plan.analysis.parents[0].id});
+    assert.equal(saved.path,path);assert.ok(texts.get(path).includes(saved.entry.id));
+    await check();
+  }
+  assert.equal(texts.get('AAA-mixed.md'),mixed);
+});
+test('mixed candidate cannot block a fresh archive, occupied default names the collision',async t=>{
+  const {p,texts}=setup(t),mixed=require('node:fs').readFileSync('tests/fixtures/mixed-vfs/VFS-Call-Chain.md','utf8');
+  const r=api.parseEntries(mixed)[0].ref;
+  host.requestUrl=async()=>({status:200,text:'\n'.repeat(2500)});
+  await p.app.vault.create('Mixed.md',mixed);
+  const plan=await p.archives.prepare(r);
+  assert.equal(plan.path,path);assert.deepEqual(plan.paths,[]);
+  await p.app.vault.create(path,mixed);
+  await assert.rejects(p.archives.prepare(r),/namei.c.md.*dcache.h.*目录/s);
+  assert.equal(texts.get(path),mixed);
+  assert.equal((await p.archives.prepare(r,undefined,'Other')).path,'Other/fs/namei.c.md');
+});

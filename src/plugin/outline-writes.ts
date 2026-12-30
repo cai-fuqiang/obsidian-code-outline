@@ -39,7 +39,8 @@ export function createOutlineWrites(ctx: Context) {
     try {
       const edits = view.state.changes(build());
       const next = new OutlineTree(edits.apply(view.state.doc).toString());
-      tree.verifyProtected(next,verifiedMethods||!!reassigned&&next.byId.get(id)?.entry.kind==="class");
+      const verifiedMembers=verifiedMethods||!!form?.classMembers?.length||!!reassigned&&next.byId.get(id)?.entry.kind==="class";
+      tree.verifyProtected(next,{verifiedMembers,path:filePath(view)});
       const current = tree.byId.get(id);
       const expected = new Map<string,string>();
       for (const node of tree.nodes) {

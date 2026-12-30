@@ -17,7 +17,7 @@
 
 ### 共用样例和约束
 
-- 用 [VFS 调用链](../../../examples/VFS-Call-Chain.md)、[VFS 总结](../../../examples/VFS-Summary.md)和[序列计数专题](../../../examples/VFS-Sequence.md)的副本。固定 Linux 提交 `adc218676eef25575469234709c2d87185ca223a`。新增真实例子前用 `git show <完整提交>:<路径>` 核对声明、赋值、定义和行号。对象缺失时记下缺失项，自动化测试使用独立的小型 C 仓库和 Markdown 样例。
+- 用 [VFS 调用链](../../../tests/fixtures/mixed-vfs/VFS-Call-Chain.md)、[VFS 总结](../../../tests/fixtures/mixed-vfs/VFS-Summary.md)和[序列计数专题](../../../tests/fixtures/mixed-vfs/VFS-Sequence.md)的副本。固定 Linux 提交 `adc218676eef25575469234709c2d87185ca223a`。新增真实例子前用 `git show <完整提交>:<路径>` 核对声明、赋值、定义和行号。对象缺失时记下缺失项，自动化测试使用独立的小型 C 仓库和 Markdown 样例。
 - 从 [VaultIndex](../../../src/vault-index.ts) 取得一次快照，用 [ReferenceCatalog](../../../src/reference-catalog.ts) 定位笔记路径和块 ID，复核规范化永久链接。关系来源分别为直接调用目标、[relationIndex](../../../src/relations.ts) 和 [accessIndex](../../../src/field-access.ts)。同名、缩进相邻、文本相同或相同变量名都不足以建立关系。共享版本避免重复计数。
 - 节点导航、编辑和提交前复核目标。重号、已移动、读取失败、版本变化和目标缺失分别给出原因及重选入口。索引不完整时显示提示。已明确跨版本的关系保留标记，迁移后证据已变的关系先复核。保留旧专题对旧结论的引用。
 - 关系图的布局和展开状态保留在当前视图。浏览、折叠、拖动、筛选和取消都不写 Markdown。编辑沿用 CodeMirror 事务、原文快照检查和一次撤销。两窗口内容不一致时保留草稿，禁止用旧快照覆盖新内容。

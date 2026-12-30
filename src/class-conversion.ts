@@ -116,7 +116,7 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
     const insert=[nodeText(draft,classId,indent),retab(structure.join("\n"),indent,nested),...children.map(c=>c.text)].join("\n");
     const change={from:entry.from,to:root.end,insert};
     const next=new OutlineTree(applyText(tree.text,[change]));
-    tree.verifyProtected(next,true);
+    tree.verifyProtected(next,{verifiedMembers:true});
     const added=1+newFields.length+(complete?missing.length:0);
     if(next.nodes.length!==tree.nodes.length+added||
        next.byId.get(classId)?.entry.kind!=="class"||next.byId.get(id)?.entry.ref.url!==target.url||

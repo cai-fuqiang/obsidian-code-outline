@@ -333,7 +333,7 @@ test("same file suffixes, status, type and multiple terms resolve to the correct
 });
 
 const {byText,wait}=require("./reference-fixture.cjs");
-const sample=require("fs").readFileSync("examples/VFS-Call-Chain.md","utf8");
+const sample=require("fs").readFileSync("tests/fixtures/mixed-vfs/VFS-Call-Chain.md","utf8");
 async function entriesPanel(t){
   const env=setup(t);
   env.docs["Chain.md"]=sample;

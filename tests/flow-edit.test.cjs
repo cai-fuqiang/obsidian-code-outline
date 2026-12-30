@@ -99,3 +99,33 @@ test("append only to the chosen flow, reject duplicate IDs and retain unrelated 
   assert.deepEqual(api.parseReferences(next).map(b=>b.links.length),[1,2]);
   assert.throws(()=>api.appendSteps(raw+"\n"+second,id,[step],"",""),/冲突/);
 });
+
+async function flowArchive(t){
+ const {p,open,docs}=setup(t),v=open("Topic.md",text);
+ const {host,window,auditFixture}=require("./host.cjs"),{ref,lines,path}=auditFixture();
+ host.requestUrl=async()=>({status:200,text:lines.join("\n")});
+ p.app.vault.process=async(f,fn)=>docs.set(f.path,fn(docs.get(f.path)));
+ await edit(v);row(0,"归档源码并后插");await wait();
+ const save=async(n,again=false)=>{
+   const form=document.querySelector(".co-node-editor"),url=form.querySelector(".co-editor-source input");
+   url.value=ref(n).url;url.dispatchEvent(new window.Event("input"));form.querySelector(".co-archive-refresh").click();await wait();
+   byText(form,again?"保存并继续":"保存").click();await wait();
+ };
+ await save(2,true);
+ return {v,docs,path,save};
+}
+test("archive twice after a flow subtree keeps order and one flow undo",async t=>{
+ const {v,docs,path,save}=await flowArchive(t);
+ await save(3);assert.equal(v.state.doc.toString(),text);
+ click("保存步骤");await wait();
+ const entries=api.parseEntries(docs.get(path));assert.equal(entries.length,3);
+ const links=api.parseReferences(v.state.doc.toString())[0].links;
+ assert.deepEqual(links.map(l=>l.link.split("#^")[1]),["co-call","co-def",entries[1].id,entries[2].id,"co-call"]);
+ assert.equal(links.at(-1).context.markdown,"说明 B");assert(undo(v));assert.equal(v.state.doc.toString(),text);
+ assert.equal(api.parseEntries(docs.get(path)).length,3);
+});
+test("closed flow cannot receive or silently archive another continued step",async t=>{
+ const {v,docs,path,save}=await flowArchive(t);
+ click("取消");const before=docs.get(path);await save(3);
+ assert.equal(docs.get(path),before);assert.equal(v.state.doc.toString(),text);assert.match(String(warnings.at(-1)),/流程/);
+});

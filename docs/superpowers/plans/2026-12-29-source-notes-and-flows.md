@@ -15,7 +15,7 @@
 
 ## 1. 用一次完整走读定义成品
 
-用独立临时库和 [VFS 调用链样例](../../../examples/VFS-Call-Chain.md) 的固定提交 `adc21867` 演练。样例提供行号和关系，最终示例也应改为新组织方式。
+用独立临时库和 [VFS 调用链样例](../../../tests/fixtures/mixed-vfs/VFS-Call-Chain.md) 的固定提交 `adc21867` 演练。样例提供行号和关系，最终示例也应改为新组织方式。
 
 1. 从 Vim 或 Obsidian 记录 `fs/namei.c` L1681 的 `d_revalidate()` 调用。保存一条简注即可。自动归档到 `Code/linux/fs/namei.c.md` 的 `lookup_fast()` 内。
 2. 从 `link_path_walk()` 的 L2415 和 L2418 两处分别关联 `walk_component()`，再从 L2049 进入已有 `lookup_fast()`。两处调用保留各自的说明，同一完整定义只保存一次。

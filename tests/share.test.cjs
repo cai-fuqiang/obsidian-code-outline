@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {api:a}=require('./host.cjs');
-const path="VFS-Call-Chain.md",read=p=>fs.readFileSync("examples/"+p,"utf8");
+const path="VFS-Call-Chain.md",read=p=>fs.readFileSync((p==="VFS-Call-Chain.md"||p==="VFS-Summary.md"?"tests/fixtures/mixed-vfs/":"examples/")+p,"utf8");
 const md=read(path),summary=read("VFS-Summary.md"),walk=read("VFS-Path-Walk.md");
 const catalog=(doc=md)=>new a.ReferenceCatalog({},a.indexedEntries(path,doc));
 const root={type:"tree",id:"co-lookup",path},meta={title:"Test",intro:"",shareId:a.publicId()};

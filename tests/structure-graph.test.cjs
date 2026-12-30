@@ -2,7 +2,7 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 const {api}=require("./host.cjs");
 function fixture(){
  const nodes=["Call-Chain","Structures"].flatMap(n=>{
-  const path="VFS-"+n+".md";return api.parseEntries(fs.readFileSync("examples/"+path,"utf8")).map(entry=>({entry,path}));
+  const path="VFS-"+n+".md";return api.parseEntries(fs.readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8")).map(entry=>({entry,path}));
  });
  const get=id=>nodes.find(n=>n.entry.id==="co-"+id);
  const graph=()=>new api.StructureGraph(nodes,new api.ReferenceCatalog({},nodes));

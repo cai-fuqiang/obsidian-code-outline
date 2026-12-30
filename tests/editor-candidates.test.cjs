@@ -1,6 +1,6 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {api,undo}=require("./host.cjs"),{setup}=require("./reference-fixture.cjs");
-const path="VFS-Call-Chain.md",doc=require("fs").readFileSync("examples/"+path,"utf8");
+const path="VFS-Call-Chain.md",doc=require("fs").readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8");
 const nodes=api.parseEntries(doc).map(entry=>({entry,path})),get=id=>nodes.find(n=>n.entry.id==="co-"+id);
 const source=get("dispatch"),existing=api.relations(source.entry.detail),id="123-test";
 const inputs=existing.map(r=>({target:get(r.link.slice(5)),link:r.link,input:r}));

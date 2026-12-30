@@ -140,3 +140,26 @@ test("shipped VFS archive and both scenarios resolve in an otherwise empty vault
   for(const f of s.flows)assert.deepEqual(f.steps.slice(0,5).map(l=>l.node.entry.ref.start),[2343,2418,2036,2049,1656]);
   assert.equal(index.incoming(s,paths[0],"co-lookup").length,1);
 });
+
+test('advanced VFS exercises resolve all field and dispatch evidence across single-file archives',async()=>{
+  const fs=require('node:fs'),root='examples/advanced/',app={workspace:{}};
+  const paths=fs.readdirSync(root,{recursive:true}).filter(path=>path.endsWith('.md'));
+  const notes=Object.fromEntries(paths.map(path=>[path,fs.readFileSync(root+path,'utf8')]));
+  vault(app,notes);
+  const snap=await new api.VaultIndex(app).refresh(),catalog=new api.ReferenceCatalog(app,snap.nodes);
+  assert.deepEqual(snap.failed,[]);assert.deepEqual(snap.links.filter(l=>l.error).map(l=>l.error),[]);
+  assert.deepEqual(snap.flows.map(f=>f.steps.length).sort(),[5,7]);
+  for(const path of paths.filter(p=>p.startsWith('Code/'))){
+    const tree=new api.OutlineTree(notes[path]);
+    assert.ok(tree.nodes.every(n=>path==='Code/linux/'+n.entry.ref.path+'.md'));
+    new api.OutlineTree('').verifyProtected(tree);
+    api.inspectArchive(notes[path],tree.nodes[0].entry.ref);
+  }
+  const relations=api.relationIndex(snap.nodes,catalog);
+  assert.equal(relations.filter(r=>r.record.kind==='条件实现'&&!r.error).length,3);
+  assert.ok(relations.every(r=>!r.error));
+  const file=catalog.locate('Code/linux/include/linux/fs.h.md','co-file');
+  const graph=new api.StructureGraph(snap.nodes,catalog).visible(file,new Set(snap.nodes),'both');
+  assert.equal(graph.cards.size,5);assert.equal(graph.edges.length,6);
+  assert.equal(catalog.accesses(catalog.locate('Code/linux/fs/namei.c.md','co-parent-check')).length,1);
+});

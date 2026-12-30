@@ -1,3 +1,4 @@
+import type {ArchiveSequence} from "./archive-service";
 import {canvasNote} from "./reference-canvas";
 import {LifeView} from "./lifecycle-view";
 import {copyFlow} from "./reference-format";
@@ -52,7 +53,7 @@ export class ReferenceView {
   private editor?:FlowEditModal;
   constructor(private app:App,private index:VaultIndex,private store:SourceStore,
     private basket:()=>ExcerptBasket,private revision:()=>number,
-    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>,private share?:(path:string,b:ReferenceBlock,v?:EditorView)=>void,private archive?:(done:(n:IndexedNode)=>void)=>void){}
+    private open:(node:IndexedNode,source?:EditorView)=>Promise<void>,private share?:(path:string,b:ReferenceBlock,v?:EditorView)=>void,private archive?:(sequence:ArchiveSequence)=>void){}
   extension(){
     const cache=new WeakMap<EditorState["doc"],ReferenceBlock[]>();
     const render=(state:EditorState)=>{

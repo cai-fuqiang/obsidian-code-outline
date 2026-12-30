@@ -13,7 +13,8 @@ import {OutlineTree} from "./tree";
 import {identicalRange} from "./vault-index";
 import {declaration,hasDeclaration,scanDeclarations,validateDeclaration,type Declaration,type DeclarationScan} from "./declarations";
 
-export const sameFileIdentity=(a:Ref,b:Ref)=>a.repo.toLowerCase()===b.repo.toLowerCase()&&a.path===b.path;
+import {groupId,pending,verifyIdentity} from "./ownership";
+export {groupId,pending,managed,sameFileIdentity} from "./ownership";
 const archiveHeading=(ref:Ref)=>"# "+ref.path;
 export function archivePath(ref:Ref,folder:string) {
   const path=folder+"/"+ref.path+".md";
@@ -26,11 +27,6 @@ export function blockLink(path:string,e:Entry) {
   const title=e.title.replace(/[[\]|\r\n]/g," ").trim() || label(e.ref);
   return "[["+path.replace(/\.md$/,"")+"#^"+e.id+"|"+title+"]]";
 }
-export function groupId(e:Entry) {
-  return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
-}
-export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
-export const managed=(e:Entry)=>!e.indent&&["class","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
 export type Definition={ref:Ref;title:string;unique:boolean};
 export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>):Definition|undefined {
   if(!supportsStructure(ref.path))return;
@@ -63,8 +59,9 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   // Removing the last outline leaves just the generated source heading.
   const content=text.trimEnd();
   if(!ownerId && content && content!==archiveHeading(ref) &&
-    (!roots.length||roots.some(e=>!sameFileIdentity(e.ref,ref))))
+    !roots.length)
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
+  if(!ownerId)verifyIdentity(roots,ref);
   const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
   const fn=lines && enclosing(lines,ref,scan);
   const result:DeclarationScan=lines&&scan&&!fn?scanDeclarations(lines,ref,scan):{declarations:[]};
@@ -266,7 +263,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   }
   if(tree.text.includes("\r\n"))changes=changes.map(c=>({...c,insert:c.insert.replace(/\r?\n/g,"\r\n")}));
   const text=applyText(tree.text,changes), next=new OutlineTree(text), result=next.byId.get(id);
-  tree.verifyProtected(next);
+  tree.verifyProtected(next,{verifiedMembers:!!value.classMembers?.length||!!a.classOwners.length});
   const members=tree.verifyClassMembers(next,id,value);
   if(!result||result.entry.unsafeMetadata||!identicalRange(result.entry.ref,ref)||
      (d&&declaration(result.entry)?.qualified!==(d.field?d.name+"."+d.field:d.name))||

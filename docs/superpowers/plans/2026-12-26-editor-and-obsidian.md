@@ -20,7 +20,7 @@
 
 ## 先走通一次完整的阅读与回顾
 
-用 [VFS 调用链](../../../examples/VFS-Call-Chain.md) 和 [VFS 总结](../../../examples/VFS-Summary.md) 验收。两篇笔记使用 Linux 提交 `adc218676eef25575469234709c2d87185ca223a`。
+用 [VFS 调用链](../../../tests/fixtures/mixed-vfs/VFS-Call-Chain.md) 和 [VFS 总结](../../../tests/fixtures/mixed-vfs/VFS-Summary.md) 验收。两篇笔记使用 Linux 提交 `adc218676eef25575469234709c2d87185ca223a`。
 
 1. 在 Vim 中读到 `fs/namei.c` 的 L1678，选中这行记下「为什么找到子项后还要校验父目录？」。继续读代码，稍后在原位置预览记录和归档状态。
 2. 在编辑器跳到 `include/linux/dcache.h` 的 L85，记录 `dentry.d_seq`。回到 Obsidian，把 `parent->d_seq` 的「校验」关联到这个字段，并从字段反查到 L1678。

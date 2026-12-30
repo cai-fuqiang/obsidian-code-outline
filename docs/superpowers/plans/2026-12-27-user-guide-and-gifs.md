@@ -23,7 +23,7 @@
 
 - [x] 2.1 先读 AGENTS.md、README、[格式说明](../../markdown-format.md)、[实机验收](../../reader-acceptance.md)、[发布后复查](2026-12-28-code-relationships-hardening.md#121-发布后复查)、[示例目录](../../../examples/)。对照 `src/main.ts` 的直接和循环注册命令、各视图菜单、`editors/`、`lua/code_outline/` 及对应测试。用命令索引登记每个功能由哪篇覆盖，不遗漏只有按钮的功能。
 - [x] 2.2 清点 [既有图片](../../images/) 和 [1.2.1 现场截图](../../images/1.2.1/)。计划编写时共有 45 张 PNG。逐张检查版本、按钮名、画面和演示数据。旧摘录篮、总结截图只有四步，当前示例有五步，优先重拍。验收夹具中额外构造的共享边不得当成 Linux 的真实关系。
-- [x] 2.3 使用临时 HOME、XDG、独立用户数据目录和练习库，仅启用待演示的插件。把 [调用链](../../../examples/VFS-Call-Chain.md)、[结构体](../../../examples/VFS-Structures.md)、[总结](../../../examples/VFS-Summary.md)、[对象专题](../../../examples/VFS-Sequence.md) 放在同一普通目录，保留原名。另备 [多组大纲](../../../examples/Multiple-Outlines.md) 和 [路径查找](../../../examples/VFS-Path-Walk.md)。每次写入类演示从干净副本开始，避免上一课改变下一课的结果。
+- [x] 2.3 使用临时 HOME、XDG、独立用户数据目录和练习库，仅启用待演示的插件。把 [调用链](../../../tests/fixtures/mixed-vfs/VFS-Call-Chain.md)、[结构体](../../../tests/fixtures/mixed-vfs/VFS-Structures.md)、[总结](../../../tests/fixtures/mixed-vfs/VFS-Summary.md)、[对象专题](../../../tests/fixtures/mixed-vfs/VFS-Sequence.md) 放在同一普通目录，保留原名。另备 [多组大纲](../../../examples/Multiple-Outlines.md) 和 [路径查找](../../../examples/VFS-Path-Walk.md)。每次写入类演示从干净副本开始，避免上一课改变下一课的结果。
 - [x] 2.4 公开源码示例固定 Linux `adc218676eef25575469234709c2d87185ca223a`。核实本机仓库实际含目标对象，或在专用库使用公开固定链接。内网演示用自建本地 Git 小仓库，可准备同一文件两个提交用于版本迁移。不能把其他版本的代码、手绘界面或模拟宿主截图冒充实机。
 - [x] 2.5 先打通 00、01、05 和第一段 GIF。用新库从 README 开始按文字走一遍，检查菜单位置、术语和截图是否足够让初次使用者独立完成，再制作其余各篇。
 

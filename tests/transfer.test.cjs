@@ -215,3 +215,64 @@ test("automatic rollback keeps the destination when a new backlink arrives befor
  map.set("Other.md","# Section");
  assert.ok((await service.recover()).ok);assert.deepEqual(map,notes());
 });
+
+for(const kind of ['call','flow','block'])for(const mode of ['copy','move']){
+ test(mode+' '+kind+' requires the original definition, independent of assigned IDs',()=>{
+  const {path,text,entries:[f,site],third}=require('./host.cjs').auditFixture();
+  const src=text.replace('co-type call','co-type '+kind).replace(/ \[\[#\^co-[\w-]+\|函数定义\]\]/,'');
+  const owner=node('co-owner','f()',1,4,'','<!-- co-type function -->').replace(base,f.ref.url.split('#')[0]+'#L');
+  const choice={source:path,destination:'Topic.md',id:site.id,mode};
+  for(const [dest,child] of [['',false],['# Topic',false],[owner,false],[owner+'\n\ncollision ^'+site.id,false],
+      [owner.replace('1-L4','1-L40'),true],[owner.replace('function','global'),true],
+      [owner.replace('1-L4','3-L4'),true],[owner.replace('a.c','b.c'),true],[owner.replace('a'.repeat(40),'b'.repeat(40)),true]]){
+    const map=new Map([[path,src],['Topic.md',dest],['Third.md',third]]),before=new Map(map);
+    assert.throws(()=>api.planTransfer(map,{...choice,anchor:child?'co-owner':undefined,asChild:child},resolveFor(map)),/所属|归属|源码文件|跨越/,dest);
+    assert.deepEqual(map,before);
+  }
+  const map=new Map([[path,src],['Topic.md',owner+'\n\ncollision ^'+site.id]]);
+  const p=api.planTransfer(map,{...choice,anchor:'co-owner',asChild:true},resolveFor(map));
+  assert.notEqual(p.idMap.get(site.id),site.id);
+  assert.equal(new api.OutlineTree(p.edits[0].after).nodes[1].parent.entry.id,'co-owner');
+ });
+}
+test('nested fragments cannot hide inside an unrelated wide definition',()=>{
+ const map=notes();map.set('Src.md',source.replace('co-type function','co-type global'));
+ assert.throws(()=>api.planTransfer(map,{source:'Src.md',destination:'Dest.md',id:'co-root',mode:'copy'},resolveFor(map)),/所属/);
+});
+test('transfer modal disables topic landing and execution replans a changed choice',async t=>{
+ const plugin=new api.Plugin(),map=notes();map.set('Topic.md','# Topic');
+ const before=new Map(map),mock=mockVault(plugin,map);plugin.onload();
+ const view=mount(source,plugin.extension,'Src.md');plugin.active=mock.add('Src.md',view);
+ t.after(()=>{plugin.onunload();view.destroy();document.querySelectorAll('.modal').forEach(e=>e.remove())});
+ const service=new api.TransferService(plugin.app),snapshot=await service.snapshot(view);
+ const p=api.planTransfer(snapshot,{source:'Src.md',destination:'Topic.md',id:'co-root',mode:'copy'},service.resolve);
+ p.choice.id='co-child';
+ await assert.rejects(service.run(p,snapshot,view),/所属/);
+ plugin.order(view,new api.OutlineTree(source).byId.get('co-child').entry,{type:'transfer'});await tick();
+ select('.co-transfer-destination','Topic.md');
+ for(const mode of ['copy','move']){
+   select('.co-transfer-mode',mode);
+   assert(q('.co-transfer-preview').disabled);assert(q('.co-transfer-apply').disabled);
+   assert.match(q('.co-transfer-modal').textContent,/引用.*卡片.*流程/);
+ }
+ assert.deepEqual(mock.writes,[]);assert.deepEqual(map,before);
+});
+
+test('a field cannot switch structures or a method enter an unverified Class, even on ID collision',()=>{
+ const structure=node('co-root','S',1,8,'','<!-- co-type struct --> <!-- co-decl struct S 1 8 -->');
+ const field=node('co-field','x',2,0,'  ','<!-- co-type block --> <!-- co-field S.x 2 2 -->');
+ const cls=node('co-root','A',1,8,'','<!-- co-type class -->').replace('.c#','.rs#');
+ const method=node('co-f','f()',2,4,'  ','<!-- co-type function -->').replace('.c#','.rs#');
+ for(const [src,dest,id] of [[structure+'\n'+field,structure.replace('1-L8','1-L9').replace('S 1 8','S 1 9'),'co-field'],
+   [cls+'\n'+method,cls.replace('[A]','[B]'),'co-f']]){
+  const map=new Map([['A.md',src],['B.md',dest]]);
+  for(const mode of ['copy','move'])assert.throws(()=>api.planTransfer(map,{source:'A.md',destination:'B.md',mode,id,anchor:'co-root',asChild:true},resolveFor(map)),/字段|Class/);
+ }
+});
+
+test('an untyped subtree root cannot smuggle a child call into a different enclosing function',()=>{
+ const root=node('co-root','f()',1,10,'','<!-- co-type function -->');
+ const src=[root,node('co-wrap','section',2,6,'  '),node('co-site','g()',4,0,'    ','<!-- co-type call -->')].join('\n');
+ const map=new Map([['A.md',src],['B.md',root.replace('1-L10','1-L50')]]);
+ for(const mode of ['copy','move'])assert.throws(()=>api.planTransfer(map,{source:'A.md',destination:'B.md',mode,id:'co-wrap',anchor:'co-root',asChild:true},resolveFor(map)),/所属/);
+});

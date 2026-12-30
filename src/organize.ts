@@ -126,7 +126,7 @@ export function batchEdit(tree:OutlineTree,ids:Set<string>,status:string,parent:
     const n=updated.byId.get(root.entry.id)!;
     const edits=updated.edit(n,{...n.entry,parentId:parent,placement:{at:"last"}});
     const next=new OutlineTree(applyText(updated.text,edits));
-    updated.verifyProtected(next);updated=next;
+    updated.verifyProtected(next,{intermediate:true});updated=next;
     parents.set(n.entry.id,parent);
   }
   tree.verifyProtected(updated);

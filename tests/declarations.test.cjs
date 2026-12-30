@@ -108,6 +108,7 @@ function setup(t){
   const view=(text,path='Sample.md')=>{
     const cm=mount(text,p.extension,path);
     views.push({view:{file:files.get(path)||{path},editor:{cm},getMode:()=> 'source',save:async()=>texts.set(path,cm.state.doc.toString())}});
+    p.active=views.at(-1).view;
     return cm;
   };
   return {p,files,texts,view};

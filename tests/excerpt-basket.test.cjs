@@ -434,3 +434,48 @@ test("the stale checkbox focuses repair for the exact call site after reordering
   assert.equal(document.activeElement,byText(rows[1],"重新选择"));
   assert.ok(byText(rows[0],"重新选择"));
 });
+
+test("stash snapshots each arrival and displayed depth once, independent of later edits",()=>{
+  const db=storage(),basket=new api.ExcerptBasket(app("route"),()=>db);
+  const nodes=all(),[root,call,target]=nodes,catalog=new api.ReferenceCatalog({},nodes);
+  const session=new api.Excerpt([root,call]);session.toggle(target,{call,definition:target});
+  session.arrange([0,1,2]);const rows=session.review(catalog);
+  basket.appendReviewed(rows);rows[2].item.via.call.id="co-mutated";rows[2].item.node.id="co-other";
+  assert.equal(basket.review(catalog)[2].item.via.call.id,call.entry.id);
+  assert.deepEqual(new api.ExcerptBasket(app("route"),()=>db).review(catalog).map(r=>r.depth),[0,1,2]);
+});
+
+test("VFS L2418 stash appends flat, nested and repeated manual steps to a nonempty draft and exports v2",async t=>{
+  const db=storage(),prev=Object.getOwnPropertyDescriptor(window,"localStorage");
+  Object.defineProperty(window,"localStorage",{configurable:true,value:db});
+  t.after(()=>Object.defineProperty(window,"localStorage",prev));
+  const {open,p}=setup(t),path="Code/linux/fs/namei.c.md",text=require("fs").readFileSync("examples/"+path,"utf8");
+  host.requestUrl=async()=>({status:200,text:"line\n".repeat(2500)});
+  const view=open(path,text),nodes=indexed(path,text),catalog=new api.ReferenceCatalog(p.app,nodes);
+  const r=p.read(view,nodes[0].entry);await wait();await r.follow(nodes.find(n=>n.entry.id==="co-more").entry);await wait();
+  p.basket.toggle(nodes.at(-1));
+  const expected=[[nodes.at(-1).entry.id,0]];
+  const action=async name=>{byText(modal(),name).click();await wait();};
+  const rows=()=>[...modal().querySelectorAll(".co-excerpt-row")];
+  let notices=0;p.basket.subscribe(()=>notices++);
+  for(const mode of ["按调用路径组织","按选择顺序平铺","手动"]){
+    p.commands.find(c=>c.id==="save-reading-flow").callback();await wait();
+    const ids=r.flowNodes().map(n=>n.entry.id);
+    assert.ok(ids.includes("co-more")&&!ids.includes("co-resume"));
+    await action(mode==="手动"?"按选择顺序平铺":mode);
+    if(mode==="手动"){
+      const at=ids.indexOf("co-more");
+      for(let i=0;i<2;i++){byText(rows()[at],"再添加一次").click();await wait();ids.splice(at,0,"co-more");}
+      byText(rows()[at],"缩进").click();await wait();
+    }
+    const depths=rows().map(row=>+row.style.getPropertyValue("--step-depth"));
+    assert.equal(depths[0],0);assert.equal(depths.length,ids.length);
+    expected.push(...ids.map((id,i)=>[id,depths[i]]));
+    const before=notices;await action("暂存到摘录篮");assert.equal(notices,before+1);
+    const restored=new api.ExcerptBasket(p.app,()=>db).review(catalog);
+    assert.deepEqual(restored.map(r=>[r.item.node.id,r.depth]),expected);
+    const links=api.parseReferences(api.flowText(restored))[0].links;
+    assert.deepEqual(links.map(l=>[l.link.split("#^")[1],l.depth]),expected);
+    assert.equal(new Set(links.map(l=>l.id)).size,links.length);
+  }
+});
