@@ -503,7 +503,7 @@ export function outlineExtension(
       if(app&&inlineSlot){
         const open=inlineOpen.get(view)??new Set<string>();
         inlineOpen.set(view,open);
-        release=inlineDefinition({app,view,store,open,actions:excerpts},host,inlineSlot,entry,depth+1);
+        release=inlineDefinition({app,view,store,open,actions:excerpts},body,inlineSlot,entry,depth+1);
       }
       cleanup.set(host, () => { release?.();unbindBasket?.(); dispose?.(); unloadDetail?.(); unloadNote?.(); });
       return host;

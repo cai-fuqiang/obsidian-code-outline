@@ -70,7 +70,7 @@ test("nested methods move bottom-up, preserving real calls, fallback references 
 test("inline routes keep line numbers and distinguish same-named files and revisions",async t=>{
  const file="src/runtime-rs/crates/runtimes/virt_container/src/factory/vm.rs";
  const site=node(0,"site","new_hypervisor()",190,"call","[[Target#^co-def|函数定义]]").replace("dragonball/src/vm.rs",file);
- const def=node(0,"def","new_hypervisor()","113-L145");
+ const def=node(0,"def","new_hypervisor()","113-L145","function","","保留独立定义简注");
  const {view,docs}=setup(t,site,{"Target.md":def});
  const toggle=q(".co-inline-toggle",view.dom);
  for(const [path,sha,expected] of [
@@ -98,7 +98,48 @@ test("inline routes keep line numbers and distinguish same-named files and revis
    assert.equal(toggle.getAttribute("aria-expanded"),"false");
  }
 });
-test("linked rows keep the outline columns and relative depth across nested calls",async t=>{
+test("same-name calls share a row with the linked definition without losing controls or sibling state",async t=>{
+ const name="Template::create()",code="self.config_path().is_none_or(|path| path.exists())";
+ const call=id=>node(1,id,name,2,"call","[[Target#^co-create|函数定义]]");
+ const doc=[node(0,"root","start()","1-L3"),call("one"),call("two")].join("\n");
+ const target=[node(0,"create",name,"6-L8"),"  <!-- co-detail -->","  分析","  <!-- /co-detail -->",
+   node(1,"inner","Template::new()",7,"call","[[#^co-new|函数定义]]"),
+   node(1,"code",code,8,"block","","简注"),node(0,"new","Template::new()","12-L14")
+ ].join("\n").replaceAll("vm.rs","template.rs");
+ const {p,view,tree}=setup(t,doc,{"Target.md":target});
+ const opened=[];
+ p.app.workspace.openLinkText=(...args)=>opened.push(args);
+ const site=q('[data-co-id="co-one"]',view.dom),peer=q('[data-co-id="co-two"]',view.dom);
+ const toggle=q(".co-inline-toggle",site);
+ toggle.click();await tick();
+ const summary=q(".co-row > .co-inline-summary",site);
+ assert.equal(q(".co-inline-preview",summary).textContent,"→ template.rs");
+ assert.equal(q(".co-ref",site).textContent,"L2");
+ const range=q(".co-inline-link",summary);
+ assert.equal(range.textContent,"L6–8");
+ assert.match(range.title,/vm\.rs L2 → .*template\.rs L6–8/);
+ range.click();assert.deepEqual(opened,[["Target.md#^co-create","Stack.md",true]]);
+ assert.equal(site.querySelectorAll(".co-inline-row").length,2);
+ assert.equal(q('[data-definition-id="co-code"] .co-inline-name',site).textContent,code);
+ assert(q(".co-inline-name wbr",site));
+ assert.equal(q(".co-inline-tree",site).style.getPropertyValue("--co-inline-base"),"1");
+ q('[aria-label="显示详情"]',summary).click();
+ assert.equal(q(".co-inline-detail",site).hidden,false);
+ q(".co-inline-preview",summary).click();await tick();
+ assert.equal(site.querySelectorAll(".co-inline-source .co-preview-row").length,3);
+ q(".co-inline-preview",summary).click();
+ q(".co-inline-tree .co-inline-toggle",site).click();await tick();
+ assert.equal(q(".co-inline-tree .co-inline-preview",site).textContent,"定义");
+ assert.equal(peer.querySelector(".co-inline-summary"),null);
+ toggle.click();assert.equal(site.querySelector(".co-inline-summary"),null);
+ toggle.click();await tick();
+ assert.equal(site.querySelectorAll(".co-inline-summary").length,2);
+ q('.co-row .co-inline-summary [aria-label="返回现场"]',site).click();
+ assert.equal(document.activeElement,toggle);
+ assert.equal(site.querySelector(".co-inline-item"),null);
+ assert.equal(tree().text,doc);
+});
+test("annotated definitions keep separate rows and compact nested calls consume one level",async t=>{
  const {view,preview,apply}=setup(t);
  await preview();await apply();
  const style=document.createElement("style");
@@ -108,25 +149,24 @@ test("linked rows keep the outline columns and relative depth across nested call
  q(".co-inline-toggle",site).click();await tick();
  q(".co-inline-tree .co-inline-toggle",site).click();await tick();
  const rows=site.querySelectorAll(".co-inline-row");
- assert.equal(rows.length,4);
- const grid=getComputedStyle(q(".co-row",site)).gridTemplateColumns;
+ assert.equal(rows.length,3);
+
  for(const [i,row] of rows.entries()){
    assert.equal(getComputedStyle(row).display,"grid");
-   const hasNote=q(".co-inline-note",row).textContent.length>0;
-   assert.equal(getComputedStyle(row).gridTemplateColumns,hasNote?grid:"minmax(0,1fr) auto");
+   if(i!==1)assert.equal(getComputedStyle(row).gridTemplateColumns,"minmax(0,1fr) 34% 9.5em");
    assert.equal(row.parentElement.style.getPropertyValue("--co-inline-level"),String(i+2));
    assert(q(".co-inline-heading .co-inline-name",row));
    assert(q(".co-inline-note",row));
    assert(q(".co-inline-actions .co-inline-link",row));
  }
  assert.equal(q(".co-node-icon",rows[0]).dataset.icon,"square-function");
- assert.equal(q(".co-node-icon",rows[3]).dataset.icon,"layers");
- assert.equal(q(".co-inline-note",rows[3]).textContent,"一个步骤");
+ assert.equal(q(".co-node-icon",rows[2]).dataset.icon,"layers");
+ assert.equal(q(".co-inline-note",rows[2]).textContent,"一个步骤");
  assert(q('.co-inline-actions [aria-label="进入定义"]',rows[0]));
- assert(q('.co-inline-actions [aria-label="编辑原分析"]',rows[3]));
- assert(q(".co-inline-tools .co-excerpt-check",rows[3]));
+ assert(q('.co-inline-actions [aria-label="编辑原分析"]',rows[2]));
+ assert(q(".co-inline-tools .co-excerpt-check",rows[2]));
  assert(q('.co-inline-actions > [aria-label="显示详情"]',rows[0]));
- q('.co-inline-tools [aria-label="返回现场"]',rows[2]).click();
+ q('.co-inline-summary [aria-label="返回现场"]',rows[1]).click();
  assert.equal(site.querySelectorAll(".co-inline-row").length,2);
  assert.equal(q(".co-inline-toggle",site).getAttribute("aria-expanded"),"true");
 });

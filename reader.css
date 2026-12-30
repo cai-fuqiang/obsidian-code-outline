@@ -173,10 +173,6 @@
 /* Function outline: one heading, optional prose, one expandable action row. */
 .co-reader-list .co-inline-heading button.co-inline-name {font-size:.89em;letter-spacing:normal}
 .co-reader-list .co-inline-actions button.co-inline-link {font-size:.78em;padding-right:.38em;min-width:6em;font-family:var(--co-mono)}
-@container co-definition (620px < width <= 940px) {
-  .co-reader-list .co-inline-row {grid-template-columns:minmax(0,1fr) auto}
-  .co-reader-list .co-inline-note {grid-area:2 / 1 / auto / -1;padding-left:calc(var(--co-offset) + 1.85em);color:var(--co-soft)}
-}
 .co-reader .co-reader-list:not(.co-structure-list) {container:co-functions / inline-size}
 .co-reader .co-reader-list:not(.co-structure-list) .co-reader-item {
   --indent:min(42%,calc(var(--level) * 1.1em));

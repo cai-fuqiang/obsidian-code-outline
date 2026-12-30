@@ -9,7 +9,7 @@ import {targetParts} from "./kinds";
 import {noteRenderer} from "./note-renderer";
 import {renderPreview} from "./preview";
 import {label,sameFile} from "./ranges";
-import {shortRustTitles} from "./rust-titles";
+import {sameFunctionTitle,shortRustTitles} from "./rust-titles";
 import type {Ref,SourceStore} from "./source";
 import {OutlineTree} from "./tree";
 import {definitionNode} from "./vault-index";
@@ -109,6 +109,9 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
   const toggle=controls.createEl("button",{type:"button",cls:"co-inline-toggle"});
   const panel=host.createDiv("co-inline-tree");
   panel.style.setProperty("--co-inline-level",String(level));
+  // Anchor the first branch to the physical call. All subsequent links
+  // inherit that anchor, so deep calls still have room to indent.
+  if(!controls.closest(".co-inline-tree"))panel.style.setProperty("--co-inline-base",String(Math.max(0,level-1)));
   let generation=0;
   const dispose:(()=>void)[]=[];
   const clear=()=>{
@@ -145,7 +148,13 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       panel.empty();
       const local=sameFile(entry.ref,node.entry.ref);
       const back=()=>{toggle.click();toggle.focus();};
-      if(!local){
+      // Only a direct, unannotated call can share its row. Reader captions,
+      // conditional implementations and source chips have their own layouts.
+      const callHeading=controls.parentElement;
+      const compact=entry.kind==="call"&&!expected&&!entry.note&&!node.entry.note&&
+        sameFunctionTitle(entry,node.entry)&&callHeading?.matches(".co-left,.co-inline-heading")&&
+        !callHeading.querySelector(".co-arrow,.co-inline-fold")?callHeading:undefined;
+      if(!local&&!compact){
         const header=panel.createDiv("co-inline-header");
         definitionRoute(header,entry.ref,node.entry.ref);
         header.createEl("button",{type:"button",text:"返回现场"}).onclick=back;
@@ -155,18 +164,24 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         const outer=n===node?panel:containers.get(n.parent!.entry.id)!;
         const item=outer.createDiv("co-inline-item");
         item.dataset.definitionId=e.id;
-        // Indent the heading only. All descendants share the same note column.
-        const depth=level+n.depth-node.depth;
+        // A shared definition adds no extra level between the call and its children.
+        const depth=level+n.depth-node.depth-(compact?1:0);
+        const shared=n===node&&compact;
         item.style.setProperty("--co-inline-level",String(depth));
-        if(depth)item.addClass("co-inline-nested");
-        const row=item.createDiv("co-inline-row");
-        const heading=row.createDiv("co-inline-heading");
+        if(depth&&!shared)item.addClass("co-inline-nested");
+        if(depth>6)item.addClass("co-inline-deep");
+        const row=item.createDiv(shared?"co-inline-summary":"co-inline-row");
+        if(shared){
+          shared.after(row);
+          dispose.push(()=>row.remove());
+        }
+        const heading=shared?row:row.createDiv("co-inline-heading");
         const {kind,color,icon}=rowAppearance({entry:e});
         if(kind)heading.dataset.kind=kind;
         heading.dataset.color=color;
         const children=item.createDiv("co-inline-children");
         containers.set(e.id,children);
-        if(n.firstChild){
+        if(!shared&&n.firstChild){
           const arrow=heading.createEl("button",{type:"button",cls:"co-inline-fold"});
           const fold=(closed:boolean)=>{
             children.hidden=closed;
@@ -176,11 +191,24 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
             setIcon(arrow,closed?"chevron-right":"chevron-down");
           };
           fold(false);arrow.onclick=()=>fold(!children.hidden);
-        }else if(!inlineTarget(e))heading.createSpan("co-inline-dot");
+        }else if(!shared&&!inlineTarget(e))heading.createSpan("co-inline-dot");
         const slot=expandable(e)?heading.createSpan("co-inline-slot"):undefined;
-        if(icon!=="none")setIcon(heading.createSpan("co-node-icon"),icon);
-        const name=heading.createEl("button",{type:"button",cls:"co-inline-name",text:labels.get(e)??e.title});
+        if(!shared&&icon!=="none")setIcon(heading.createSpan("co-node-icon"),icon);
+        const caption=shared?(local?"定义":"→ "+locationName(e.ref,entry.ref)):labels.get(e)??e.title;
+        const name=heading.createEl("button",{type:"button",cls:shared?"co-inline-preview":"co-inline-name"});
+        if(shared)name.textContent=caption;
+        else {
+          // Prefer syntax boundaries to breaking a method name in the middle.
+          for(const part of caption.split(/(?=\.\w)|(?<=::)|(?<=\()(?=\|)/)){
+            if(name.firstChild)name.createEl("wbr");
+            name.append(part);
+          }
+        }
         name.title=e.title+" · "+path+" · "+e.ref.path+" "+label(e.ref);
+        if(shared){
+          name.title="查看定义源码 · "+name.title;
+          name.setAttribute("aria-label","查看定义源码 · "+e.title);
+        }
         const source=item.createDiv("co-inline-source");
         source.hidden=true;
         let stop:(()=>void)|undefined;
@@ -207,9 +235,11 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
           stop=renderPreview(source,e.ref,store,undefined,undefined,{
             notes:e.lineNotes,readOnly:true,save:()=>false,annotationRenderer:()=>noteRenderer(app,path)});
         };
-        const note=row.createDiv("co-inline-note");
-        if(e.note)renderer.markdown(note,e.note);
-        else row.addClass("co-inline-no-note");
+        if(!shared){
+          const note=row.createDiv("co-inline-note");
+          if(e.note)renderer.markdown(note,e.note);
+          else row.addClass("co-inline-no-note");
+        }
         const actions=row.createDiv("co-inline-actions");
         const tools=actions.createSpan("co-inline-tools");
         const tool=(icon:string,title:string,run:()=>void,parent:HTMLElement=tools)=>{
@@ -231,7 +261,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
           more.setAttribute("aria-expanded","false");
           renderer.markdown(body,detail);
         }
-        if(local&&n===node)tool("corner-up-left","返回现场",back);
+        if((local||shared)&&n===node)tool("corner-up-left","返回现场",back);
         if(options.actions){
           const current={path,entry:e};
           const action=options.actions.original;
@@ -242,7 +272,9 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
           dispose.push(options.actions.basket.subscribe(basketCheck(pick,options.actions,current,via)));
         }
         const link=actions.createEl("button",{type:"button",cls:"co-inline-link",text:label(e.ref),attr:{title:"打开原节点 · "+path}});
-        if(local&&n===node)link.title+="\n"+entry.ref.path+" L"+entry.ref.start+" → "+label(e.ref);
+        if((local||shared)&&n===node)link.title+="\n"+entry.ref.path+" L"+entry.ref.start+" → "+
+          (local?"":e.ref.path+" ")+label(e.ref);
+        if(shared)link.setAttribute("aria-label","打开定义 · "+e.title+" "+label(e.ref));
         link.onclick=()=>void app.workspace.openLinkText(path+"#^"+e.id,from,true);
         if(slot){
           const visited=new Set(ancestors);
@@ -253,6 +285,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       }
     }catch(error){
       if(token!==generation)return;
+      clear();
       panel.textContent=error instanceof Error?error.message:String(error);
       if(entry.kind==="call"&&options.actions?.original&&!expected)
         panel.createEl("button",{type:"button",text:"重选目标"}).onclick=()=>options.actions!.original!({path:from,entry},"link");
