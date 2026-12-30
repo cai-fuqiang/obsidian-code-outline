@@ -9,7 +9,7 @@ type Row=ReturnType<typeof rowsFor>[number];
 export type DisplayRow=Row & {site?:Entry;snippet?:Entry;displayTitle?:string};
 
 // Keep the call symbol when an older, untyped body supplies the visible row.
-export function rowAppearance({entry,site}:DisplayRow){
+export function rowAppearance({entry,site}:Pick<DisplayRow,"entry"|"site">){
   const kind=entry.kind??site?.kind;
   const style=site&&!entry.kind&&entry.style.icon==="none"&&entry.style.color==="default"?site.style:entry.style;
   const icon=kind==="call"&&style.icon==="arrow-up-right"?"square-function":style.icon;

@@ -1,4 +1,5 @@
 import {basketCheck,type BasketControls} from "./excerpt-basket";
+import {rowAppearance} from "./compact-rows";
 import {relations} from "./relations";
 import type {EditorView} from "@codemirror/view";
 import {editorInfoField,setIcon,type App,type MarkdownView} from "obsidian";
@@ -118,18 +119,27 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
       dispose.push(renderer.unload);
       const containers=new Map<string,HTMLElement>();
       panel.empty();
-      const header=panel.createDiv({cls:"co-inline-header",text:entry.ref.path+" L"+entry.ref.start+" → "+node.entry.ref.path+" "+label(node.entry.ref)});
+      const header=panel.createDiv("co-inline-header");
+      header.createSpan({text:entry.ref.path+" L"+entry.ref.start+" → "+node.entry.ref.path+" "+label(node.entry.ref)});
       header.createEl("button",{type:"button",text:"返回现场"}).onclick=()=>{toggle.click();toggle.focus();};
       for(const n of nodes){
         const e=n.entry;
         const outer=n===node?panel:containers.get(n.parent!.entry.id)!;
         const item=outer.createDiv("co-inline-item");
         item.dataset.definitionId=e.id;
+        // Indent the heading only. All descendants share the same note column.
+        const depth=level+n.depth-node.depth;
+        item.style.setProperty("--co-inline-level",String(depth));
+        if(depth)item.addClass("co-inline-nested");
         const row=item.createDiv("co-inline-row");
+        const heading=row.createDiv("co-inline-heading");
+        const {kind,color,icon}=rowAppearance({entry:e});
+        if(kind)heading.dataset.kind=kind;
+        heading.dataset.color=color;
         const children=item.createDiv("co-inline-children");
         containers.set(e.id,children);
         if(n.firstChild){
-          const arrow=row.createEl("button",{type:"button",cls:"co-inline-fold"});
+          const arrow=heading.createEl("button",{type:"button",cls:"co-inline-fold"});
           const fold=(closed:boolean)=>{
             children.hidden=closed;
             arrow.title=closed?"展开子树":"折叠子树";
@@ -138,8 +148,10 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
             setIcon(arrow,closed?"chevron-right":"chevron-down");
           };
           fold(false);arrow.onclick=()=>fold(!children.hidden);
-        }else if(!inlineTarget(e))row.createSpan({cls:"co-inline-dot",text:"·"});
-        const name=row.createEl("button",{type:"button",cls:"co-inline-name",text:labels.get(e)??e.title});
+        }else if(!inlineTarget(e))heading.createSpan("co-inline-dot");
+        const slot=expandable(e)?heading.createSpan("co-inline-slot"):undefined;
+        if(icon!=="none")setIcon(heading.createSpan("co-node-icon"),icon);
+        const name=heading.createEl("button",{type:"button",cls:"co-inline-name",text:labels.get(e)??e.title});
         name.title=e.title+" · "+path+" · "+e.ref.path+" "+label(e.ref);
         const source=item.createDiv("co-inline-source");
         source.hidden=true;
@@ -148,6 +160,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         name.setAttribute("aria-expanded","false");
         name.onclick=()=>{
           source.hidden=!source.hidden;
+          row.classList.toggle("co-open",!source.hidden);
           name.setAttribute("aria-expanded",String(!source.hidden));
           if(source.hidden){stop?.();stop=undefined;source.empty();return;}
           // A nested interactive preview would be picked up by the enclosing
@@ -166,30 +179,43 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
           stop=renderPreview(source,e.ref,store,undefined,undefined,{
             notes:e.lineNotes,readOnly:true,save:()=>false,annotationRenderer:()=>noteRenderer(app,path)});
         };
-        if(e.note)renderer.markdown(row.createDiv("co-inline-note"),e.note);
+        const note=row.createDiv("co-inline-note");
+        if(e.note)renderer.markdown(note,e.note);
+        const actions=row.createDiv("co-inline-actions");
+        const tool=(icon:string,title:string,run:()=>void)=>{
+          const button=actions.createEl("button",{type:"button",attr:{title,"aria-label":title}});
+          setIcon(button,icon);
+          button.onclick=run;
+          return button;
+        };
         const detail=accessDetail(e.detail);
         if(detail.trim()){
-          const details=item.createEl("details");
-          details.createEl("summary",{text:"详情"});
-          renderer.markdown(details.createDiv(),detail);
+          const body=item.createDiv("co-inline-detail");
+          body.hidden=true;
+          const more=tool("message-square-text","显示详情",()=>{
+            body.hidden=!body.hidden;
+            more.title=body.hidden?"显示详情":"隐藏详情";
+            more.setAttribute("aria-label",more.title);
+            more.setAttribute("aria-expanded",String(!body.hidden));
+          });
+          more.setAttribute("aria-expanded","false");
+          renderer.markdown(body,detail);
         }
-        const link=row.createEl("button",{type:"button",cls:"co-inline-link",text:label(e.ref),attr:{title:"打开原节点 · "+path}});
-        link.onclick=()=>void app.workspace.openLinkText(path+"#^"+e.id,from,true);
         if(options.actions){
           const current={path,entry:e};
           const action=options.actions.original;
-          if(action&&n===node)row.createEl("button",{type:"button",text:"进入定义"}).onclick=()=>action(current,"read");
-          if(action)row.createEl("button",{type:"button",text:"编辑原分析"}).onclick=()=>action(current,"edit");
+          if(action&&n===node)tool("arrow-up-right","进入定义",()=>action(current,"read"));
+          if(action)tool("pencil","编辑原分析",()=>action(current,"edit"));
           const via=entry.kind==="call"&&!expected?{call:{path:from,entry},definition:{path,entry:node.entry}}:undefined;
-          const pick=row.createEl("label",{text:"摘录"});
+          const pick=actions.createSpan("co-inline-pick");
           dispose.push(options.actions.basket.subscribe(basketCheck(pick,options.actions,current,via)));
         }
-        if(expandable(e)){
+        const link=actions.createEl("button",{type:"button",cls:"co-inline-link",text:label(e.ref),attr:{title:"打开原节点 · "+path}});
+        link.onclick=()=>void app.workspace.openLinkText(path+"#^"+e.id,from,true);
+        if(slot){
           const visited=new Set(ancestors);
           for(let p=n.parent;p&&p.index>=node.index;p=p.parent)visited.add(identity(path,p.entry.id));
-          const slot=row.createSpan("co-inline-slot");
-          row.insertBefore(slot,name);
-          dispose.push(inlineDefinition(options,item,slot,e,0,path,visited,key));
+          dispose.push(inlineDefinition(options,item,slot,e,depth+1,path,visited,key));
         }
         item.appendChild(children);
       }

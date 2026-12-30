@@ -67,6 +67,33 @@ test("nested methods move bottom-up, preserving real calls, fallback references 
  assert.equal(reference.entry.kind,"block");assert.equal(reference.parent,get("root"));
  assert(undo(view));assert.equal(tree().text,stack);assert(redo(view));assert.equal(tree().text,result.text);
 });
+test("linked rows keep the outline columns and relative depth across nested calls",async t=>{
+ const {view,preview,apply}=setup(t);
+ await preview();await apply();
+ const style=document.createElement("style");
+ style.textContent=require("node:fs").readFileSync("styles.css","utf8");
+ document.head.append(style);t.after(()=>style.remove());
+ const site=q('[data-co-id="co-site"]',view.dom);
+ q(".co-inline-toggle",site).click();await tick();
+ q(".co-inline-tree .co-inline-toggle",site).click();await tick();
+ const rows=site.querySelectorAll(".co-inline-row");
+ assert.equal(rows.length,4);
+ const grid=getComputedStyle(q(".co-row",site)).gridTemplateColumns;
+ for(const [i,row] of rows.entries()){
+   assert.equal(getComputedStyle(row).display,"grid");
+   assert.equal(getComputedStyle(row).gridTemplateColumns,grid);
+   assert.equal(row.parentElement.style.getPropertyValue("--co-inline-level"),String(i+2));
+   assert(q(".co-inline-heading .co-inline-name",row));
+   assert(q(".co-inline-note",row));
+   assert(q(".co-inline-actions .co-inline-link",row));
+ }
+ assert.equal(q(".co-node-icon",rows[0]).dataset.icon,"square-function");
+ assert.equal(q(".co-node-icon",rows[3]).dataset.icon,"layers");
+ assert.equal(q(".co-inline-note",rows[3]).textContent,"一个步骤");
+ assert(q('.co-inline-actions [aria-label="进入定义"]',rows[0]));
+ assert(q('.co-inline-actions [aria-label="编辑原分析"]',rows[3]));
+ assert(q(".co-inline-actions .co-excerpt-check",rows[3]));
+});
 test("inline expansion follows multiple hops in place, source and detail are read only, reader has its own tree",async t=>{
  const {view,preview,apply,tree,p}=setup(t);
  await preview();await apply();
@@ -74,7 +101,10 @@ test("inline expansion follows multiple hops in place, source and detail are rea
  const site=q('[data-co-id="co-site"]');
  q(".co-inline-toggle",site).click();await tick();
  assert.match(q(".co-inline-name",site).textContent,/MachineState::save/);
- assert.match(q("details",site).textContent,/详情/);
+ const detail=q(".co-inline-detail",site),more=q('.co-inline-actions [aria-label="显示详情"]',site);
+ assert(detail.hidden);more.click();
+ assert(!detail.hidden);assert.match(detail.textContent,/详情/);
+ more.click();assert(detail.hidden);
  q(".co-inline-name",site).click();await tick();
  assert(q(".co-inline-source .co-preview-row",site));
  q(".co-inline-tree .co-inline-toggle",site).click();await tick();
