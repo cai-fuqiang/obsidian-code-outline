@@ -316,26 +316,29 @@ export function outlineExtension(
         const badge= status ? button(left,"co-analysis-status","","修改分析状态 · "+statusLabel(entry.status),()=>status(entry,view)) : left.createSpan();
         styleStatus(badge,entry.status);
       }
-      const {markdown,unload}=noteRenderer(app,view);
+      let unloadNote:(()=>void)|undefined;
       const editOnDoubleClick = (el:HTMLElement) => el.addEventListener("dblclick", e => {
         if ((e.target as Element).closest("a,button,input")) return;
         e.preventDefault(); e.stopPropagation(); edit(entry,view);
       });
-      const note = row.createDiv({cls:"co-note",attr:{tabindex:"0",title:"双击编辑注释"}});
-      if(site?.note){
-        const callNote=note.createDiv({cls:"co-site-note",attr:{title:"双击编辑调用点注释"}});
-        markdown(callNote,site.note);
-        callNote.ondblclick=e=>{
-          e.stopPropagation();
-          if(!(e.target as Element).closest("a,button,input"))edit(site,view);
+      if (entry.note || site?.note) {
+        const {markdown,unload}=noteRenderer(app,view);
+        unloadNote=unload;
+        const note = row.createDiv({cls:"co-note",attr:{tabindex:"0",title:"双击编辑注释"}});
+        if(site?.note){
+          const callNote=note.createDiv({cls:"co-site-note",attr:{title:"双击编辑调用点注释"}});
+          markdown(callNote,site.note);
+          callNote.ondblclick=e=>{
+            e.stopPropagation();
+            if(!(e.target as Element).closest("a,button,input"))edit(site,view);
+          };
+        }
+        if (entry.note) markdown(site?.note?note.createDiv():note,entry.note);
+        editOnDoubleClick(note);
+        note.onkeydown = e => {
+          if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(site?.note&&!entry.note?site:entry,view);}
         };
-      }
-      if (entry.note) markdown(site?.note?note.createDiv():note,entry.note);
-      else if(!site?.note){row.addClass("co-row-empty-note");note.addClass("co-note-empty");note.textContent = "添加注释";}
-      editOnDoubleClick(note);
-      note.onkeydown = e => {
-        if (e.target === note && e.key === "Enter") {e.preventDefault(); edit(site?.note&&!entry.note?site:entry,view);}
-      };
+      } else row.addClass("co-row-empty-note");
       const actions = row.createDiv({ cls: "co-actions" });
       const detailButton=entry.detail ? button(actions,"co-action co-detail-toggle","","显示详情",()=>change("detail")) : undefined;
       if(detailButton) setIcon(detailButton,"message-square-text");
@@ -479,7 +482,7 @@ export function outlineExtension(
         inlineOpen.set(view,open);
         release=inlineDefinition({app,view,store,open,actions:excerpts},host,inlineSlot,entry,depth+1);
       }
-      cleanup.set(host, () => { release?.();unbindBasket?.(); dispose?.(); unloadDetail?.(); unload(); });
+      cleanup.set(host, () => { release?.();unbindBasket?.(); dispose?.(); unloadDetail?.(); unloadNote?.(); });
       return host;
     }
     destroy(dom: HTMLElement): void {

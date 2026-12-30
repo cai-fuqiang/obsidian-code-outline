@@ -105,6 +105,19 @@ test('CM6 live preview, independent folds, safe source text, no requests on unop
  assert.equal(v.state.doc.toString(),sample);assert.equal(calls,1);
  v.dispatch({effects:setLive.of(false)});assert(!d.querySelector('.co-entry'));assert.match(d.textContent,/https:\/\/github.com/);
 });
+test('empty outline rows omit the note slot and the pencil still adds a note',async t=>{
+ host.requestUrl=async()=>({status:200,text:source});
+ const p=new Plugin();p.onload();
+ const v=mount(`- [lookup_fast()](${url('1656-L1702')}) ^co-1011`,p.extension);t.after(()=>v.destroy());
+ const d=v.dom;
+ const empty=()=>d.querySelector(row(1011)+' .co-row-empty-note');
+ assert(empty());assert(!empty().querySelector('.co-note'));assert(!empty().textContent.includes('添加注释'));
+ click(empty(),'[title="编辑节点"]');await tick();
+ document.querySelectorAll('.co-modal input')[2].value='优先查找 dcache';
+ click(document,'.co-modal .mod-cta');await tick();
+ assert(!empty());assert.equal(d.querySelector(row(1011)+' .co-note').textContent,'优先查找 dcache');
+ assert(undo(v));assert(empty());
+});
 test('modal editing and archive preview, undo redo, stale changes rejected',async t=>{
  host.requestUrl=async()=>({status:200,text:source});
  const p=new Plugin();p.onload();const v=mount(sample,p.extension);t.after(()=>v.destroy());
