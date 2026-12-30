@@ -266,6 +266,41 @@ test("archive resolves the actual Rust method ancestor and never adopts an unrel
   assert.equal(new api.OutlineTree(saved.text).nodes.at(-1).parent.entry.id,"co-start");
   assert.equal(api.inspectArchive(saved.text,row(3),rust).parents.length,0);
 });
+test("Rust call sites reuse the pre-import-resolution method title only for the exact impl",()=>{
+  const row=n=>ref(n,"a","hypervisor/src/dragonball/inner_hypervisor.rs");
+  const source=["use super::inner::DragonballInner;","impl DragonballInner {",
+    "  pub(crate) async fn start_vm(&mut self) {","    self.cold_start_vm().await;","  }","}"];
+  const old="hypervisor::dragonball::inner_hypervisor::DragonballInner::start_vm()";
+  const text="- ["+old+"]("+row("3-L5").url+") <!-- co-type function --> <!-- co-group co-vm --> ^co-start";
+  const call={...value(row(4),""),kind:"call",title:api.rustSuggestion(source,row(4),"call")};
+  const plan=api.inspectArchive(text,row(4),source);
+  assert.equal(plan.fn.title,"hypervisor::dragonball::inner::DragonballInner::start_vm()");
+  assert.equal(plan.rustConflict,false);
+  const saved=api.archiveEdit(plan,call,{});
+  const tree=new api.OutlineTree(saved.text);
+  assert.equal(tree.nodes.length,2);
+  assert.equal(tree.byId.get(saved.entry.id).parent.entry.id,"co-start");
+  assert.equal(tree.byId.get("co-start").entry.title,old);
+  assert.equal(saved.entry.title,"hypervisor::dragonball::inner::DragonballInner::cold_start_vm()");
+  assert.equal(api.archiveEdit(api.inspectArchive(saved.text,row(4),source),call,{}).text,saved.text);
+  for(const wrong of [old.replace("inner_hypervisor","other"),old.replace("DragonballInner","Other"),
+    old.replace("start_vm","stop_vm")]){
+    const conflict=api.inspectArchive(text.replace(old,wrong),row(4),source);
+    assert.throws(()=>api.archiveEdit(conflict,call,{}),/不同限定名/);
+  }
+});
+test("Rust legacy impl titles retain the syntactic alias, inline module and trait",()=>{
+  const row=n=>ref(n,"a","src/startup.rs");
+  const source=["mod vm {","use crate::inner::Machine as M;","impl Boot for M {",
+    "  fn start(&self) {","    work();","  }","}","}"];
+  const old="<crate::startup::vm::M as Boot>::start()";
+  const text="- ["+old+"]("+row("4-L6").url+") <!-- co-type function --> <!-- co-group co-vm --> ^co-start";
+  const plan=api.inspectArchive(text,row(5),source);
+  assert.equal(plan.fn.title,"<crate::inner::Machine as Boot>::start()");
+  assert.equal(plan.rustConflict,false);
+  for(const wrong of [old.replace("Boot","Stop"),old.replace("::vm",""),old.replace("::M","::Machine")])
+    assert.equal(api.inspectArchive(text.replace(old,wrong),row(5),source).rustConflict,true);
+});
 test("re-recording a whole definition selects its typed identity",()=>{
   const r=ref("1-L7"),first=add("",r);
   const second=api.archiveEdit(api.inspectArchive(first.text,r,lines),value(r,""),{});

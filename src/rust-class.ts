@@ -15,6 +15,7 @@ import type {Ref} from "./source";
 export type MethodEvidence={url:string;qualified:string;peers:ReadonlySet<string>};
 export type ClassMember={
   method?:MethodEvidence;
+  legacyTitle?:string;
   kind:"struct"|"function"|"block"|"global";
   title:string;
   ref:Ref;
@@ -42,7 +43,7 @@ function damaged(item:SyntaxNode,skipMethods=false){
 }
 
 export type RustVisibility="public"|"restricted"|"private";
-export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref;parts?:RustPart[];part?:RustPart};
+export type RustSymbol={owner?:string;method?:MethodEvidence;legacyTitle?:string;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref;parts?:RustPart[];part?:RustPart};
 export function methodEvidence(members:readonly {method?:MethodEvidence}[]=[]){
   const methods=new Map<string,ReadonlySet<string>>();
   for(const {method} of members)if(method)methods.set(method.url,method.peers);
@@ -142,7 +143,12 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
           members.push({kind:"block",title:qualified+"::"+raw(variant.getChild("Identifier")),ref:range(variant)});
         }
       }else if(body){
-        const owner=separator?"<"+qualified+" as "+path(types[0])+">":qualified;
+        const ownerOf=(type:string)=>separator?"<"+type+" as "+path(types[0])+">":type;
+        const owner=ownerOf(qualified);
+        // Before import resolution, impls used the literal receiver, prefixed
+        // with the lexical module only when the receiver was unqualified.
+        const previous=name.includes("::")?name:scope+name;
+        const legacyOwner=impl&&previous!==qualified?ownerOf(previous):undefined;
         for(const member of items(body)){
           const fn=member.name==="FunctionItem",constant=member.name==="ConstItem";
           if(fn&&damaged(member))continue;
@@ -150,7 +156,9 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
           const id=member.getChild(fn||constant?"BoundIdentifier":"TypeIdentifier");
           if(!id)continue;
           const kind=fn&&member.getChild("Block")?"function":constant?"global":"block";
-          const symbol:ClassMember={kind,title:owner+"::"+raw(id)+(fn?"()":""),ref:range(member)};
+          const suffix="::"+raw(id)+(fn?"()":"");
+          const symbol:ClassMember={kind,title:owner+suffix,ref:range(member)};
+          if(kind==="function"&&legacyOwner)symbol.legacyTitle=legacyOwner+suffix;
           if(fn)record(member,symbol.title);
           members.push(symbol);
           if(kind==="function")parsed?.functions.set(member.from,symbol);

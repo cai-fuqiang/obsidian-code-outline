@@ -123,8 +123,10 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     /^[a-zA-Z_]\w*\(\)$/.test(title)?"call":"block");
   const expectedKind=fn&&identicalRange(fn.ref,ref)?"function":kind;
   const exact=sameRange.filter(e=>e.kind===expectedKind);
+  const legacyTitle=fn&&rustFunctions.length===1&&identicalRange(rustFunctions[0].ref,fn.ref)
+    ?rustFunctions[0].legacyTitle:undefined;
   const rustConflict=fn&&/\.rs$/i.test(ref.path)&&functions.some(({entry:e})=>
-    e.title.includes("::")&&e.title!==fn.title&&!legacyRustName(e.title,fn.title,ref.path));
+    e.title.includes("::")&&e.title!==legacyTitle&&!legacyRustName(e.title,fn.title,ref.path));
   return {tree,ref,ownerId,rustMethods,rustAmbiguous,rustConflict,sameRange,classOwners,symbol,fn,parents,ambiguous,exact,groups,group,inbox,title,kind,...result,stored,lines};
 }
 export type Analysis=ReturnType<typeof inspectArchive>;
