@@ -49,8 +49,9 @@ function otherFiles(host:HTMLElement,store:SourceStore,group:RustClass,live:()=>
   };
 }
 
-export function classEditor(form:HTMLElement,store:SourceStore,existingTitle:string|undefined,descendants:Entry[],refresh:()=>void,
+export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:string;ref:Ref}|undefined,descendants:Entry[],refresh:()=>void,
   extend:(from:string,next:Ref)=>boolean){
+  const existingTitle=existing?.title;
   const panel=form.createDiv("co-class-editor");
   const toggle=panel.createEl("label");
   const split=toggle.createEl("input",{type:"checkbox",cls:"co-class-split"});
@@ -62,7 +63,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existingTitle:str
   const list=panel.createDiv("co-class-members");
   const search=panel.createDiv("co-class-related");
   let groups:RustClass[]=[],all:RustClass[]=[],selection:Ref|null=null,current="",loaded=false;
-  let preferred:{url:string;name:string}|undefined;
+  let preferred:{url:string;name:string}|undefined,locked:string|undefined,conflict="";
   const selected=()=>groups[picker.selectedIndex];
   const saved=new Map<string,Entry[]>();
   for(const e of descendants){
@@ -94,6 +95,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existingTitle:str
       };
     };
     if(!group){
+      if(conflict){hint.textContent=conflict;return;}
       hint.textContent=!loaded?"请等待源码加载，或取消自动拆分。":"未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
       if(selection)for(const owner of all)for(const part of owner.parts){
         if(part.members.length&&contains(part.ref,selection))offer(owner,part.ref,"选取完整 "+part.label);
@@ -146,6 +148,23 @@ export function classEditor(form:HTMLElement,store:SourceStore,existingTitle:str
       if(members.length)groups.push({...owner,parts,members});
     }
     groups.sort((a,b)=>a.parts[0].ref.start-b.parts[0].ref.start);
+    conflict="";locked=undefined;
+    if(existing&&ref&&loaded){
+      // The selection can be expanded, but it cannot change the owning type.
+      const original=all.filter(g=>g.parts.some(p=>contains(existing.ref,p.ref)));
+      const exact=original.filter(g=>g.name===existing.title);
+      const named=exact.length?exact:original.filter(g=>legacyRustName(existing.title,g.name,ref.path));
+      const owners=new Set<string>();
+      for(const g of original)for(const m of g.members){
+        if(saved.get(m.ref.url)?.some(e=>e.kind===m.kind&&
+          (m.method?e.rustMethod===m.method.qualified:legacyRustName(e.title,m.title,ref.path))))owners.add(g.name);
+      }
+      if(named.length===1)owners.add(named[0].name);
+      if(!owners.size&&original.length===1)owners.add(original[0].name);
+      if(owners.size===1)locked=[...owners][0];
+      groups=groups.filter(g=>g.name===locked);
+      if(!groups.length)conflict="无法核对原 Class 的唯一归属。请保留原范围，在「Rust 成员与归属」中检查。";
+    }
     picker.empty();
     const target=preferred?.url===url?preferred.name:existingTitle;
     if(loaded)preferred=undefined;
@@ -161,6 +180,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existingTitle:str
     if(!/\.rs$/i.test(ref.path))throw Error("Rust class 仅支持 .rs 源码。");
     if(!split.checked)return;
     if(current!==ref.url||!selected())throw Error(hint.textContent||"请先核对拆分预览。");
+    if(existing&&selected().name!==locked)throw Error("成员与原 Class 不匹配。");
     const ids=new Set<string>();
     const fresh=()=>{const id=allocateId(ids);ids.add(id);return id;};
     const members:ClassDraft[]=[];

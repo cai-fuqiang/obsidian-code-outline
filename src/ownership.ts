@@ -8,7 +8,7 @@ export const sameFileIdentity=(a:Ref,b:Ref)=>a.repo.toLowerCase()===b.repo.toLow
 export function groupId(e:Entry) {
   return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
-export const pending=(e:Entry)=>e.unknownMetadata.includes("<!-- co-inbox pending -->");
+export const pending=(e:Entry)=>!["class","struct","function"].includes(e.kind??"")&&e.unknownMetadata.includes("<!-- co-inbox pending -->");
 export const managed=(e:Entry)=>!e.indent&&["class","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
 
 const sourceName=(r:Ref)=>r.repo+"/"+r.path;
@@ -61,6 +61,9 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
     return;
   }
   if(p?.kind==="class"){
+    if(original?.parent?.entry.id===p.id&&original.entry.kind==="function"&&
+       entry.ref.url!==original.entry.ref.url&&!verifiedMembers)
+      throw Error("更换方法范围前请重新核对 Rust 成员归属。");
     if(!/\.rs$/i.test(entry.ref.path)||entry.kind&&!["function","struct","global","block"].includes(entry.kind)||
        !verifiedMembers&&(transfer||original?.parent?.entry.id!==p.id))
       throw Error("请使用按所属 Class 整理，核对实际成员。");

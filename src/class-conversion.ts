@@ -69,8 +69,10 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
   const nested=root.firstChild?.entry.indent??indent+(indent.includes("\t")?"\t":"  ");
   const ref=expanded(entry.ref,group.ref);
   const draft:FormValue={ref,kind:"class",title:group.name,note:"",detail:"",lineNotes:new Map(),parentId};
-  const build=(correct:boolean,complete:boolean,rename:boolean)=>{
+  const build=(correct:boolean,complete:boolean,rename:boolean,compact=false)=>{
     const target=correct?struct.ref:entry.ref;
+    if(compact&&methods.length)throw Error("原结构体下已有方法，请保留其实现范围。");
+    const additions=complete&&!compact?missing:[];
     const newFields=complete?missingFields.map(field=>({...field,id:fresh()})):[];
     const changes=tree.edit(root,{...entry,title:rename?renames.get(entry)??entry.title:entry.title,kind:"struct",ref:target,parentId,fields:newFields,
       declaration:{name:d.name,ref:target,root:target}});
@@ -108,22 +110,23 @@ export function prepareClass(tree:OutlineTree,id:string,lines:string[]){
       fieldRows.sort((a,b)=>a.start-b.start);
       fieldSlots.forEach((slot,i)=>structure[slot]=fieldRows[i].text);
     }
-    if(complete)for(const member of missing){
+    for(const member of additions){
       const child=fresh();
       parents.set(child,classId);
       children.push({start:member.ref.start,text:nodeText({...member,fields:undefined,parentId:classId,note:"",detail:"",lineNotes:new Map()},child,nested)});
     }
     children.sort((a,b)=>a.start-b.start);
-    const insert=[nodeText(draft,classId,indent),retab(structure.join("\n"),indent,nested),...children.map(c=>c.text)].join("\n");
+    const insert=[nodeText({...draft,ref:compact?target:ref},classId,indent),retab(structure.join("\n"),indent,nested),...children.map(c=>c.text)].join("\n");
     const change={from:entry.from,to:root.end,insert};
     const next=new OutlineTree(applyText(tree.text,[change]));
     tree.verifyProtected(next,{verifiedMembers:true,rustMethods:methodEvidence(group.members)});
-    const added=1+newFields.length+(complete?missing.length:0);
+    const added=1+newFields.length+additions.length;
     if(next.nodes.length!==tree.nodes.length+added||
        next.byId.get(classId)?.entry.kind!=="class"||next.byId.get(id)?.entry.ref.url!==target.url||
        [...parents].some(([child,parent])=>next.byId.get(child)?.parent?.entry.id!==parent||next.byId.get(child)?.entry.unsafeMetadata))
       throw Error("转换会影响节点归属，请检查大纲缩进和声明范围。");
     return {change,parents,classId,parentId,rustMembers:group.members};
   };
-  return {name:group.name,struct,ref,renames,methods:methods.map(n=>n.entry),missing,missingFields,build};
+  const separated=group.parts.some((p,i,parts)=>i>0&&p.ref.start>parts[i-1].ref.end+1);
+  return {name:group.name,struct,ref,renames,methods:methods.map(n=>n.entry),missing,missingFields,build,separated};
 }

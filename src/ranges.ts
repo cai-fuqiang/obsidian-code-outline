@@ -5,7 +5,7 @@ import { Ref } from "./source";
 import type { Entry } from "./outline";
 
 export type RangeMode = "child" | "sibling" | "split" | "choose";
-export type RangeDraft = { lines?:string[]; kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
+export type RangeDraft = { rustMember?:boolean;lines?:string[]; kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
   children: LinkedEntry[];

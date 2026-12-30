@@ -129,6 +129,13 @@ export class FocusPages{
       const types=idx.types.get(page.type)??[],methods=idx.methods.get(page.type)??[];
       const name=idx.names.get(page.type)!;
       this.title(host,name,types[0],methods[0]);
+      const saved=idx.links.get(page.type)??[];
+      if(saved.length)this.actions.group(host,"已保存的 Rust 关联",saved.length,body=>{
+        for(const {target,kind,manual} of saved){
+          const e=target.entry;
+          button(body,(manual?"人工确认 · ":"")+kind+" · "+e.title+" · "+e.ref.path+" "+label(e.ref),()=>this.actions.open(target));
+        }
+      },false);
       const groups=new Map<string,Node[]>();
       const multiple=new Set([...types,...methods].map(sourceFile)).size>1;
       const location=(n:Node)=>(multiple?n.entry.ref.path.split("/").slice(-2).join("/")+" ":"")+label(n.entry.ref);

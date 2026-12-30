@@ -258,6 +258,10 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     } else {
       panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 预览归档" : "选区跨越边界，请归档或重新选行"});
     }
+    if(/\.rs$/i.test(ref.path)&&(source.kind==="class"||source.kind==="struct"))
+      button(panel,"关联 Rust 成员",()=>{
+        if(tools.apply({ref,rustMember:true,title:label(ref),note:"",mode:"choose"},true))reset();
+      },"co-rust-select");
     if(kind==="inside")button(panel,ref.start === ref.end ? "批注" : "首行批注",annotate,"co-annotate").title = "N · 在 L" + ref.start + " 批注";
     const more=kind==="inside"?group("更多","co-selection-more"):panel;
     button(more,"按源码归档",()=>startQuick("choose"),"co-choose-parent").title="按文件和定义确定归属";

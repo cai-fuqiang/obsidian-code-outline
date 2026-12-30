@@ -2,6 +2,9 @@ import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import {canConvertClass} from "../class-conversion";
 import {ClassConversionModal} from "../class-conversion-modal";
+import {RustMembersModal} from "../rust-member-modal";
+import {RustConvertModal} from "../rust-convert-modal";
+import {rustNode} from "../rust-members";
 import { declaration } from "../declarations";
 import { filePath } from "../definitions";
 import { proseEditor } from "../field-access";
@@ -9,16 +12,32 @@ import { DeleteModal, OutlineModal, OutlineTitleModal, StatusModal, type FormVal
 import { type Entry, literalLines } from "../outline";
 import {archiveEdit,inspectArchive} from "../archive";
 import { label, type RangeDraft, sameFile } from "../ranges";
-import { parseRef } from "../source";
+import { parseRef,type Ref } from "../source";
 import type { Placement } from "../tree";
 import type CodeOutlinePlugin from "../main";
 import { freshId } from "./outline-writes";
 
 type Context = Pick<CodeOutlinePlugin,
   "app" | "archive" | "index" | "noteRevision" | "reader" | "store" |
-  "tree" | "writes">;
+  "tree" | "writes" | "archiveOnly" | "openIndexed" | "library">;
 
 export function createOutlineForms(ctx: Context) {
+  function rustMembers(view:EditorView,entry:Entry,ref?:Ref){
+    const path=filePath(view);
+    if(!path||!rustNode(entry))throw Error("请先保存并选择 Rust 类型或方法。");
+    new RustMembersModal(ctx,view,{path,entry},ref).open();
+  }
+  function rustConvert(view:EditorView,entry:Entry){
+    const path=filePath(view),tree=ctx.tree(view),n=tree.byId.get(entry.id);
+    if(!n||!/\.rs$/i.test(entry.ref.path)||declaration(entry)||entry.kind&&entry.kind!=="block")
+      throw Error("请选择普通 Rust 节点。");
+    new RustConvertModal(ctx.app,ctx.store,tree,entry.id,value=>{
+      if(path!==filePath(view))return false;
+      const saved=ctx.writes.commit(view,tree,()=>tree.edit(n,value),entry.id,value.parentId,undefined,true,undefined,value);
+      if(saved){ctx.index.clear();ctx.library.changed();}
+      return saved;
+    }).open();
+  }
   function fromSelection(view: EditorView, entry: Entry, draft: RangeDraft, more: boolean,
     preserve: (commit: () => boolean) => boolean): boolean {
     const tree = ctx.tree(view);
@@ -28,6 +47,7 @@ export function createOutlineForms(ctx: Context) {
       new Notice("源码节点已变化，请重新选择。");
       return false;
     }
+    if(draft.rustMember){rustMembers(view,n.entry,draft.ref);return true;}
     if (!draft.title.trim() || /[\r\n]/.test(draft.title + draft.note) || /<!-- co-(?:style|type|status) /.test(draft.note)) {
       new Notice("请填写单行标题和简注，避免使用保留的样式标记。"); return false;
     }
@@ -161,5 +181,5 @@ export function createOutlineForms(ctx: Context) {
     new OutlineModal(ctx.app,ctx.store,{ref:ref||undefined},false,[],()=>false,undefined,false,[],undefined,undefined,archive).openFor(view);
   }
 
-  return { add, edit, convertClass, remove, fromSelection, changeStatus, annotate, renameOutline };
+  return { add, edit, convertClass, rustConvert, rustMembers, remove, fromSelection, changeStatus, annotate, renameOutline };
 }

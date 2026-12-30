@@ -3,6 +3,7 @@ import type {ReadingGraph} from "./reading-entries";
 import {rustSymbols,type RustVisibility,type RustSymbol} from "./rust-class";
 import {modulePath,rustCaption,rustSourceRoot} from "./rust-titles";
 import {contains} from "./ranges";
+import {rustEdges} from "./rust-members";
 import type {SourceStore} from "./source";
 import type {IndexedNode as Node} from "./vault-index";
 
@@ -76,6 +77,8 @@ export class FocusIndex{
   readonly types=new Map<string,Node[]>();
   private keys=new Map<Node,string>();
   readonly methods=new Map<string,Node[]>();
+  private traits=new Map<Node,string>();
+  readonly links=new Map<string,{target:Node;kind:string;manual:boolean}[]>();
   readonly parents=new Map<Node,string>();
   readonly children=new Map<Node,Node[]>();
   readonly names=new Map<string,string>();
@@ -104,7 +107,36 @@ export class FocusIndex{
       const id=member?this.keys.get(parent)!:verified?ownerKey(n,verified):identity(n);
       this.keys.set(n,id);
       if(!this.names.has(id))this.names.set(id,verified??typeName(n));
-      bucket(this.types,id,n);
+    }
+    // A saved block link survives cache eviction and user-defined titles.
+    // Resolve the physical impl and its children without moving either note.
+    const edges=rustEdges(nodes,graph.catalog),explicit=new Map<Node,Node>();
+    for(const {source,target,record,error} of edges){
+      if(error||!target||record.kind==="RustTrait声明")continue;
+      if(record.kind==="Rust所属类型")explicit.set(source,target);
+      else explicit.set(target,source);
+      const trait=/^源码确认 · .+ · impl (.+) for [\w:]+$/.exec(record.condition)?.[1];
+      if(trait)this.traits.set(record.kind==="Rust所属类型"?source:target,trait);
+    }
+    const linkedKey=(n:Node)=>{
+      const seen=new Set<Node>();
+      while(explicit.has(n)){
+        if(seen.has(n))return;
+        seen.add(n);n=explicit.get(n)!;
+      }
+      return this.keys.get(n);
+    };
+    const originalKeys=new Map(this.keys);
+    for(const [n,id] of originalKeys){
+      const parent=graph.catalog.ancestors(n)[0];
+      const resolved=linkedKey(explicit.has(n)?n:parent?.entry.kind==="class"&&id===originalKeys.get(parent)?parent:n)??id;
+      this.keys.set(n,resolved);
+      bucket(this.types,resolved,n);
+    }
+    for(const {source,target,record,error} of edges){
+      if(error||!target)continue;
+      const reverse=record.kind==="Rust所属类型",id=this.keys.get(reverse?target:source);
+      if(id)bucket(this.links,id,{target:reverse?source:target,kind:reverse?"Rust成员方法":record.kind,manual:record.condition.startsWith("人工确认")});
     }
     for(const n of nodes){
       const e=n.entry,ancestors=graph.catalog.ancestors(n);
@@ -115,16 +147,17 @@ export class FocusIndex{
       }
       if(e.kind!=="function"||!rust(n))continue;
       const owner=evidence.get(n)?.symbol.owner;
-      const id=owner?ownerKey(n,owner):parent&&isType(parent)&&!evidence.has(n)?this.keys.get(parent):undefined;
+      const linked=explicit.has(n)?linkedKey(n):parent&&explicit.has(parent)?linkedKey(parent):undefined;
+      const id=linked??(owner?ownerKey(n,owner):parent&&isType(parent)&&!evidence.has(n)?this.keys.get(parent):undefined);
       if(!id)continue;
-      if(owner)this.names.set(id,owner);
+      if(owner&&!linked)this.names.set(id,owner);
       this.parents.set(n,id);
       bucket(this.methods,id,n);
     }
     for(const [id,rows] of this.types){
       const declaration=rows.find(n=>nodeKind(n)==="struct");
       const primary=declaration&&rows.find(n=>n.entry.kind==="class"&&contains(n.entry.ref,declaration.entry.ref))
-        ||declaration||rows.find(n=>n.entry.kind==="class")||rows[0];
+        ||declaration||rows.find(n=>n.entry.kind==="class"&&!explicit.has(n))||rows[0];
       this.types.set(id,[primary,...rows.filter(n=>n!==primary)]);
       for(const n of rows)if(n!==primary)this.parents.set(n,id);
     }
@@ -150,6 +183,8 @@ export class FocusIndex{
     return nodeKind(n)==="field"?4:5;
   }
   methodGroup(n:Node){
+    const saved=this.evidence.get(n)?.symbol.part?.trait??this.traits.get(n)??this.traits.get(this.graph.catalog.ancestors(n)[0]);
+    if(saved)return "impl "+saved;
     const name=this.evidence.get(n)?.symbol.title??n.entry.rustMethod??n.entry.title;
     const trait=/^<.+ as (.+)>::/.exec(name);
     return trait?"impl "+trait[1]:this.visibility(n,"方法");

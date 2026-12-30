@@ -36,6 +36,8 @@ export function createNodeActions(ctx: Context) {
       switch(request.type) {
         case "share":case "shareTree":return ctx.sharing.open({type:request.type==="share"?"single":"tree",path:filePath(view),id:entry.id},view);
         case "convertClass":return ctx.forms.convertClass(view,entry);
+        case "rustMembers":return ctx.forms.rustMembers(view,n.entry);
+        case "rustConvert":return ctx.forms.rustConvert(view,n.entry);
         case "edit":return ctx.edit(view,entry);
         case "transfer":return transfer(view,entry);
         case "splitOutline":{

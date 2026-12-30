@@ -145,7 +145,7 @@ export class OutlineModal extends CodeOutlineModal {
       row.createSpan({cls:"co-parent-help",text:"输入起止行或拖选行号，保存后生效。"});
     }
     const structure=structureEditor(fields,this.initial);
-    const rust=classEditor(fields,this.store,this.editing&&kind==="class"?title.value:undefined,this.descendants,()=>refreshTitle(),(from,next)=>{
+    const rust=classEditor(fields,this.store,this.editing&&kind==="class"&&this.initial.ref?{title:title.value,ref:this.initial.ref}:undefined,this.descendants,()=>refreshTitle(),(from,next)=>{
       if(parseRef(url.value.trim())?.url!==from||this.previewUrl!==from)return false;
       if(preview.querySelector<HTMLInputElement>(".co-line-input")?.value.trim()){
         new Notice("请先保存或取消行批注。");return false;

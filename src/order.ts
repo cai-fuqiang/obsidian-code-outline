@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { App, editorInfoField, Menu, Notice, setIcon } from "obsidian";
 import type { Entry } from "./formats";
 import {canConvertClass} from "./class-conversion";
+import {rustNode} from "./rust-members";
 import {declaration} from "./declarations";
 import type { Move } from "./tree";
 import { readState, writeState } from "./local-state";
@@ -10,7 +11,7 @@ import { noteScope } from "./reading-state";
 
 export const orderChanged=StateEffect.define<null>();
 type Prefs={numbered:boolean;manual:Set<string>};
-export type OrderRequest=Move|{type:"share"|"shareTree"|"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"}|{type:"convertClass"};
+export type OrderRequest=Move|{type:"share"|"shareTree"|"copyLink"|"copyCard"|"associate"|"later"|"incoming"|"group"|"access"|"rustMembers"|"rustConvert"}|{type:"promote"|"field";line:number}|{type:"sort"}|{type:"chooseBefore"}|{type:"chooseAfter"}|{type:"edit"}|{type:"transfer"}|{type:"splitOutline"}|{type:"convertClass"};
 type OrderedRow={entry:Entry;block:string;parent?:string;hasChildren:boolean;ordinal:string};
 type Drag={view:EditorView;root?:string;row:OrderedRow;doc:EditorView["state"]["doc"];target?:HTMLElement};
 
@@ -119,6 +120,9 @@ export class OrderControls {
         item((declaration(entry)?.field===""?"提升行批注为字段":"提升行批注为节点")+" · L"+line+" "+note.slice(0,20),()=>run({type:"promote",line}));
       popup.addSeparator();
       if(!projected&&canConvertClass(entry))item("转换为 Rust class…",()=>run({type:"convertClass"}));
+      if(!projected&&rustNode(entry))item("Rust 成员与归属…",()=>run({type:"rustMembers"}));
+      if(!projected&&/\.rs$/i.test(entry.ref.path)&&!decl&&(!entry.kind||entry.kind==="block"))
+        item("识别并转换 Rust 节点…",()=>run({type:"rustConvert"}));
       if(!projected&&!decl?.field)item("拆分为独立大纲…",()=>run({type:"splitOutline"}));
       item("复制 / 移动子树到其他笔记…",()=>run({type:"transfer"}));
       if(projected){popup.showAtMouseEvent(event);return;}

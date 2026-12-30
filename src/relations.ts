@@ -8,7 +8,10 @@ import type {IndexedNode} from "./vault-index";
 import type {ReferenceCatalog} from "./reference-catalog";
 
 export const relationKinds=["条件实现","待确认","宏定义","内嵌","指针","保护","依赖",...Object.keys(symbolRelations) as SymbolRelation[]] as const;
-type Kind=typeof relationKinds[number];
+export const rustKinds=["Rust类型定义","Rust固有实现","RustTrait实现","Rust成员方法","RustTrait声明","Rust所属类型"] as const;
+export type RustKind=typeof rustKinds[number];
+type Kind=typeof relationKinds[number]|RustKind;
+export const rustRelation=(kind:string):kind is RustKind=>rustKinds.some(k=>k===kind);
 export type RelationInput={kind:Kind;line:number;condition:string;evidence?:Ref};
 export type Relation=RelationInput&{row:number;raw:string;origin:string;destination:string;link:string};
 const encode=(ref:Ref)=>encodeURIComponent(ref.url).replaceAll("-","%2D");
@@ -21,7 +24,7 @@ export function relations(detail:string){
   for(const [row,raw] of detail.split("\n").entries()){
     const start=offset;offset+=raw.length+1;
     const m=/^<!-- co-relation (\S+) (\S+) --> L([1-9]\d*) (\S+) (\[\[[^[\]]+\]\])(?: \[依据\]\((\S+)\))? · (.+)$/.exec(raw);
-    if(!m||!relationKinds.includes(m[4] as Kind))continue;
+    if(!m||!rustRelation(m[4])&&!relationKinds.some(k=>k===m[4]))continue;
     const link=links.get(start+raw.indexOf("[["));
     if(!link)continue;
     const evidence=m[6]?parseRef(m[6]):undefined;
@@ -50,6 +53,17 @@ function problem(source:IndexedNode,r:Relation,target?:IndexedNode,catalog?:Refe
   if(target.duplicateId)return "目标块 ID 重复";
   if(target.shared||target.entry.unsafeMetadata)return "目标元数据无效或非原始节点";
   if(encode(target.entry.ref)!==r.destination)return "目标"+changed(r.destination,target.entry.ref);
+  if(rustRelation(r.kind)){
+    const dest=target.entry,reverse=r.kind==="Rust所属类型";
+    if(!/\.rs$/i.test(e.ref.path)||!/\.rs$/i.test(dest.ref.path)||
+       e.ref.repo.toLowerCase()!==dest.ref.repo.toLowerCase()||e.ref.sha!==dest.ref.sha)
+      return "Rust 归属需要同仓库、同提交的 Rust 源码";
+    if(source.path===target.path&&e.id===dest.id)return "不能关联自身";
+    const type=(node:Entry)=>node.kind==="class"||node.kind==="struct";
+    if(reverse?e.kind!=="function"||!type(dest):!type(e)||
+       (r.kind==="Rust成员方法"?dest.kind!=="function":r.kind==="Rust类型定义"?!type(dest):dest.kind!=="class"))
+      return "Rust 节点类型已变化，请重新核对";
+  }
   const required=symbolTarget(r.kind);
   if(required&&target.entry.kind!==required)return required==="macro"?"宏引用需要指向宏定义":"变量访问需要指向全局变量";
   if(r.kind==="条件实现"&&(!r.evidence||target.entry.kind!=="function"||e.kind!=="call"))return "条件实现需要调用点、函数定义和赋值依据";

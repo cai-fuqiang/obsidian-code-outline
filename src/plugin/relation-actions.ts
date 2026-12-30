@@ -11,6 +11,8 @@ import { contains } from "../ranges";
 import type { FunctionReader } from "../reader";
 import { ReferenceCatalog } from "../reference-catalog";
 import { RelationModal } from "../relation-modal";
+import {RustMembersModal} from "../rust-member-modal";
+import {rustNode} from "../rust-members";
 import { relationIndex } from "../relations";
 import type { SymbolSelection } from "../symbols";
 import type { IndexedNode } from "../vault-index";
@@ -18,7 +20,7 @@ import type CodeOutlinePlugin from "../main";
 
 type Context = Pick<CodeOutlinePlugin,
   "app" | "archiveOnly" | "basket" | "index" | "openIndexed" | "read" |
-  "reader" | "store" | "tree" | "writes">;
+  "reader" | "store" | "tree" | "writes" | "library">;
 
 export function createRelations(ctx: Context) {
   function relations(view:EditorView,entry:Entry,inferred?:string,selection?:SymbolSelection|string){
@@ -44,7 +46,7 @@ export function createRelations(ctx: Context) {
     new RelationModal(ctx.app,view,ctx.index,ctx.store,{path,entry},detail=>
       filePath(view)===path&&ctx.writes.commit(view,tree,()=>tree.edit(node,{...node.entry,detail,parentId}),entry.id,parentId,undefined,true),
       (target,line)=>line===undefined?ctx.openIndexed(target,view,ctx.reader):visitAccess(view,entry,target,line),
-      inferred,selection).open();
+      inferred,selection,rustNode(entry)?()=>new RustMembersModal(ctx,view,{path,entry}).open():undefined).open();
   }
 
   let typeJumpId = 0;

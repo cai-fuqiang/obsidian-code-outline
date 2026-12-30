@@ -11,7 +11,7 @@ import {fileRange,label} from "./ranges";
 import {sameRevision} from "./field-access";
 import {relationPicker} from "./relation-picker";
 import {ReferenceCatalog} from "./reference-catalog";
-import {editRelation,relationIndex,relationKinds,type Relation} from "./relations";
+import {editRelation,relationIndex,relationKinds,rustRelation,type Relation} from "./relations";
 import type {IndexedNode,VaultIndex} from "./vault-index";
 
 export class RelationModal extends CodeOutlineModal{
@@ -19,7 +19,7 @@ export class RelationModal extends CodeOutlineModal{
   private dispose?:()=>void;
   constructor(private host:App,private view:EditorView,private index:VaultIndex,private store:SourceStore,
     private node:IndexedNode,private commit:(detail:string)=>boolean,private visit:(node:IndexedNode,line?:number)=>Promise<void>,
-    private inferred?:string,private symbolSelection?:SymbolSelection){super(host);}
+    private inferred?:string,private symbolSelection?:SymbolSelection,private rust?:()=>void){super(host);}
   onClose(){this.live=false;this.dispose?.();this.contentEl.empty();}
   onOpen(){
     this.live=true;
@@ -42,6 +42,7 @@ export class RelationModal extends CodeOutlineModal{
     const decl=declaration(e),field=decl?.field;
     root.createEl("h2",{text:this.symbolSelection?"关联符号 · "+e.title:field?"字段关系 · "+decl.qualified:"源码关系 · "+e.title});
     root.createDiv({cls:"co-parent-help",text:"来源 · "+e.ref.path+" · "+label(e.ref)+" · "+e.ref.sha.slice(0,8)});
+    if(this.rust)root.createEl("button",{text:"Rust 成员与归属…"}).onclick=()=>{this.close();this.rust!();};
     if(failed.length)root.createDiv({text:catalog.warning});
     const graphView=async()=>{
       const current=await this.snapshot();
@@ -140,6 +141,7 @@ export class RelationModal extends CodeOutlineModal{
       if(!error)item.createEl("button",{text:"来源 L"+r.line}).onclick=()=>show(fileRange(from.entry.ref,r.line,r.line));
       if(r.evidence)item.createEl("button",{text:"依据 "+label(r.evidence)}).onclick=()=>show(r.evidence!);
       if(!own)continue;
+      if(rustRelation(r.kind))continue; // Repair through the receiver-aware checks.
       item.createEl("button",{text:error?"修复":"编辑"}).onclick=()=>{
         for(const option of kind.options)option.hidden=false;
         prior=r;form.open=true;line.value=String(r.line);kind.value=r.kind;

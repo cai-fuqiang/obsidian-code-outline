@@ -37,12 +37,13 @@ export class ClassConversionModal extends CodeOutlineModal{
       if(!this.active)return;
       const plan=prepareClass(this.tree,this.id,lines);
       const {struct,ref,methods,missingFields,missing}=plan;
-      summary.textContent="新建 class 父节点「"+plan.name+"」 "+label(ref)+"。保留原数据结构、字段、块 ID 和注释。";
       options.hidden=false;
       const correct=struct.ref.url===entry.ref.url?undefined:
         choice("修正结构体声明范围 "+label(entry.ref)+" → "+label(struct.ref));
       if(correct)options.createDiv({cls:"co-parent-help",text:"沿用原范围的字段会同步调整。请核对绑定旧范围的源码关系。"});
       const list=options.createDiv("co-class-members");
+      const compact=!methods.length&&struct.ref.url!==ref.url?choice("仅包装声明和字段，分散的实现通过「Rust 成员与归属」链接"):undefined;
+      if(compact)compact.checked=plan.separated||missing.some(m=>this.tree.nodes.some(n=>n.entry.ref.url===m.ref.url));
       for(const e of methods)list.createDiv({text:"移到 class 下 · "+e.title+" "+label(e.ref)});
       const rename=plan.renames.size?choice("补全 "+plan.renames.size+" 个已有标题"):undefined;
       const titles=options.createDiv("co-class-members");
@@ -51,18 +52,28 @@ export class ClassConversionModal extends CodeOutlineModal{
       const add=count?choice("补充 "+count+" 个未记录的字段和成员"):undefined;
       const more=options.createDiv("co-class-members");
       for(const f of missingFields)more.createDiv({text:"新增字段 · "+f.field+" "+label(f.ref)});
-      for(const m of missing)more.createDiv({text:"新增成员 · "+m.title+" "+label(m.ref)});
+      const additions=more.createDiv();
+      for(const m of missing)additions.createDiv({text:"新增成员 · "+m.title+" "+label(m.ref)});
       let result:Plan|undefined;
       const preview=()=>{
         result=undefined;
+        const small=!!compact?.checked;
+        const range=small?(correct?.checked?struct.ref:entry.ref):ref;
+        summary.textContent="新建 class 父节点「"+plan.name+"」 "+label(range)+"。保留原数据结构、字段、块 ID 和注释。";
+        additions.hidden=small;
+        if(add){
+          add.parentElement!.hidden=small&&!missingFields.length;
+          add.nextElementSibling!.textContent=small?"补充 "+missingFields.length+" 个未记录的字段":"补充 "+count+" 个未记录的字段和成员";
+        }
         more.hidden=!add?.checked;
         titles.hidden=!rename?.checked;
         issue.textContent="";
-        try{result=plan.build(correct?.checked??false,add?.checked??false,rename?.checked??false);}
+        try{result=plan.build(correct?.checked??false,add?.checked??false,rename?.checked??false,small);}
         catch(e){issue.textContent=error(e);}
         confirm.disabled=!result;
       };
       if(correct)correct.onchange=preview;
+      if(compact)compact.onchange=preview;
       if(add)add.onchange=preview;
       if(rename)rename.onchange=preview;
       preview();

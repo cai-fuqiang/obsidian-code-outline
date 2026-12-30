@@ -22,7 +22,7 @@ export type ClassMember={
   fields?:Omit<FieldDraft,"id">[];
 };
 export type ClassDraft=Omit<ClassMember,"fields">&{id:string;fields?:FieldDraft[]};
-type RustPart={ref:Ref;label:string;members:ClassMember[]};
+export type RustPart={ref:Ref;label:string;members:ClassMember[];trait?:string;unresolved?:boolean;role:"trait"|"impl"|"struct"|"enum"};
 export type RustClass={name:string;ref:Ref;members:ClassMember[];parts:RustPart[]};
 
 function* items(list:SyntaxNode) {
@@ -42,7 +42,7 @@ function damaged(item:SyntaxNode,skipMethods=false){
 }
 
 export type RustVisibility="public"|"restricted"|"private";
-export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref;parts?:RustPart[]};
+export type RustSymbol={owner?:string;method?:MethodEvidence;kind:ClassMember["kind"]|"class"|"macro"|"field";title:string;ref:Ref;parts?:RustPart[];part?:RustPart};
 export function methodEvidence(members:readonly {method?:MethodEvidence}[]=[]){
   const methods=new Map<string,ReadonlySet<string>>();
   for(const {method} of members)if(method)methods.set(method.url,method.peers);
@@ -75,6 +75,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
   function visit(list:SyntaxNode,scope:string) {
     const entries=Array.from(items(list));
     const receiver=rustReceiver(entries,scope,text);
+    const defined=new Set(entries.filter(n=>["StructItem","EnumItem","UnionItem"].includes(n.name)).map(n=>raw(n.getChild("TypeIdentifier"))));
     for(const item of entries){
       if(item.from>=end)break;
       if(item.to<=start)continue;
@@ -119,7 +120,8 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
       const traitName=separator?raw(types[0]).replace(/\s+/g," "):undefined;
       const label=impl?"impl "+(traitName?traitName+" for ":"")+name:
         (trait?"trait ":item.name==="StructItem"?"struct ":"enum ")+name;
-      group.parts.push({ref,label,members});
+      const unresolved=impl&&qualified===scope+name&&!defined.has(name);
+      group.parts.push({ref,label,members,trait:traitName,unresolved,role:impl?"impl":trait?"trait":item.name==="StructItem"?"struct":"enum"});
       if(item.name==="StructItem"){
         const identifier=name.replace(/^r#/,"");
         const declaration=/^[A-Za-z_]\w*$/.test(identifier)?{name:identifier,root:ref,ref}:undefined;
@@ -205,8 +207,8 @@ export function rustSymbols(lines:string[],ref:Ref,visibility?:Map<string,RustVi
   if(!lines.length||!/\.rs$/i.test(ref.path))return symbols;
   for(const group of readRust(lines,fileRange(ref,1,lines.length),undefined,symbols,undefined,visibility)){
     symbols.push({kind:"class",title:group.name,ref:group.ref,parts:group.parts});
-    for(const member of group.members){
-      symbols.push({...member,owner:group.name});
+    for(const part of group.parts)for(const member of part.members){
+      symbols.push({...member,owner:group.name,part});
       for(const field of member.fields||[])
         symbols.push({kind:"field",title:group.name+"."+field.field,ref:field.ref});
     }
