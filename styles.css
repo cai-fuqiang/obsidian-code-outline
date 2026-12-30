@@ -967,6 +967,11 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 .co-class-editor {padding:.6em .8em;background:var(--co-sub);border-radius:8px}
 .co-class-editor label {flex-direction:row;align-items:center;gap:.55em;margin:.35em 0;cursor:pointer}
 .co-class-members {max-height:24vh;overflow:auto}
+.co-class-related button {margin:.35em 0;white-space:normal;height:auto;padding:.4em .6em}
+.co-class-related details button {display:block;text-align:left;max-width:100%;overflow-wrap:anywhere}
+.co-class-results {max-height:20vh;overflow:auto;overflow-wrap:anywhere;font-size:.9em}
+.co-class-results > div {border-top:1px solid var(--co-line);padding-top:.35em}
+.co-class-part {position:sticky;top:0;background:var(--co-sub);padding:.35em 0;font-weight:600;overflow-wrap:anywhere}
 .co-class-members label {border-top:1px solid var(--co-line);padding:.4em 0}
 .co-class-members span {flex:1;overflow-wrap:anywhere;font-family:var(--co-mono)}
 .co-title-migration .co-class-members {max-height:50vh}

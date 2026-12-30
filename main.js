@@ -122,6 +122,10 @@ function parentChoices(root2, children, selection) {
 }
 
 // src/rust-titles.ts
+function rustSourceRoot(path) {
+  const parts2 = path.split("/");
+  return parts2.slice(0, parts2.lastIndexOf("src") + 1).join("/");
+}
 function modulePath(path) {
   if (!/\.rs$/i.test(path)) return;
   const parts2 = path.slice(0, -3).split("/");
@@ -1046,11 +1050,11 @@ async function verifiedCommit(ref, map) {
   if ((await git(root2, ["cat-file", "-t", ref.sha], "本地缺少提交 " + ref.sha)).trim() !== "commit") throw Error("指定对象不是提交。");
   return root2;
 }
-async function gitDefinitionFiles(ref, map, name3) {
+async function gitDefinitionFiles(ref, map, name3, kind = "function") {
   if (!/^[A-Za-z_]\w*$/.test(name3)) throw Error("函数名无效。");
   const root2 = await verifiedCommit(ref, map);
   const rust2 = /\.rs$/i.test(ref.path);
-  const pattern = rust2 ? "fn[[:space:]]+(r#)?" + name3 + "([^[:alnum:]_]|$)" : "(^|[^[:alnum:]_])" + name3 + "[[:space:]]*(\\(|$)";
+  const pattern = kind === "type" ? "(^|[^[:alnum:]_])" + name3 + "([^[:alnum:]_]|$)" : rust2 ? "fn[[:space:]]+(r#)?" + name3 + "([^[:alnum:]_]|$)" : "(^|[^[:alnum:]_])" + name3 + "[[:space:]]*(\\(|$)";
   const matches = await git(root2, ["grep", "-I", "-z", "-l", "-E", "-e", pattern, ref.sha, "--", ...rust2 ? ["*.rs"] : ["*.c", "*.h"]], "无法搜索本地提交", true);
   return matches.split("\0").filter((s) => s.startsWith(ref.sha + ":")).map((s) => s.slice(ref.sha.length + 1));
 }
@@ -5991,12 +5995,82 @@ var parser = LRParser.deserialize({
   tokenPrec: 18860
 });
 
+// src/rust-imports.ts
+function rustReceiver(items2, scope, text) {
+  const current = scope.split("::").filter(Boolean);
+  const local = (path) => {
+    if (!current.length || !["crate", "self", "super"].includes(path[0])) return;
+    const base = path[0] === "crate" ? current.slice(0, 1) : current.slice();
+    let i = path[0] === "super" ? 0 : 1;
+    while (path[i] === "super") {
+      if (base.length === 1) return;
+      base.pop();
+      i++;
+    }
+    return [...base, ...path.slice(i)].join("::");
+  };
+  const bindings2 = /* @__PURE__ */ new Map();
+  const bind = (name3, target) => {
+    bindings2.set(name3, bindings2.has(name3) && bindings2.get(name3) !== target ? void 0 : target);
+  };
+  const raw = (n) => text.slice(n.from, n.to);
+  function collect(node, prefix3, alias) {
+    if (node.name === "UseAsClause") {
+      const id = node.getChild("BoundIdentifier");
+      if (id && node.firstChild) collect(node.firstChild, prefix3, raw(id));
+      return;
+    }
+    if (node.name === "UseDeclaration" || node.name === "UseList") {
+      for (let c = node.firstChild; c; c = c.nextSibling) collect(c, prefix3);
+      return;
+    }
+    const path = prefix3.slice();
+    const segment = /^(?:super|self|crate|ScopeIdentifier|BoundIdentifier|Identifier)$/;
+    if (segment.test(node.name)) path.push(raw(node));
+    else if (node.name === "ScopedIdentifier" || node.name === "ScopedUseList") {
+      if (node.firstChild?.name === "::") return;
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (segment.test(c.name)) path.push(raw(c));
+        if (c.name === "UseList") return collect(c, path);
+      }
+    } else return;
+    if (path.length > 1 && path.at(-1) === "self") path.pop();
+    const name3 = alias ?? path.at(-1);
+    if (name3 && name3 !== "_") bind(name3, local(path));
+  }
+  for (const item of items2) {
+    if (item.name === "UseDeclaration" && item.getChild(";")) {
+      let valid2 = true;
+      item.cursor().iterate((n) => {
+        if (n.type.isError) valid2 = false;
+      });
+      if (valid2) collect(item, []);
+    }
+    if (["StructItem", "EnumItem", "TypeItem", "TraitItem", "UnionItem"].includes(item.name)) {
+      const id = item.getChild("TypeIdentifier");
+      if (id) bind(raw(id));
+    }
+  }
+  return (name3) => {
+    const parts2 = name3.split("::"), bound = bindings2.get(parts2[0]);
+    return local(parts2) ?? (bound ? [bound, ...parts2.slice(1)].join("::") : parts2.length === 1 ? scope + name3 : name3);
+  };
+}
+
 // src/rust-class.ts
 function* items(list) {
   for (let node = list.firstChild; node; node = node.nextSibling) {
     const item = node.name === "AttributeItem" ? node.lastChild : node;
     if (item) yield item;
   }
+}
+function damaged(item, skipMethods = false) {
+  let error = false;
+  item.cursor().iterate((n) => {
+    if (skipMethods && n.name === "FunctionItem") return false;
+    if (n.type.isError) error = true;
+  });
+  return error;
 }
 function methodEvidence(members2 = []) {
   const methods = /* @__PURE__ */ new Map();
@@ -6024,7 +6098,9 @@ function readRust(lines, selection, aliasesIn, standalone, parsed, visibility) {
   const groups = /* @__PURE__ */ new Map();
   const aliases = /* @__PURE__ */ new Map();
   function visit(list, scope) {
-    for (const item of items(list)) {
+    const entries = Array.from(items(list));
+    const receiver = rustReceiver(entries, scope, text);
+    for (const item of entries) {
       if (item.from >= end2) break;
       if (item.to <= start2) continue;
       const body = item.getChild("DeclarationList");
@@ -6040,11 +6116,7 @@ function readRust(lines, selection, aliasesIn, standalone, parsed, visibility) {
       if (!ordinary && !["StructItem", "EnumItem", "ImplItem", "TraitItem"].includes(item.name)) continue;
       const ref = range(item);
       if (!contains(selection, ref)) continue;
-      let invalid = false;
-      item.cursor().iterate((n) => {
-        if (n.type.isError) invalid = true;
-      });
-      if (invalid) continue;
+      if (damaged(item, !!body)) continue;
       if (ordinary) {
         const macro = item.name === "MacroDefinition", fn2 = item.name === "FunctionItem";
         const name4 = raw(item.getChild(macro ? "Identifier" : "BoundIdentifier"));
@@ -6061,12 +6133,15 @@ function readRust(lines, selection, aliasesIn, standalone, parsed, visibility) {
       const types = Array.from(items(item)).filter((n) => path(n));
       const name3 = impl ? path(types.at(-1)) : raw(item.getChild("TypeIdentifier"));
       if (!name3 || impl && (!body || types.length !== (separator ? 2 : 1))) continue;
-      const qualified = name3.includes("::") ? name3 : scope + name3;
-      const key3 = scope + (trait ? "trait " : "") + name3;
-      const group = groups.get(key3) ?? { name: (trait ? "trait " : "") + qualified, ref, members: [] };
+      const qualified = impl ? receiver(name3) : scope + name3;
+      const key3 = (trait ? "trait " : "") + qualified;
+      const group = groups.get(key3) ?? { name: key3, ref, members: [], parts: [] };
       group.ref = expanded(group.ref, ref);
       groups.set(key3, group);
-      const members2 = group.members;
+      const members2 = [];
+      const traitName = separator ? raw(types[0]).replace(/\s+/g, " ") : void 0;
+      const label2 = impl ? "impl " + (traitName ? traitName + " for " : "") + name3 : (trait ? "trait " : item.name === "StructItem" ? "struct " : "enum ") + name3;
+      group.parts.push({ ref, label: label2, members: members2 });
       if (item.name === "StructItem") {
         const identifier = name3.replace(/^r#/, "");
         const declaration2 = /^[A-Za-z_]\w*$/.test(identifier) ? { name: identifier, root: ref, ref } : void 0;
@@ -6090,6 +6165,7 @@ function readRust(lines, selection, aliasesIn, standalone, parsed, visibility) {
         const owner = separator ? "<" + qualified + " as " + path(types[0]) + ">" : qualified;
         for (const member2 of items(body)) {
           const fn2 = member2.name === "FunctionItem", constant = member2.name === "ConstItem";
+          if (fn2 && damaged(member2)) continue;
           if (!fn2 && !constant && !["TypeItem", "AssociatedType"].includes(member2.name)) continue;
           const id = member2.getChild(fn2 || constant ? "BoundIdentifier" : "TypeIdentifier");
           if (!id) continue;
@@ -6100,6 +6176,7 @@ function readRust(lines, selection, aliasesIn, standalone, parsed, visibility) {
           if (kind === "function") parsed?.functions.set(member2.from, symbol);
         }
       }
+      group.members.push(...members2);
     }
   }
   const prefix3 = modulePath(selection.path);
@@ -6143,7 +6220,7 @@ function rustSymbols(lines, ref, visibility) {
   const symbols = [];
   if (!lines.length || !/\.rs$/i.test(ref.path)) return symbols;
   for (const group of readRust(lines, fileRange(ref, 1, lines.length), void 0, symbols, void 0, visibility)) {
-    symbols.push({ kind: "class", title: group.name, ref: group.ref });
+    symbols.push({ kind: "class", title: group.name, ref: group.ref, parts: group.parts });
     for (const member2 of group.members) {
       symbols.push({ ...member2, owner: group.name });
       for (const field of member2.fields || [])
@@ -6162,7 +6239,7 @@ function rustSuggestion(lines, ref, kind) {
   if (kind !== "call") return rustDefinition(symbols, ref, kind || "function");
   const text = scanRust(lines).clean.slice(ref.start - 1, ref.end).join(" ");
   const methods = symbols.filter((s) => s.kind === "function" && contains(s.ref, ref));
-  const receiver = methods.length === 1 ? /^((?:\w+::)*[A-Z]\w*)::\w+\(\)$/.exec(methods[0].title)?.[1] : void 0;
+  const receiver = methods.length === 1 ? methods[0].owner?.replace(/^trait /, "") : void 0;
   const name3 = rustCallName(text, ref.path, receiver);
   if (!name3) return;
   if (/^[A-Z]\w*::\w+$/.test(name3)) {
@@ -14554,7 +14631,8 @@ function sourceDefinitions(ref, lines, name3, parsed) {
     let id, owner = "";
     if (rust2) {
       id = node.getChild("BoundIdentifier");
-      const container = node.parent?.parent;
+      const item = node.parent?.name === "AttributeItem" ? node.parent : node;
+      const container = item.parent?.parent;
       if (container && ["TraitItem", "ImplItem"].includes(container.name)) owner = header(text, container);
     } else {
       if (node.parent?.name !== "Program") return;
@@ -14580,9 +14658,9 @@ function sourceDefinitions(ref, lines, name3, parsed) {
   } });
   if (rust2) for (const hit of results) {
     const count = counts.get(hit.ref.url);
-    const damaged = errors.has(hit.ref.start) || errors.has(hit.ref.end);
-    hit.needsChoice = damaged || count !== 1 || !hit.qualified;
-    if (damaged || hit.method?.peers.size !== count) hit.method = void 0;
+    const damaged2 = errors.has(hit.ref.start) || errors.has(hit.ref.end);
+    hit.needsChoice = damaged2 || count !== 1 || !hit.qualified;
+    if (damaged2 || hit.method?.peers.size !== count) hit.method = void 0;
   }
   return results;
 }
@@ -14673,12 +14751,47 @@ async function definitionPlan(store, call, name3, known, filter = "") {
   };
   const files = [.../* @__PURE__ */ new Set([...known, ...paths])].filter((path) => path !== call.path && path.includes(filter) && (rust2 ? /\.rs$/i : /\.[ch]$/i).test(path)).map((path) => ({ path, rank: score(path) })).sort((a4, b) => a4.rank - b.rank).map((x) => x.path);
   const results = call.path.includes(filter) ? sourceDefinitions(call, lines, name3, parsed).filter((hit) => !coversCall(hit.ref, call)) : [];
-  let done = 0, failed = lines.length ? 0 : 1;
+  const batch = sourceBatch(store, call, files, source, lines.length ? 0 : 1, (ref, content2) => {
+    results.push(...sourceDefinitions(ref, content2, name3));
+  });
+  return Object.assign(batch, { hint, results, warning });
+}
+async function rustClassPlan(store, ref, owner) {
+  const root2 = rustSourceRoot(ref.path), name3 = owner.split("::").at(-1);
+  const prefix3 = modulePath(ref.path)?.split("::")[0];
+  if (!prefix3 || !owner.startsWith(prefix3 + "::") || !/^\w+$/.test(name3)) throw Error("无法确认所属 crate。");
+  const map = store.local?.mapping(ref.repo), internal = ref.repo.startsWith("local:");
+  if (internal && !map) throw Error("请先绑定本机 Git 仓库。");
+  let paths, source = "本地 Git", warning = "";
+  if (map) {
+    try {
+      paths = await gitDefinitionFiles(ref, map, name3, "type");
+    } catch (e) {
+      if (internal || !map.fallback) throw e;
+    }
+  }
+  if (!paths) {
+    source = "GitHub";
+    ({ paths, warning } = await githubTree(ref));
+  }
+  const dir = root2 + "/" + owner.split("::").slice(1, -1).join("/");
+  const rank2 = (path) => path === dir + ".rs" || path === dir + "/mod.rs" ? 0 : path.startsWith(dir + "/") ? 1 : 2;
+  const files = paths.filter((path) => path !== ref.path && path.endsWith(".rs") && rustSourceRoot(path) === root2).sort((a4, b) => rank2(a4) - rank2(b) || a4.localeCompare(b));
+  const results = [];
+  const batch = sourceBatch(store, ref, files, source, 0, (file2, lines) => {
+    if (!lines.some((line2) => line2.includes(name3))) return;
+    const group = rustClasses(lines, fileRange(file2, 1, lines.length)).find((g2) => g2.name === owner);
+    for (const part of group?.parts ?? []) {
+      const methods = part.members.filter((m) => m.kind === "function").map((m) => m.title.split("::").at(-1));
+      results.push({ ref: part.ref, label: part.label, methods });
+    }
+  });
+  return Object.assign(batch, { results, warning });
+}
+function sourceBatch(store, call, files, source, failed, collect) {
+  let done = 0;
   return {
     source,
-    hint,
-    results,
-    warning,
     total: files.length,
     get done() {
       return done;
@@ -14695,7 +14808,7 @@ async function definitionPlan(store, call, name3, known, filter = "") {
           if (ref) try {
             const content2 = await store.get(ref);
             if (!active()) return;
-            results.push(...sourceDefinitions(ref, content2, name3));
+            collect(ref, content2);
           } catch {
             failed++;
           }
@@ -16003,6 +16116,22 @@ function bucket(groups, key3, item) {
   rows.push(item);
   groups.set(key3, rows);
 }
+function ownerKey(n, name3) {
+  const path = n.entry.ref.path, root2 = modulePath(path)?.split("::")[0];
+  if (root2 && name3.replace(/^trait /, "").startsWith(root2 + "::")) {
+    return JSON.stringify([revision(n), rustSourceRoot(path), name3]);
+  }
+  return JSON.stringify([sourceFile2(n), name3]);
+}
+function savedOwner(parent, child) {
+  const name3 = parent.entry.title, e = child.entry;
+  if (!/^(?:[a-z_]\w*::)+[A-Z]\w*$/.test(name3) || !contains(parent.entry.ref, e.ref)) return;
+  if (nodeKind(child) === "struct" && e.title === "struct " + name3) return name3;
+  if (e.kind === "function") {
+    const m = /^(?:<([\w:]+) as [\w:]+>|([\w:]+))::\w+\(\)$/.exec(e.rustMethod ?? e.title);
+    if (m && (m[1] ?? m[2]) === name3) return name3;
+  }
+}
 async function cachedSymbols(nodes, store, valid2) {
   const files = /* @__PURE__ */ new Map(), result = /* @__PURE__ */ new Map();
   for (const n of nodes) if (rust(n) && (n.entry.kind === "function" || isType(n))) bucket(files, sourceFile2(n), n);
@@ -16015,10 +16144,14 @@ async function cachedSymbols(nodes, store, valid2) {
     const lines = await store.cached(ref);
     if (!lines?.length || !valid2()) continue;
     const visibility = /* @__PURE__ */ new Map(), byLine = /* @__PURE__ */ new Map();
-    for (const s of rustSymbols(lines, ref, visibility)) bucket(byLine, s.kind + ":" + s.ref.start, s);
+    const classes = [];
+    for (const s of rustSymbols(lines, ref, visibility)) {
+      if (s.kind === "class") classes.push(s);
+      bucket(byLine, s.kind + ":" + s.ref.start, s);
+    }
     for (const n of group) {
       const e = n.entry;
-      const matches = (byLine.get(nodeKind(n) + ":" + e.ref.start) ?? []).filter((s) => (e.ref.start === e.ref.end || s.ref.end === e.ref.end) && (!e.rustMethod || e.rustMethod === s.title));
+      const matches = e.kind === "class" ? classes.filter((s) => s.parts?.some((part) => contains(e.ref, part.ref) || e.ref.start === e.ref.end && e.ref.start === part.ref.start)) : (byLine.get(nodeKind(n) + ":" + e.ref.start) ?? []).filter((s) => (e.ref.start === e.ref.end || s.ref.end === e.ref.end) && (!e.rustMethod || e.rustMethod === s.title));
       const symbol = matches.length === 1 ? matches[0] : matches.find((s) => s.title === e.title && matches.filter((m) => m.title === s.title).length === 1);
       if (symbol) result.set(n, { symbol, visibility: visibility.get(symbol.ref.url + " " + symbol.title) });
     }
@@ -16039,13 +16172,14 @@ var FocusIndex = class {
     this.names = /* @__PURE__ */ new Map();
     this.collisions = /* @__PURE__ */ new Map();
     this.byId = /* @__PURE__ */ new Map();
-    const key3 = (n, name3) => JSON.stringify([sourceFile2(n), name3]);
     const inferred = /* @__PURE__ */ new Map();
-    for (const [n, { symbol }] of evidence) {
-      if (!symbol.owner) continue;
-      const owner = graph.catalog.ancestors(n).find((p) => p.entry.kind === "class" && sourceFile2(p) === sourceFile2(n));
-      if (owner && symbol.owner.split("::").at(-1) === typeName2(owner).split("::").at(-1))
-        inferred.set(owner, symbol.owner);
+    for (const n of nodes) {
+      if (!rust(n) || !["function", "struct"].includes(nodeKind(n))) continue;
+      const owner = graph.catalog.ancestors(n)[0];
+      if (owner?.entry.kind !== "class" || sourceFile2(owner) !== sourceFile2(n)) continue;
+      const name3 = evidence.get(n)?.symbol.owner ?? (!evidence.has(n) && savedOwner(owner, n));
+      if (name3 && name3.split("::").at(-1) === typeName2(owner).split("::").at(-1))
+        inferred.set(owner, name3);
     }
     for (const n of nodes) {
       this.byId.set(identity2(n), n);
@@ -16054,7 +16188,7 @@ var FocusIndex = class {
       const verified = evidence.get(n)?.symbol.title.replace(/^(struct|enum) /, "") ?? inferred.get(n);
       const parent = graph.catalog.ancestors(n).find((p) => p.entry.kind === "class" && sourceFile2(p) === sourceFile2(n));
       const member2 = parent && n.entry.kind !== "class" && ["struct", "block"].includes(nodeKind(n)) && typeName2(n).split("::").at(-1) === typeName2(parent).split("::").at(-1);
-      const id = member2 ? this.keys.get(parent) : verified ? key3(n, verified) : identity2(n);
+      const id = member2 ? this.keys.get(parent) : verified ? ownerKey(n, verified) : identity2(n);
       this.keys.set(n, id);
       if (!this.names.has(id)) this.names.set(id, verified ?? typeName2(n));
       bucket(this.types, id, n);
@@ -16069,14 +16203,15 @@ var FocusIndex = class {
       }
       if (e.kind !== "function" || !rust(n)) continue;
       const owner = evidence.get(n)?.symbol.owner;
-      const id = owner ? key3(n, owner) : parent && isType(parent) ? this.keys.get(parent) : void 0;
+      const id = owner ? ownerKey(n, owner) : parent && isType(parent) && !evidence.has(n) ? this.keys.get(parent) : void 0;
       if (!id) continue;
       if (owner) this.names.set(id, owner);
       this.parents.set(n, id);
       bucket(this.methods, id, n);
     }
     for (const [id, rows] of this.types) {
-      const primary = rows.find((n) => n.entry.kind === "class") ?? rows[0];
+      const declaration2 = rows.find((n) => nodeKind(n) === "struct");
+      const primary = declaration2 && rows.find((n) => n.entry.kind === "class" && contains(n.entry.ref, declaration2.entry.ref)) || declaration2 || rows.find((n) => n.entry.kind === "class") || rows[0];
       this.types.set(id, [primary, ...rows.filter((n) => n !== primary)]);
       for (const n of rows) if (n !== primary) this.parents.set(n, id);
     }
@@ -16146,19 +16281,21 @@ var FocusPages = class {
   group(host, title, items2, open = false, caption) {
     if (items2.length) this.actions.group(host, title, items2.length, (body) => this.rows(body, items2, caption), open);
   }
-  typeRow(host, id, collision) {
+  typeRow(host, id, collision, example) {
     const name3 = this.index.names.get(id);
-    const ref = this.index.methods.get(id)[0].entry.ref;
+    const ref = example.entry.ref;
     const short = name3.split("::").at(-1);
     const b = button2(host, (collision ? name3 + " · " + ref.sha.slice(0, 8) : short) + "  ›", () => this.actions.enter({ type: id }), "co-k-node co-k-file");
     b.title = name3 + " · " + ref.path + " · " + ref.sha;
   }
   definitions(host, nodes, file2 = false) {
-    const groups = /* @__PURE__ */ new Map(), virtual = /* @__PURE__ */ new Set();
+    const groups = /* @__PURE__ */ new Map(), virtual = /* @__PURE__ */ new Map();
+    const visible = new Set(nodes);
     for (const n of nodes) {
       const id = this.index.parents.get(n);
       if (id) {
-        if (!this.index.types.has(id)) virtual.add(id);
+        const primary = this.index.types.get(id)?.[0];
+        if (!primary || !visible.has(primary)) virtual.set(id, n);
         continue;
       }
       const section = this.index.section(n);
@@ -16175,10 +16312,10 @@ var FocusPages = class {
       if (key3 === "类型" && virtual.size) {
         const counts = /* @__PURE__ */ new Map();
         const short = (id) => this.index.names.get(id).split("::").at(-1);
-        for (const id of virtual) counts.set(short(id), (counts.get(short(id)) ?? 0) + 1);
+        for (const id of virtual.keys()) counts.set(short(id), (counts.get(short(id)) ?? 0) + 1);
         this.actions.group(host, key3, list.length + virtual.size, (body) => {
           this.rows(body, list);
-          for (const id of virtual) this.typeRow(body, id, counts.get(short(id)) > 1);
+          for (const [id, n] of virtual) this.typeRow(body, id, counts.get(short(id)) > 1, n);
         }, true);
       } else this.group(host, key3, list, ["类型", "公开函数", "函数", "其他定义"].includes(key3));
     }
@@ -16246,10 +16383,16 @@ var FocusPages = class {
       const name3 = idx.names.get(page.type);
       this.title(host, name3, types[0], methods[0]);
       const groups = /* @__PURE__ */ new Map();
+      const multiple = new Set([...types, ...methods].map(sourceFile2)).size > 1;
+      const location3 = (n) => (multiple ? n.entry.ref.path.split("/").slice(-2).join("/") + " " : "") + label(n.entry.ref);
       for (const n of methods) bucket(groups, idx.methodGroup(n), n);
       const rank2 = (key3) => key3 === "公开方法" ? 0 : key3.startsWith("impl ") ? 1 : key3 === "受限方法" ? 2 : 3;
       for (const [key3, list] of [...groups].sort(([a4], [b]) => rank2(a4) - rank2(b) || compare(a4, b))) {
-        this.group(host, key3, list.sort(order), true, (n) => shortName(n).replace(/^<.+ as .+>::|^(?:\w+::)+/, ""));
+        list.sort((a4, b) => compare(a4.entry.ref.path, b.entry.ref.path) || order(a4, b));
+        this.actions.group(host, key3, list.length, (body) => this.actions.batch(body, list, (n) => {
+          const row = this.actions.row(body, n, shortName(n).replace(/^<.+ as .+>::|^(?:\w+::)+/, ""));
+          if (multiple) row.querySelector(".co-k-body")?.createSpan({ cls: "co-k-context", text: location3(n) });
+        }), true);
       }
       const children2 = types.flatMap((n) => idx.children.get(n) ?? []).filter((n) => !idx.parents.has(n));
       this.group(host, "字段", children2.filter((n) => nodeKind(n) === "field"), false, (n) => shortName(n).replace(/^.*\./, ""));
@@ -16261,7 +16404,11 @@ var FocusPages = class {
       this.group(host, "关联类型", [...related]);
       this.group(host, "其他成员", children2.filter((n) => nodeKind(n) !== "field"));
       if (types.length > 1) this.actions.group(host, "其他定义位置", types.length - 1, (body) => {
-        for (const n of types.slice(1)) button2(body, n.entry.title + " · L" + n.entry.ref.start, () => this.actions.open(n));
+        for (const n of types.slice(1)) {
+          const parts2 = idx.evidence.get(n)?.symbol.parts;
+          const part = parts2?.find((p) => p.ref.url === n.entry.ref.url);
+          button2(body, (part?.label ?? n.entry.title) + " · " + location3(n), () => this.actions.open(n));
+        }
       }, false);
       this.notes(host, types);
       return;
@@ -22557,7 +22704,55 @@ var SplitOutlineModal = class extends CodeOutlineModal {
 };
 
 // src/class-editor.ts
-function classEditor(form, existingTitle, descendants2, refresh) {
+function copyPart(host, ref, text) {
+  const copy = host.createEl("button", { type: "button", text, attr: { title: "复制永久链接 · " + ref.url } });
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(ref.url);
+      copy.textContent = "已复制 · " + text;
+    } catch {
+      host.createDiv({ text: ref.url });
+    }
+  };
+}
+function otherFiles(host, store, group, live) {
+  const ref = group.ref, prefix3 = modulePath(ref.path)?.split("::")[0];
+  if (!prefix3 || !group.name.startsWith(prefix3 + "::")) return;
+  const search = host.createEl("button", { type: "button", text: "查找其他文件的实现" });
+  const status = host.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
+  const results = host.createDiv("co-class-results");
+  let plan;
+  search.onclick = async () => {
+    if (search.disabled || !live()) return;
+    search.disabled = true;
+    status.textContent = "正在查找 " + group.name + " · " + ref.sha.slice(0, 8);
+    try {
+      plan ?? (plan = await rustClassPlan(store, ref, group.name));
+      const batch = plan;
+      const progress = () => batch.source + " · 已检查 " + batch.done + "/" + batch.total + " 个文件";
+      await batch.more(live, () => {
+        if (live()) status.textContent = progress();
+      });
+      if (!live()) return;
+      status.textContent = progress() + " · 找到 " + batch.results.length + " 段" + (batch.failed ? " · " + batch.failed + " 个文件读取失败" : "") + "。" + batch.warning;
+      search.hidden = batch.done >= batch.total;
+      search.textContent = "继续查找";
+      results.empty();
+      for (const hit of batch.results.sort((a4, b) => a4.ref.path.localeCompare(b.ref.path) || a4.ref.start - b.ref.start)) {
+        const row = results.createDiv();
+        const path = hit.ref.path.slice(rustSourceRoot(ref.path).length + 1);
+        row.createEl("strong", { text: hit.label + " · " + path + " " + label(hit.ref) });
+        if (hit.methods.length) row.createDiv({ text: hit.methods.join("、") });
+        copyPart(row, hit.ref, "复制永久链接");
+      }
+    } catch (e) {
+      if (live()) status.textContent = e instanceof Error ? e.message : String(e);
+    } finally {
+      search.disabled = false;
+    }
+  };
+}
+function classEditor(form, store, existingTitle, descendants2, refresh, extend) {
   const panel = form.createDiv("co-class-editor");
   const toggle2 = panel.createEl("label");
   const split = toggle2.createEl("input", { type: "checkbox", cls: "co-class-split" });
@@ -22565,8 +22760,11 @@ function classEditor(form, existingTitle, descendants2, refresh) {
   toggle2.createSpan({ text: "自动拆分为子节点" });
   const picker = panel.createEl("select", { cls: "co-class-picker", attr: { "aria-label": "要拆分的 Rust 类型" } });
   const hint = panel.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
+  const related = panel.createDiv("co-class-related");
   const list = panel.createDiv("co-class-members");
-  let groups = [], current = "", loaded = false;
+  const search = panel.createDiv("co-class-related");
+  let groups = [], all = [], selection = null, current = "", loaded = false;
+  let preferred;
   const selected = () => groups[picker.selectedIndex];
   const saved = /* @__PURE__ */ new Map();
   for (const e of descendants2) {
@@ -22581,16 +22779,46 @@ function classEditor(form, existingTitle, descendants2, refresh) {
     list.hidden = !split.checked;
     choices.clear();
     list.empty();
+    related.empty();
+    search.empty();
     const group = selected();
+    if (group) {
+      const host = search.createDiv();
+      otherFiles(host, store, group, () => host.isConnected && !panel.hidden && selected() === group);
+    }
     if (!split.checked) {
       hint.textContent = "仅保存父节点，保留已有子节点。";
       return;
     }
+    const offer = (owner2, ref, text) => {
+      const from = current;
+      const next = expanded(selection, ref);
+      const button6 = related.createEl("button", { type: "button", text: text + " · " + label(next) });
+      button6.onclick = () => {
+        preferred = { url: next.url, name: owner2.name };
+        if (!extend(from, next)) preferred = void 0;
+      };
+    };
     if (!group) {
       hint.textContent = !loaded ? "请等待源码加载，或取消自动拆分。" : "未识别到完整的 Rust 类型或实现。请选到结束括号，或取消自动拆分。";
+      if (selection) for (const owner2 of all) for (const part of owner2.parts) {
+        if (part.members.length && contains(part.ref, selection)) offer(owner2, part.ref, "选取完整 " + part.label);
+      }
+      if (related.childElementCount) hint.textContent = "未识别到完整选区。可扩展到下列声明或实现，再勾选需要的成员。";
       return;
     }
+    const owner = all.find((g2) => g2.name === group.name);
+    if (!contains(selection, owner.ref)) {
+      const rest = owner.parts.filter((p) => !contains(selection, p.ref));
+      offer(owner, owner.ref, "扩展到同文件全部定义和实现");
+      const details = related.createEl("details");
+      details.createEl("summary", { text: "同文件另有 " + rest.length + " 段 · 复制链接单独归档" });
+      for (const p of rest) copyPart(details, p.ref, p.label + " " + label(p.ref));
+    }
+    const headers = new Map(group.parts.map((p) => [p.members[0], p]));
     for (const member2 of group.members) {
+      const part = headers.get(member2);
+      if (part) list.createDiv({ cls: "co-class-part", text: part.label + " · " + label(part.ref) });
       const prior = saved.get(member2.ref.url)?.some((e) => e.kind === member2.kind && (member2.kind === "function" ? e.rustMethod === member2.method?.qualified : legacyRustName(e.title, member2.title, e.ref.path))) || !!member2.declaration && structures.some((e) => declaration(e)?.name === member2.declaration?.name && sameFile(e.ref, member2.ref) && e.ref.start <= member2.ref.end && e.ref.end >= member2.ref.start);
       const row = list.createEl("label");
       const box = row.createEl("input", { type: "checkbox" });
@@ -22615,12 +22843,22 @@ function classEditor(form, existingTitle, descendants2, refresh) {
     if (current === url && loaded === !!lines && picker.options.length) return;
     current = url;
     loaded = !!lines;
-    groups = ref && lines ? rustClasses(lines, ref) : [];
+    selection = ref;
+    all = ref && lines?.length && ref.end <= lines.length ? rustClasses(lines, fileRange(ref, 1, lines.length)) : [];
+    groups = [];
+    if (ref) for (const owner of all) {
+      const parts2 = owner.parts.filter((p) => contains(ref, p.ref));
+      const members2 = parts2.flatMap((p) => p.members);
+      if (members2.length) groups.push({ ...owner, parts: parts2, members: members2 });
+    }
+    groups.sort((a4, b) => a4.parts[0].ref.start - b.parts[0].ref.start);
     picker.empty();
-    const prior = existingTitle && groups.filter((g2) => legacyRustName(existingTitle, g2.name, g2.ref.path));
+    const target = preferred?.url === url ? preferred.name : existingTitle;
+    if (loaded) preferred = void 0;
+    const prior = target && groups.filter((g2) => legacyRustName(target, g2.name, g2.ref.path));
     for (const group of groups) {
       const option2 = picker.createEl("option", { text: group.name + " · " + label(group.members[0].ref) });
-      if (group.name === existingTitle || prior && prior.length === 1 && group === prior[0]) option2.selected = true;
+      if (group.name === target || prior && prior.length === 1 && group === prior[0]) option2.selected = true;
     }
     show();
   };
@@ -23128,7 +23366,16 @@ var OutlineModal = class extends CodeOutlineModal {
       row.createSpan({ cls: "co-parent-help", text: "输入起止行或拖选行号，保存后生效。" });
     }
     const structure2 = structureEditor(fields, this.initial);
-    const rust2 = classEditor(fields, this.editing && kind === "class" ? title.value : void 0, this.descendants, () => refreshTitle());
+    const rust2 = classEditor(fields, this.store, this.editing && kind === "class" ? title.value : void 0, this.descendants, () => refreshTitle(), (from, next) => {
+      if (parseRef(url.value.trim())?.url !== from || this.previewUrl !== from) return false;
+      if (preview.querySelector(".co-line-input")?.value.trim()) {
+        new import_obsidian42.Notice("请先保存或取消行批注。");
+        return false;
+      }
+      url.value = next.url;
+      updatePreview();
+      return true;
+    });
     let sourceLines;
     const updateClass = () => {
       const ref = parseRef(url.value.trim());
