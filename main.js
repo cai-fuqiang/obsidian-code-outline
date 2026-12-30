@@ -11428,6 +11428,7 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
   const toggle2 = controls.createEl("button", { type: "button", cls: "co-inline-toggle" });
   const panel = host.createDiv("co-inline-tree");
   panel.style.setProperty("--co-inline-level", String(level2));
+  if (!controls.closest(".co-inline-tree")) panel.style.setProperty("--co-inline-base", String(Math.max(0, level2 - 1)));
   let generation = 0;
   const dispose = [];
   const clear = () => {
@@ -11474,7 +11475,9 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
         toggle2.click();
         toggle2.focus();
       };
-      if (!local) {
+      const callHeading = controls.parentElement;
+      const compact = entry.kind === "call" && !expected && !entry.note && !node.entry.note && sameFunctionTitle(entry, node.entry) && callHeading?.matches(".co-left,.co-inline-heading") && !callHeading.querySelector(".co-arrow,.co-inline-fold") ? callHeading : void 0;
+      if (!local && !compact) {
         const header2 = panel.createDiv("co-inline-header");
         definitionRoute(header2, entry.ref, node.entry.ref);
         header2.createEl("button", { type: "button", text: "返回现场" }).onclick = back;
@@ -11484,17 +11487,23 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
         const outer = n === node ? panel : containers.get(n.parent.entry.id);
         const item = outer.createDiv("co-inline-item");
         item.dataset.definitionId = e.id;
-        const depth = level2 + n.depth - node.depth;
+        const depth = level2 + n.depth - node.depth - (compact ? 1 : 0);
+        const shared = n === node && compact;
         item.style.setProperty("--co-inline-level", String(depth));
-        if (depth) item.addClass("co-inline-nested");
-        const row = item.createDiv("co-inline-row");
-        const heading5 = row.createDiv("co-inline-heading");
+        if (depth && !shared) item.addClass("co-inline-nested");
+        if (depth > 6) item.addClass("co-inline-deep");
+        const row = item.createDiv(shared ? "co-inline-summary" : "co-inline-row");
+        if (shared) {
+          shared.after(row);
+          dispose.push(() => row.remove());
+        }
+        const heading5 = shared ? row : row.createDiv("co-inline-heading");
         const { kind, color, icon } = rowAppearance({ entry: e });
         if (kind) heading5.dataset.kind = kind;
         heading5.dataset.color = color;
         const children = item.createDiv("co-inline-children");
         containers.set(e.id, children);
-        if (n.firstChild) {
+        if (!shared && n.firstChild) {
           const arrow = heading5.createEl("button", { type: "button", cls: "co-inline-fold" });
           const fold = (closed) => {
             children.hidden = closed;
@@ -11505,11 +11514,23 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
           };
           fold(false);
           arrow.onclick = () => fold(!children.hidden);
-        } else if (!inlineTarget(e)) heading5.createSpan("co-inline-dot");
+        } else if (!shared && !inlineTarget(e)) heading5.createSpan("co-inline-dot");
         const slot = expandable(e) ? heading5.createSpan("co-inline-slot") : void 0;
-        if (icon !== "none") (0, import_obsidian11.setIcon)(heading5.createSpan("co-node-icon"), icon);
-        const name3 = heading5.createEl("button", { type: "button", cls: "co-inline-name", text: labels.get(e) ?? e.title });
+        if (!shared && icon !== "none") (0, import_obsidian11.setIcon)(heading5.createSpan("co-node-icon"), icon);
+        const caption2 = shared ? local ? "定义" : "→ " + locationName(e.ref, entry.ref) : labels.get(e) ?? e.title;
+        const name3 = heading5.createEl("button", { type: "button", cls: shared ? "co-inline-preview" : "co-inline-name" });
+        if (shared) name3.textContent = caption2;
+        else {
+          for (const part of caption2.split(/(?=\.\w)|(?<=::)|(?<=\()(?=\|)/)) {
+            if (name3.firstChild) name3.createEl("wbr");
+            name3.append(part);
+          }
+        }
         name3.title = e.title + " · " + path + " · " + e.ref.path + " " + label(e.ref);
+        if (shared) {
+          name3.title = "查看定义源码 · " + name3.title;
+          name3.setAttribute("aria-label", "查看定义源码 · " + e.title);
+        }
         const source = item.createDiv("co-inline-source");
         source.hidden = true;
         let stop;
@@ -11530,8 +11551,8 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
             void store.get(e.ref, false).then((lines) => {
               if (e.ref.end > lines.length) throw Error("定义超出源码范围");
               pre.textContent = lines.slice(e.ref.start - 1, e.ref.end).map((line2, i) => {
-                const n2 = e.ref.start + i, note3 = e.lineNotes.get(n2);
-                return n2 + "  " + line2 + (note3 ? "  💬 " + note3 : "");
+                const n2 = e.ref.start + i, note2 = e.lineNotes.get(n2);
+                return n2 + "  " + line2 + (note2 ? "  💬 " + note2 : "");
               }).join("\n");
             }).catch((error) => {
               pre.textContent = String(error);
@@ -11545,9 +11566,11 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
             annotationRenderer: () => noteRenderer(app, path)
           });
         };
-        const note2 = row.createDiv("co-inline-note");
-        if (e.note) renderer.markdown(note2, e.note);
-        else row.addClass("co-inline-no-note");
+        if (!shared) {
+          const note2 = row.createDiv("co-inline-note");
+          if (e.note) renderer.markdown(note2, e.note);
+          else row.addClass("co-inline-no-note");
+        }
         const actions = row.createDiv("co-inline-actions");
         const tools = actions.createSpan("co-inline-tools");
         const tool = (icon2, title, run, parent = tools) => {
@@ -11569,7 +11592,7 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
           more.setAttribute("aria-expanded", "false");
           renderer.markdown(body, detail);
         }
-        if (local && n === node) tool("corner-up-left", "返回现场", back);
+        if ((local || shared) && n === node) tool("corner-up-left", "返回现场", back);
         if (options.actions) {
           const current = { path, entry: e };
           const action = options.actions.original;
@@ -11580,7 +11603,8 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
           dispose.push(options.actions.basket.subscribe(basketCheck(pick, options.actions, current, via)));
         }
         const link = actions.createEl("button", { type: "button", cls: "co-inline-link", text: label(e.ref), attr: { title: "打开原节点 · " + path } });
-        if (local && n === node) link.title += "\n" + entry.ref.path + " L" + entry.ref.start + " → " + label(e.ref);
+        if ((local || shared) && n === node) link.title += "\n" + entry.ref.path + " L" + entry.ref.start + " → " + (local ? "" : e.ref.path + " ") + label(e.ref);
+        if (shared) link.setAttribute("aria-label", "打开定义 · " + e.title + " " + label(e.ref));
         link.onclick = () => void app.workspace.openLinkText(path + "#^" + e.id, from, true);
         if (slot) {
           const visited = new Set(ancestors);
@@ -11591,6 +11615,7 @@ function inlineDefinition(options, host, controls, entry, level2, from = options
       }
     } catch (error) {
       if (token !== generation) return;
+      clear();
       panel.textContent = error instanceof Error ? error.message : String(error);
       if (entry.kind === "call" && options.actions?.original && !expected)
         panel.createEl("button", { type: "button", text: "重选目标" }).onclick = () => options.actions.original({ path: from, entry }, "link");
@@ -13211,7 +13236,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       if (app && inlineSlot) {
         const open = inlineOpen.get(view) ?? /* @__PURE__ */ new Set();
         inlineOpen.set(view, open);
-        release = inlineDefinition({ app, view, store, open, actions: excerpts }, host, inlineSlot, entry, depth + 1);
+        release = inlineDefinition({ app, view, store, open, actions: excerpts }, body, inlineSlot, entry, depth + 1);
       }
       cleanup2.set(host, () => {
         release?.();
