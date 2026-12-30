@@ -12500,7 +12500,7 @@ var OrderControls = class {
 };
 
 // src/folds.ts
-var flags = ["group", "tree", "source", "detail", "lastSource", "inline"];
+var flags = ["group", "tree", "source", "detail", "lastSource", "inline", "filtered"];
 function read(key3, entries) {
   try {
     const saved = JSON.parse(readState(window.localStorage, key3) || "[]");
@@ -12685,6 +12685,49 @@ function renderFlow(body, view, actions) {
 
 // src/outline.ts
 var import_obsidian15 = require("obsidian");
+
+// src/method-filter.ts
+function linkedBlocks(text, app, path) {
+  const ids2 = /* @__PURE__ */ new Set();
+  if (text.includes("#^co-")) for (const { link } of wikiLinks(text)) {
+    const target = targetParts(link);
+    if (!target) continue;
+    const dest = target.file && path && app?.metadataCache?.getFirstLinkpathDest?.(target.file, path);
+    if (!dest || dest.path === path) ids2.add(target.id);
+  }
+  return ids2;
+}
+function backlinks(app, path) {
+  let ids2;
+  return () => {
+    if (ids2) return ids2;
+    ids2 = /* @__PURE__ */ new Set();
+    const cache = app?.metadataCache;
+    if (path && cache?.resolvedLinks) for (const source in cache.resolvedLinks) {
+      if (source === path || !cache.resolvedLinks[source][path]) continue;
+      const note2 = cache.getCache(source);
+      for (const { link } of [...note2?.links ?? [], ...note2?.embeds ?? []]) {
+        const target = targetParts(link);
+        if (target?.file && cache.getFirstLinkpathDest(target.file, source)?.path === path) ids2.add(target.id);
+      }
+    }
+    return ids2;
+  };
+}
+function unannotatedMethods(rows, keep) {
+  const classes = /* @__PURE__ */ new Map();
+  const methods = /* @__PURE__ */ new Set();
+  for (const { entry, parent, hasChildren } of rows) {
+    if (entry.kind === "class" && !entry.unsafeMetadata && /\.rs$/i.test(entry.ref.path)) classes.set(entry.id, entry);
+    if (!parent || entry.kind !== "function" || hasChildren || entry.note || !plain2(entry)) continue;
+    const owner = classes.get(parent);
+    if (owner && contains(owner.ref, entry.ref) && !keep(entry.id)) methods.add(entry.id);
+  }
+  return methods;
+}
+
+// src/outline.ts
+var linksResolved = import_state3.StateEffect.define();
 var toggle = import_state3.StateEffect.define();
 var readingVersionChanged = import_state3.StateEffect.define();
 var revealParents = import_state3.StateEffect.define();
@@ -12725,7 +12768,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
   const cleanup2 = /* @__PURE__ */ new WeakMap();
   const refreshRow = /* @__PURE__ */ new WeakMap();
   class OutlineWidget extends import_view.WidgetType {
-    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "") {
+    constructor(scope, row, sourceOpen, treeClosed, detailOpen, markdown, toolbarState, groupTitle, groupClosed, anyDetail, children, inlineOnly, collapsed, numbered, flow2, tabs, reading = "", methods) {
       super();
       this.scope = scope;
       this.row = row;
@@ -12744,14 +12787,15 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       this.flow = flow2;
       this.tabs = tabs;
       this.reading = reading;
+      this.methods = methods;
     }
     eq(other) {
-      return other instanceof OutlineWidget && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
+      return other instanceof OutlineWidget && this.methods === other.methods && this.numbered === other.numbered && this.detailOpen === other.detailOpen && this.anyDetail === other.anyDetail && this.sameContent(other);
     }
     updateDOM(dom, _view, previous) {
       const refresh = refreshRow.get(dom);
       if (!refresh || !(previous instanceof OutlineWidget) || !this.sameContent(previous)) return false;
-      refresh(this.detailOpen, this.anyDetail, this.numbered);
+      refresh(this.detailOpen, this.anyDetail, this.numbered, this.methods);
       return true;
     }
     sameContent(other) {
@@ -12807,6 +12851,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         }
       };
       let detailTool, numberTool;
+      let methodTool;
       let unbindBasket;
       if (this.row.first) {
         const toolbar = host.createDiv({ cls: "co-toolbar" });
@@ -12886,6 +12931,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           );
           toolbar.createSpan({ cls: "co-separator" });
           tool(folded ? "展开层级" : "折叠层级", "layers", select(folded ? "expand" : "fold"));
+          if (this.methods !== void 0) methodTool = tool("隐藏未分析方法", "list-filter", () => change("filtered"), "co-method-filter");
         }
         tool("按源码归档", "list-plus", () => add2(view, entry, true, true), "co-new-outline");
         tool("添加源码", "plus", () => add2(view, entry, true), "co-new");
@@ -13026,8 +13072,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       (0, import_obsidian15.setIcon)(button6(extras, "co-action", "+", "添加源码", () => add2(view, entry)), "plus");
       (0, import_obsidian15.setIcon)(button6(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if (access && (!decl || decl.field)) {
-        const incoming = !!decl?.field;
-        (0, import_obsidian15.setIcon)(button6(extras, "co-action co-fields", "", incoming ? "已记录访问" : "关联字段", () => access(entry, view)), incoming ? "list-tree" : "list-plus");
+        const incoming2 = !!decl?.field;
+        (0, import_obsidian15.setIcon)(button6(extras, "co-action co-fields", "", incoming2 ? "已记录访问" : "关联字段", () => access(entry, view)), incoming2 ? "list-tree" : "list-plus");
       }
       if (version2) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-version", "", "对比源码版本", () => version2(entry, view)), "git-compare");
       if (hasChildren) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-show-flow", "", "查看逻辑层级", () => navigate({ focus: entry.id })), "list-tree");
@@ -13113,7 +13159,16 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         };
       }
       let detail, unloadDetail;
-      const refresh = (open, any, numbered) => {
+      const refresh = (open, any, numbered, methods) => {
+        if (methodTool && methods !== void 0) {
+          const active = methods !== "off";
+          const label2 = active ? "已隐藏 " + methods + " 个方法" : "隐藏未分析方法";
+          methodTool.setAttribute("aria-pressed", String(active));
+          methodTool.title = active ? "显示全部方法" : "隐藏没有子节点、注释、状态或关联的 Rust 方法";
+          methodTool.setAttribute("aria-label", active ? label2 + "，显示全部方法" : label2);
+          methodTool.querySelector(".co-tool-label").textContent = label2;
+          methodTool.dataset.count = active ? String(methods) : "";
+        }
         showNumber?.(numbered);
         if (numberTool) {
           const label2 = numbered ? "隐藏编号" : "显示编号";
@@ -13146,7 +13201,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           detail = void 0;
         }
       };
-      refresh(this.detailOpen, this.anyDetail, this.numbered);
+      refresh(this.detailOpen, this.anyDetail, this.numbered, this.methods);
       refreshRow.set(host, refresh);
       let release;
       if (app && inlineSlot) {
@@ -13244,6 +13299,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     const { entries, markers } = note2;
     const ids2 = () => note2.ids ?? (note2.ids = blockIdLines(state.doc.toString()));
     const rows = rowsFor(entries, ui.tree);
+    const targets = () => note2.targets ?? (note2.targets = linkedBlocks(state.doc.toString(), app, state.field(import_obsidian15.editorInfoField, false)?.file?.path));
     const ranges = [];
     const starts = /* @__PURE__ */ new Map();
     for (const m of markers) {
@@ -13318,14 +13374,17 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const layout = compact === scope ? "" : ui.full.has(block) ? "full" : "compact";
       const projected = layout === "compact" ? new Map(compact.map((r) => [r.entry, r])) : void 0;
       const display = (i) => projected ? projected.get(rows[i].entry) : rows[i];
-      const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout].join(",");
+      const filtering = ui.filtered.has(block);
+      const methods = !raw && !flow2 && !groupClosed && scope.some((r) => r.entry.kind === "class") ? unannotatedMethods(scope, (id) => ui.source.has(id) || filtering && ui.revealed === id || ids2().get(id)?.length !== 1 || targets().has(id) || ui.backlinks().has(id)) : void 0;
+      const methodState = methods && (filtering ? methods.size : methods.size ? "off" : void 0);
+      const toolbar = [source ? "open" : "", folded ? "folded" : "", restore ? "restore" : "", layout, methodState !== void 0 ? "methods" : ""].join(",");
       const items2 = [];
       for (let i = start2; i < end2; i++) {
         const row = display(i), entry = row.entry;
         if (groupClosed || flow2) i = end2 - 1;
         else if (!raw) while (i + 1 < end2) {
           const next = display(i + 1);
-          if (next && !next.hidden && !embedded.has(next.entry.id)) break;
+          if (next && !next.hidden && !embedded.has(next.entry.id) && !(filtering && methods?.has(next.entry.id))) break;
           i++;
         }
         const from = row.first && marker ? marker.from : entry.from;
@@ -13347,7 +13406,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           numbered,
           flow2,
           tabs || void 0,
-          reading
+          reading,
+          row.first ? methodState : void 0
         );
         if (callout) items2.push(widget);
         else ranges.push(import_view.Decoration.replace({ block: true, widget }).range(from, rows[i].entry.to));
@@ -13360,9 +13420,12 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     return import_view.Decoration.set(ranges, true);
   }
   const scopeFor = (state) => noteScope(app, state.field(import_obsidian15.editorInfoField, false)?.file?.path);
+  const incoming = (state) => backlinks(app, state.field(import_obsidian15.editorInfoField, false)?.file?.path);
   function initial(state, scope) {
     const ui = {
       scope,
+      filtered: /* @__PURE__ */ new Set(),
+      backlinks: incoming(state),
       full: /* @__PURE__ */ new Set(),
       versions: /* @__PURE__ */ new Map(),
       flow: /* @__PURE__ */ new Map(),
@@ -13385,11 +13448,28 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     update(value, tr2) {
       const scope = scopeFor(tr2.state);
       const loading = value.scope !== scope || tr2.docChanged && !tr2.startState.doc.length;
-      let changed2 = loading || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian15.editorLivePreviewField, false) !== tr2.state.field(import_obsidian15.editorLivePreviewField, false);
+      const resolved = tr2.effects.some((e) => e.is(linksResolved));
+      if (resolved || loading) snapshot(tr2.state).targets = void 0;
+      let changed2 = loading || resolved || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian15.editorLivePreviewField, false) !== tr2.state.field(import_obsidian15.editorLivePreviewField, false);
       const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
       if (focus) changed2 = true;
       if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents))) return value;
-      const ui = loading ? initial(tr2.state, scope) : { scope, full: new Set(value.full), versions: new Map(value.versions), flow: new Map(value.flow), group: new Set(value.group), inline: new Set(value.inline), raw: new Set(value.raw), lastSource: new Set(value.lastSource), source: new Set(value.source), tree: new Set(value.tree), detail: new Set(value.detail) };
+      const ui = loading ? initial(tr2.state, scope) : {
+        scope,
+        filtered: new Set(value.filtered),
+        backlinks: resolved ? incoming(tr2.state) : value.backlinks,
+        revealed: value.revealed,
+        full: new Set(value.full),
+        versions: new Map(value.versions),
+        flow: new Map(value.flow),
+        group: new Set(value.group),
+        inline: new Set(value.inline),
+        raw: new Set(value.raw),
+        lastSource: new Set(value.lastSource),
+        source: new Set(value.source),
+        tree: new Set(value.tree),
+        detail: new Set(value.detail)
+      };
       const activate = (id) => {
         const rows = rowsFor(entriesFor(tr2.state));
         const block = rows.find((r) => r.entry.id === id)?.block;
@@ -13398,6 +13478,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         if (key3 && root2) ui.versions.set(key3, root2.id);
       };
       if (focus) activate(focus.id);
+      if (focus && ui.filtered.size) ui.revealed = focus.id;
       if (tr2.docChanged && ui.tree.size) {
         for (const row of rowsFor(entriesFor(tr2.state))) if (!row.hasChildren) ui.tree.delete(row.entry.id);
       }
@@ -13411,6 +13492,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         }
         if (effect.is(revealParents)) {
           activate(effect.value[0]);
+          if (ui.filtered.size) ui.revealed = effect.value[0];
           for (const id2 of effect.value.slice(1)) {
             ui.tree.delete(id2);
             ui.inline.delete(id2);
@@ -13474,6 +13556,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         }
         if (!effect.is(toggle)) continue;
         const { kind, id, unfold } = effect.value;
+        if (kind === "filtered") ui.revealed = void 0;
         if (unfold && (kind === "source" || kind === "tree")) {
           ui.tree.delete(unfold);
           ui.tree.delete(id);
@@ -13492,7 +13575,16 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     const ui = update.state.field(field);
     saveFolds(ui.scope, entriesFor(update.state), ui);
   });
-  return [field, persist, import_view.EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
+  const watchLinks = import_view.ViewPlugin.define((view) => {
+    const cache = app?.metadataCache;
+    const ref = cache?.on?.("resolved", () => {
+      if (entriesFor(view.state).some((e) => e.kind === "class")) view.dispatch({ effects: linksResolved.of(null) });
+    });
+    return { destroy() {
+      if (ref) cache?.offref(ref);
+    } };
+  });
+  return [field, persist, watchLinks, import_view.EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
 }
 
 // src/tree.ts

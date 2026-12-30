@@ -111,6 +111,8 @@
   .co-entry .co-tool {padding:.32em .55em}
 }
 @container (max-width: 740px) {
+  .co-entry .co-method-filter {min-width:4.4em;gap:.25em;line-height:1.12}
+  .co-entry .co-method-filter[aria-pressed="true"]::after {content:attr(data-count);font-variant-numeric:tabular-nums}
   .co-entry .co-tool:not(.co-tab,.co-new) .co-tool-label, .co-entry .co-separator {display:none}
   .co-entry .co-row, .co-inline-row {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr) 10.6em}
   .co-entry a.co-ref {gap:.28em;font-size:.8em}
