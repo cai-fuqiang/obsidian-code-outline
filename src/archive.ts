@@ -3,7 +3,7 @@ import {ambiguousRustRange,methodEvidence,rustSymbols,type RustSymbol} from "./r
 import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
-import {kindStyle, type Kind} from "./kinds";
+import {kindStyle,qualifiedLink, type Kind} from "./kinds";
 import type {FormValue} from "./modal";
 import {contains,fileRange,label,sameFile} from "./ranges";
 import {suggestTitle,type Ref} from "./source";
@@ -22,10 +22,11 @@ export function archivePath(ref:Ref,folder:string) {
      hasControlCharacter(s)||/[\\:*?"<>|#^[\]\x7f]/.test(s))) throw Error("归档路径包含空目录、隐藏目录或不支持的字符。");
   return path;
 }
-export function blockLink(path:string,e:Entry) {
+export function blockLink(path:string,e:Entry,target?:string,format:"prose"|"native"="prose") {
   if(!path||/[#|[\]\r\n]/.test(path))throw Error("笔记路径无法表示为块引用。");
   const title=e.title.replace(/[[\]|\r\n]/g," ").trim() || label(e.ref);
-  return "[["+path.replace(/\.md$/,"")+"#^"+e.id+"|"+title+"]]";
+  const link=target||path.replace(/\.md$/,"")+"#^"+e.id;
+  return format==="native"?"[["+link+"|"+title+"]]":qualifiedLink(title,link);
 }
 export type Definition={ref:Ref;title:string;unique:boolean};
 export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC>,symbols?:RustSymbol[]):Definition|undefined {

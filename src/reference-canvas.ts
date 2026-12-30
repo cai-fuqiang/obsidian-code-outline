@@ -55,7 +55,7 @@ export function canvasData(catalog:ReferenceCatalog,selected:IndexedNode[],notes
     const safe=location.replace(/([\\[\]])/g,"\\$1");
     nodes.push({id:id(i+1),type:"text",x:0,y:0,width:340,
       height:112+Math.min(4,Math.floor(e.title.length/28)+Math.floor(location.length/36))*24,
-      text:blockLink(node.path,e)+"\n\n["+safe+"]("+e.ref.url+")"+(notes[i]?"\n\n"+notes[i]:""),
+      text:blockLink(node.path,e,undefined,"native")+"\n\n["+safe+"]("+e.ref.url+")"+(notes[i]?"\n\n"+notes[i]:""),
       color:e.kind==="call"?"4":e.kind==="flow"?"2":e.kind==="function"?"6":"5"});
     if(parent<0)continue;
     const prior=steps[parent];

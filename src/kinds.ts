@@ -26,6 +26,20 @@ export function kindSelector(parent:HTMLElement,kind:Kind|undefined,cls:string) 
   return select;
 }
 
+// In prose Dataview treats [key::value] inside a wiki alias as an inline field.
+// Move only a conventional symbol qualifier outside the link, never arbitrary Markdown.
+const qualifier=/^(?:(?:struct |trait |enum |type )?(?:[A-Za-z_]\w*::)+|<\w+(?:::\w+)* as \w+(?:::\w+)*>::)/;
+export function qualifiedLink(title:string,target:string){
+  const prefix=qualifier.exec(title)?.[0]??"";
+  const name=title.slice(prefix.length);
+  if(prefix&&/^\w+(?:\.\w+)*(?:\(\))?$/.test(name))return prefix+"[["+target+"|"+name+"]]";
+  return "[["+target+"|"+title+"]]";
+}
+export function pastedBlockLink(raw:string){
+  const link=raw.replace(qualifier,"");
+  return link.startsWith("[[")?link:raw;
+}
+
 // Keep native wiki links outside comments so Obsidian can update them on a rename.
 export function targetParts(link:string) {
   const match=/^([^#|[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);

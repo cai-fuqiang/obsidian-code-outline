@@ -206,6 +206,7 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
         };
         const note=row.createDiv("co-inline-note");
         if(e.note)renderer.markdown(note,e.note);
+        else row.addClass("co-inline-no-note");
         const actions=row.createDiv("co-inline-actions");
         const tool=(icon:string,title:string,run:()=>void)=>{
           const button=actions.createEl("button",{type:"button",attr:{title,"aria-label":title}});

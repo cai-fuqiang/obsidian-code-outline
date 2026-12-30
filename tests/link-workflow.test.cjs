@@ -163,6 +163,35 @@ async function rustLinks(t,{reverse=false,linked=false,lines=rustSource}={}){
   };
   return {...env,...views,before,v,call,show,resolved};
 }
+test("ordinary symbol links keep Dataview separators out of aliases without changing cards or flows",()=>{
+  const path="Code/kata/types.rs.md",target="Code/kata/types.rs#^co-info";
+  for(const [prefix,name] of [
+    ["kata_types::config::hypervisor::","VmTemplateInfo"],
+    ["TemplateVm::","new_hypervisor()"],
+    ["struct kata_types::config::","Runtime"],
+    ["crate::","Runtime.field"],
+    ["","解析命令行参数"],
+    ["","分析 x::y 的边界"],
+  ]){
+    const title=prefix+name,entry={title,id:"co-info"},node={path,entry};
+    const plain=api.blockLink(path,entry);
+    assert.equal(plain,prefix+"[["+target+"|"+name+"]]");
+    assert.equal(api.blockLink(path,entry,"#^co-info"),prefix+"[[#^co-info|"+name+"]]");
+    assert.deepEqual(api.wikiLinks(plain).map(l=>l.link),[target]);
+    for(const text of [api.cardText(node),api.flowText([{node,depth:0}])]){
+      const [block]=api.parseReferences(text);
+      assert.equal(block.links[0].link,target);assert.equal(block.links[0].alias,"|"+title);
+    }
+  }
+});
+test("a copied qualified method can be pasted into the definition picker",async t=>{
+  const {show,B,resolved}=await rustLinks(t,{});
+  const {input,confirm}=await show();
+  const link=api.blockLink("B.md",api.parseEntries(B.state.doc.toString())[0]);
+  assert.equal(link,"<crate::Vm as B>::[[B#^co-B|run()]]");
+  field(input,link);confirm.click();await wait();
+  assert.equal((await resolved()).entry.rustMethod,method("B"));
+});
 for(const reverse of [false,true])for(const key of ["A","B","paste"]){
   test("F6-R1 cross-note explicit "+key+" survives reindex, undo and redo, reverse="+reverse,async t=>{
     const {show,v,before,A,B,resolved}=await rustLinks(t,{reverse});

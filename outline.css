@@ -389,11 +389,13 @@
   .co-inline-header,.co-inline-item {--co-step:12px}
   .co-inline-row {min-height:2.15em}
   .co-inline-note {grid-area:2 / 1 / auto / -1;padding:.1em .3em .25em min(40%,calc(var(--co-offset) + 1.85em));color:var(--co-soft)}
-  .co-inline-note:empty {display:none}
   .co-inline-actions {grid-area:1 / 2}
 }
+/* A row without a summary can use the full space up to its controls. */
+.co-inline-note:empty {display:none}
+.co-inline-row.co-inline-no-note {grid-template-columns:minmax(0,1fr) auto}
 @container co-definition (max-width:32em) {
-  .co-inline-row {grid-template-columns:minmax(0,1fr)}
+  .co-inline-tree .co-inline-row {grid-template-columns:minmax(0,1fr)}
   .co-inline-actions {grid-area:3 / 1}
   .co-inline-actions button.co-inline-link {padding-right:.38em}
 }

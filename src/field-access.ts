@@ -2,7 +2,7 @@ import {relations} from "./relations";
 import type {Entry} from "./formats";
 import {width} from "./formats/model";
 import {declaration} from "./declarations";
-import {targetParts} from "./kinds";
+import {pastedBlockLink,targetParts} from "./kinds";
 import {contains} from "./ranges";
 import {parseRef,type Ref} from "./source";
 import {wikiLinks} from "./transfer";
@@ -87,7 +87,7 @@ export function proseEditor(detail:string){
 export const fieldKey=(n:IndexedNode)=>JSON.stringify([n.path,n.entry.id,n.entry.ref.url]);
 export function fieldChoices(nodes:IndexedNode[],source:IndexedNode,query:string,resolve:Resolve,recent:string[]=[]){
   const text=query.trim(),ref=parseRef(text);
-  const part=targetParts(text.replace(/^\[\[|\]\]$/g,"").split("|")[0]);
+  const part=targetParts(pastedBlockLink(text).replace(/^\[\[|\]\]$/g,"").split("|")[0]);
   const path=part&&(part.file?resolve(part.file,source.path):source.path);
   const results=nodes.filter(n=>{
     const d=declaration(n.entry);

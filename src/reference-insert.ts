@@ -9,7 +9,8 @@ import {literalLines} from "./formats";
 import {IndexModal} from "./index-modal";
 import {label} from "./ranges";
 import {ReferenceCatalog} from "./reference-catalog";
-import {cardText,flowText,parseReferences,referenceLink} from "./reference-format";
+import {blockLink} from "./archive";
+import {cardText,flowText,parseReferences} from "./reference-format";
 import type {IndexedNode,VaultIndex} from "./vault-index";
 
 export async function copyCard(node:IndexedNode){
@@ -65,7 +66,7 @@ export function insertReference(app:App,index:VaultIndex,view:EditorView,active:
       !view.state.doc.eq(doc)||!view.state.selection.eq(selection))throw Error("笔记或光标已变化，请重新插入。");
     const target=index.target(current,path);
     if(!target)throw Error("无法确认引用位置。");
-    const insert=card?cardText(current,target):referenceLink(current,target);
+    const insert=card?cardText(current,target):blockLink(current.path,current.entry,target);
     const next=verifyLinkInsert(text,pos,insert);
     if(card&&!parseReferences(next).some(r=>r.kind==="inline"&&r.from===pos))
       throw Error("此处无法显示行内引用，请选择普通正文位置。");

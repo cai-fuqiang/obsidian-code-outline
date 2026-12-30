@@ -5,7 +5,7 @@ import {coversCall,matchesDefinition,methodHelp,sourceDefinitions,uniqueRustDefi
 import {checkBlockId,duplicateMessage} from "./formats";
 import { App, editorInfoField, MarkdownView, Notice, TFile } from "obsidian";
 import type { EditorView } from "@codemirror/view";
-import { targetParts } from "./kinds";
+import { pastedBlockLink, targetParts } from "./kinds";
 import { Entry, parseEntries } from "./outline";
 import { fileRange, label } from "./ranges";
 import { localFunctions, supportsStructure } from "./structure";
@@ -117,7 +117,7 @@ export class DefinitionModal extends CodeOutlineModal {
     const available=(n:IndexedNode)=>!n.duplicateId&&!n.entry.unsafeMetadata&&canDefine(n.entry)&&
       !(n.path===from&&n.entry.id===call.id);
     const update=()=>{
-      const raw=input.value.trim(),ref=parseRef(raw);
+      const raw=pastedBlockLink(input.value.trim()),ref=parseRef(raw);
       const link=targetParts(/^\[\[([^\]|]+)/.exec(raw)?.[1]||"");
       const path=resolve(link?.file);
       const chosen=picked??(link?candidates.find(n=>n.path===path&&n.entry.id===link.id):undefined);
@@ -208,7 +208,7 @@ export class DefinitionModal extends CodeOutlineModal {
     button("暂不关联","co-later",()=>this.close());
     const confirm=button("继续","mod-cta",async()=>{
       if(confirm.disabled||!live())return;
-      const raw=input.value.trim(),ref=parseRef(raw);
+      const raw=pastedBlockLink(input.value.trim()),ref=parseRef(raw);
       const target=/^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(raw)?.[1];
       const parts=target?targetParts(target):undefined;
       if(!ref&&!parts){new Notice("请粘贴完整永久链接或带块 ID 的双链。");return;}

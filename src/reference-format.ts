@@ -15,8 +15,8 @@ export type ReferenceBlock={
 const inline="<!-- co-ref inline v=1 -->";
 const start="<!-- co-ref card v=1 -->",flow="<!-- co-ref flow v=2 id=",end="<!-- /co-ref -->";
 export function referenceLink(node:IndexedNode,target?:string){
-  const native=blockLink(node.path,node.entry);
-  return target?"[["+target+native.slice(native.indexOf("|")):native;
+  // Cards and flow steps require one complete link at a fixed offset.
+  return blockLink(node.path,node.entry,target,"native");
 }
 export function cardText(node:IndexedNode,target?:string){
   return referenceLink(node,target)+inline;

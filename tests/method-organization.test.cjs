@@ -103,7 +103,8 @@ test("linked rows keep the outline columns and relative depth across nested call
  const grid=getComputedStyle(q(".co-row",site)).gridTemplateColumns;
  for(const [i,row] of rows.entries()){
    assert.equal(getComputedStyle(row).display,"grid");
-   assert.equal(getComputedStyle(row).gridTemplateColumns,grid);
+   const hasNote=q(".co-inline-note",row).textContent.length>0;
+   assert.equal(getComputedStyle(row).gridTemplateColumns,hasNote?grid:"minmax(0,1fr) auto");
    assert.equal(row.parentElement.style.getPropertyValue("--co-inline-level"),String(i+2));
    assert(q(".co-inline-heading .co-inline-name",row));
    assert(q(".co-inline-note",row));
