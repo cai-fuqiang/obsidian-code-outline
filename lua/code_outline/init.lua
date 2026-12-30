@@ -77,7 +77,12 @@ local function committed_file(file, remote)
   local result = vim.system({"git","--no-replace-objects","-C",dir,"cat-file","blob",sha..":"..path},
     {env={GIT_NO_LAZY_FETCH="1",GIT_ALLOW_PROTOCOL=""}}):wait(5000)
   if result.code ~= 0 then fail("当前文件未包含在 HEAD 提交中或缺少本地对象。") end
-  return base .. "/blob/" .. sha .. "/" .. encode(path), result.stdout
+  -- The buffer can still match HEAD after an external edit to the working tree.
+  local fd = assert(io.open(file, "rb"))
+  local data = fd:read("*a")
+  fd:close()
+  if data ~= result.stdout then fail("磁盘文件与 HEAD 不一致") end
+  return base .. "/blob/" .. sha .. "/" .. encode(path), data
 end
 
 local function line_link(url, first, last)
@@ -101,7 +106,7 @@ function M.permalink(first, last, remote)
   end
   local buffer = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, true), "\n")
   if vim.bo.bomb then data = data:gsub("^\239\187\191", "") end
-  if buffer ~= data:gsub("\n$", "") then
+  if buffer ~= data:gsub("\n$", "") or vim.bo.endofline ~= (data:sub(-1) == "\n") then
     fail("当前文件与 HEAD 不一致，无法保证行号准确。")
   end
   return line_link(url, first, last)
@@ -110,11 +115,7 @@ end
 -- Resolve disk locations without visiting the buffer. Vimscript also checks
 -- every loaded alias of this path before preview and before delivery.
 function M.file_link(file, first, last, remote)
-  local url, committed = committed_file(file,remote ~= "" and remote or nil)
-  local fd = assert(io.open(file, "rb"))
-  local data = fd:read("*a")
-  fd:close()
-  if data ~= committed then fail("磁盘文件与 HEAD 不一致") end
+  local url, data = committed_file(file, remote ~= "" and remote or nil)
   local _, lines = data:gsub("\n","")
   if data ~= "" and data:sub(-1) ~= "\n" then lines = lines + 1 end
   if first < 1 or last < first or last > lines then fail("范围无效") end
@@ -197,7 +198,12 @@ function M.note(mode, first, last, note)
   if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
 end
 
+local preview_win
 function M.preview(lines)
+  local group = vim.api.nvim_create_augroup("CodeOutlinePreview", {clear = true})
+  if preview_win and vim.api.nvim_win_is_valid(preview_win) then
+    vim.api.nvim_win_close(preview_win, true)
+  end
   local buf = vim.api.nvim_create_buf(false, true)
   local source = vim.api.nvim_get_current_buf()
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -207,9 +213,10 @@ function M.preview(lines)
     relative = "cursor", row = 1, col = 0, width = math.min(78, vim.o.columns - 4),
     height = math.min(18, vim.o.lines - 4, #lines + 1), border = "rounded", style = "minimal",
   })
+  preview_win = win
   vim.wo[win].wrap = true
   vim.api.nvim_create_autocmd({ "CursorMoved", "BufLeave", "InsertEnter", "TextChanged" }, {
-    buffer = source, once = true, callback = function()
+    group = group, buffer = source, once = true, callback = function()
       if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
     end,
   })

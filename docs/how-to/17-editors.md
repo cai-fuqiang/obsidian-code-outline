@@ -34,6 +34,8 @@ nvim -u NONE -i NONE -n -c 'lua vim.opt.rtp:prepend(vim.env.CO_ROOT); require("c
 
 ![Vim 在 Linux L1732 复制完整提交链接，当前终端使用无名寄存器](../images/how-to/17-copy.png)
 
+**外部变更**　若其他终端刚改过文件或切换提交，缓冲区即使没有修改标志，也可能仍显示旧内容。先核对自己的修改，确认可重新载入后运行 `:edit`。磁盘和 HEAD 不一致时，先确认要阅读哪个版本，避免录到错误行。
+
 **完成标志**　复制出的路径、提交和行号与当前文件一致。要在 Obsidian 打开内部链接，先按 [16](16-local-git.md) 绑定仓库。[未保存时的提示](../images/how-to/17-unsaved.png)。只做复制可用 `:q` 退出。Vim 默认 origin，Neovim 可用 `:4,6CodeOutlineCopy upstream` 指定远端，公开链接可 `:CodeOutlineOpen`。
 
 ## 可选联动

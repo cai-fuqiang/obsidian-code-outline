@@ -22,6 +22,13 @@ function! s:CodeOutlineCopy(first, last, ...) abort
     echoerr l:link
     return
   endif
+  " The helper checked disk against HEAD. An external checkout can leave a
+  " clean buffer displaying the previous revision even when &modified is off.
+  let l:file = expand('%:p')
+  if getline(1,'$') !=# readfile(l:file) || &endofline != (readfile(l:file,'b',-1)[-1] ==# '')
+    echoerr 'Code Outline 缓冲区与磁盘不一致，请核对后重新加载文件'
+    return
+  endif
   if a:0 && a:1 ==# 'raw' | return l:link | endif
   if a:0 && a:1 ==# 'preview' && !empty(get(b:,'code_outline_dir',get(g:,'code_outline_dir','')))
     call CodeOutlineLocalPreview(a:first,a:last)

@@ -17,7 +17,9 @@ endfunction
 
 function! s:Link(first,last) abort
   if has('nvim')
-    return luaeval('require("code_outline").permalink(_A[1],_A[2])',[a:first,a:last])
+    let [l:ok,l:result]=luaeval('{pcall(require("code_outline").permalink,_A[1],_A[2])}',[a:first,a:last])
+    if !l:ok | throw 'Code Outline: '.l:result | endif
+    return l:result
   endif
   return CodeOutlineLocalLink(a:first,a:last)
 endfunction
@@ -133,7 +135,10 @@ function! CodeOutlineLocalPreview(first,last) abort
   if has('nvim')
     call luaeval('require("code_outline").preview(_A)',l:out)
   elseif exists('*popup_atcursor')
-    call popup_atcursor(l:out,{'padding':[0,1,0,1],'maxwidth':78,'maxheight':18,'border':[],'mapping':0})
+    if exists('s:preview_win') && index(popup_list(),s:preview_win)>=0
+      call popup_close(s:preview_win)
+    endif
+    let s:preview_win=popup_atcursor(l:out,{'padding':[0,1,0,1],'maxwidth':78,'maxheight':18,'border':[],'mapping':0})
   else
     echo join(l:out,"\n")
   endif

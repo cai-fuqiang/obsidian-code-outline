@@ -1,4 +1,4 @@
-# Code Outline 1.8.0 中文指南
+# Code Outline 1.8.1 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -729,7 +729,7 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 | `:CodeOutlineFind`、`:CodeOutlinePreview` | 按位置查找行批注、包含该行的节点和历史版本候选。开启本机联动后，Preview 改为编辑器内预览 |
 | `:CodeOutlineFunction`、`:CodeOutlineFile` | 将查询范围限定到所属函数或当前文件 |
 | `:CodeOutlineJump` | 跳转到对应分析。命中不唯一时打开选择窗口 |
-| `:CodeOutlineReferences` | 查看调用点、双链和嵌入来源 |
+| `:CodeOutlineReferences` | 查看调用点、字段、流程步骤、正文双链和嵌入来源，点击流程步骤定位到本次引用 |
 | `:CodeOutlineLink` | 选择一个分析节点，复制指向该节点的块双链 |
 | `:CodeOutlineRecord` | 打开归档预览，确认后写入。命令后可带简注，内容会进入本机 URI，也可能保留在命令历史里 |
 
@@ -737,7 +737,7 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 
 1. 在目标笔记库运行「启用本机 Vim 联动并复制目录」。每个库分别配置，目录只给受信任的本机编辑器使用。
 2. 在 Neovim 插件的 `opts` 中增加 `local_dir = "/复制的完整目录"` 和 `vault = "笔记库名称"`。传统 Vim 在 `source` 前设置 `let g:code_outline_dir = '/复制的完整目录'` 和 `let g:code_outline_vault = '笔记库名称'`。
-3. 重新打开编辑器。切换 Git 分支后可运行 `:CodeOutlineRefresh` 重新定位。
+3. 重新打开编辑器。切换 Git 分支或外部更新文件后，先核对未保存的修改。确认可以重新加载时运行 `:edit`，再用 `:CodeOutlineRefresh` 刷新标记。编辑器会检查缓冲区、磁盘和 HEAD 是否一致。
 
 | 默认空闲键位 | 命令 | 效果 |
 | --- | --- | --- |

@@ -36,10 +36,13 @@ try
   let signs=sign_getplaced(bufnr(),{'group':'CodeOutline'})[0].signs
   call writefile([json_encode(signs),maparg(',cp','n'),maparg(',cr','n')],'signs')
   3CodeOutlinePreview
+  3CodeOutlinePreview
   if has('nvim')
-    let preview=filter(nvim_list_wins(),'nvim_win_get_config(v:val).relative !=# ""')[0]
-    call writefile(nvim_buf_get_lines(nvim_win_get_buf(preview),0,-1,v:false),'preview')
+    let previews=filter(nvim_list_wins(),'nvim_win_get_config(v:val).relative !=# ""')
+    call assert_equal(1,len(previews))
+    call writefile(nvim_buf_get_lines(nvim_win_get_buf(previews[0]),0,-1,v:false),'preview')
   else
+    call assert_equal(1,len(popup_list()))
     call writefile(getbufline(winbufnr(popup_list()[0]),1,'$'),'preview')
   endif
   3,4CodeOutlineQuickNote 查找 & 重试
@@ -94,4 +97,59 @@ test('bridge publishes an atomic index, owns each draft once, preserves unresolv
   await bridge.retry();assert.equal(seen.note,'why');confirmed();
   await new Promise(r=>setTimeout(r,20));assert.deepEqual(fs.readdirSync(dir),['index.json']);
   bridge.stop();
+});
+
+for(const editor of ['vim','nvim'])test(editor+' local archive with punctuation and stale working copies',t=>{
+  try{execFileSync(editor,['--version']);}catch{t.skip('editor not installed');return;}
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'co-worktree-'));
+  t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  const file="查找 owner's!(x).c";
+  git('init','-q');git('config','--local','codeoutline.id','lab/bridge');
+  fs.writeFileSync(path.join(cwd,file),"int f(void) {\r\n  return 1;\r\n}\r\n");
+  git('-c','core.autocrlf=false','add','--',file);
+  git('-c','user.name=Test','-c','user.email=test@example.org','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','commit','-qm','base');
+  const url="co-git://lab/bridge/blob/"+git('rev-parse','HEAD')+"/%E6%9F%A5%E6%89%BE%20owner%27s%21%28x%29.c#L2";
+  const nodes=api.indexedEntries('Code/bridge/'+file+'.md','- [返回]('+url+') 已核对 <!-- co-type block --> ^co-line');
+  assert.equal(nodes.length,1);
+  fs.writeFileSync(path.join(cwd,'index.json'),JSON.stringify(api.editorSnapshot({nodes,failed:[]})));
+  fs.writeFileSync(path.join(cwd,'check.vim'),`
+set encoding=utf-8 noautoread
+let g:code_outline_dir=getcwd()
+execute 'source '.fnameescape($CO_SCRIPT)
+CodeOutlineRefresh
+let marks=sign_getplaced(bufnr(),{'group':'CodeOutline'})[0].signs
+call writefile([json_encode(marks)],'marks')
+2CodeOutlineQuickNote 正常
+2CodeOutlineRelationStart
+1,3CodeOutlineCandidates selection d
+call writefile(['int f(void) {','  return 2;','}'],expand('%:p'))
+try
+  2CodeOutlineQuickNote 磁盘已改
+catch
+  call writefile([v:exception],'disk')
+endtry
+call system('git -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qam update')
+if v:shell_error | cquit | endif
+try
+  2CodeOutlineQuickNote 窗口已过期
+catch
+  call writefile([v:exception],'stale')
+endtry
+qa!
+`);
+  execFileSync(editor,[editor==='vim'?'-es':'--headless','-Nu','NONE','-i','NONE','-n',file,'-S','check.vim'],
+    {cwd,timeout:15000,env:{...process.env,CO_SCRIPT:path.resolve('editors/code-outline.vim')}});
+  const read=f=>fs.readFileSync(path.join(cwd,f),'utf8');
+  const drafts=fs.readdirSync(cwd).filter(f=>f.startsWith('note-')).map(f=>JSON.parse(read(f)));
+  assert.deepEqual(drafts.map(d=>d.note),['正常']);
+  assert.equal(drafts[0].url,url);
+  const [batch]=fs.readdirSync(cwd).filter(f=>f.startsWith('relation-'));
+  const parsed=api.decodeCandidates(batch,read(batch));
+  assert.equal(parsed.source.path,file);
+  assert.equal(parsed.items[0].ref.path,file);
+  assert.throws(()=>api.decodeCandidates(batch,read(batch).replace('%27',"'")),/规范/);
+  assert.match(read('disk'),/HEAD/);
+  assert.match(read('stale'),/缓冲区|HEAD/);
+  assert.deepEqual(JSON.parse(read('marks')).map(s=>s.lnum),[2]);
 });

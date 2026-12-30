@@ -1,4 +1,4 @@
-import {decodeCandidates,fingerprint,type Receipt} from "./editor-candidates";
+import {decodeCandidates,editorPermalink,fingerprint,type Receipt} from "./editor-candidates";
 import type {LocalGit} from "./local-git";
 import {accessDetail} from "./field-access";
 import {withReuse} from "./reuse";
@@ -28,7 +28,7 @@ function missing(error:unknown){
 export function editorSnapshot(snapshot:IndexSnapshot) {
   const files=Object.create(null) as Record<string,unknown[]>;
   for(const {path,entry:e} of withReuse(snapshot).nodes){
-    const key=e.ref.repo.toLowerCase()+"/"+e.ref.url.split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
+    const key=e.ref.repo.toLowerCase()+"/"+editorPermalink(e.ref).split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
     (files[key]??=[]).push({path,id:e.id,sha:e.ref.sha,start:e.ref.start,end:e.ref.end,
       title:e.title,note:e.note,detail:accessDetail(e.detail),lines:Object.fromEntries(e.lineNotes),
       kind:e.kind||"",status:e.status||""});

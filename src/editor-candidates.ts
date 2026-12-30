@@ -8,6 +8,12 @@ import type {IndexedNode} from "./vault-index";
 type Candidate={role:"definition"|"evidence";ref:Ref};
 export type Batch={id:string;source:Ref;items:Candidate[]};
 export type Choice={target:IndexedNode;link:string;input:RelationInput};
+// Editor clients escape these characters in addition to the Markdown URL escapes.
+// Use the same spelling for queue validation and index lookup, leaving note URLs intact.
+export function editorPermalink(ref:Ref){
+  return ref.url.replace(/[!'*]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase());
+}
+
 export function decodeCandidates(file:string,raw:string):Batch{
   if(new TextEncoder().encode(raw).length>65536)throw Error("候选超过 64 KiB，请拆批。");
   const data=JSON.parse(raw) as Record<string,unknown>|null;
@@ -17,7 +23,7 @@ export function decodeCandidates(file:string,raw:string):Batch{
   if(data.items.length>64)throw Error("候选超过 64 项，请拆批。");
   const location=(url:unknown)=>{
     const ref=typeof url==="string"&&parseRef(url);
-    if(!ref||ref.url!==url)throw Error("需要规范的固定源码范围。");
+    if(!ref||editorPermalink(ref)!==url)throw Error("需要规范的固定源码范围。");
     return ref;
   };
   const source=location(data.source),seen=new Set<string>();
