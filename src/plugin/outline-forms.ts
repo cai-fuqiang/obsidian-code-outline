@@ -2,6 +2,7 @@ import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import {canConvertClass} from "../class-conversion";
 import {ClassConversionModal} from "../class-conversion-modal";
+import {TraitModal} from "../trait-modal";
 import {RustMembersModal} from "../rust-member-modal";
 import {RustConvertModal} from "../rust-convert-modal";
 import {rustNode} from "../rust-members";
@@ -25,6 +26,11 @@ type Context = Pick<CodeOutlinePlugin,
   "tree" | "writes" | "archiveOnly" | "openIndexed" | "library">;
 
 export function createOutlineForms(ctx: Context) {
+  function newTrait(view:EditorView,entry:Entry){
+    const path=filePath(view);
+    if(!path||!/\.rs$/i.test(entry.ref.path))throw Error("请先保存当前 Rust 节点。");
+    new TraitModal(ctx,path,view,undefined,{path,entry}).open();
+  }
   function rustMembers(view:EditorView,entry:Entry,ref?:Ref){
     const path=filePath(view);
     if(!path||!rustNode(entry))throw Error("请先保存并选择 Rust 类型或方法。");
@@ -158,25 +164,26 @@ export function createOutlineForms(ctx: Context) {
     const identity=d?{name:d.name,field:d.field||undefined,ref,root:d.field&&n.parent?n.parent.entry.ref:ref}:undefined;
     new OutlineModal(ctx.app,ctx.store,{ref,title,note,detail:editor.prose,lineNotes,style,kind,target,status,declaration:identity,existingFields,fieldType:n.entry.fieldType,placement,parentId:n.parent?.entry.id || ""},
       true,tree.parents(n),
-      value => ctx.writes.placed(view,value,ctx.writes.commit(view,tree,()=>tree.edit(n,{...value,detail:editor.merge(value.detail)}),id,value.parentId,undefined,false,undefined,value)),
+      value => ctx.writes.placed(view,value,ctx.writes.commit(view,tree,()=>tree.edit(n,{...value,detail:value.rustDetail??editor.merge(value.detail)}),id,value.parentId,undefined,false,undefined,value)),
       () => { if (ctx.writes.unchanged(view, tree.text)) remove(view,entry); },false,
       tree.nodes.slice(n.index+1,n.index+n.count+1).map(child=>child.entry)
     ).openFor(view,canConvertClass(n.entry)&&n.parent?.entry.kind!=="class"?done=>{
       if(ctx.writes.unchanged(view,tree.text))convertClass(view,n.entry,done);
     }:undefined,form=>{
-      const value={...form,detail:editor.merge(form.detail)};
+      const value={...form,detail:form.rustDetail??editor.merge(form.detail)};
       const path=filePath(view);
       return {seed:editClassSeed(tree,path,id,value),
         write:async result=>{
           const final=new OutlineTree(result.after),parents=new Map<string,string>();
           for(const node of final.nodes)if(!tree.byId.has(node.entry.id))parents.set(node.entry.id,node.parent?.entry.id||"");
+          await ctx.archives.checkRust(path,final.byId.get(id)!.entry,value.rustProof);
           if(filePath(view)!==path||!ctx.writes.commit(view,tree,()=>[{from:0,to:tree.text.length,insert:result.after}],
             id,value.parentId,undefined,false,parents,undefined,value.classMembers))
             throw Error("未保存，请检查原笔记后重新预览。");
           ctx.writes.placed(view,value,true);
           ctx.archives.remember(path,result.manual);
         }};
-    });
+    },{index:ctx.index,prior:{path:filePath(view),entry:n.entry}});
   }
 
   function remove(view: EditorView, entry: Entry): void {
@@ -224,5 +231,5 @@ export function createOutlineForms(ctx: Context) {
     new OutlineModal(ctx.app,ctx.store,{ref:ref||undefined},false,[],()=>false,undefined,false,[],undefined,undefined,archive).openFor(view);
   }
 
-  return { add, edit, convertClass, rustConvert, rustMembers, remove, fromSelection, changeStatus, annotate, renameOutline };
+  return { add, edit, newTrait, convertClass, rustConvert, rustMembers, remove, fromSelection, changeStatus, annotate, renameOutline };
 }

@@ -153,7 +153,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     if(type&&ref.ranges)for(const option of [...type.options]){
       if(!["","block","class"].includes(option.value))option.remove();
     }
-    if(type&&!/\.rs$/i.test(ref.path))type.querySelector('option[value="class"]')?.remove();
+    if(type&&!/\.rs$/i.test(ref.path))type.querySelectorAll('option[value="class"],option[value="trait"],option[value="impl"]').forEach(el=>el.remove());
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
     const updateTitle=()=>{
@@ -318,8 +318,8 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       if(!ref.ranges)button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
       if(!ref.ranges)button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
       const definitions=ref.ranges?undefined:group("定义","co-define");
-      for(const id of ["function","class","struct","macro","global"] as const){
-        if(!definitions||id==="class"&&!/\.rs$/i.test(ref.path))continue;
+      for(const id of ["function","class","trait","impl","struct","macro","global"] as const){
+        if(!definitions||["class","trait","impl"].includes(id)&&!/\.rs$/i.test(ref.path))continue;
         button(definitions,kinds[id].label,()=>typed(id),"co-"+id).dataset.color=kinds[id].color;
       }
     } else {

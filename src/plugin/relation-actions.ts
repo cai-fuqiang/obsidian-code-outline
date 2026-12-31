@@ -19,7 +19,7 @@ import type { IndexedNode } from "../vault-index";
 import type CodeOutlinePlugin from "../main";
 
 type Context = Pick<CodeOutlinePlugin,
-  "app" | "archiveOnly" | "basket" | "index" | "openIndexed" | "read" |
+  "app" | "archives" | "archiveOnly" | "basket" | "index" | "openIndexed" | "read" |
   "reader" | "store" | "tree" | "writes" | "library">;
 
 export function createRelations(ctx: Context) {

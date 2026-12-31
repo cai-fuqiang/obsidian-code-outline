@@ -1,3 +1,4 @@
+import {rustSourceRoot} from "./rust-titles";
 import {symbolRelations,symbolTarget,type SymbolRelation} from "./symbols";
 import type {Entry} from "./formats";
 import {contains} from "./ranges";
@@ -8,7 +9,7 @@ import type {IndexedNode} from "./vault-index";
 import type {ReferenceCatalog} from "./reference-catalog";
 
 export const relationKinds=["条件实现","待确认","宏定义","内嵌","指针","保护","依赖",...Object.keys(symbolRelations) as SymbolRelation[]] as const;
-export const rustKinds=["Rust类型定义","Rust固有实现","RustTrait实现","Rust成员方法","RustTrait声明","Rust所属类型"] as const;
+export const rustKinds=["Rust类型定义","Rust固有实现","RustTrait实现","Rust成员方法","RustTrait声明","Rust所属类型","Rust父Trait","Rust实现所属类型"] as const;
 export type RustKind=typeof rustKinds[number];
 type Kind=typeof relationKinds[number]|RustKind;
 export const rustRelation=(kind:string):kind is RustKind=>rustKinds.some(k=>k===kind);
@@ -59,7 +60,17 @@ function problem(source:IndexedNode,r:Relation,target?:IndexedNode,catalog?:Refe
        e.ref.repo.toLowerCase()!==dest.ref.repo.toLowerCase()||e.ref.sha!==dest.ref.sha)
       return "Rust 归属需要同仓库、同提交的 Rust 源码";
     if(source.path===target.path&&e.id===dest.id)return "不能关联自身";
+    if((e.kind==="trait"||e.kind==="impl"||dest.kind==="impl"||dest.kind==="trait")&&
+       rustSourceRoot(e.ref.path)!==rustSourceRoot(dest.ref.path))return "Rust 归属跨越了 crate 目录";
     const type=(node:Entry)=>node.kind==="class"||node.kind==="struct";
+    if(r.kind==="Rust父Trait")
+      return e.kind==="trait"&&dest.kind==="trait"?undefined:"父 Trait 必须连接两个 Trait 定义";
+    if(r.kind==="Rust实现所属类型")
+      return e.kind==="impl"&&type(dest)?undefined:"实现需要指向 Class 或结构体";
+    if(r.kind==="RustTrait声明"&&e.kind==="impl")
+      return (dest.kind==="trait"||dest.kind==="class")&&e.rustInfo?.bounds.length!==0?undefined:"请选择对应的 Trait 实现和声明";
+    if((r.kind==="Rust固有实现"||r.kind==="RustTrait实现")&&type(e)&&dest.kind==="impl")return;
+    if(r.kind==="RustTrait声明"&&type(e)&&dest.kind==="trait")return;
     if(reverse?e.kind!=="function"||!type(dest):!type(e)||
        (r.kind==="Rust成员方法"?dest.kind!=="function":r.kind==="Rust类型定义"?!type(dest):dest.kind!=="class"))
       return "Rust 节点类型已变化，请重新核对";

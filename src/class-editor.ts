@@ -70,6 +70,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
   const search=panel.createDiv("co-class-related");
   let groups:RustClass[]=[],all:RustClass[]=[],selection:Ref|null=null,current="",loaded=false;
   let preferred:{url:string;name:string}|undefined,locked:string|undefined,conflict="";
+  let role:"trait"|"impl"|undefined;
   const selected=()=>groups[picker.selectedIndex];
   const saved=new Map<string,Entry[]>();
   for(const e of descendants){
@@ -88,8 +89,8 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     search.empty();
     const group=selected();
     const owner=all.find(g=>g.name===(group?.name??locked));
-    ranges.render(selection,owner);
-    if(group){
+    ranges.render(role?null:selection,owner);
+    if(group&&!role){
       const host=search.createDiv();
       otherFiles(host,store,group,()=>host.isConnected&&!panel.hidden&&selected()===group);
     }
@@ -112,7 +113,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
       if(related.childElementCount)hint.textContent="未识别到完整选区。可扩展到下列声明或实现，再勾选需要的成员。";
       return;
     }
-    if(owner&&owner.parts.some(p=>!contains(selection!,p.ref))){
+    if(!role&&owner&&owner.parts.some(p=>!contains(selection!,p.ref))){
       const rest=owner.parts.filter(p=>!contains(selection!,p.ref));
       if(!selection?.ranges)offer(owner,owner.ref,"扩展到同文件全部定义和实现");
       const details=related.createEl("details");
@@ -138,11 +139,12 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
       if(member.fields?.length)name.createEl("small",{text:member.fields.map(f=>f.field+" "+label(f.ref)).join("、")});
       row.createEl("small",{text:label(member.ref)});
     }
-    hint.textContent="按源码顺序添加勾选项。已记录的声明和方法会跳过。";
+    hint.textContent=role&&!choices.size?"此段没有可拆分的成员，可直接保存。":"按源码顺序添加勾选项。已记录的声明和方法会跳过。";
   };
   split.onchange=show;
   picker.onchange=()=>{show();refresh();};
-  const update=(enabled:boolean,ref:Ref|null,lines?:string[])=>{
+  const update=(enabled:boolean,ref:Ref|null,lines?:string[],nextRole?:"trait"|"impl")=>{
+    if(role!==nextRole){current="";role=nextRole;}
     panel.hidden=!enabled;
     if(!enabled)return;
     const url=ref?rangeKey(ref):"";
@@ -155,7 +157,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     if(ref)for(const owner of all){
       const parts=owner.parts.filter(p=>contains(ref,p.ref));
       const members=parts.flatMap(p=>p.members);
-      if(members.length)groups.push({...owner,parts,members});
+      if(role?parts.length===1&&parts[0].role===role&&parts[0].ref.url===ref.url:members.length)groups.push({...owner,parts,members});
     }
     groups.sort((a,b)=>a.parts[0].ref.start-b.parts[0].ref.start);
     conflict="";locked=undefined;
@@ -180,7 +182,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     if(loaded)preferred=undefined;
     const prior=target&&groups.filter(g=>legacyRustName(target,g.name,g.ref.path));
     for(const group of groups){
-      const option=picker.createEl("option",{text:group.name+" · "+label(group.members[0].ref)});
+      const option=picker.createEl("option",{text:group.name+" · "+label(group.parts[0].ref)});
       if(group.name===target||prior&&prior.length===1&&group===prior[0])option.selected=true;
     }
     show();
@@ -198,8 +200,9 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     for(const [box,member] of choices){
       if(box.checked)members.push({...member,id:fresh(),fields:member.fields?.map(field=>({...field,id:fresh()}))});
     }
+    if(!members.length&&role&&[...choices.keys()].every(box=>box.disabled))return;
     if(!members.length)throw Error("请勾选要添加的成员，或取消自动拆分。");
     return members;
   };
-  return {panel,update,read,pending:ranges.pending,title:()=>panel.hidden?undefined:selected()?.name};
+  return {panel,update,read,pending:ranges.pending,title:()=>panel.hidden?undefined:role?selected()?.parts[0]?.info?.header:selected()?.name};
 }

@@ -1,3 +1,6 @@
+import {scoped} from "./rust-hierarchy";
+import {rustPanel} from "./rust-picker";
+import type {IndexedNode,VaultIndex} from "./vault-index";
 import {ask} from "./reading-ui-parts";
 import {DraftWorkbench,type DraftCache} from "./draft-workbench";
 import type {DraftSeed,DraftResult} from "./node-draft";
@@ -33,7 +36,7 @@ import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
 
 export type FieldDraft = {id:string; field:string; fieldType:string; note:string; ref:Ref};
-export type FormValue = Semantics & { method?:ClassDraft["method"]; classMembers?:ClassDraft[]; existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
+export type FormValue = Semantics & { rustDetail?:string;rustProof?:import("./rust-hierarchy").RustProof[];newTraits?:string[]; rustInfo?:import("./rust-class").RustInfo; method?:ClassDraft["method"]; classMembers?:ClassDraft[]; existingFields?:string[]; fields?:FieldDraft[]; fieldType?:string; fieldGroup?:string; declaration?:Declaration; selection?:Ref; status?:AnalysisStatus; placement?:Placement; outlineTitle?:string; style?: Style; ref: Ref; title: string; note: string; detail: string; lineNotes: LineNotes; parentId: string };
 export type ParentOption = { parentId:string; id: string; title: string; depth: number; path: string; ref: Ref };
 
 export class OutlineModal extends CodeOutlineModal {
@@ -49,8 +52,10 @@ export class OutlineModal extends CodeOutlineModal {
   private details?:ReturnType<typeof detailEditor>;
   private convert?: (done:()=>void)=>void;
   private drafts:DraftCache={};
+  private rustContext?:{index:VaultIndex;prior:IndexedNode};
   private reviewClass?:(value:FormValue)=>{seed:DraftSeed;write:(result:DraftResult)=>Promise<void>};
-  openFor(view?:EditorView,convert?:(done:()=>void)=>void,reviewClass?:OutlineModal["reviewClass"]){
+  openFor(view?:EditorView,convert?:(done:()=>void)=>void,reviewClass?:OutlineModal["reviewClass"],rustContext?:OutlineModal["rustContext"]){
+    this.rustContext=rustContext;
     this.reviewClass=reviewClass;
     this.convert=convert;
     this.origin=view;
@@ -163,7 +168,9 @@ export class OutlineModal extends CodeOutlineModal {
     let segmented=this.initial.ref?.ranges?this.initial.ref:undefined;
     const selection=()=>segmented&&segmented.url===url.value.trim()?segmented:parseRef(url.value.trim());
     const currentKey=()=>{const ref=selection();return ref?rangeKey(ref):"";};
-    const rust=classEditor(fields,this.store,this.editing&&kind==="class"&&this.initial.ref?{title:title.value,ref:this.initial.ref}:undefined,this.descendants,()=>refreshTitle(),(from,next)=>{
+    const rustHost=fields.createDiv("co-rust-picker");
+    const hierarchy=rustPanel(this.app,rustHost,this.rustContext?.index??this.archive?.service.index,this.rustContext?.prior);
+    const rust=classEditor(fields,this.store,this.editing&&(kind==="class"||scoped(kind))&&this.initial.ref?{title:title.value,ref:this.initial.ref}:undefined,this.descendants,()=>refreshTitle(),(from,next)=>{
       if(currentKey()!==from||this.previewKey!==from)return false;
       if(!sourceLines||next.end>sourceLines.length){
         new Notice(sourceLines?"行号超出文件范围。":"请等待源码加载。");return false;
@@ -187,12 +194,14 @@ export class OutlineModal extends CodeOutlineModal {
     const updateClass=()=>{
       const ref=selection();
       for(const option of type.options){
-        option.disabled=option.value==="class"?!!ref&&!/\.rs$/i.test(ref.path):
+        option.disabled=scoped(option.value)?!!ref&&(!!ref.ranges||!/\.rs$/i.test(ref.path)):option.value==="class"?!!ref&&!/\.rs$/i.test(ref.path):
           !!ref?.ranges&&option.value!==""&&option.value!=="block";
       }
       url.readOnly=!!bound||!!ref?.ranges;
       type.disabled=!!this.defining||!!this.initial.declaration||!!ref?.ranges&&this.initial.kind==="class";
-      rust.update(kind==="class",ref,ref&&rangeKey(ref)===this.previewKey?sourceLines:undefined);
+      const lines=ref&&rangeKey(ref)===this.previewKey?sourceLines:undefined;
+      rust.update(kind==="class"||scoped(kind),ref,lines,scoped(kind)?kind:undefined);
+      hierarchy.update(kind,ref,lines);
     };
     let archiveDeclaration:Declaration|undefined;
     const updateStructure=()=>structure.update(archiveDeclaration?!archiveDeclaration.field:kind==="struct"||!!this.initial.declaration,archiveDeclaration);
@@ -301,7 +310,7 @@ export class OutlineModal extends CodeOutlineModal {
       updatePlacement();
       placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
     }
-    fields.append(typeRow,structure.panel,rust.panel,controls);
+    fields.append(typeRow,structure.panel,rustHost,rust.panel,controls);
     const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
     fillStatusSelect(analysis,this.initial.status);
     if (this.editing) fields.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -476,11 +485,13 @@ export class OutlineModal extends CodeOutlineModal {
     }
     const save=actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
     const splitMembers=rust.panel.querySelector<HTMLInputElement>(".co-class-split")!;
-    const captionSave=()=>save.textContent=kind==="class"&&splitMembers.checked?"审核节点":"保存";
+    const captionSave=()=>save.textContent=(kind==="class"||scoped(kind))&&splitMembers.checked?"审核节点":"保存";
     splitMembers.addEventListener("change",captionSave);
     type.addEventListener("change",captionSave);
     captionSave();
-    const submit = (again: boolean,convert=false) => {
+    let preparing=false;
+    const submit = async (again: boolean,convert=false) => {
+      if(preparing)return;
       if(!applyBounds())return;
       if(root.classList.contains("co-writing"))writing(false);
       if(!this.routing?.active()&&!this.sameNote())return;
@@ -523,6 +534,14 @@ export class OutlineModal extends CodeOutlineModal {
           submit(again,convert);
         });
         return;
+      }
+      if(scoped(value.kind)){
+        if(this.editing&&this.initial.ref?.url!==ref.url){new Notice("请保留完整的原始源码范围。");return;}
+        preparing=true;form.inert=true;
+        try{await hierarchy.prepare(value,this.routing?.destination()??this.path);}
+        catch(e){new Notice(e instanceof Error?e.message:String(e));return;}
+        finally{preparing=false;form.inert=false;}
+        if(!this.alive||!this.sameNote())return;
       }
       if(this.routing?.active()){void this.routing.save(value,again);return;}
       if(value.classMembers?.length&&this.reviewClass){

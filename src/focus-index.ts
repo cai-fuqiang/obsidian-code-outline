@@ -3,13 +3,13 @@ import type {ReadingGraph} from "./reading-entries";
 import {rustSymbols,type RustVisibility,type RustSymbol} from "./rust-class";
 import {modulePath,rustCaption,rustSourceRoot} from "./rust-titles";
 import {contains} from "./ranges";
-import {rustEdges} from "./rust-members";
+import {RustHierarchy,reverseOwner,declarationEdge,scoped} from "./rust-hierarchy";
 import type {SourceStore} from "./source";
 import type {IndexedNode as Node} from "./vault-index";
 
 export type Page={file:string}|{type:string}|{node:string};
 export const sourceFile=(n:Node)=>JSON.stringify([revision(n),fileKey(n)]);
-export const isType=(n:Node)=>["class","struct"].includes(nodeKind(n))||
+export const isType=(n:Node)=>["class","struct","trait","impl"].includes(nodeKind(n))||
   n.entry.kind==="block"&&/^(enum|type|trait) /.test(n.entry.title);
 const rust=(n:Node)=>/\.rs$/i.test(n.entry.ref.path);
 const typeName=(n:Node)=>n.entry.title.replace(/^(struct|enum) /,"");
@@ -61,7 +61,7 @@ export async function cachedSymbols(nodes:Node[],store:SourceStore,valid:()=>boo
     }
     for(const n of group){
       const e=n.entry;
-      const matches=e.kind==="class"?classes.filter(s=>s.parts?.some(part=>
+      const matches=e.kind==="class"||scoped(e.kind)?classes.filter(s=>s.parts?.some(part=>
         contains(e.ref,part.ref)||e.ref.start===e.ref.end&&e.ref.start===part.ref.start)):
         (byLine.get(nodeKind(n)+":"+e.ref.start)??[]).filter(s=>
           (e.ref.start===e.ref.end||s.ref.end===e.ref.end)&&(!e.rustMethod||e.rustMethod===s.title));
@@ -73,6 +73,7 @@ export async function cachedSymbols(nodes:Node[],store:SourceStore,valid:()=>boo
 }
 
 export class FocusIndex{
+  readonly rust:RustHierarchy;
   readonly files=new Map<string,Node[]>();
   readonly types=new Map<string,Node[]>();
   private keys=new Map<Node,string>();
@@ -87,6 +88,11 @@ export class FocusIndex{
   constructor(readonly nodes:Node[],readonly graph:ReadingGraph,readonly evidence=new Map<Node,Evidence>()){
     // A saved Class parent is evidence even without the whole impl in cache.
     // Keep unrelated same-name records separate when only their titles match.
+    this.rust=new RustHierarchy(nodes,graph.catalog,n=>{
+      if(n.entry.rustInfo)return n.entry.rustInfo;
+      const parts=evidence.get(n)?.symbol.parts?.filter(p=>contains(n.entry.ref,p.ref));
+      return parts?.length===1&&parts[0].ref.url===n.entry.ref.url?parts[0].info:undefined;
+    });
     const inferred=new Map<Node,string>();
     for(const n of nodes){
       if(!rust(n)||!["function","struct"].includes(nodeKind(n)))continue;
@@ -104,16 +110,16 @@ export class FocusIndex{
       const parent=graph.catalog.ancestors(n).find(p=>p.entry.kind==="class"&&sourceFile(p)===sourceFile(n));
       const member=parent&&n.entry.kind!=="class"&&["struct","block"].includes(nodeKind(n))&&
         typeName(n).split("::").at(-1)===typeName(parent).split("::").at(-1);
-      const id=member?this.keys.get(parent)!:verified?ownerKey(n,verified):identity(n);
+      const id=scoped(n.entry.kind)?identity(n):member?this.keys.get(parent)!:verified?ownerKey(n,verified):identity(n);
       this.keys.set(n,id);
-      if(!this.names.has(id))this.names.set(id,verified??typeName(n));
+      if(!this.names.has(id))this.names.set(id,scoped(n.entry.kind)?n.entry.title:verified??typeName(n));
     }
     // A saved block link survives cache eviction and user-defined titles.
     // Resolve the physical impl and its children without moving either note.
-    const edges=rustEdges(nodes,graph.catalog),explicit=new Map<Node,Node>();
+    const edges=this.rust.edges,explicit=new Map<Node,Node>();
     for(const {source,target,record,error} of edges){
-      if(error||!target||record.kind==="RustTrait声明")continue;
-      if(record.kind==="Rust所属类型")explicit.set(source,target);
+      if(error||!target||declarationEdge(record.kind))continue;
+      if(reverseOwner(record.kind))explicit.set(source,target);
       else explicit.set(target,source);
       const trait=/^源码确认 · .+ · impl (.+) for [\w:]+$/.exec(record.condition)?.[1];
       if(trait)this.traits.set(record.kind==="Rust所属类型"?source:target,trait);
@@ -135,8 +141,11 @@ export class FocusIndex{
     }
     for(const {source,target,record,error} of edges){
       if(error||!target)continue;
-      const reverse=record.kind==="Rust所属类型",id=this.keys.get(reverse?target:source);
-      if(id)bucket(this.links,id,{target:reverse?source:target,kind:reverse?"Rust成员方法":record.kind,manual:record.condition.startsWith("人工确认")});
+      if(record.kind==="Rust父Trait"||record.kind==="RustTrait声明"&&source.entry.kind==="impl")continue;
+      const reverse=reverseOwner(record.kind),id=this.keys.get(reverse?target:source);
+      const destination=reverse?source:target;
+      if(id&&!this.links.get(id)?.some(l=>l.target===destination))
+        bucket(this.links,id,{target:destination,kind:record.kind==="Rust所属类型"?"Rust成员方法":record.kind,manual:record.condition.startsWith("人工确认")});
     }
     for(const n of nodes){
       const e=n.entry,ancestors=graph.catalog.ancestors(n);
@@ -147,7 +156,7 @@ export class FocusIndex{
       }
       if(e.kind!=="function"||!rust(n))continue;
       const owner=evidence.get(n)?.symbol.owner;
-      const linked=explicit.has(n)?linkedKey(n):parent&&explicit.has(parent)?linkedKey(parent):undefined;
+      const linked=parent&&scoped(parent.entry.kind)?this.keys.get(parent):explicit.has(n)?linkedKey(n):parent&&explicit.has(parent)?linkedKey(parent):undefined;
       const id=linked??(owner?ownerKey(n,owner):parent&&isType(parent)&&!evidence.has(n)?this.keys.get(parent):undefined);
       if(!id)continue;
       if(owner&&!linked)this.names.set(id,owner);

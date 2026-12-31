@@ -155,7 +155,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
             session.check();
             if(generation!==token||ref()?.url!==value.ref.url)throw Error("归档选区已变化，请重新核对。");
             ctx.check?.(link);
-            saved=await service.saveClass(target,root,patch,source);
+            saved=await service.saveClass(target,root,patch,source,value.rustProof);
           },
           done:()=>{session.clear();close();ctx.done(saved,link,again,false,localNote);}
         }).open();

@@ -13,7 +13,7 @@ type Rename={node:Node;title:string};
 
 function targetKind({entry:e,parent}:Node):RustSymbol["kind"]|undefined{
   if(!/\.rs$/i.test(e.ref.path)||e.unsafeMetadata)return;
-  if(e.kind==="call"||e.kind==="flow")return;
+  if(e.kind==="trait"||e.kind==="impl"||e.kind==="call"||e.kind==="flow")return;
   const decl=declaration(e);
   if(decl?.field)return parent&&contains(parent.entry.ref,e.ref)?"field":undefined;
   if(decl)return "struct";

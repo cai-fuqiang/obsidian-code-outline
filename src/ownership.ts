@@ -8,8 +8,8 @@ export const sameFileIdentity=(a:Ref,b:Ref)=>a.repo.toLowerCase()===b.repo.toLow
 export function groupId(e:Entry) {
   return e.unknownMetadata.map(s=>/^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
 }
-export const pending=(e:Entry)=>!["class","struct","function"].includes(e.kind??"")&&e.unknownMetadata.includes("<!-- co-inbox pending -->");
-export const managed=(e:Entry)=>!e.indent&&["class","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
+export const pending=(e:Entry)=>!["class","trait","impl","struct","function"].includes(e.kind??"")&&e.unknownMetadata.includes("<!-- co-inbox pending -->");
+export const managed=(e:Entry)=>!e.indent&&["class","trait","impl","function","struct","macro","global"].includes(e.kind||"")||!!groupId(e)||pending(e)||hasDeclaration(e)||e.unknownMetadata.includes("<!-- co-archive symbol -->");
 
 const sourceName=(r:Ref)=>r.repo+"/"+r.path;
 export const definitionReference=(e:Entry)=>e.kind==="block"&&e.unknownMetadata.includes("<!-- co-definition-ref -->")&&
@@ -35,7 +35,7 @@ export type OwnershipCheck={
 type PlacementCheck={original?:Node;verifiedMembers?:boolean;transfer?:boolean};
 function definitionKey({entry:e,parent}:Node){
   const d=declaration(e),r=e.ref;
-  if(!d&&!["function","class","struct","macro","global"].includes(e.kind||""))return;
+  if(!d&&!["function","class","trait","impl","struct","macro","global"].includes(e.kind||""))return;
   return JSON.stringify([r.repo.toLowerCase(),r.path,r.sha,r.start,r.end,rangeText(r),e.kind,d?.qualified,d?.field?parent?.entry.id:undefined]);
 }
 
@@ -65,6 +65,10 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
   }
   // Analysis follows the selected source range. Moving an existing function
   // fragment still requires the same defining function, including same-line methods.
+  if(original&&(original.parent?.entry.kind==="trait"||original.parent?.entry.kind==="impl")&&
+     (original.entry.kind==="function"||original.entry.kind==="global")&&
+     (p?.id!==original.parent.entry.id||entry.kind!==original.entry.kind||entry.ref.url!==original.entry.ref.url)&&!verifiedMembers)
+    throw Error("请保留已核对成员的原始范围与所属声明或实现。");
   if(analysisNode(entry)){
     const prior=functionOwner(original?.parent),owner=functionOwner(parent);
     const changedFunction=prior&&(!owner||(transfer||owner.id!==prior.id)&&
@@ -73,7 +77,8 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
       throw Error("片段须保留在所属节点内，不能更换所属函数。专题请使用普通引用、卡片或流程步骤。");
     return;
   }
-  if(p?.kind==="class"){
+  if(p?.kind==="class"||p?.kind==="trait"||p?.kind==="impl"){
+    if(p.kind!=="class"&&entry.kind==="struct")throw Error("结构体不能归入 Trait 或 Impl。");
     if(original?.parent?.entry.id===p.id&&original.entry.kind==="function"&&
        entry.ref.url!==original.entry.ref.url&&!verifiedMembers)
       throw Error("更换方法范围前请重新核对 Rust 成员归属。");
@@ -82,7 +87,7 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
       throw Error("请使用按所属 Class 整理，核对实际成员。");
     return;
   }
-  if(p&&["function","class","macro","global"].includes(entry.kind||""))
+  if(p&&["function","class","trait","impl","macro","global"].includes(entry.kind||""))
     throw Error("完整定义请独立归档，通过调用点关联。");
   if(p?.kind==="struct")throw Error("结构体下只允许所属字段和分析节点。");
 }
@@ -136,7 +141,7 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
       const peers=rustMethods?.get(a.ref.url);
       if(peers?.has(a.rustMethod)&&peers.has(b.rustMethod))return true;
       const x=transferred?.get(a.id),y=transferred?.get(b.id);
-      return x?.parent?.entry.kind==="class"&&x.parent===y?.parent&&
+      return !!x?.parent&&["class","trait","impl"].includes(x.parent.entry.kind??"")&&x.parent===y?.parent&&
         x.entry.rustMethod===a.rustMethod&&y.entry.rustMethod===b.rustMethod;
     };
     for(const n of next.nodes){
@@ -175,7 +180,7 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
       const origin=transferred?.get(entry.id);
       const carried=origin?.parent&&parent&&transferred?.get(parent.entry.id)===origin.parent;
       verifyPlacement(entry,parent,{original:origin??old,transfer:!!origin,
-        verifiedMembers:verifiedMembers||!!carried&&parent?.entry.kind==="class"});
+        verifiedMembers:verifiedMembers||!!carried&&["class","trait","impl"].includes(parent?.entry.kind??"")});
     }
     if(!hasDeclaration(entry))continue;
     if(old&&old.parent?.entry.id===parent?.entry.id&&rangeKey(old.entry.ref)===rangeKey(entry.ref)&&

@@ -1,3 +1,4 @@
+import {HierarchyModal,TraitModal} from "./trait-modal";
 import { Plugin } from "obsidian";
 import { ArchiveService } from "./archive-service";
 import { EditorBridge } from "./editor-bridge";
@@ -83,7 +84,8 @@ export default class CodeOutlinePlugin extends Plugin {
       (path, block, view) => this.sharing.open(flowOrigin(path, block), view),sequence=>this.archiveOnly(undefined,{},undefined,sequence));
     this.transfers = new TransferService(this.app);
     this.library = new KnowledgeLibrary(this.app, this.index, node => this.openIndexed(node),
-      this.favorites, this.reading.visitEntry, () => this.compose(),this.store,this.reading.locateOutline);
+      this.favorites, this.reading.visitEntry, () => this.compose(),this.store,this.reading.locateOutline,
+      node=>new HierarchyModal(this,node).open(),record=>new TraitModal(this,record.path,undefined,record).open());
     this.orders = new OrderControls(this.app, this.order);
     this.archives = new ArchiveService(this.app, this.store, this.index,
       path => this.orders.settings(noteScope(this.app, path)).manual,(path,ids)=>this.orders.remember(path,ids));

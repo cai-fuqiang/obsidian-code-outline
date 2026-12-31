@@ -240,3 +240,23 @@ test("a preview line selection opens a reviewed membership draft without writing
   assert.match(q(".co-rust-status").textContent,/源码确认.*Rust成员方法/);
   assert(q(".co-rust-create"));assert.equal(tree().text,doc);
 });
+
+test("legacy Class → Impl → Trait declaration never merges the Trait into its receiver",async t=>{
+  const {p,docs,v}=fixture(t);
+  docs.set("Api.md",row("api","trait Sandbox",15));
+  let nodes=(await p.index.refresh(v)).nodes;
+  const by=id=>nodes.find(n=>n.entry.id==="co-"+id);
+  const link=(from,to,kind)=>{
+    const a=by(from),b=by(to);
+    const detail=api.editRelation(a,undefined,{target:b,link:p.index.target(b,a.path),
+      input:{kind,line:a.entry.ref.start,condition:"人工确认 · 旧链接"}});
+    a.entry={...a.entry,detail};
+  };
+  link("base","sandbox","RustTrait实现");
+  link("sandbox","api","RustTrait声明");
+  const graph=p.library.entries.build({nodes,failed:[]});
+  const idx=new api.FocusIndex(nodes,graph);
+  assert.equal(idx.typeKey(by("base")),idx.typeKey(by("sandbox")));
+  assert.notEqual(idx.typeKey(by("api")),idx.typeKey(by("base")));
+  assert.ok(!idx.methods.get(idx.typeKey(by("api")))?.includes(by("run")));
+});

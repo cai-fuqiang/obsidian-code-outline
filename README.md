@@ -1,8 +1,14 @@
-# Code Outline 1.23.0
+# Code Outline 1.24.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
 [中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Four-file example](#trace-two-scenarios-through-one-source-file)
+
+## Browse Rust traits across files
+
+Select one complete declaration or implementation and choose **Rust Trait 定义** or **Rust Impl 实现**. Review direct supertraits, including explicit import aliases and `where Self` bounds. For an implementation, choose its **所属 Class** and **实现的 Trait** independently. Open either definition in the compact outline to follow the same method block back to its original file.
+
+Right-click a Rust node and choose **新建 Trait** to save a thought before finding the source. Open the record under **待关联定义** to bind an archived declaration or preview a pinned permalink. Browsing uses the note index and available cache. See the [Chinese walkthrough](README.zh-CN.md#跨文件浏览-rust-trait-和-impl).
 
 ## Select separate Rust class ranges
 

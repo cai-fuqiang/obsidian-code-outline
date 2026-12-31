@@ -1029,3 +1029,68 @@ test("comment-only archive reuses class, then its analysis block, with no syntax
   assert.equal(api.inspectArchive(saved.text,ref(2),data).parents[0].id,saved.entry.id);
   assert.doesNotMatch(saved.text,/co-inbox/);
 });
+
+test("direct supertraits retain generic spelling and bound lines, rejecting guessed imports and unrelated predicates",()=>{
+  const lines=[
+    "use crate::{storage::Store, io::Read as Input};",
+    "pub trait A<T: Read>: Store<T> + 'static",
+    "where T: Send, Self: Input + Unknown, Self::Item: NotAParent {",
+    "  fn read() where Self: Internal;",
+    "  fn write() {}",
+    "}"
+  ];
+  const r=ref("2-L6","src/api.rs"),part=api.rustPart(api.rustSymbols(lines,r),r,"trait");
+  assert.deepEqual(part.info.bounds,[
+    {text:"Store<T>",line:2,qualified:"crate::storage::Store"},
+    {text:"Input",line:3,qualified:"crate::io::Read"},
+    {text:"Unknown",line:3,qualified:undefined}
+  ]);
+  assert.deepEqual(part.members.map(m=>m.kind),["block","function"]);
+  const ambiguous=["use crate::one::X;","use crate::two::X;","trait A: X {}"];
+  assert.equal(api.rustPart(api.rustSymbols(ambiguous,ref(3)),ref(3),"trait").info.bounds[0].qualified,undefined);
+  const normal=["trait D {}","trait B: D {}","trait C {}","trait A: B + C {}"];
+  assert.deepEqual(api.rustPart(api.rustSymbols(normal,ref(4)),ref(4),"trait").info.bounds.map(b=>b.qualified),["crate::B","crate::C"]);
+});
+test("complete empty marker and generic implementations are separate, not a whole Class or ambiguous same-line choices",()=>{
+  const code=["trait Marker {}","impl From<A> for Vm {}","impl From<B> for Vm {}"];
+  const syms=api.rustSymbols(code,ref(1));
+  assert.deepEqual(api.rustPart(syms,ref(1),"trait").members,[]);
+  for(const i of [2,3])assert.equal(api.rustPart(syms,ref(i),"impl").info.header,code[i-1].slice(0,-3));
+  assert.equal(api.rustPart(syms,ref("2-L3"),"impl"),undefined);
+  assert.equal(api.rustPart(api.rustSymbols([code.slice(1).join(" ")],ref(1)),ref(1),"impl"),undefined);
+});
+
+for(const [kind,path,range] of [["trait","api","3-L6"],["impl","virt/api","3-L5"]]){
+  test("resume "+kind+" split draft with the original relation and pinned header",async t=>{
+    const {records}=draftStorage(t);
+    const {setup,ref}=require("./reference-fixture.cjs");
+    const {notes}=require("./fixtures/hierarchy-notes.cjs")();
+    const files=require("./fixtures/rust-hierarchy.cjs");
+    const prepare=()=>{
+      const {p,docs}=setup(t);docs.clear();
+      const parent=kind==="impl"?"api.md":"persist.md";
+      docs.set(parent,notes.get(parent));
+      host.requestUrl=async({url})=>({status:200,text:files[Object.keys(files).find(k=>url.endsWith("/"+k))]});
+      return {p,docs};
+    };
+    const {p}=prepare();
+    p.archiveOnly(undefined,{ref:api.parseRef(ref(range,"a","src/"+path+".rs")),kind});
+    await draftWait(()=>document.querySelector(".co-rust-match input:checked"));
+    q(".co-node-editor .co-form-actions .mod-cta").click();
+    await draftWait(()=>document.querySelector(".co-workbench textarea"));
+    writeDraft(q(".co-workbench textarea"),"保留草稿");
+    draftButton("暂存并退出").click();
+    await draftWait(()=>!document.querySelector(".co-workbench,.co-node-editor"));
+    assert.equal(records()[0].form.kind,kind);
+    const fresh=prepare();
+    fresh.p.commands.find(c=>c.id==="draft-box").callback();await tick();
+    draftButton("继续审核",".co-draft-box").click();
+    await draftWait(()=>document.querySelector(".co-workbench textarea"));
+    await require("./host.cjs").confirmDraft();
+    const out=[...fresh.docs].find(([name])=>name.includes("/src/"))[1];
+    const [saved]=api.parseEntries(out);
+    assert.equal(saved.kind,kind);assert.equal(saved.rustInfo.role,kind);
+    assert.equal(api.relations(saved.detail)[0].kind,kind==="trait"?"Rust父Trait":"RustTrait声明");
+    assert.match(out,/保留草稿/);assert.equal(records().length,0);
+  });
+}

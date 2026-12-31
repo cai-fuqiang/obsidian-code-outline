@@ -10,7 +10,7 @@ export function nodeText(value: FormValue, id: string, indent: string, original?
   if(!value.classMembers?.length&&!value.fields?.length)return text;
   const nested=fieldIndent??indent+(indent.includes("\t")?"\t":"  ");
   if(value.classMembers?.length){
-    if(value.kind!=="class"||value.fields?.length)throw Error("请将成员添加到 Rust class 节点。");
+    if(!["class","trait","impl"].includes(value.kind??"")||value.fields?.length)throw Error("请将成员添加到 Rust class 节点。");
     const children=value.classMembers.map(member=>nodeText({
       ...member,note:"",detail:"",lineNotes:new Map(),parentId:id
     },member.id,nested));

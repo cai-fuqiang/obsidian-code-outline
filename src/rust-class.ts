@@ -23,7 +23,9 @@ export type ClassMember={
   fields?:Omit<FieldDraft,"id">[];
 };
 export type ClassDraft=Omit<ClassMember,"fields">&{id:string;fields?:FieldDraft[]};
-export type RustPart={ref:Ref;label:string;members:ClassMember[];trait?:string;unresolved?:boolean;role:"trait"|"impl"|"struct"|"enum"};
+export type RustBound={text:string;line:number;qualified?:string};
+export type RustInfo={url:string;role:"trait"|"impl";owner:string;header:string;bounds:RustBound[];excluded:string[]};
+export type RustPart={info?:RustInfo;ref:Ref;label:string;members:ClassMember[];trait?:string;unresolved?:boolean;role:"trait"|"impl"|"struct"|"enum"};
 export type RustClass={name:string;ref:Ref;members:ClassMember[];parts:RustPart[]};
 
 function* items(list:SyntaxNode) {
@@ -122,7 +124,22 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
       const label=impl?"impl "+(traitName?traitName+" for ":"")+name:
         (trait?"trait ":item.name==="StructItem"?"struct ":"enum ")+name;
       const unresolved=impl&&qualified===scope+name&&!defined.has(name);
-      group.parts.push({ref,label,members,trait:traitName,unresolved,role:impl?"impl":trait?"trait":item.name==="StructItem"?"struct":"enum"});
+      const bounds:RustBound[]=[];
+      const bound=(n:SyntaxNode)=>{
+        const name=path(n);
+        if(name)bounds.push({text:raw(n).replace(/\s+/g," "),line:line(n.from),qualified:receiver.resolve(name)});
+      };
+      if(trait){
+        const direct=item.getChild("TraitBounds");
+        if(direct)for(const n of items(direct))bound(n);
+        for(const clause of item.getChild("WhereClause")?.getChildren("TypeBoundClause")??[]){
+          const list=clause.getChild("TraitBounds");
+          if(list&&raw(clause.firstChild)==="Self")for(const n of items(list))bound(n);
+        }
+      }else if(separator)bound(types[0]);
+      const info:RustInfo|undefined=(trait||impl)&&body?{url:ref.url,role:trait?"trait":"impl",owner:qualified,
+        header:text.slice(item.from,body.from).trim().replace(/\s+/g," "),bounds,excluded:[]}:undefined;
+      group.parts.push({ref,label,members,info,trait:traitName,unresolved,role:impl?"impl":trait?"trait":item.name==="StructItem"?"struct":"enum"});
       if(item.name==="StructItem"){
         const identifier=name.replace(/^r#/,"");
         const declaration=/^[A-Za-z_]\w*$/.test(identifier)?{name:identifier,root:ref,ref}:undefined;
@@ -193,7 +210,7 @@ function readRust(lines:string[],selection:Ref,aliasesIn?:Ref,standalone?:RustSy
     }
     group.members.push(...used);
   }
-  return [...groups.values()].filter(group=>group.members.length);
+  return [...groups.values()];
 }
 
 // Offsets join syntax hits to the very same members that receive peer evidence.
@@ -224,6 +241,12 @@ export function rustSymbols(lines:string[],ref:Ref,visibility?:Map<string,RustVi
   return symbols;
 }
 
+export function rustPart(symbols:RustSymbol[],ref:Ref,kind:"trait"|"impl"){
+  if(ref.ranges)return;
+  const parts=symbols.flatMap(s=>s.parts??[]).filter(p=>contains(ref,p.ref));
+  if(parts.length===1&&parts[0].role===kind&&parts[0].ref.url===ref.url)return parts[0];
+}
+
 function rustDefinition(symbols:RustSymbol[],ref:Ref,kind:RustSymbol["kind"]){
   const matches=symbols.filter(s=>s.kind===kind&&s.ref.start===ref.start&&
     (s.ref.end===ref.end||ref.start===ref.end));
@@ -233,6 +256,7 @@ function rustDefinition(symbols:RustSymbol[],ref:Ref,kind:RustSymbol["kind"]){
 export function rustSuggestion(lines:string[],ref:Ref,kind?:Kind){
   if(!/\.rs$/i.test(ref.path)||kind==="block"||kind==="flow"||kind==="class")return;
   const symbols=rustSymbols(lines,ref);
+  if(kind==="trait"||kind==="impl")return rustPart(symbols,ref,kind)?.info?.header;
   if(kind!=="call")return rustDefinition(symbols,ref,kind||"function");
   const text=scanRust(lines).clean.slice(ref.start-1,ref.end).join(" ");
   const methods=symbols.filter(s=>s.kind==="function"&&contains(s.ref,ref));

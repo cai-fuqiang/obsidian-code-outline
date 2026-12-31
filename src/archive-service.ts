@@ -1,3 +1,4 @@
+import {verifyReview,type RustProof} from "./rust-hierarchy";
 import {conflictsWith,sameFileIdentity,verifyIdentity} from "./ownership";
 import {verifyLinkInsert} from "./reference-boundary";
 import {withReuse} from "./reuse";
@@ -12,7 +13,7 @@ import {noteScope} from "./reading-state";
 import {contains} from "./ranges";
 import type {Ref,SourceStore} from "./source";
 import type {Patch} from "./reading-types";
-import type {TextChange} from "./transfer";
+import {applyText,type TextChange} from "./transfer";
 import {identicalRange,sameIndexedTarget,type IndexedNode,type VaultIndex} from "./vault-index";
 import {checkBlockId,parseEntries} from "./formats";
 
@@ -46,7 +47,7 @@ function destinations(nodes:IndexedNode[],ref:Ref,base:string){
 
 export class ArchiveService {
   private tail=Promise.resolve();
-  constructor(private app:App,private store:SourceStore,private index:VaultIndex,
+  constructor(private app:App,private store:SourceStore,readonly index:VaultIndex,
     private manual:(path:string)=>ReadonlySet<string>,
     readonly remember:(path:string,ids:string[])=>void=()=>{}){}
   pref(key:string,next?:string) {
@@ -163,6 +164,7 @@ export class ArchiveService {
     if(plan.ambiguous)throw Error("请选择归档笔记。");
     const before=analysis.tree.text;
     const result=archiveEdit(analysis,value,choice);
+    await this.checkRust(path,result.entry,value.rustProof);
     await this.commit(path,plan.exists,before,result);
     if(plan.folder&&!plan.paths.length)this.pref(value.ref.repo.toLowerCase(),plan.folder);
     return {path,entry:result.entry};
@@ -173,7 +175,10 @@ export class ArchiveService {
     const text=this.open(path)?.editor.state.doc.toString()??await this.app.vault.read(file);
     return archiveTree(text,this.manual(path));
   }
-  saveClass(plan:DestinationPlan,root:string,result:import("./node-draft").DraftResult,source?:EditorView){
+  checkRust(path:string,entry:import("./formats").Entry,proof?:RustProof[]){
+    return verifyReview(this.app,this.index,path,entry,proof);
+  }
+  saveClass(plan:DestinationPlan,root:string,result:import("./node-draft").DraftResult,source?:EditorView,proof?:RustProof[]){
     return this.enqueue(async()=>{
       const {path,analysis}=plan;
       const fresh=await this.prepare(analysis.ref,source,plan.folder,path);
@@ -182,7 +187,8 @@ export class ArchiveService {
         !fresh.analysis.lines||!analysis.lines||fresh.analysis.lines.length!==analysis.lines.length||
         fresh.analysis.lines.some((l,i)=>l!==analysis.lines![i]))throw Error("源码或目标笔记已变化，请返回并刷新预览。");
       const entry=archiveTree(result.after).byId.get(root)?.entry;
-      if(!entry||entry.kind!=="class"||!identicalRange(entry.ref,analysis.ref))throw Error("请重新核对 Class。");
+      if(!entry||!["class","trait","impl"].includes(entry.kind??"")||!identicalRange(entry.ref,analysis.ref))throw Error("请重新核对 Class。");
+      await this.checkRust(path,entry,proof);
       await this.commit(path,plan.exists,result.before,{text:result.after,changes:[{from:0,to:result.before.length,insert:result.after}]});
       this.remember(path,result.manual);
       if(plan.folder&&!plan.paths.length)this.pref(analysis.ref.repo.toLowerCase(),plan.folder);
@@ -199,6 +205,13 @@ export class ArchiveService {
         throw Error("请保存归档笔记并重新预览。");
       await beforeWrite?.();
       await this.commit(path,exists,before,{text:after,changes:[{from:0,to:before.length,insert:after}]},true);
+    });
+  }
+  saveRust(path:string,before:string,changes:TextChange[],verify:()=>Promise<void>){
+    return this.enqueue(async()=>{
+      await verify();
+      const text=applyText(before,changes);
+      await this.commit(path,true,before,{text,changes});
     });
   }
   private async commit(path:string,exists:boolean,before:string,result:{text:string;changes:TextChange[]},requireSaved=false){

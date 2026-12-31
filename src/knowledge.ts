@@ -1,3 +1,4 @@
+import {unnamed,type TraitRecord} from "./trait-record";
 import {FocusIndex,cachedSymbols,isType,shortName,type Page} from "./focus-index";
 import {FocusPages} from "./focus-pages";
 import type {Edge} from "./call-tree";
@@ -546,11 +547,12 @@ export class KnowledgePanel {
   private drawCompact(host:HTMLElement,nodes:Set<IndexedNode>){
     const idx=this.focus!;
     const browser=new FocusPages(idx,{
+      manage:this.library.manageRust,
       row:(body,n,captionOverride,viaCall)=>this.node(body,n,{captionOverride,viaCall}),
       open:(n,edge,line)=>this.open(n,{edge,line}),
       enter:page=>this.enter(page),
-      group:(parent,title,count,fill,open)=>{
-        const key=(parent.dataset.group??this.scope)+"/"+JSON.stringify(title);
+      group:(parent,title,count,fill,open,branch)=>{
+        const key=(parent.dataset.group??this.scope)+"/"+JSON.stringify(branch??title);
         this.folder(parent,key,title,"",count,open,body=>{
           body.dataset.group=key;fill(body);
         });
@@ -948,6 +950,18 @@ export class KnowledgePanel {
       if(!this.compact&&!hits&&!this.graph.targets.size&&this.graph.functions.length&&!this.graph.manual.size)
         this.message.append(" · 暂无已确认调用，点 ↑ 标记阅读入口或关联调用点。");
     }
+    if(this.source&&(!this.compact||!this.page)&&(!this.kind||this.kind==="trait")&&this.library.editTrait){
+      const traits=this.snapshot.traits?.filter(t=>!t.duplicate&&matchesWork(t,this.status)&&
+        terms.every(term=>[t.title||unnamed,t.note,t.detail,t.path,t.id].join(" ").toLowerCase().includes(term))&&
+        !t.links.some(l=>{
+          const node=this.graph?.catalog.lookup(l.link,t.path);
+          return l.role==="定义"&&node?.entry.kind==="trait"&&node.entry.ref.url===l.url&&!node.entry.unsafeMetadata;
+        }))??[];
+      if(traits.length)this.folder(result,this.scope+"/traits","待关联定义", "network",traits.length,true,body=>{
+        for(const t of traits)body.createEl("button",{type:"button",cls:"co-k-node co-k-trait",text:(t.title||unnamed)+" · "+t.path,
+          attr:{title:t.path+"#^"+t.id}}).onclick=()=>this.library.editTrait!(t);
+      });
+    }
     if(this.source&&hits){
       this.selected=anchor?Math.max(0,hits.findIndex(hit=>hit.record.id===anchor)):0;
       this.nextPage=this.batch(result,hits,(hit,i)=>{
@@ -1091,7 +1105,8 @@ export class KnowledgeLibrary {
   readonly entries:EntryService;
   constructor(private app:App,readonly index:VaultIndex,readonly open:(node:IndexedNode)=>Promise<void>,
     readonly favorites=new Favorites(app),navigate?:(request:EntryVisit)=>Promise<void>,readonly compose?:()=>void,readonly store?:SourceStore,
-    readonly locateOutline?:(node:IndexedNode,valid:()=>boolean)=>Promise<void>){
+    readonly locateOutline?:(node:IndexedNode,valid:()=>boolean)=>Promise<void>,
+    readonly manageRust?:(node:IndexedNode)=>void,readonly editTrait?:(record:TraitRecord)=>void){
     this.entries=new EntryService(app,index,navigate??(request=>open(request.node)));
     this.entries.listeners.add(()=>this.panels.forEach(p=>void p.reload()));
     favorites.onChange=()=>this.panels.forEach(panel=>panel.render());

@@ -349,3 +349,36 @@ test("offline Rust archives join corroborated qualified parts without merging an
   click(root,'[title*="A.md"][data-kind="class"]');
   assert.deepEqual(titles(root).sort(),["cleanup()","new()"]);assert.match(root.textContent,/impl Handler/);
 });
+
+test("offline Trait and Class projections use the same physical method after a rename without mixing receivers",async t=>{
+  const {p,docs}=setup(t),{notes,saved}=require("./fixtures/hierarchy-notes.cjs")();
+  docs.clear();for(const [path,text] of notes)docs.set(path,text);
+  let requests=0;host.requestUrl=async()=>{requests++;throw Error("offline")};
+  const {root,panel:browser}=panel(t,p);
+  const home=async()=>{p.index.clear();browser.home();await browser.reload();};
+  const visit=(key)=>{
+    const node=saved[key];
+    click(root,'[title*="'+node.path+'"][data-kind="'+node.entry.kind+'"]');
+  };
+  const find=()=>[...root.querySelectorAll(".co-k-node-row")].find(el=>el.dataset.identity.includes("co-start0"));
+  await browser.reload();
+  visit("api");
+  assert.match(root.textContent,/父 Trait2/);assert.match(root.textContent,/声明与默认方法/);
+  assert.match(root.textContent,/start\(\) · 声明/);assert.match(root.textContent,/stop\(\) · 默认实现/);
+  assert.match(root.textContent,/已关联实现2/);assert.doesNotMatch(root.textContent,/new\(\)|virt\/state/);
+  assert.equal(titles(root).filter(name=>name.startsWith("stop()")).length,2);
+  const id=find().dataset.identity;
+  assert.deepEqual(JSON.parse(id).slice(0,2),["virt-api.md","co-start0"]);
+  await home();visit("virt");
+  assert.match(root.textContent,/new\(\)/);assert.doesNotMatch(root.textContent,/MockSandbox|stop\(\)/);
+  assert.equal(find().dataset.identity,id);
+  docs.set("virt-api.md",docs.get("virt-api.md").replace(/- \[[^\n]+::start\(\)\]/,"- [启动]").replace("<!-- co-type function -->","已核对 <!-- co-type function --> <!-- co-status done -->"));
+  for(const entry of ["api","virt"]){
+    await home();visit(entry);assert.equal(find().dataset.identity,id);
+    assert.match(find().textContent,/启动/);
+    assert.match(q(find(),".co-k-node").title,/已核对/);
+    assert(q(find(),'[data-status="done"]'));
+  }
+  assert.equal(requests,0);
+  for(const [path,raw] of notes)if(path!=="virt-api.md")assert.equal(docs.get(path),raw);
+});

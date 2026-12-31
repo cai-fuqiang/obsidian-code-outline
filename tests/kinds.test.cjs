@@ -242,3 +242,18 @@ test("Rust quick entry keeps the full editable title, displays its leaf and find
   reader('[title="显示完整大纲"]');
   assert.equal(q('.co-reader [data-node="'+tree().nodes[1].entry.id+'"] .co-reader-name').textContent,full);
 });
+
+test("Rust Trait and Impl are typed source entries, while empty records never fabricate an Entry",()=>{
+  for(const kind of ["trait","impl"]){
+    const rust=root.replace("namei.c","main.rs").replace("type function","type "+kind);
+    const [e]=api.parseEntries(rust);
+    assert.equal(e.kind,kind);assert(!e.unsafeMetadata);
+    assert(api.parseEntries(rust.replace("main.rs","namei.c"))[0].unsafeMetadata);
+    assert.equal(api.parseEntries(rust.replace(/\(https:[^)]+\)/,"")).length,0);
+  }
+  const record=api.traitText("co-abc",{title:"",note:"想法",detail:"说明\n[[我的笔记]]",links:[]});
+  assert.equal(api.parseEntries(record).length,0);
+  assert.equal(api.traitRecords("a.md",record)[0].detail,"说明\n[[我的笔记]]");
+  assert.equal(api.traitRecords("a.md","~~~\n"+record+"\n~~~").length,0);
+  assert(api.traitRecords("a.md",record+"\n"+record).every(t=>t.duplicate));
+});

@@ -5,6 +5,7 @@ import type { Ref } from "../source";
 
 export type Entry = Semantics & {
   id: string;
+  rustInfo?: import("../rust-class").RustInfo;
   rustMethod?: string;
   fieldGroup?: string;
   fieldType?: string;

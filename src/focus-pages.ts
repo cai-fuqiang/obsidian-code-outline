@@ -1,5 +1,6 @@
+import {scoped} from "./rust-hierarchy";
 import {relationIndex} from "./relations";
-import {accessDetail} from "./field-access";
+import {accessDetail,proseEditor} from "./field-access";
 import {bucket,FocusIndex,isType,shortName,sourceFile,type Page} from "./focus-index";
 import {compare,identity,nodeKind,revision} from "./knowledge-search";
 import {label} from "./ranges";
@@ -7,10 +8,11 @@ import type {Edge} from "./call-tree";
 import type {IndexedNode as Node} from "./vault-index";
 
 type Actions={
+  manage?:(n:Node)=>void;
   row:(host:HTMLElement,n:Node,caption?:string,viaCall?:boolean)=>HTMLButtonElement;
   open:(n:Node,edge?:Edge,line?:number)=>void;
   enter:(page:Page)=>void;
-  group:(host:HTMLElement,title:string,count:number,fill:(body:HTMLElement)=>void,open:boolean)=>void;
+  group:(host:HTMLElement,title:string,count:number,fill:(body:HTMLElement)=>void,open:boolean,branch?:string)=>void;
   batch:(host:HTMLElement,items:Node[],draw:(n:Node)=>void)=>void;
   repair:(host:HTMLElement)=>void;
   visited:(n:Node)=>boolean;
@@ -117,6 +119,66 @@ export class FocusPages{
       this.group(body,"未建立关系",missing);
     },false);
   }
+  private sourceRow(host:HTMLElement,node:Node,caption?:string){
+    const ref=node.entry.ref,row=this.actions.row(host,node,caption);
+    row.onclick=()=>this.actions.open(node);
+    row.querySelector(".co-k-body")?.createSpan({cls:"co-k-context",text:ref.path+" "+label(ref)});
+  }
+  private manage(host:HTMLElement,node:Node,label="编辑归属"){
+    if(this.actions.manage&&scoped(node.entry.kind)&&!node.shared&&!node.duplicateId)
+      button(host,label,()=>this.actions.manage!(node));
+  }
+  private members(host:HTMLElement,node:Node,trait=false){
+    const members=this.index.children.get(node)??[];
+    const draw=(body:HTMLElement)=>{
+      this.actions.batch(body,members,m=>{
+        const name=shortName(m).split("::").at(-1)!;
+        const suffix=!trait?"":m.entry.kind==="function"?" · 默认实现":m.entry.kind==="block"&&/\(\)$/.test(m.entry.title)?" · 声明":"";
+        this.sourceRow(body,m,name+suffix);
+      });
+    };
+    if(trait&&members.length)this.actions.group(host,"声明与默认方法",members.length,draw,true);
+    else draw(host);
+  }
+  private implementation(host:HTMLElement,n:Node){
+    const info=this.index.rust.info(n),e=n.entry;
+    const title=(info?.header??e.title)+" · "+e.ref.path+" "+label(e.ref);
+    this.actions.group(host,title,this.index.children.get(n)?.length??0,body=>{
+      button(body,"定位实现",()=>this.actions.open(n));
+      this.manage(body,n);
+      this.members(body,n);
+      this.notes(body,[n]);
+    },true,"impl:"+identity(n));
+  }
+  private trait(host:HTMLElement,n:Node,path=new Set<Node>()){
+    if(path.has(n))return;
+    const seen=new Set([...path,n]),graph=this.index.rust;
+    const info=graph.info(n);
+    const parents=(graph.parents.get(n)??[]).filter(p=>!seen.has(p));
+    const matches=info?graph.matches(n.entry.ref,info,n).filter(m=>m.state!=="已关联"&&m.state!=="已排除"):[];
+    this.manage(host,n,matches.some(m=>m.state==="已识别，待保存")?"保存关联":"编辑归属");
+    if(parents.length||matches.length)this.actions.group(host,"父 Trait",parents.length+matches.length,body=>{
+      for(const parent of parents){
+        const e=parent.entry;
+        this.actions.group(body,e.title+" · "+e.ref.path+" "+label(e.ref),graph.parents.get(parent)?.length??0,child=>{
+          button(child,"定位定义",()=>this.actions.open(parent));
+          this.trait(child,parent,seen);
+        },false,"parent:"+identity(parent));
+      }
+      for(const {bound,target,state} of matches){
+        const text=bound.text+" · "+state;
+        if(target)button(body,text+" · "+target.entry.ref.path,()=>this.actions.open(target));
+        else heading(body,text);
+      }
+    },true);
+    this.members(host,n,true);
+    const impls=graph.impls.get(n)??[];
+    if(impls.length)this.actions.group(host,"已关联实现",impls.length,body=>{
+      for(const impl of impls)this.implementation(body,impl);
+    },true);
+    else heading(host,"暂无实现");
+    this.notes(host,[n]);
+  }
   detail(host:HTMLElement,page:Page){
     const idx=this.index;
     if("file" in page){
@@ -126,10 +188,21 @@ export class FocusPages{
       this.definitions(host.createDiv(),nodes,true);return;
     }
     if("type" in page){
-      const types=idx.types.get(page.type)??[],methods=idx.methods.get(page.type)??[];
+      const types=idx.types.get(page.type)??[];
+      const primary=types[0];
+      const impls=types.filter(n=>n.entry.kind==="impl"||n.entry.kind==="class"&&idx.rust.info(n)?.role==="impl"&&
+        idx.rust.declarations.has(n));
+      const methods=(idx.methods.get(page.type)??[]).filter(m=>!impls.includes(idx.graph.catalog.ancestors(m)[0]));
       const name=idx.names.get(page.type)!;
       this.title(host,name,types[0],methods[0]);
-      const saved=idx.links.get(page.type)??[];
+      if(primary&&(primary.entry.kind==="trait"||idx.rust.info(primary)?.role==="trait")){
+        this.trait(host,primary);return;
+      }
+      if(impls.length){
+        for(const n of types)if(n.entry.kind==="struct")this.sourceRow(host,n);
+        for(const impl of impls)this.implementation(host,impl);
+      }
+      const saved=(idx.links.get(page.type)??[]).filter(link=>link.target.entry.kind!=="impl");
       if(saved.length)this.actions.group(host,"已保存的 Rust 关联",saved.length,body=>{
         for(const {target,kind,manual} of saved){
           const e=target.entry;
@@ -148,7 +221,7 @@ export class FocusPages{
           if(multiple)row.querySelector(".co-k-body")?.createSpan({cls:"co-k-context",text:location(n)});
         }),true);
       }
-      const children=types.flatMap(n=>idx.children.get(n)??[]).filter(n=>!idx.parents.has(n));
+      const children=types.filter(n=>!impls.includes(n)).flatMap(n=>idx.children.get(n)??[]).filter(n=>!idx.parents.has(n));
       this.group(host,"字段",children.filter(n=>nodeKind(n)==="field"),false,n=>shortName(n).replace(/^.*\./,""));
       const links=relationIndex([...types,...children],idx.graph.catalog);
       const related=new Set<Node>();
@@ -158,14 +231,15 @@ export class FocusPages{
       }
       this.group(host,"关联类型",[...related]);
       this.group(host,"其他成员",children.filter(n=>nodeKind(n)!=="field"));
-      if(types.length>1)this.actions.group(host,"其他定义位置",types.length-1,body=>{
-        for(const n of types.slice(1)){
+      const others=types.slice(1).filter(n=>!impls.includes(n)&&(!impls.length||n.entry.kind!=="struct"));
+      if(others.length)this.actions.group(host,"其他定义位置",others.length,body=>{
+        for(const n of others){
           const parts=idx.evidence.get(n)?.symbol.parts;
           const part=parts?.find(p=>p.ref.url===n.entry.ref.url);
           button(body,(part?.label??n.entry.title)+" · "+location(n),()=>this.actions.open(n));
         }
       },false);
-      this.notes(host,types);return;
+      this.notes(host,types.filter(n=>!impls.includes(n)));return;
     }
     const fn=idx.byId.get(page.node)!;
     this.title(host,shortName(fn),fn);
@@ -191,7 +265,7 @@ export class FocusPages{
     heading(host,ref.path+(n?" · L"+ref.start:"")+" · "+ref.sha.slice(0,8));
   }
   private notes(host:HTMLElement,nodes:Node[]){
-    const notes=nodes.flatMap(({entry:e})=>[e.note,accessDetail(e.detail),...[...e.lineNotes].map(([l,t])=>"L"+l+"  "+t)]).filter(Boolean);
+    const notes=nodes.flatMap(({entry:e})=>[e.note,scoped(e.kind)?proseEditor(e.detail).prose:accessDetail(e.detail),...[...e.lineNotes].map(([l,t])=>"L"+l+"  "+t)]).filter(Boolean);
     if(notes.length)this.actions.group(host,"分析与批注",notes.length,body=>{
       for(const text of notes)body.createDiv({cls:"co-k-note",text});
     },false);

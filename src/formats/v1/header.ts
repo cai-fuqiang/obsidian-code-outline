@@ -30,6 +30,7 @@ function canSegment(kind:Kind|undefined,ref:Ref){
 
 export function parseMetadata(body:string,ref?:Ref) {
   const {rawNote,tokens}=parts(body);
+  let rustInfo:Entry["rustInfo"];
   let rustMethod:string|undefined, fieldGroup:string|undefined, fieldType:string|undefined;
   let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
   const unknownMetadata:string[]=[];
@@ -48,6 +49,17 @@ export function parseMetadata(body:string,ref?:Ref) {
         }));
         if(!parsed.ranges||parsed.url!==ref.url||rangeText(parsed)!==value)throw Error();
         ref.ranges=parsed.ranges;
+      }catch{unsafeMetadata=true;}
+    } else if(key==="rust-part"){
+      try{
+        const data=JSON.parse(decodeURIComponent(value));
+        if(rustInfo||link||!ref||data.url!==ref.url||!["impl","trait"].includes(data.role)||
+           ![data.owner,data.header].every(v=>typeof v==="string"&&v&&!/[\r\n]/.test(v))||
+           !Array.isArray(data.excluded)||data.excluded.some((x:unknown)=>typeof x!=="string")||
+           !Array.isArray(data.bounds)||data.bounds.some((b:import("../../rust-class").RustBound)=>
+             typeof b.text!=="string"||!Number.isInteger(b.line)||b.line<ref.start||b.line>ref.end||
+             b.qualified!==undefined&&typeof b.qualified!=="string"))throw Error();
+        rustInfo=data;
       }catch{unsafeMetadata=true;}
     } else if(key==="rust-method"){
       try{
@@ -75,7 +87,8 @@ export function parseMetadata(body:string,ref?:Ref) {
     }
   }
   if(ref?.ranges&&!canSegment(kind,ref))unsafeMetadata=true;
-  return {kind,target,status,rustMethod,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
+  if(rustInfo&&rustInfo.role!==kind||(kind==="trait"||kind==="impl")&&ref&&!/\.rs$/i.test(ref.path))unsafeMetadata=true;
+  return {kind,target,status,rustInfo,rustMethod,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
 export function writeHeader(value:FormValue,id:string,indent:string,original?:string,current?:Entry) {
@@ -85,6 +98,12 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const style=value.style || kindStyle(value.kind);
   const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind)) ? styleMarker(style,true) : "";
   const type=typeMarker(value);
+  const part=value.rustInfo;
+  const scoped=value.kind==="trait"||value.kind==="impl";
+  if(scoped&&(!/\.rs$/i.test(value.ref.path)||part&&(part.url!==value.ref.url||part.role!==value.kind)))
+    throw Error("请重新核对 Rust 声明或实现的完整范围。");
+  const rust=scoped&&part?" <!-- co-rust-part "+encodeURIComponent(JSON.stringify(part)).replaceAll("-","%2D")+" -->":"";
+
   const ranges=value.ref.ranges;
   if(ranges){
     const normalized=segmentedRange(value.ref,ranges);
@@ -105,7 +124,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
     if(method&&(value.kind!=="function"||method.url!==value.ref.url||!method.peers.has(method.qualified)))
       throw Error("Rust 方法与拆分预览不符，请从 Class 重新选择。");
     const marker=method?" <!-- co-rust-method "+encodeURIComponent(method.qualified).replaceAll("-","%2D")+" -->":"";
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+marker+segments+" ^"+id;
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+marker+segments+rust+" ^"+id;
   }
   if(current.rustMethod&&current.ref.url!==value.ref.url)
     throw Error("请从 Class 重新选择 Rust 方法，不能直接改绑同行方法。");
@@ -134,6 +153,10 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   let body=value.note===current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0]||" ")+value.note : "";
   if (!keepStyle && !tokens.some(t=>t[1]==="style")) body+=custom;
   for(const [raw,key] of tokens) {
+    if(key==="rust-part"){
+      if(scoped)body+=part?rust:value.ref.url===current.ref.url&&value.kind===current.kind?raw:"";
+      continue;
+    }
     if(key==="rust-method"&&value.kind!=="function")continue;
     if(key==="ranges"&&rangeText(current.ref)!==rangeText(value.ref))body+=segments;
     else if(key==="type" && !keepType) body+=type;
@@ -146,6 +169,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
       if(token)body+=raw.slice(0,raw.indexOf("<"))+token;
     }else body+=raw;
   }
+  if(!current.rustInfo)body+=rust;
   if(!current.ref.ranges)body+=segments;
   if(changeType&&!current.fieldType)body+=datatype;
   if(changeGroup&&!current.fieldGroup)body+=marker;

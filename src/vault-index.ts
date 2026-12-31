@@ -1,3 +1,4 @@
+import {traitRecords,type TraitRecord} from "./trait-record";
 import {rangeText} from "./ranges";
 import {relationIndex} from "./relations";
 import {ReferenceCatalog} from "./reference-catalog";
@@ -32,8 +33,8 @@ export function indexedEntries(path:string,text:string):IndexedNode[]{
   });
 }
 export type IndexedFlow=NonNullable<LinkRecord["step"]>["flow"]&{path:string;steps:LinkRecord[]};
-export type IndexSnapshot = { flows?:IndexedFlow[]; requestedText?:string; nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
-type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
+export type IndexSnapshot = { traits?:TraitRecord[]; flows?:IndexedFlow[]; requestedText?:string; nodes:IndexedNode[]; failed:string[]; conflicts?:string[]; links?:LinkRecord[] };
+type CachedNote = { traits:TraitRecord[]; stamp:string; entries:IndexedNode[]; links:ReturnType<typeof scanLinks> };
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
 export function identicalRange(a:Ref,b:Ref) {
@@ -51,7 +52,7 @@ export function definitionTitle(e:Entry){
 export function identicalSource(a:Entry,b:Entry) {return identicalRange(a.ref,b.ref);}
 export function searchFields({path,entry,version}:IndexedNode){
   const decl=declaration(entry);
-  return [path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.rustMethod,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()];
+  return [path,version,decl&&"struct "+decl.qualified,entry.fieldGroup,entry.fieldType,entry.title,entry.rustInfo?.owner,entry.rustInfo?.header,entry.rustMethod,entry.note,entry.detail,entry.ref.repo,entry.ref.path,entry.ref.sha,entry.ref.url,entry.id,entry.kind||"",...entry.lineNotes.values()];
 }
 export function searchNodes(nodes:IndexedNode[],query:string,definitions=false) {
   const terms=norm(query.trim()).split(/\s+/).filter(Boolean);
@@ -109,9 +110,10 @@ export class VaultIndex {
     const scan=(path:string,text:string,stamp=""):CachedNote=>{
       if(path===requestedPath)result.requestedText=text;
       const entries=indexedEntries(path,text);
-      return {stamp,entries,links:scanLinks(text,path,entries.map(n=>n.entry))};
+      return {stamp,entries,traits:traitRecords(path,text),links:scanLinks(text,path,entries.map(n=>n.entry))};
     };
     const append=(note:CachedNote)=>{
+      if(note.traits.length)(result.traits??=[]).push(...note.traits);
       // Resolution and call diagnostics belong to this snapshot, not to the cache.
       for(const n of note.entries)result.nodes.push(n.entry.kind==="call"?{...n}:n);
       let current:IndexedFlow|undefined;
@@ -173,11 +175,13 @@ export class VaultIndex {
     }
     for(const [path,doc] of live)appendEditor(path,doc);
     const byKey=new Map(result.nodes.map(n=>[n.path+"#^"+n.entry.id,n]));
+    const aliases=new Set(result.traits?.filter(t=>!t.duplicate).map(t=>t.path+"#^"+t.id));
     const failed=new Set(result.failed);
     for(const l of links){
       const target=l.path?byKey.get(l.path+"#^"+l.id):undefined;
       if(l.step?.flow.conflict)l.error=l.step.flow.conflict;
       else if(l.path&&failed.has(l.path))l.error="读取失败";
+      else if(!target&&l.kind==="链接"&&aliases.has(l.path+"#^"+l.id))continue;
       else if(!target)l.error="目标缺失";
       else if(target.duplicateId)l.error="块 ID 重复";
       else if(l.kind==="调用点"&&!definitionNode(target.entry))l.error="目标不是函数定义";

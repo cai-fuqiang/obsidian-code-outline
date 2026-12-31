@@ -9,14 +9,14 @@ import type {FormValue} from "./modal";
 import type {DraftSeed,SavedDraft} from "./node-draft";
 import {classRange,contains,fileRange,rangeKey} from "./ranges";
 import {noteScope} from "./reading-state";
-import {methodEvidence,rustClasses,type ClassMember} from "./rust-class";
+import {methodEvidence,rustClasses,rustPart,rustSymbols,type ClassMember} from "./rust-class";
 import {parseRef,type SourceStore} from "./source";
 import {allocateId,applyText} from "./transfer";
 import {OutlineTree} from "./tree";
 import type {IndexedNode} from "./vault-index";
 
 type Route={edit:string}|{folder?:string;alias?:string;link:boolean;localNote:string};
-type Form=Pick<FormValue,"ref"|"title"|"note"|"detail"|"style"|"status"|"parentId"|"placement">;
+type Form=Pick<FormValue,"rustDetail"|"rustProof"|"newTraits"|"kind"|"rustInfo"|"ref"|"title"|"note"|"detail"|"style"|"status"|"parentId"|"placement">;
 export type ClassRecord={
   id:string;revision:string;path:string;exists:boolean;before:string;route:Route;
   form:Form;notes:[number,string][];members:string[];draft:SavedDraft;
@@ -52,7 +52,7 @@ export function classPersistence(app:App,cache:DraftCache,seed:DraftSeed,value:F
   group.set(identity,token);
   sessions.set(cache,group);
   const {ref,title,note,detail,style,status,parentId,placement}=value;
-  const form:Form={ref,title,note,detail,style:style&&{...style},status,parentId,placement};
+  const form:Form={rustDetail:value.rustDetail,rustProof:value.rustProof,newTraits:value.newTraits,kind:value.kind,rustInfo:value.rustInfo,ref,title,note,detail,style:style&&{...style},status,parentId,placement};
   const notes=[...value.lineNotes],members=value.classMembers!.map(memberKey);
   let digest:Promise<string>|undefined;
   return {
@@ -92,6 +92,11 @@ export function editClassSeed(tree:OutlineTree,path:string,id:string,value:FormV
 }
 
 function rebuild(r:ClassRecord,lines:string[],ref:Form["ref"]):FormValue{
+  if(r.form.kind==="trait"||r.form.kind==="impl"){
+    const info=rustPart(rustSymbols(lines,ref),ref,r.form.kind)?.info;
+    if(!info||JSON.stringify({...info,excluded:r.form.rustInfo?.excluded})!==JSON.stringify(r.form.rustInfo))
+      throw Error("声明、实现或导入已变化，请保留草稿并重新核对。");
+  }
   const owners=rustClasses(lines,fileRange(ref,1,lines.length)).map(g=>g.parts.filter(p=>contains(ref,p.ref)).flatMap(p=>p.members))
     .filter(group=>r.members.every(key=>group.filter(m=>memberKey(m)===key).length===1));
   if(owners.length!==1||!r.members.length||new Set(r.members).size!==r.members.length)
@@ -103,7 +108,7 @@ function rebuild(r:ClassRecord,lines:string[],ref:Form["ref"]):FormValue{
     return {...m,id:fresh(),fields:m.fields?.map(f=>({...f,id:fresh()}))};
   });
   const {title,note,detail,style,status,parentId,placement}=r.form;
-  return {title,note,detail,style,status,parentId,placement,ref,kind:"class",classMembers,lineNotes:new Map(r.notes)};
+  return {title,note,detail,style,status,parentId,placement,ref,rustDetail:r.form.rustDetail,rustProof:r.form.rustProof,newTraits:r.form.newTraits,kind:r.form.kind??"class",rustInfo:r.form.rustInfo,classMembers,lineNotes:new Map(r.notes)};
 }
 
 export async function resumeClass(app:App,store:SourceStore,service:ArchiveService,r:ClassRecord,open:(node:IndexedNode)=>void){
@@ -122,7 +127,7 @@ export async function resumeClass(app:App,store:SourceStore,service:ArchiveServi
   if(edit){
     const original=tree.byId.get(route.edit)?.entry;
     if(!original)throw Error("原节点已变化。");
-    seed=editClassSeed(tree,path,route.edit,{...value,detail:proseEditor(original.detail).merge(value.detail)});
+    seed=editClassSeed(tree,path,route.edit,{...value,detail:value.rustDetail??proseEditor(original.detail).merge(value.detail)});
   }else{
     const result=archiveEdit(plan!.analysis,value,{alias:route.alias});
     seed={path,exists:r.exists,before:tree.text,after:result.text,root:result.entry.id,blocks:{},manual:tree.manual};
@@ -133,11 +138,12 @@ export async function resumeClass(app:App,store:SourceStore,service:ArchiveServi
     warnings:!edit&&route.link?["原插入位置需要重新选择。归档成功后可重试插入引用。"]:[],
     write:async([patch])=>{
       session.check();
-      if(plan)saved=await service.saveClass(plan,seed.root!,patch);
+      if(plan)saved=await service.saveClass(plan,seed.root!,patch,undefined,value.rustProof);
       else{
         await service.saveReading(patch,async()=>{
           const fresh=await store.get(ref,false);
           if(fresh.length!==lines.length||fresh.some((line,i)=>line!==lines[i]))throw Error("源码已变化，请重新核对。");
+          await service.checkRust(path,new OutlineTree(patch.after).byId.get(seed.root!)!.entry,value.rustProof);
           session.check();
         });
         service.remember(path,patch.manual);

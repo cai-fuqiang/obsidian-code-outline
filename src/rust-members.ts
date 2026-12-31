@@ -11,7 +11,7 @@ export type Assessment={state:"verified"|"manual"|"conflict";kind:RustKind;reaso
 export type RustPin=Pick<Entry,"ref"|"title"|"kind"|"rustMethod">;
 export type Item={owner?:string;part?:RustPart;fn?:RustSymbol;issue?:string;complete?:Ref};
 export const rustType=(e:RustPin)=>e.kind==="class"||e.kind==="struct";
-export const rustNode=(e:RustPin)=>/\.rs$/i.test(e.ref.path)&&(rustType(e)||e.kind==="function");
+export const rustNode=(e:RustPin)=>/\.rs$/i.test(e.ref.path)&&(rustType(e)||e.kind==="trait"||e.kind==="impl"||e.kind==="function");
 export const role=(part:RustPart):RustKind=>part.role==="impl"?part.trait?"RustTrait实现":"Rust固有实现":
   part.role==="trait"?"RustTrait声明":"Rust类型定义";
 export const describe=(node:Node)=>node.entry.title+" · "+node.entry.ref.path+" "+label(node.entry.ref)+" · "+node.path+"#^"+node.entry.id;
@@ -72,6 +72,8 @@ export function assessRust(from:RustPin,to:RustPin,a:Item,b:Item,requested?:Rust
   const reject=(reason:string):Assessment=>({state:"conflict",kind,reason});
   const manual=(reason:string):Assessment=>({state:"manual",kind,reason});
   const ok=(reason:string):Assessment=>({state:"verified",kind,reason});
+  if(["trait","impl"].includes(from.kind??"")||["trait","impl"].includes(to.kind??"")||
+     kind==="Rust父Trait"||kind==="Rust实现所属类型")return reject("请从具体 Trait 或 Impl 节点编辑归属。");
   if(!rustNode(type)||!rustNode(member)||!rustType(type))return reject("请先转换为 Rust 类型、实现或方法");
   if(type.ref.repo.toLowerCase()!==member.ref.repo.toLowerCase()||type.ref.sha!==member.ref.sha)
     return reject("仓库或提交不同，不能建立归属");
@@ -113,7 +115,8 @@ export function checkedLinks(source:Node,picks:MemberPick[],nodes:Node[],catalog
     !picks.some(p=>p.prior?.raw===e.record.raw&&nodeKey(e.source)===nodeKey(source)));
   const owners=new Map<string,string>(),pairs=new Set<string>();
   const add=(s:Node,t:Node,kind:string,validate:boolean)=>{
-    const [owner,member]=kind==="Rust所属类型"?[t,s]:[s,t];
+    if(kind==="Rust父Trait")return;
+    const [owner,member]=kind==="Rust所属类型"||kind==="Rust实现所属类型"?[t,s]:[s,t];
     const key=nodeKey(member),id=nodeKey(owner),pair=JSON.stringify([id,key]);
     if(validate&&pairs.has(pair))throw Error("已有关联，请复用原节点或解除后重试。");
     pairs.add(pair);

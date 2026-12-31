@@ -185,3 +185,15 @@ test("F6-R1 closing or changing search before results arrive drops the stale bat
   release(["impl Vm {fn save_vm(){}}"]);await pending;
   assert(!form.isConnected);assert.equal(v.state.doc.toString(),note);assert(!undo(v));
 });
+
+test("the existing Class scan matches receivers only, not all implementors of a Trait",async t=>{
+  const {p}=setup(t);
+  mockGitHub(t,require("./fixtures/rust-hierarchy.cjs"));
+  async function scan(path,name){
+    const plan=await api.rustClassPlan(p.store,api.parseRef(url(path,1)),name);
+    await plan.more(()=>true,()=>{});
+    return plan.results.map(h=>h.label);
+  }
+  assert.ok((await scan("src/virt.rs","crate::virt::VirtSandbox")).includes("impl Sandbox for VirtSandbox"));
+  assert.deepEqual(await scan("src/api.rs","crate::api::Sandbox"),[]);
+});

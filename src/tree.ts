@@ -1,3 +1,4 @@
+import {pendingTrait} from "./trait-record";
 import {analysisNode,verifyOwnership,type OwnershipCheck} from "./ownership";
 import {declaration} from "./declarations";
 import { blockIdLines, nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
@@ -120,7 +121,7 @@ export class OutlineTree {
     const added=new Map<string,string>();
     if(!value?.classMembers?.length)return added;
     const root=next.byId.get(id)?.entry;
-    if(!root||root.kind!=="class"||rangeKey(root.ref)!==rangeKey(value.ref)||root.unsafeMetadata||!/\.rs$/i.test(root.ref.path))
+    if(!root||root.kind!==value.kind||!["class","trait","impl"].includes(root.kind??"")||rangeKey(root.ref)!==rangeKey(value.ref)||root.unsafeMetadata||!/\.rs$/i.test(root.ref.path))
       throw Error("请重新核对 Rust class 的源码范围。");
     const check=(childId:string,parentId:string,ref:Entry["ref"])=>{
       const child=next.byId.get(childId);
@@ -402,7 +403,7 @@ export class OutlineTree {
     this.writable(n);
     this.checkBoundary(n);
     const e = n.entry;
-    if(e.kind&&["function","class","global","macro","struct"].includes(e.kind))throw Error("完整定义不能拆分，请在其内部新建逻辑块。");
+    if(e.kind&&["function","class","trait","impl","global","macro","struct"].includes(e.kind))throw Error("完整定义不能拆分，请在其内部新建逻辑块。");
     const parts = sections(e.ref,draft.ref).map(ref => ({
       ref, id:ref.url === draft.ref.url ? e.id : allocate(), children:[] as string[],
     }));
@@ -434,6 +435,13 @@ export class OutlineTree {
   }
 
   edit(n: Node, value: FormValue): Change[] {
+    const changes=this.editNode(n,value);
+    if(value.kind==="trait"||value.kind==="impl")for(const name of value.newTraits??[]){
+      changes.push({from:this.text.length,to:this.text.length,insert:"\n\n"+pendingTrait(name,n.entry.id,value.ref.url,value.kind)});
+    }
+    return changes;
+  }
+  private editNode(n: Node, value: FormValue): Change[] {
     this.writable(n);
     const parent = this.target(value.parentId), e = n.entry;
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");

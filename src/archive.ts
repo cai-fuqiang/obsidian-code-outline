@@ -1,5 +1,6 @@
 import {definitionName} from "./symbols";
-import {ambiguousRustRange,methodEvidence,rustSymbols,type RustSymbol} from "./rust-class";
+import {pendingTrait} from "./trait-record";
+import {ambiguousRustRange,methodEvidence,rustPart,rustSymbols,type RustSymbol} from "./rust-class";
 import {legacyRustName} from "./rust-titles";
 import {hasControlCharacter} from "./text-validation";
 import {blockIdLines,nodeText, type Entry} from "./formats";
@@ -125,7 +126,8 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     !scan?.pairs.some(pair=>pair.open.line<ref.start&&pair.close.line>=ref.start)?definitionName("global",selected):undefined;
   const symbol:Kind|undefined=ref.ranges?undefined:macro?"macro":globalName?"global":undefined;
   const classOwners=fn&&!functions.length?rustFunctions.filter(m=>m.owner&&identicalRange(m.ref,fn.ref))
-    .flatMap(m=>roots.filter(e=>e.kind==="class"&&contains(e.ref,fn.ref)&&e.title===m.owner)):[];
+    .flatMap(m=>roots.filter(e=>e.kind==="class"&&contains(e.ref,fn.ref)&&e.title===m.owner||
+      (e.kind==="trait"||e.kind==="impl")&&e.kind===m.part?.role&&m.part.ref.url===e.ref.url)):[];
   const sameRange=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)&&
     (!fn||n.entry.kind==="function"||functions.includes(owner(n)!))).map(n=>n.entry);
   const candidates=roots.filter(e=>e.kind==="function" && e.ref.repo===ref.repo && e.ref.path===ref.path &&
@@ -166,8 +168,15 @@ export function matchDeclaration(a:Analysis,d:Declaration) {
 
 export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const {tree,parents,inbox,declarations}=a;
-  if(a.rustAmbiguous&&value.kind!=="class")throw Error("该范围无法唯一确定 Rust 方法，请从 Class 选择成员。");
-  if(!choice.inbox&&a.rustConflict)throw Error("同一范围有不同限定名，请核对方法归属。");
+  const container=value.kind==="class"||value.kind==="trait"||value.kind==="impl";
+  if(value.kind==="trait"||value.kind==="impl"){
+    const part=a.lines&&rustPart(rustSymbols(a.lines,value.ref),value.ref,value.kind);
+    if(!part?.info||choice.inbox||value.classMembers?.some(m=>!part.members.some(c=>c.ref.url===m.ref.url&&c.title===m.title&&c.kind===m.kind)))
+      throw Error("请选择唯一且完整的 Rust Trait 声明或 Impl 实现。");
+    value={...value,rustInfo:{...part.info,excluded:value.rustInfo?.excluded??[]},title:value.title||part.info.header};
+  }
+  if(a.rustAmbiguous&&!container)throw Error("该范围无法唯一确定 Rust 方法，请从 Class 选择成员。");
+  if(!container&&!choice.inbox&&a.rustConflict)throw Error("同一范围有不同限定名，请核对方法归属。");
   for(const member of value.classMembers||[]){
     const peers=a.rustMethods.get(member.ref.url);
     if(member.kind==="function"&&(peers||member.method)&&
@@ -177,7 +186,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       (member.kind==="function"?!member.method||!n.entry.rustMethod||n.entry.rustMethod===member.method.qualified:n.entry.title===member.title)))
       throw Error("成员已有分析，请取消勾选或按所属 Class 整理："+member.title);
   }
-  const fn=choice.inbox||value.kind==="class"?undefined:a.fn;
+  const fn=choice.inbox||container?undefined:a.fn;
   if(a.symbol&&!value.kind&&!choice.inbox)value={...value,kind:a.symbol,title:value.title||a.title,style:kindStyle(a.symbol)};
   const kind=choice.inbox?"block":fn&&identicalRange(fn.ref,a.ref)?"function":value.kind||a.kind;
   const exact=a.sameRange.filter(e=>e.kind===kind);
@@ -197,7 +206,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   if(!choice.inbox&&choice.parent&&!parents.some(p=>p.id===choice.parent))
     throw Error("父节点已变化，请重新选择。");
   const parent=choice.inbox?undefined:parents.find(p=>p.id===choice.parent)||(!a.ambiguous?parents[0]:undefined);
-  if(!d&&!existing&&!choice.inbox&&value.kind!=="class"&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
+  if(!d&&!existing&&!choice.inbox&&!container&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
   let expected=d?"":parent?.id||"";
   if(value.fields?.length){
     if(!d||d.field)throw Error("请先选择数据结构。");
@@ -207,7 +216,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       names.add(field.field);
     }
   }
-  if(existing&&value.kind==="class"&&(value.classMembers?.length||existing.kind!=="class"))
+  if(existing&&container&&(value.classMembers?.length||existing.kind!=="class"))
     throw Error("该范围已有记录。请在原节点中编辑拆分。");
   if(existing) {
     if(value.note||value.detail||value.lineNotes.size||value.status||value.fields?.length) {
@@ -247,11 +256,13 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
-  } else if(!choice.inbox && (value.kind==="class"||!fn&&(value.kind==="macro"||value.kind==="global"))){
+  } else if(!choice.inbox && (container||!fn&&(value.kind==="macro"||value.kind==="global"))){
 
     expected="";
     const title=value.title||a.title;
-    const content=nodeText({...value,title},id,"").replace(" ^"+id," <!-- co-archive symbol --> ^"+id);
+    let content=nodeText({...value,title},id,"").replace(" ^"+id," <!-- co-archive symbol --> ^"+id);
+    if(value.kind==="trait"||value.kind==="impl")for(const name of value.newTraits??[])
+      content+="\n\n"+pendingTrait(name,id,ref.url,value.kind);
     const {change}=tree.insertSubtree(content,"",title+" · "+(choice.alias?.trim()||ref.sha.slice(0,8)));
     if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
     changes=[change];added=1;

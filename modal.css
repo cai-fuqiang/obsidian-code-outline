@@ -574,3 +574,21 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-draft-box .co-round-card{display:flex;flex-direction:column;gap:.55em}
 .co-draft-box .co-round-card>.co-round-bar:last-child{justify-content:flex-end}
 .co-draft-box .co-round-card summary{cursor:pointer;color:var(--text-muted)}
+
+.co-rust-picker {display:grid;gap:.6em;min-width:0;padding:.8em;background:var(--co-sub);border-radius:8px;overflow-wrap:anywhere}
+.co-rust-picker strong {font-size:var(--font-ui-small)}
+.co-rust-picker summary,.co-rust-search summary {cursor:pointer;color:var(--text-accent)}
+.co-rust-picker input:not([type=checkbox]),.co-rust-search input,.co-trait-modal > :is(input,textarea,select) {width:100%;min-width:0}
+.co-rust-picker details input,.co-rust-search input {margin:.45em 0}
+.co-rust-picker button {justify-self:start}
+.co-modal label.co-rust-match,.co-rust-pick {display:flex;flex-direction:row;align-items:baseline;gap:.55em;margin:0;font-weight:400;font-size:var(--font-ui-small)}
+.co-rust-pick span,.co-rust-match span {flex:1;min-width:0;overflow-wrap:anywhere}
+.co-rust-members > * {flex-shrink:0}
+.co-rust-members {overflow-y:auto}
+.co-trait-modal > textarea {min-height:7em;resize:vertical}
+.co-trait-actions {display:flex;gap:.5em;justify-content:flex-end}
+.co-trait-preview {display:grid;gap:.5em;overflow-wrap:anywhere}
+.co-trait-record {display:flex;align-items:baseline;gap:.6em;flex-wrap:wrap;padding:.45em .8em;border-inline-start:3px solid var(--color-purple);background:var(--background-secondary)}
+.co-trait-record button {white-space:normal;overflow-wrap:anywhere;height:auto;min-height:2em}
+.co-trait-record > span {color:var(--text-muted);font-size:var(--font-ui-small)}
+.co-trait-record details {width:100%;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -1,4 +1,5 @@
 import type {EditorView} from "@codemirror/view";
+import {HierarchyModal} from "./trait-modal";
 import {Notice} from "obsidian";
 import type Plugin from "./main";
 import {CodeOutlineModal} from "./modal-base";
@@ -13,7 +14,7 @@ import {rustClasses} from "./rust-class";
 import {sameIndexedTarget,type IndexedNode as Node} from "./vault-index";
 import {assessRust,checkedLinks,describe,role,rustEdges,rustInspect,rustNode,rustType,type MemberPick,type RustPin} from "./rust-members";
 
-type Host=Pick<Plugin,"app"|"store"|"index"|"tree"|"writes"|"library"|"openIndexed"|"archiveOnly">;
+type Host=Pick<Plugin,"app"|"archives"|"store"|"index"|"tree"|"writes"|"library"|"openIndexed"|"archiveOnly">;
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 export class RustMembersModal extends CodeOutlineModal{
@@ -25,6 +26,9 @@ export class RustMembersModal extends CodeOutlineModal{
   constructor(private ctx:Host,private view:EditorView,private source:Node,private initial?:Ref){super(ctx.app);}
   onClose(){this.live=false;this.contentEl.empty();}
   onOpen(){
+    if(this.source.entry.kind==="trait"||this.source.entry.kind==="impl"){
+      this.close();new HierarchyModal(this.ctx,this.source).open();return;
+    }
     this.live=true;
     this.contentEl.addClass("co-modal","co-rust-members");
     this.contentEl.createEl("h2",{text:"Rust 成员与归属 · "+this.source.entry.title});
@@ -89,7 +93,7 @@ export class RustMembersModal extends CodeOutlineModal{
     const own=edges.filter(r=>r.source===source);
     const linked=new Set(edges.flatMap(r=>!r.target||r.error?[]:r.source===source?[nodeKey(r.target)]:
       r.target===source&&[r.source.entry.kind,e.kind].includes("function")?[nodeKey(r.source)]:[]));
-    const allowed=(n:Node)=>n!==source&&!n.shared&&!n.duplicateId&&!n.entry.unsafeMetadata&&rustNode(n.entry)&&
+    const allowed=(n:Node)=>n!==source&&!n.shared&&!n.duplicateId&&!n.entry.unsafeMetadata&&rustNode(n.entry)&&n.entry.kind!=="trait"&&n.entry.kind!=="impl"&&
       (!reverse||rustType(n.entry))&&n.entry.ref.sha===e.ref.sha&&n.entry.ref.repo.toLowerCase()===e.ref.repo.toLowerCase();
     const candidates=nodes.filter(allowed);
     const tools=root.createDiv("co-rust-tools");
@@ -97,7 +101,7 @@ export class RustMembersModal extends CodeOutlineModal{
       placeholder:"标题、文件名、块引用、L20–36 或永久链接"}});
     const kind=tools.createEl("select",{attr:{"aria-label":"关系类型"}});
     kind.createEl("option",{text:"自动识别关系"}).value="";
-    for(const k of rustKinds)if(k!=="Rust所属类型")kind.createEl("option",{text:k}).value=k;
+    for(const k of rustKinds)if(k!=="Rust所属类型"&&k!=="Rust父Trait"&&k!=="Rust实现所属类型")kind.createEl("option",{text:k}).value=k;
     kind.hidden=reverse;
     const selected=()=>kind.value as RustKind||undefined;
     const list=root.createDiv("co-rust-candidates"),review=root.createDiv("co-rust-review");

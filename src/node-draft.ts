@@ -120,7 +120,7 @@ export class NodeDraft {
   typeChoices(id:string):readonly string[]{
     const n=this.node(id),e=n.entry;
     if(!this.editable(id)||this.disabled(n)||this.before.byId.has(id)||this.seed.restricted||
-      id===this.seed.root||n.parent?.entry.kind==="class"||e.rustMethod||declaration(e)||e.target||
+      id===this.seed.root||["class","trait","impl"].includes(n.parent?.entry.kind??"")||e.rustMethod||declaration(e)||e.target||
       e.unknownMetadata.some(m=>m!=="<!-- co-group "+groupId(e)+" -->"&&m!=="<!-- co-inbox pending -->")||
       this.state.ops.some(op=>op.type==="kind"&&op.wrapper===id))return [];
     if(pending(e))return fragments;
@@ -220,7 +220,7 @@ export class NodeDraft {
       if(!move.cross&&parent!==n.parent)throw Error("跨层级请按住 Shift。");
     }
     if(parent!==n.parent){
-      if(n.parent?.entry.kind==="class"||declaration(n.entry)||!parent)throw Error("请保留原定义或声明归属。");
+      if(["class","trait","impl"].includes(n.parent?.entry.kind??"")||declaration(n.entry)||!parent)throw Error("请保留原定义或声明归属。");
       if(this.disabled(parent)&&!this.before.byId.has(parent.entry.id))throw Error("请先启用目标父节点。");
       if(!contains(parent.entry.ref,n.entry.ref))throw Error("父节点必须包含选区，且文件和提交相同。");
       verifyPlacement(n.entry,parent,{original:n});
@@ -399,7 +399,7 @@ export class NodeDraft {
     expected.forEach((e,i)=>{
       const n=next.nodes[i],a=n.entry;
       if(a.id!==e.id||parentId(n)!==parentId(this.node(e.id))||a.title!==e.title||rangeKey(a.ref)!==rangeKey(e.ref)||
-        a.kind!==e.kind||a.target!==e.target||a.status!==e.status||a.rustMethod!==e.rustMethod||a.note!==e.note||
+        a.kind!==e.kind||a.target!==e.target||a.status!==e.status||JSON.stringify(a.rustInfo)!==JSON.stringify(e.rustInfo)||a.rustMethod!==e.rustMethod||a.note!==e.note||
         a.style.color!==e.style.color||a.style.icon!==e.style.icon||a.detail!==e.detail||!sameNotes(a.lineNotes,e.lineNotes)||
         a.fieldType!==e.fieldType||a.fieldGroup!==e.fieldGroup||a.unsafeMetadata!==e.unsafeMetadata||
         JSON.stringify(a.unknownMetadata)!==JSON.stringify(e.unknownMetadata))throw Error("无法完整保留节点 · "+e.title+" "+label(e.ref));

@@ -1,3 +1,4 @@
+import {traitExtension} from "../trait-widget";
 import { EditorView } from "@codemirror/view";
 import { editorLivePreviewField } from "obsidian";
 import { literalLines, outlineExtension } from "../outline";
@@ -6,7 +7,7 @@ import { parseRef } from "../source";
 import type CodeOutlinePlugin from "../main";
 
 type Context = Pick<CodeOutlinePlugin,
-  "add" | "app" | "basket" | "edit" | "favorite" | "fieldAccess" |
+  "add" | "index" | "archives" | "openIndexed" | "archiveOnly" | "app" | "basket" | "edit" | "favorite" | "fieldAccess" |
   "fields" | "forms" | "library" | "linkDefinition" | "nodes" | "noteRevision" |
   "openBasket" | "orders" | "read" | "reader" | "reading" | "references" |
   "refs" | "registerEditorExtension" | "registerMarkdownPostProcessor" | "relations" | "remove" | "store">;
@@ -14,6 +15,7 @@ type Context = Pick<CodeOutlinePlugin,
 export function registerEditor(ctx: Context) {
   ctx.registerEditorExtension([
     ctx.refs.extension(),
+    traitExtension(ctx),
     outlineExtension(ctx.store, (entry, view) => ctx.edit(view, entry), (view, after, top, separate) => ctx.add(view, after, undefined, top ? "" : undefined, separate),
       (entry, view) => ctx.remove(view, entry),
       (entry,view,line,text) => ctx.forms.annotate(view,entry,line,text), ctx.app,
