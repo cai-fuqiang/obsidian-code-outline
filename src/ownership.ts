@@ -1,6 +1,6 @@
 import {declaration,hasDeclaration} from "./declarations";
 import type {Entry} from "./formats";
-import {contains,label} from "./ranges";
+import {contains,label,rangeKey,rangeText,includesLine} from "./ranges";
 import type {Ref} from "./source";
 import type {OutlineTree} from "./tree";
 
@@ -36,7 +36,7 @@ type PlacementCheck={original?:Node;verifiedMembers?:boolean;transfer?:boolean};
 function definitionKey({entry:e,parent}:Node){
   const d=declaration(e),r=e.ref;
   if(!d&&!["function","class","struct","macro","global"].includes(e.kind||""))return;
-  return JSON.stringify([r.repo.toLowerCase(),r.path,r.sha,r.start,r.end,e.kind,d?.qualified,d?.field?parent?.entry.id:undefined]);
+  return JSON.stringify([r.repo.toLowerCase(),r.path,r.sha,r.start,r.end,rangeText(r),e.kind,d?.qualified,d?.field?parent?.entry.id:undefined]);
 }
 
 function functionOwner(parent?:Node){
@@ -88,10 +88,10 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
     const {entry,parent}=node,old=before.byId.get(entry.id);
     if(old&&old.entry.rustMethod!==entry.rustMethod&&entry.kind==="function")
       throw Error("Rust 方法来源已变化，请从 Class 重新选择。");
-    if(!old||old.parent?.entry.id!==parent?.entry.id||old.entry.ref.url!==entry.ref.url||
+    if(!old||old.parent?.entry.id!==parent?.entry.id||rangeKey(old.entry.ref)!==rangeKey(entry.ref)||
        old.entry.kind!==entry.kind||old.parent?.entry.kind!==parent?.entry.kind||
        (parent&&changed.has(parent)&&functionOwner(old.parent)?.id!==functionOwner(parent)?.id)||
-       (old.parent&&old.parent.entry.ref.url!==parent?.entry.ref.url&&contains(old.parent.entry.ref,old.entry.ref))||definitionReference(old.entry)!==definitionReference(entry))
+       (old.parent&&(!parent||rangeKey(old.parent.entry.ref)!==rangeKey(parent.entry.ref))&&contains(old.parent.entry.ref,old.entry.ref))||definitionReference(old.entry)!==definitionReference(entry))
       changed.add(node);
   }
   if(changed.size){
@@ -118,9 +118,9 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
       const old=before.byId.get(n.entry.id);
       if(old&&old.entry.ref.sha!==n.entry.ref.sha)
         throw Error("请通过版本复制或迁移切换提交。");
-      if(old&&old.entry.ref.url!==n.entry.ref.url){
+      if(old&&rangeKey(old.entry.ref)!==rangeKey(n.entry.ref)){
         for(const [line,note] of old.entry.lineNotes){
-          if(line>=n.entry.ref.start&&line<=n.entry.ref.end)continue;
+          if(includesLine(n.entry.ref,line))continue;
           // A split may carry this annotation to a newly created sibling.
           if(!next.nodes.some(s=>!before.byId.has(s.entry.id)&&s.parent===n.parent&&
              contains(old.entry.ref,s.entry.ref)&&s.entry.lineNotes.get(line)===note))
@@ -153,7 +153,7 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
         verifiedMembers:verifiedMembers||!!carried&&parent?.entry.kind==="class"});
     }
     if(!hasDeclaration(entry))continue;
-    if(old&&old.parent?.entry.id===parent?.entry.id&&old.entry.ref.url===entry.ref.url&&
+    if(old&&old.parent?.entry.id===parent?.entry.id&&rangeKey(old.entry.ref)===rangeKey(entry.ref)&&
       old.parent?.entry.ref.url===parent?.entry.ref.url&&
       before.text.slice(old.entry.from,old.entry.to)===next.text.slice(entry.from,entry.to))continue;
     const d=declaration(entry);

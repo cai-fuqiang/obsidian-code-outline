@@ -14,7 +14,7 @@ import { styleStatus, statusLabel } from "./analysis-state";
 import { OrderControls, orderChanged } from "./order";
 import { noteScope } from "./reading-state";
 import { loadFolds, saveFolds, sectionFolds } from "./folds";
-import {editorRange, label, expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
+import {editorRange, label, rangeKey, expanded, descendants, LinkedEntry, RangeDraft } from "./ranges";
 import { sameNotes } from "./annotations";
 import { EditorState, Extension, Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
@@ -160,7 +160,7 @@ export function outlineExtension(
         this.groupTitle===other.groupTitle && this.groupClosed===other.groupClosed &&
         this.scope === other.scope && this.inlineOnly === other.inlineOnly && this.children.length === other.children.length && this.children.every((entry,i) => {
         const prior = other.children[i];
-        return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && entry.ref.url === prior.ref.url &&
+        return this.collapsed.has(entry.id)===other.collapsed.has(entry.id) && entry.kind===prior.kind && entry.target===prior.target && entry.id === prior.id && entry.from === prior.from && rangeKey(entry.ref) === rangeKey(prior.ref) &&
           sameDefinition(entry.definition,prior.definition) && entry.path === prior.path && entry.rangePath===prior.rangePath && entry.ancestors.every((id,k)=>id===prior.ancestors[k]) &&
           entry.fieldType===prior.fieldType && entry.note === prior.note && entry.detail===prior.detail && entry.status===prior.status && sameNotes(entry.lineNotes,prior.lineNotes) &&
           entry.style.color === prior.style.color && entry.style.icon === prior.style.icon;
@@ -171,7 +171,7 @@ export function outlineExtension(
         this.row.entry.from === other.row.entry.from && this.row.entry.to === other.row.entry.to &&
         this.row.entry.fieldType===other.row.entry.fieldType && this.row.entry.title === other.row.entry.title && this.row.entry.note === other.row.entry.note &&
         sameNotes(this.row.entry.lineNotes,other.row.entry.lineNotes) &&
-        this.row.entry.detail === other.row.entry.detail && this.row.entry.ref.url === other.row.entry.ref.url &&
+        this.row.entry.detail === other.row.entry.detail && rangeKey(this.row.entry.ref) === rangeKey(other.row.entry.ref) &&
         this.row.depth === other.row.depth && this.row.hasChildren === other.row.hasChildren &&
         this.sourceOpen === other.sourceOpen && this.treeClosed === other.treeClosed;
     }
@@ -366,7 +366,7 @@ export function outlineExtension(
       setIcon(sourceButton, "code-xml");
       sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
       const link = actions.createEl("a", {
-        cls: "co-ref", text: entry.ref.start === entry.ref.end ? `L${entry.ref.start}` : `L${entry.ref.start}–${entry.ref.end}`,
+        cls: "co-ref", text: entry.ref.ranges?entry.ref.ranges.length+" 段":label(entry.ref),
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" },
       });
       setIcon(link.createSpan(), "arrow-up-right");
@@ -374,6 +374,7 @@ export function outlineExtension(
         link.title="在编辑器中打开";
         link.onclick=e=>{e.preventDefault();store.openEditor?.(editorRange(entry));};
       }
+      if(entry.ref.ranges)link.title=label(entry.ref)+" · "+link.title+"（连续范围）";
       link.addEventListener("click", e => e.stopPropagation());
       const call=site??(entry.kind==="call"?entry:undefined);
       if(call&&definition){
@@ -406,7 +407,7 @@ export function outlineExtension(
         const saved=positions.get(view)||new Map<string,()=>PreviewPosition>();
         positions.set(view,saved);
         const sections=sectionFolds(this.scope,entry,this.children);
-        const key=this.scope+"@"+entry.id+"@"+entry.ref.url;
+        const key=this.scope+"@"+entry.id+"@"+rangeKey(entry.ref);
         const position=saved.get(key)?.() ?? {
           top:0,left:0,before:0,after:0,contextOpen:false,folded:sections.load(),
         };

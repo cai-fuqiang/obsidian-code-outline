@@ -1,3 +1,4 @@
+import {includesLine,mergedRanges} from "./ranges";
 import {statusLabel} from "./analysis-state";
 import {kinds} from "./kinds";
 import {declaration} from "./declarations";
@@ -11,20 +12,14 @@ import type {IndexedNode} from "./vault-index";
 export type Segment={start:number;lines:string[]};
 export type Source={sourceId:string;repo:string;sha:string;path:string;segments:Segment[]};
 export type Evidence={line:number;kind:string;label:string;note:string;target?:string;url?:string};
-export type Analysis={nodeId:string;sourceId:string;start:number;end:number;title:string;kind:string;status:string;
+export type Analysis={ranges?:Ref["ranges"];nodeId:string;sourceId:string;start:number;end:number;title:string;kind:string;status:string;
   note:string;detail:string;field:string;lines:[number,string][];evidence:Evidence[];call?:string;url?:string};
 export type Step={stepId:string;nodeId:string;depth:number;context:string;via?:string;objects:string[]};
 export type Article={version:1;shareId:string;title:string;intro:string;scene:string;nodes:Analysis[];steps:Step[];sources:Source[]};
 export type Preview={article:Article;warnings:string[];external:number;local:string[]};
 const sourceKey=(r:Ref)=>JSON.stringify([r.repo.toLowerCase(),r.sha,r.path]);
 export function union(refs:Ref[]){
-  const ranges:{start:number;end:number}[]=[];
-  for(const {start,end} of [...refs].sort((a,b)=>a.start-b.start)){
-    const last=ranges.at(-1);
-    if(last&&start<=last.end+1)last.end=Math.max(end,last.end);
-    else ranges.push({start,end});
-  }
-  return ranges;
+  return mergedRanges(refs.flatMap(r=>r.ranges??[r]),true);
 }
 
 // Host paths, credentials and private coordinates should never reach a renderer.
@@ -107,11 +102,11 @@ export async function generate(selection:Selection,meta:{title:string;intro:stri
     }
     const lines:[number,string][]=[];
     for(const [line,note] of e.lineNotes){
-      if(line<r.start||line>r.end)throw Error(e.title+" 行批注越界，请核对。");
+      if(!includesLine(r,line))throw Error(e.title+" 行批注越界，请核对。");
       lines.push([line,clean(note)]);
     }
     article.nodes.push({nodeId:id(key)!,sourceId:identify(registry.sources,k),title:clean(e.title),note:clean(e.note),
-      detail:clean(proseEditor(e.detail).prose),start:r.start,end:r.end,kind:e.kind?kinds[e.kind].label:"普通节点",
+      detail:clean(proseEditor(e.detail).prose),start:r.start,end:r.end,ranges:r.ranges,kind:e.kind?kinds[e.kind].label:"普通节点",
       status:statusLabel(e.status),field:clean([declaration(e)?.qualified,e.fieldType,e.fieldGroup].filter(Boolean).join(" · ")),
       evidence,lines,call:e.target?target(catalog.definition(node))??"":undefined,url:r.repo.startsWith("local:")?undefined:guard(r.url,e.title)});
   }

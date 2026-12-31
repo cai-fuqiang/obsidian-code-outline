@@ -25,6 +25,7 @@
   overflow:auto; max-height:40vh; font:.88em/1.5 var(--co-mono); tab-size:3; padding:.38em 0;
   user-select:text; color:var(--co-fg); background:var(--co-sub); font-variant-ligatures:none;
 }
+.co-preview .co-preview-part {position:sticky;left:0;width:fit-content;padding:.3em .9em;margin:.4em 0;color:var(--text-accent);background:var(--background-secondary);border-radius:5px;font-size:.9em}
 .co-preview .co-preview-row {display:flex;white-space:pre;min-width:max-content;padding-right:1em;line-height:1.5}
 .co-preview .co-preview-row:not(.co-preview-selected) {opacity:.64}
 .co-preview .co-preview-row:hover {background:var(--co-hover);opacity:1}

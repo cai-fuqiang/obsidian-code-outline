@@ -225,10 +225,10 @@ export function inlineDefinition(options:Options,host:HTMLElement,controls:HTMLE
             const pre=source.createEl("pre",{text:"正在读取源码…"});
             void store.get(e.ref,false).then(lines=>{
               if(e.ref.end>lines.length)throw Error("定义超出源码范围");
-              pre.textContent=lines.slice(e.ref.start-1,e.ref.end).map((line,i)=>{
-                const n=e.ref.start+i,note=e.lineNotes.get(n);
+              pre.textContent=(e.ref.ranges??[e.ref]).flatMap(r=>lines.slice(r.start-1,r.end).map((line,i)=>{
+                const n=r.start+i,note=e.lineNotes.get(n);
                 return n+"  "+line+(note?"  💬 "+note:"");
-              }).join("\n");
+              })).join("\n");
             }).catch(error=>{pre.textContent=String(error);});
             return;
           }

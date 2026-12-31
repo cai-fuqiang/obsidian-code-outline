@@ -176,7 +176,7 @@ export class ArchiveService {
         !fresh.analysis.lines||!analysis.lines||fresh.analysis.lines.length!==analysis.lines.length||
         fresh.analysis.lines.some((l,i)=>l!==analysis.lines![i]))throw Error("源码或目标笔记已变化，请返回并刷新预览。");
       const entry=archiveTree(result.after).byId.get(root)?.entry;
-      if(!entry||entry.kind!=="class"||entry.ref.url!==analysis.ref.url)throw Error("请重新核对 Class。");
+      if(!entry||entry.kind!=="class"||!identicalRange(entry.ref,analysis.ref))throw Error("请重新核对 Class。");
       await this.commit(path,plan.exists,result.before,{text:result.after,changes:[{from:0,to:result.before.length,insert:result.after}]});
       this.remember(path,result.manual);
       if(plan.folder&&!plan.paths.length)this.pref(analysis.ref.repo.toLowerCase(),plan.folder);

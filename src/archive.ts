@@ -6,7 +6,7 @@ import {blockIdLines,nodeText, type Entry} from "./formats";
 import {kindStyle,qualifiedLink, type Kind} from "./kinds";
 import type {FormValue} from "./modal";
 import {contains,fileRange,label,sameFile} from "./ranges";
-import {suggestTitle,type Ref} from "./source";
+import {snippet,suggestTitle,type Ref} from "./source";
 import {scanC,scanSource,supportsStructure} from "./structure";
 import {allocateId,applyText,type TextChange} from "./transfer";
 import {OutlineTree} from "./tree";
@@ -111,7 +111,7 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     const f=owner(n);
     return f&&functions.includes(f)&&(!n.entry.kind||["function","flow","block","call"].includes(n.entry.kind));
   }).map(n=>n.entry).sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
-  const selected=lines?.slice(ref.start-1,ref.end);
+  const selected=lines&&snippet(lines,ref);
   const macro=selected&&definitionName("macro",selected);
   const globalName=!fn&&!result.structure&&selected&&/[;]\s*$/.test(selected.at(-1)!)&&
     !scan?.pairs.some(pair=>pair.open.line<ref.start&&pair.close.line>=ref.start)?definitionName("global",selected):undefined;
@@ -174,7 +174,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const kind=choice.inbox?"block":fn&&identicalRange(fn.ref,a.ref)?"function":value.kind||a.kind;
   const exact=a.sameRange.filter(e=>e.kind===kind);
   if(!choice.inbox&&a.classOwners.length>1)throw Error("多个 Class 匹配该方法，请先核对归属。");
-  if(a.ref.url!==value.ref.url)throw Error("选区已变化，请重新预览。");
+  if(!identicalRange(a.ref,value.ref))throw Error("选区已变化，请重新预览。");
   if(choice.inbox&&value.declaration)throw Error("请切换归档对象，待归类节点不能保存数据结构。");
   const d=choice.inbox?undefined:choice.manual??value.declaration??(choice.member!==undefined
     ?declarations.find(c=>(c.field||"")===choice.member):declarations.length===1?declarations[0]:undefined);

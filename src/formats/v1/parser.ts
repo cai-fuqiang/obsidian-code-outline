@@ -19,7 +19,7 @@ export function parseV1({lines,skip}:ScannedNote): Entry[] {
     if (!ref) continue;
     ids.add(id);
     const entry: Entry = {
-      id, title: title.replace(/\\([[\]\\])/g, "$1"), ...parseMetadata(body),
+      id, title: title.replace(/\\([[\]\\])/g, "$1"), ...parseMetadata(body,ref),
       detail:"", ref, lineNotes:new Map(), indent, from:line.from, to:line.to,
     };
     if(entry.rustMethod&&(entry.kind!=="function"||!/\.rs$/i.test(ref.path)))entry.unsafeMetadata=true;
@@ -47,6 +47,7 @@ export function parseV1({lines,skip}:ScannedNote): Entry[] {
           /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
       detailIndent = child[1];
       const annotation = readAnnotation(child[2],ref);
+      if (!annotation&&ref.ranges&&readAnnotation(child[2],{...ref,ranges:undefined}))entry.unsafeMetadata=true;
       if (begin && !annotation) break;
       if (annotation) {
         if (entry.lineNotes.has(annotation[0])) entry.unsafeMetadata=true;

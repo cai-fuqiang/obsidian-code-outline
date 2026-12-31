@@ -2,7 +2,7 @@ import {verifyOwnership,type OwnershipCheck} from "./ownership";
 import {declaration} from "./declarations";
 import { blockIdLines, nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
-import { contains, label, RangeDraft, sameFile, sections } from "./ranges";
+import { rangeKey, contains, label, RangeDraft, sameFile, sections } from "./ranges";
 import type { FormValue, ParentOption } from "./modal";
 
 export type Placement = {at:"auto"|"first"|"last"|"before"|"after";ref?:string};
@@ -120,7 +120,7 @@ export class OutlineTree {
     const added=new Map<string,string>();
     if(!value?.classMembers?.length)return added;
     const root=next.byId.get(id)?.entry;
-    if(!root||root.kind!=="class"||root.ref.url!==value.ref.url||root.unsafeMetadata||!/\.rs$/i.test(root.ref.path))
+    if(!root||root.kind!=="class"||rangeKey(root.ref)!==rangeKey(value.ref)||root.unsafeMetadata||!/\.rs$/i.test(root.ref.path))
       throw Error("请重新核对 Rust class 的源码范围。");
     const check=(childId:string,parentId:string,ref:Entry["ref"])=>{
       const child=next.byId.get(childId);

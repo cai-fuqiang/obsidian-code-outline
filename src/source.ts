@@ -2,7 +2,8 @@ import {hasControlCharacter} from "./text-validation";
 import {gitSource,type LocalGit,type Mapping} from "./local-git";
 import { requestUrl } from "obsidian";
 
-export type Ref = { repo: string; sha: string; path: string; start: number; end: number; url: string };
+export type LineRange = {start:number;end:number};
+export type Ref = { ranges?:readonly LineRange[]; repo: string; sha: string; path: string; start: number; end: number; url: string };
 
 export function parseRef(url: string): Ref | null {
   const match = /^(?:https:\/\/github\.com\/|co-git:\/\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
@@ -23,7 +24,7 @@ export function parseRef(url: string): Ref | null {
 
 export function snippet(lines: string[], ref: Ref): string[] {
   if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) || ref.start < 1 || ref.end < ref.start || ref.end > lines.length) return [];
-  return lines.slice(ref.start - 1, ref.end);
+  return ref.ranges?.flatMap(r=>lines.slice(r.start-1,r.end)) ?? lines.slice(ref.start - 1, ref.end);
 }
 
 export function suggestTitle(lines: string[], ref: Ref): string {

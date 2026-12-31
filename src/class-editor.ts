@@ -1,6 +1,7 @@
+import {classRanges} from "./class-ranges";
 import type {Entry} from "./formats";
 import {declaration} from "./declarations";
-import {contains,expanded,fileRange,label,sameFile} from "./ranges";
+import {contains,expanded,fileRange,label,sameFile,rangeKey} from "./ranges";
 import {legacyRustName,modulePath,rustSourceRoot} from "./rust-titles";
 import {rustClassPlan} from "./definition-search";
 import {rustClasses,type ClassDraft,type ClassMember,type RustClass} from "./rust-class";
@@ -53,6 +54,11 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
   extend:(from:string,next:Ref)=>boolean){
   const existingTitle=existing?.title;
   const panel=form.createDiv("co-class-editor");
+  const ranges=classRanges(panel,next=>{
+    const name=selected()?.name??locked;
+    if(name)preferred={url:rangeKey(next),name};
+    if(!extend(current,next))preferred=undefined;
+  });
   const toggle=panel.createEl("label");
   const split=toggle.createEl("input",{type:"checkbox",cls:"co-class-split"});
   split.checked=existingTitle===undefined;
@@ -71,6 +77,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     prior.push(e);saved.set(e.ref.url,prior);
   }
   const structures=descendants.filter(e=>declaration(e)?.field==="");
+  const unchecked=new Set<string>();
   const choices=new Map<HTMLInputElement,ClassMember>();
   const show=()=>{
     picker.hidden=groups.length<2;
@@ -80,6 +87,8 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     related.empty();
     search.empty();
     const group=selected();
+    const owner=all.find(g=>g.name===(group?.name??locked));
+    ranges.render(selection,owner);
     if(group){
       const host=search.createDiv();
       otherFiles(host,store,group,()=>host.isConnected&&!panel.hidden&&selected()===group);
@@ -90,7 +99,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
       const next=expanded(selection!,ref);
       const button=related.createEl("button",{type:"button",text:text+" · "+label(next)});
       button.onclick=()=>{
-        preferred={url:next.url,name:owner.name};
+        preferred={url:rangeKey(next),name:owner.name};
         if(!extend(from,next))preferred=undefined;
       };
     };
@@ -103,10 +112,9 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
       if(related.childElementCount)hint.textContent="未识别到完整选区。可扩展到下列声明或实现，再勾选需要的成员。";
       return;
     }
-    const owner=all.find(g=>g.name===group.name)!;
-    if(!contains(selection!,owner.ref)){
+    if(owner&&owner.parts.some(p=>!contains(selection!,p.ref))){
       const rest=owner.parts.filter(p=>!contains(selection!,p.ref));
-      offer(owner,owner.ref,"扩展到同文件全部定义和实现");
+      if(!selection?.ranges)offer(owner,owner.ref,"扩展到同文件全部定义和实现");
       const details=related.createEl("details");
       details.createEl("summary",{text:"同文件另有 "+rest.length+" 段 · 复制链接单独归档"});
       for(const p of rest)copyPart(details,p.ref,p.label+" "+label(p.ref));
@@ -122,7 +130,9 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
       const row=list.createEl("label");
       const box=row.createEl("input",{type:"checkbox"});
       box.disabled=prior;
-      box.checked=!prior;
+      const key=member.ref.url+" "+member.title;
+      box.checked=!prior&&!unchecked.has(key);
+      box.onchange=()=>{if(box.checked)unchecked.delete(key);else unchecked.add(key);};
       choices.set(box,member);
       const name=row.createSpan({text:member.title+(prior?"（已有）":"")});
       if(member.fields?.length)name.createEl("small",{text:member.fields.map(f=>f.field+" "+label(f.ref)).join("、")});
@@ -135,7 +145,7 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
   const update=(enabled:boolean,ref:Ref|null,lines?:string[])=>{
     panel.hidden=!enabled;
     if(!enabled)return;
-    const url=ref?.url||"";
+    const url=ref?rangeKey(ref):"";
     if(current===url&&loaded===!!lines&&picker.options.length)return;
     current=url;
     loaded=!!lines;
@@ -178,8 +188,9 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
   const read=(ref:Ref):ClassDraft[]|undefined=>{
     if(panel.hidden)return;
     if(!/\.rs$/i.test(ref.path))throw Error("Rust class 仅支持 .rs 源码。");
+    if(ranges.pending())throw Error("请先应用或取消正在编辑的范围。");
     if(!split.checked)return;
-    if(current!==ref.url||!selected())throw Error(hint.textContent||"请先核对拆分预览。");
+    if(current!==rangeKey(ref)||!selected())throw Error(hint.textContent||"请先核对拆分预览。");
     if(existing&&selected().name!==locked)throw Error("成员与原 Class 不匹配。");
     const ids=new Set<string>();
     const fresh=()=>{const id=allocateId(ids);ids.add(id);return id;};
@@ -190,5 +201,5 @@ export function classEditor(form:HTMLElement,store:SourceStore,existing:{title:s
     if(!members.length)throw Error("请勾选要添加的成员，或取消自动拆分。");
     return members;
   };
-  return {panel,update,read,title:()=>panel.hidden?undefined:selected()?.name};
+  return {panel,update,read,pending:ranges.pending,title:()=>panel.hidden?undefined:selected()?.name};
 }

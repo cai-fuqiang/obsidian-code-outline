@@ -7,7 +7,7 @@ import { declaration } from "./declarations";
 import { scanC, scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { annotationColumn, embedChildren, selectionPanel } from "./selection";
-import { fileRange, label, type RangeActions, type RangeDraft } from "./ranges";
+import { contains, includesLine, fileRange, label, rangeKey, type RangeActions, type RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
@@ -58,6 +58,7 @@ type LineEditor = {
   draftRange?: (next:Ref)=>void;
   pending?:{line:number;draft:string};
   onPending?:(item?:{line:number;draft:string})=>void;
+  pickingPart?:()=>boolean;
   selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
@@ -76,7 +77,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   const folded = new Set(annotations?.position?.folded?.filter(id => ranges?.children.some(c=>c.id === id)));
   let submitting=false;
   const editor=annotations?.editor;
-  const draftKey=ranges?.entry.id+"@"+ref.url;
+  const draftKey=ranges?.entry.id+"@"+rangeKey(ref);
   const submit=(fn:()=>boolean)=>{
     submitting=true;
     try {return fn();} finally {submitting=false;}
@@ -94,8 +95,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     button(banner,"丢弃",()=>{pending?.delete(draftKey);banner.remove();});
   }
   let picker: ReturnType<typeof selectionPanel> | undefined;
+  let showGaps=false;
   let anchor = ref.start;
-  if (choose) { before = 5; after = 24; }
+  if (choose&&!ref.ranges) { before = 5; after = 24; }
   let prism: PrismLike | null = null;
   let revision = 0;
   let contextOpen = annotations?.position?.contextOpen || false;
@@ -269,6 +271,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
     const lo = Math.min(start,end), hi = Math.max(start,end);
     const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
+    if(next&&ref.ranges&&!showGaps&&!contains(ref,next)&&lo>=ref.start&&hi<=ref.end){
+      new obsidian.Notice("选区跨过了未选中的源码，请在一段内选取。");return;
+    }
     if(next&&annotations?.draftRange){
       anchor=start;
       annotations.draftRange(next);
@@ -278,12 +283,13 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       });
       return;
     }
-    if (!next || !choose(next,whole)) return;
+    if (!next) return;
+    anchor=start;
+    if(!choose(next,whole)) return;
     // Keep the current viewport stable while changing either boundary.
     before = Math.max(0,before + lo - ref.start);
     after = Math.max(0,after + ref.end - hi);
     ref = next;
-    anchor = start;
     suggest();
     render();
   }
@@ -375,9 +381,14 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const picker = root.createDiv({cls:"co-picker"});
       const range = picker.createSpan({cls:"co-selected-range"});
       range.setAttribute("aria-live","polite");
-      range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
-      picker.createSpan({text:annotations?.draftRange?"拖动行号或 Shift 扩选":"点击结束行 · 拖动行号或 Shift 扩选"});
-      if (supportsStructure(ref.path)) {
+      range.textContent = ref.ranges&&ref.ranges.length>3?ref.ranges.length+" 段":label(ref);
+      if(ref.ranges)range.title=label(ref);
+      picker.createSpan({text:ref.ranges&&!annotations?.draftRange?"点「修改」后拖选行号或输入起止行":annotations?.draftRange?"拖动行号或 Shift 扩选":"点击结束行 · 拖动行号或 Shift 扩选"});
+      if(ref.ranges&&annotations?.selectRange){
+        button(picker,showGaps?"隐藏段间源码":"展开段间源码",()=>{
+          showGaps=!showGaps;render();
+        }).classList.add("co-class-gaps");
+      }else if (supportsStructure(ref.path)) {
         button(picker,"选择当前函数",()=>{
           const fn=scanSource(lines,ref.path).functionAt(ref.start);
           if (!fn) {new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");return;}
@@ -436,7 +447,19 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if(!declaration(child)?.field||child.ref.url===ref.url)continue;
       for(let n=child.ref.start;n<=child.ref.end;n++)recorded.add(n);
     }
-    for (let n = first; n <= last; n++) {
+    const numbers:number[]=[];
+    const starts=new Map<number,string>();
+    const append=(a:number,b:number)=>{for(let n=a;n<=b;n++)numbers.push(n);};
+    append(first,ref.start-1);
+    let cursor=ref.start;
+    for(const part of ref.ranges??[ref]){
+      if(showGaps)append(cursor,part.start-1);
+      cursor=part.end+1;
+      if(ref.ranges)starts.set(part.start,label(part));
+      append(part.start,part.end);
+    }
+    append(ref.end+1,last);
+    for (const n of numbers) {
       const line = lines[n - 1];
       if (/\S/.test(line)) indent = Math.min(indent, (line.match(/^\t*/) || [""])[0].length);
     }
@@ -446,7 +469,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     if (prism && grammar) {
       try {
         const tokenRoot = createSpan();
-        appendTokens(tokenRoot, prism.tokenize(lines.slice(first-1,last).join("\n"), grammar));
+        appendTokens(tokenRoot, prism.tokenize(numbers.map(n=>lines[n-1]).join("\n"), grammar));
         let cell = createEl("code");
         fragments.push(cell);
         const visit = (node: Node, classes: string[]) => {
@@ -486,7 +509,9 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           paint(drag.start,drag.end);
         }
       };
-      code.onpointercancel = () => { drag = undefined; if (picker) picker.restore(); else paint(ref.start,ref.end); };
+      const restore=()=>code.querySelectorAll<HTMLElement>(".co-preview-row").forEach(row=>
+        row.classList.toggle("co-preview-selected",rows.has(Number(row.dataset.line))));
+      code.onpointercancel = () => { drag = undefined; if (picker) picker.restore(); else restore(); };
       code.onpointerup = event => {
         const span = drag;
         drag = undefined;
@@ -507,17 +532,18 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
             dragged = true;
             picker.select(span.start,span.end);
           } else {
-            dragged=true;paint(ref.start,ref.end);
+            dragged=true;restore();
             select(span.start,span.end);
           }
         }
       };
     }
-    for (let n = first; n <= last; n++) {
+    for (const [index,n] of numbers.entries()) {
+      if(starts.has(n))code.createDiv({cls:"co-preview-part",text:starts.get(n)});
       const row = createDiv();
-      row.className = "co-preview-row" + (n >= ref.start && n <= ref.end ? " co-preview-selected" : "");
+      const selected = showGaps?includesLine(ref,n):n>=ref.start&&n<=ref.end;
+      row.className = "co-preview-row" + (selected ? " co-preview-selected" : "");
       row.dataset.line = String(n);
-      const selected = n >= ref.start && n <= ref.end;
       if (selected) rows.set(n,row);
       if (visible!==rows) visible.set(n,row);
       if (annotations) {
@@ -561,7 +587,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         const pick = (shift:boolean) => {
           if (editing) {new obsidian.Notice("请先保存或取消行批注。");return;}
           if (picker) picker.click(n,shift);
-          else select(shift || !annotations?.draftRange&&ref.start === ref.end ? anchor : n,n);
+          else select(shift || !annotations?.draftRange&&!annotations?.pickingPart?.()&&ref.start === ref.end ? anchor : n,n);
         };
         number.draggable = false;
         number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开"+(ref.repo.startsWith("local:")?"编辑器":" GitHub") : "");
@@ -592,7 +618,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
           }
         };
       }
-      const text = fragments[n - first] || createEl("code");
+      const text = fragments[index] || createEl("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n-1]) text.textContent = lines[n-1];
       row.appendChild(number);

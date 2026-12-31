@@ -1,3 +1,4 @@
+import {rangeText} from "./ranges";
 import {relationIndex} from "./relations";
 import {ReferenceCatalog} from "./reference-catalog";
 import {scanLinks,type LinkRecord} from "./vault-links";
@@ -36,7 +37,7 @@ type CachedNote = { stamp:string; entries:IndexedNode[]; links:ReturnType<typeof
 const norm=(s:string)=>s.toLowerCase();
 export function definitionNode(entry:Entry) {return (!entry.kind || entry.kind==="function")&&!hasDeclaration(entry);}
 export function identicalRange(a:Ref,b:Ref) {
-  return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end;
+  return norm(a.repo)===norm(b.repo) && a.sha===b.sha && a.path===b.path && a.start===b.start && a.end===b.end && rangeText(a)===rangeText(b);
 }
 export function sameIndexedTarget(a:IndexedNode,b:IndexedNode){
   return !a.duplicateId&&!b.duplicateId&&!b.entry.unsafeMetadata&&

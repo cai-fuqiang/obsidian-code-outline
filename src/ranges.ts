@@ -1,7 +1,7 @@
 import type {SymbolSelection} from "./symbols";
 import type {AccessSelection} from "./field-access";
 import type { Kind } from "./kinds";
-import { Ref } from "./source";
+import type { Ref,LineRange } from "./source";
 import type { Entry } from "./outline";
 
 export type RangeMode = "child" | "sibling" | "split" | "choose";
@@ -32,8 +32,40 @@ export function fileRange(ref: Ref, start: number, end: number): Ref {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
       start < 1 || end < start) throw Error("源码行号无效。");
   const url = ref.url.split("#")[0] + "#L" + start + (start === end ? "" : "-L" + end);
-  return {...ref,start,end,url};
+  const {ranges,...base}=ref;
+  return {...base,start,end,url};
 }
+
+// The Markdown permalink spans the outer bounds. Only the listed lines belong
+// to a segmented class. Adjacent segments remain independently editable.
+export function classRange(ref:Ref,parts:readonly LineRange[]):Ref {
+  if(!parts.length||!/\.rs$/i.test(ref.path))throw Error("Rust class 至少需要一段 Rust 源码。");
+  const ranges=parts.map(({start,end})=>({start,end})).sort((a,b)=>a.start-b.start);
+  for(const [i,{start,end}] of ranges.entries()){
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<1||end<start)
+      throw Error("源码行号无效。");
+    if(i&&start<=ranges[i-1].end)throw Error("范围重叠，请修改起止行号。");
+  }
+  const result=fileRange(ref,ranges[0].start,ranges.at(-1)!.end);
+  if(ranges.length>1)result.ranges=ranges;
+  return result;
+}
+
+// Two declarations may share a physical line. Only export joins adjacent spans.
+export function mergedRanges(parts:readonly LineRange[],joinAdjacent=false):LineRange[]{
+  const spans:LineRange[]=[];
+  for(const {start,end} of [...parts].sort((a,b)=>a.start-b.start)){
+    const last=spans.at(-1);
+    if(last&&start<=last.end+(joinAdjacent?1:0))last.end=Math.max(last.end,end);
+    else spans.push({start,end});
+  }
+  return spans;
+}
+
+export const rangeText=(ref:Ref)=>ref.ranges?.map(r=>r.start+"-"+r.end).join(",")??"";
+export const rangeKey=(ref:Ref)=>ref.ranges?ref.url+"@"+rangeText(ref):ref.url;
+export const includesLine=(ref:LineRange & Pick<Ref,"ranges">,n:number)=>n>=ref.start&&n<=ref.end&&
+  (!ref.ranges||ref.ranges.some(r=>r.start<=n&&n<=r.end));
 
 export function editorRange(entry:Entry){
   const {ref}=entry;
@@ -51,8 +83,17 @@ export function sameFile(a:Ref,b:Ref) {
 }
 
 export function contains(outer: Ref, inner: Ref): boolean {
-  return sameFile(outer,inner) &&
-    outer.start <= inner.start && outer.end >= inner.end;
+  if(!sameFile(outer,inner)||outer.start>inner.start||outer.end<inner.end)return false;
+  if(!outer.ranges)return true;
+  return (inner.ranges??[inner]).every(part=>{
+    let next=part.start;
+    for(const span of outer.ranges!){
+      if(span.start>next)return false;
+      if(span.end>=part.end)return true;
+      if(span.end>=next)next=span.end+1;
+    }
+    return false;
+  });
 }
 
 // Physical intervals guide the UI. Only an explicit expansion changes the source link.
@@ -64,12 +105,13 @@ export function relation(source:Ref,selected:Ref) {
 
 export function expanded(source:Ref,selected:Ref):Ref {
   if (!sameFile(source,selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
+  if(source.ranges)return classRange(source,mergedRanges([...source.ranges,...(selected.ranges??[selected])]));
   const start=Math.min(source.start,selected.start),end=Math.max(source.end,selected.end);
   return fileRange(source,start,end);
 }
 
-export function label(ref: Ref): string {
-  return "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
+export function label(ref: LineRange & Pick<Ref,"ranges">): string {
+  return ref.ranges?.map(label).join("、")??("L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end));
 }
 
 export function sections(original: Ref, selection: Ref): Ref[] {

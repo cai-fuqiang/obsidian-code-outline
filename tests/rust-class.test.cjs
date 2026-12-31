@@ -759,3 +759,115 @@ test("review class edits field and method annotations before a single editor tra
   assert.equal(entries[5].detail,"**运行**");assert.equal(entries[5].lineNotes.get(14),"检查原始字符串");
   assert(undo(view));assert.equal(tree().text,"");
 });
+
+const segmentedSource=["struct Vm { id: usize }","struct Hidden;","impl Vm {","    fn start() {}","}",
+  "impl Hidden { fn wrong() {} }","// ignored","impl Stop for Vm {","    fn stop() {}","}"];
+const previewRows=()=>[...document.querySelectorAll(".co-editor-source .co-preview-row")].map(r=>Number(r.dataset.line));
+const rangeButton=(index,action)=>document.querySelectorAll(".co-class-range-"+action)[index].click();
+const applyRange=async text=>{
+  q(".co-class-range-edit input").value=text;
+  q(".co-class-range-apply").click();await tick();
+};
+test("segmented class reviews only chosen parts, saves exact lines, keeps member ownership and undo",async t=>{
+  const {p,view,tree}=setup(t);
+  host.requestUrl=async()=>({status:200,text:segmentedSource.join("\n")});
+  p.add(view,undefined,ref(1).url);change(".co-type","class");await tick();
+  q(".co-class-range-all").click();await tick();
+  assert.deepEqual(previewRows(),[1,3,4,5,8,9,10]);
+  assert.equal(document.querySelectorAll(".co-class-range-row").length,3);
+  assert.equal(document.querySelectorAll(".co-class-picker option").length,1);
+  assert.doesNotMatch(q(".co-class-members").textContent,/Hidden|wrong/);
+  rangeButton(1,"remove");await tick();
+  assert.deepEqual(previewRows(),[1,8,9,10]);
+  assert.doesNotMatch(q(".co-class-members").textContent,/start/);
+  save();await tick();
+  assert.deepEqual([...document.querySelectorAll(".co-workbench .co-preview-row")].map(r=>+r.dataset.line),[1,8,9,10]);
+  await require("./host.cjs").confirmDraft();
+  assert.deepEqual(tree().nodes.map(n=>n.entry.title),["crate::Vm","struct crate::Vm","crate::Vm.id","<crate::Vm as Stop>::stop()"]);
+  const entry=tree().nodes[0].entry,stored=tree().text;
+  assert.match(stored,/<!-- co-ranges 1-1,8-10 -->/);
+  assert.deepEqual(api.snippet(segmentedSource,entry.ref),[segmentedSource[0],...segmentedSource.slice(7)]);
+  assert.deepEqual(api.rustClasses(segmentedSource,entry.ref)[0].parts.map(p=>p.ref.start),[1,8]);
+  assert.equal(api.identicalRange(entry.ref,ref("1-L10")),false);
+  assert.equal(api.inspectArchive(stored,ref("4"),segmentedSource).classOwners.length,0);
+  assert(undo(view));assert.equal(tree().text,"");assert(redo(view));
+  p.edit(view,tree().nodes[0].entry);await tick();
+  assert.deepEqual(previewRows(),[1,8,9,10]);
+  rangeButton(1,"remove");await tick();
+  assert.match(warnings.at(-1),/已有成员/);assert.deepEqual(previewRows(),[1,8,9,10]);
+  q(".co-class-range-include").click();await tick();
+  q(".co-class-split").click();
+  assert.equal(document.querySelectorAll(".co-class-members input:checked").length,1);
+  save();await require("./host.cjs").confirmDraft();
+  assert.match(tree().text,/co-ranges 1-1,3-5,8-10/);
+  assert.equal(tree().nodes[0].entry.id,entry.id);
+  assert.equal(tree().nodes.filter(n=>n.entry.title==="crate::Vm::start()").length,1);
+  assert(undo(view));assert.equal(tree().text,stored);
+});
+
+test("parent-only ranges can be inserted, changed without moving endpoints, removed and reopened",async t=>{
+  const {p,view,tree}=setup(t);
+  p.add(view,undefined,ref("19-L21").url);change(".co-type","class");await tick();
+  q(".co-class-split").click();
+  q(".co-class-range-add").click();await applyRange("3-7");
+  assert.deepEqual(previewRows(),[3,4,5,6,7,19,20,21]);
+  q(".co-class-range-add").click();await applyRange("7-9");
+  assert.match(q(".co-class-ranges [role=alert]").textContent,/重叠/);
+  await applyRange("25");assert.match(warnings.at(-1),/超出文件/);
+  q(".co-class-gaps").click();
+  assert.equal(document.querySelector('.co-editor-source [data-line="11"] .co-line-add'),null);
+  q('.co-editor-source [data-line="11"] .co-preview-number').click();
+  q('.co-editor-source [data-line="12"] .co-preview-number').dispatchEvent(new window.MouseEvent("click",{bubbles:true,shiftKey:true}));
+  assert.equal(q(".co-class-range-edit input").value,"L11–12");
+  q(".co-class-range-apply").click();await tick();
+  save();await tick();
+  assert.match(tree().text,/co-ranges 3-7,11-12,19-21/);
+  const entry=tree().nodes[0].entry;
+  p.edit(view,entry);await tick();
+  rangeButton(1,"modify");await applyRange("L9–16");
+  assert.deepEqual(previewRows(),[3,4,5,6,7,9,10,11,12,13,14,15,16,19,20,21]);
+  save();await tick();
+  assert.match(tree().text,/co-ranges 3-7,9-16,19-21/);
+  assert.equal(tree().nodes[0].entry.ref.url,entry.ref.url);
+  p.edit(view,tree().nodes[0].entry);await tick();
+  rangeButton(1,"remove");await tick();rangeButton(0,"remove");await tick();
+  save();await tick();
+  assert.doesNotMatch(tree().text,/co-ranges/);
+  assert.equal(tree().nodes[0].entry.ref.url,ref("19-L21").url);
+  assert.equal(tree().nodes[0].entry.id,entry.id);
+});
+
+test("segment metadata fails closed and notes in a middle segment prevent accidental removal",async t=>{
+  const doc="- [Vm]("+ref("3-L21").url+") <!-- co-type class --> <!-- co-ranges 3-7,9-12,19-21 --> ^co-vm";
+  for(const bad of ["3-7,7-21","3-2,19-21","3-7,19-20","3-7","3-7,9-12,19-21 --> <!-- co-ranges 3-7,19-21"]){
+    assert.equal(api.parseEntries(doc.replace("3-7,9-12,19-21",bad))[0].unsafeMetadata,true);
+  }
+  assert.equal(api.parseEntries(doc.replace("co-type class","co-type function"))[0].unsafeMetadata,true);
+  const annotated=doc+"\n  - [L10]("+ref(10).url+") 💬 keep";
+  assert.equal(api.parseEntries(doc+"\n  - [L8]("+ref(8).url+") 💬 outside")[0].unsafeMetadata,true);
+  const {p,view,tree}=setup(t,annotated);
+  p.edit(view,tree().nodes[0].entry);await tick();
+  rangeButton(1,"remove");await tick();
+  assert.match(warnings.at(-1),/行批注 L10/);
+  rangeButton(1,"modify");await applyRange("10-15");save();await tick();
+  assert.equal(tree().text,annotated.replace("9-12","10-15"));
+});
+
+test("converting an existing continuous class updates its open preview and preserves annotations and metadata",async t=>{
+  const doc="- [Vm]("+ref("1-L10").url+") note <!-- co-type class --> <!-- co-extra keep --> ^co-vm";
+  const {p,view,tree}=setup(t,doc);
+  host.requestUrl=async()=>({status:200,text:segmentedSource.join("\n")});
+  q(".co-title").click();await tick();
+  assert.equal(document.querySelectorAll(".co-preview-row").length,10);
+  p.edit(view,tree().nodes[0].entry);await tick();
+  q(".co-class-range-all").click();await tick();
+  q('.co-editor-source [data-line="9"] .co-line-add').click();
+  const field=q(".co-editor-source .co-line-input");
+  field.value="stop";field.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter"}));
+  save();await tick();
+  assert.match(tree().text,/note <!-- co-type class --> <!-- co-extra keep --> <!-- co-ranges 1-1,3-5,8-10 -->/);
+  assert.equal(tree().nodes[0].entry.lineNotes.get(9),"stop");
+  assert.deepEqual([...document.querySelectorAll(".co-preview-row")].map(r=>+r.dataset.line),[1,3,4,5,8,9,10]);
+  assert.equal(q(".co-ref").textContent,"3 段");
+  assert(undo(view));assert.equal(tree().text,doc);
+});

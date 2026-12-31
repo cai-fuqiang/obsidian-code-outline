@@ -29,7 +29,7 @@ import { App, Notice, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { Entry, rowsFor, parseEntries, noteRenderer } from "./outline";
-import {editorRange, contains, descendants, label, RangeDraft } from "./ranges";
+import {editorRange, rangeKey, contains, descendants, label, RangeDraft } from "./ranges";
 import { expandedPosition, renderPreview, PreviewPosition } from "./preview";
 import type { Navigation } from "./navigation";
 import { SourceStore } from "./source";
@@ -781,7 +781,7 @@ export class FunctionReader extends CodeOutlineModal {
     this.path=scope.map(row=>row.entry);
     this.byId=new Map(this.path.map(e=>[e.id,e]));
     this.parents=new Map(scope.map(r=>[r.entry.id,r.parent]));
-    const same=outline.ref.url===this.root.ref.url;
+    const same=rangeKey(outline.ref)===rangeKey(this.root.ref);
     const selected=this.panel && this.byId.get(this.panel.id);
     const invalid=this.panel && selected?.ref.url!==this.panel.url;
     const previous=this.position?.() || this.state;

@@ -23,7 +23,7 @@ import type {ArchiveContext} from "./archive-service";
 import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
-import { contains, label } from "./ranges";
+import { contains, label, rangeKey } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes, sameNotes } from "./annotations";
 import type {Style} from "./style";
 import {nodeTextFields,styleControls} from "./node-controls";
@@ -41,7 +41,7 @@ export class OutlineModal extends CodeOutlineModal {
   private routing?:ReturnType<typeof archivePanel>;
   private alive = false;
   private manualTitle = false;
-  private previewUrl = "";
+  private previewKey = "";
   private origin?:EditorView;
   private path="";
   private detached?:WorkspaceLeaf;
@@ -113,7 +113,7 @@ export class OutlineModal extends CodeOutlineModal {
       new Notice("请先保存或取消行批注，再更改本地目录。");
       return false;
     },()=>{
-      this.previewUrl="";
+      this.previewKey="";
       updatePreview();
     });
     const preview = source.createDiv({ cls: "co-form-preview" });
@@ -167,20 +167,36 @@ export class OutlineModal extends CodeOutlineModal {
       row.createSpan({cls:"co-parent-help",text:"输入起止行或拖选行号，保存后生效。"});
     }
     const structure=structureEditor(fields,this.initial);
+    let segmented=this.initial.ref?.ranges?this.initial.ref:undefined;
+    const selection=()=>segmented&&segmented.url===url.value.trim()?segmented:parseRef(url.value.trim());
+    const currentKey=()=>{const ref=selection();return ref?rangeKey(ref):"";};
     const rust=classEditor(fields,this.store,this.editing&&kind==="class"&&this.initial.ref?{title:title.value,ref:this.initial.ref}:undefined,this.descendants,()=>refreshTitle(),(from,next)=>{
-      if(parseRef(url.value.trim())?.url!==from||this.previewUrl!==from)return false;
+      if(currentKey()!==from||this.previewKey!==from)return false;
+      if(!sourceLines||next.end>sourceLines.length){
+        new Notice(sourceLines?"行号超出文件范围。":"请等待源码加载。");return false;
+      }
+      if(!compatible(next)){
+        new Notice("新范围不包含行批注 "+[...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、")+"，请先处理。");return false;
+      }
+      const lost=this.descendants.filter(e=>this.initial.ref&&contains(this.initial.ref,e.ref)&&!contains(next,e.ref));
+      if(lost.length){
+        new Notice("新范围不包含已有成员 "+lost.map(e=>e.title+" "+label(e.ref)).join("、")+"，请先调整成员。");return false;
+      }
       if(preview.querySelector<HTMLInputElement>(".co-line-input")?.value.trim()){
         new Notice("请先保存或取消行批注。");return false;
       }
+      segmented=next.ranges?next:undefined;
       url.value=next.url;
       updatePreview();
       return true;
     });
     let sourceLines:string[]|undefined;
     const updateClass=()=>{
-      const ref=parseRef(url.value.trim());
+      const ref=selection();
       type.querySelector<HTMLOptionElement>('option[value="class"]')!.disabled=!!ref&&!/\.rs$/i.test(ref.path);
-      rust.update(kind==="class",ref,ref?.url===this.previewUrl?sourceLines:undefined);
+      url.readOnly=!!bound||!!ref?.ranges;
+      type.disabled=!!this.defining||!!this.initial.declaration||!!ref?.ranges;
+      rust.update(kind==="class",ref,ref&&rangeKey(ref)===this.previewKey?sourceLines:undefined);
     };
     let archiveDeclaration:Declaration|undefined;
     const updateStructure=()=>structure.update(archiveDeclaration?!archiveDeclaration.field:kind==="struct"||!!this.initial.declaration,archiveDeclaration);
@@ -306,7 +322,7 @@ export class OutlineModal extends CodeOutlineModal {
       const outside=previous && next ? this.descendants.filter(e=>contains(previous,e.ref) && !contains(next,e.ref)) : [];
       const excluded=outside.filter(e=>!bound||!declaration(e)?.field);
       const inherited=outside.filter(e=>bound&&declaration(e)?.field&&e.ref.url===previous?.url);
-      diff.textContent=previous && next && previous.url!==next.url ? "范围变化  "+label(previous)+" → "+label(next) : "";
+      diff.textContent=previous && next && rangeKey(previous)!==rangeKey(next) ? "范围变化  "+label(previous)+" → "+label(next) : "";
       if (confirmRange.dataset.url!==next?.url) confirmBox.checked=false;
       confirmRange.dataset.url=next?.url || "";
       confirmRange.hidden=!excluded.length;
@@ -321,7 +337,7 @@ export class OutlineModal extends CodeOutlineModal {
     let declarationTitle:string|undefined,sourceTitle="",selectedLines:string[]=[];
     const refreshTitle=()=>{
       if(this.manualTitle&&(this.editing||kind!=="function"||title.value!==this.initial.title))return;
-      const ref=parseRef(url.value.trim());
+      const ref=selection();
       const suggested=ref&&sourceLines&&rustSuggestion(sourceLines,ref,kind);
       if(this.manualTitle){
         if(ref&&suggested&&legacyRustName(title.value,suggested,ref.path))title.value=suggested;
@@ -336,7 +352,7 @@ export class OutlineModal extends CodeOutlineModal {
         const row=input?.closest<HTMLElement>(".co-form-field");
         if(row)local.push(row);
       }
-      this.routing=archivePanel(form,this.archive,()=>parseRef(url.value.trim()),local,!!this.archive.source,()=>this.finish(),(name,selected)=>{
+      this.routing=archivePanel(form,this.archive,selection,local,!!this.archive.source,()=>this.finish(),(name,selected)=>{
         archiveDeclaration=selected;
         updateStructure();
         declarationTitle=name;
@@ -363,18 +379,18 @@ export class OutlineModal extends CodeOutlineModal {
     };
     const updatePreview = () => {
       if (!this.alive) return;
-      const ref = parseRef(url.value.trim());
+      const ref = selection();
       if(hint)hint.hidden=ref?.url!==this.initial.ref?.url;
       void binding?.(ref?.repo);
       checkDuplicates();
       review(ref);
-      if ((ref?.url || "") === this.previewUrl) return;
+      if ((ref?rangeKey(ref):"") === this.previewKey) return;
       sourceTitle="";selectedLines=[];sourceLines=undefined;
       updateClass();
       void this.routing?.update();
       this.disposePreview?.();
       this.disposePreview = undefined;
-      this.previewUrl = ref?.url || "";
+      this.previewKey = ref?rangeKey(ref):"";
       preview.empty();
       if (!this.manualTitle) title.value = "";
       if (!ref) return;
@@ -382,9 +398,9 @@ export class OutlineModal extends CodeOutlineModal {
         preview.createDiv({cls:"co-parent-help",text:"已有行批注绑定到原文件和行号。请恢复原链接，或先删除超出新区间的批注。"});
         return;
       }
-      let current = ref.url;
+      let current = rangeKey(ref);
       this.disposePreview = renderPreview(preview, ref, this.store, (suggestion,selected,lines) => {
-        if (this.alive && this.previewUrl === current && parseRef(url.value.trim())?.url === current) {
+        if (this.alive && this.previewKey === current && currentKey() === current) {
           sourceLines=lines;
           updateClass();
           sourceTitle=suggestion;
@@ -393,9 +409,18 @@ export class OutlineModal extends CodeOutlineModal {
         }
       }, undefined, {
         notes,
+        pickingPart:()=>kind==="class"&&!!rust.pending(),
         selectRange: (next,whole) => {
           if(bound?.field&&!contains(bound.root,next)){new Notice("字段须保留在结构体范围 "+label(bound.root)+" 内。");return false;}
-          if (parseRef(url.value.trim())?.url !== current) return false;
+          if (currentKey() !== current) return false;
+          if(kind==="class"){
+            const input=rust.pending();
+            if(input){input.value=label(next);input.focus();return false;}
+            if(segmented){
+              new Notice("请先点对应范围的「修改」，再拖选行号或输入起止行。");
+              return false;
+            }
+          }
           if (!compatible(next)) {
             new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");
             return false;
@@ -403,16 +428,17 @@ export class OutlineModal extends CodeOutlineModal {
           if(bounds)bounds.value=label(next);
           if(whole && !kind&&!bound)updateKind("function");
           review(next);
-          current = this.previewUrl = url.value = next.url;
+          current = this.previewKey = url.value = next.url;
           void this.routing?.update();
           checkDuplicates();
           return true;
         },
         save:(line, text) => {
-          if (parseRef(url.value.trim())?.url !== current) return false;
+          const target=selection();
+          if (!target||rangeKey(target)!==current) return false;
           if (text) {
-            try { encodeAnnotation(parseRef(current)!,line,text); } catch (e) { new Notice(String(e)); return false; }
-            noteSource = current;
+            try { encodeAnnotation(target,line,text); } catch (e) { new Notice(String(e)); return false; }
+            noteSource = target.url;
             notes.set(line,text);
           } else notes.delete(line);
           feedback.textContent = "批注已暂存。点击下方“保存”后写入笔记。";
@@ -451,7 +477,7 @@ export class OutlineModal extends CodeOutlineModal {
       if(!applyBounds())return;
       if(root.classList.contains("co-writing"))writing(false);
       if(!this.routing?.active()&&!this.sameNote())return;
-      const ref = parseRef(url.value.trim());
+      const ref = selection();
       if (!ref) { new Notice("请输入包含完整提交 SHA 和行号的源码链接"); url.focus(); return; }
       const draft = preview.querySelector<HTMLInputElement>(".co-line-input");
       if (draft?.value.trim()) {
@@ -460,7 +486,7 @@ export class OutlineModal extends CodeOutlineModal {
         return;
       }
       if (!compatible(ref)) {new Notice("新链接不包含原行批注，未保存修改。"); return;}
-      if (this.previewUrl !== ref.url&&!this.routing?.ready(ref.url)) updatePreview();
+      if (this.previewKey !== rangeKey(ref)&&!this.routing?.ready(rangeKey(ref))) updatePreview();
       review(ref);
       if(recursion&&!recursion(ref,"","",true))return;
       if (!confirmRange.hidden && !confirmBox.checked) { new Notice("请确认范围外的子节点。");confirmBox.focus();return; }

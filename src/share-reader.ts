@@ -1,3 +1,4 @@
+import {includesLine,label} from "./ranges";
 import type {Article,Analysis,Step,Source} from "./share-data";
 import {Lexer,type Token} from "marked";
 import {notes,noteTokens} from "./inline-note";
@@ -22,7 +23,7 @@ for(const s of data.steps){
   parents.push(s);
 }
 const analysis=(s:Step)=>nodes.get(s.nodeId)!;
-const range=(n:Analysis)=>"L"+n.start+(n.start===n.end?"":"–"+n.end);
+const range=label;
 function el<K extends keyof HTMLElementTagNameMap>(root:HTMLElement,tag:K,cls="",text=""){
   const child=root.ownerDocument.createElement(tag);
   child.className=cls;child.textContent=text;root.append(child);return child;
@@ -212,7 +213,7 @@ function covering(src:Source,l:number){
     const mid=(lo+hi)>>1;
     if(idx.ranges[mid].start<=l)lo=mid+1;else hi=mid;
   }
-  for(let i=lo-1;i>=0&&idx.max[i]>=l;i--)if(idx.ranges[i].end>=l)found.push(idx.ranges[i]);
+  for(let i=lo-1;i>=0&&idx.max[i]>=l;i--)if(includesLine(idx.ranges[i],l))found.push(idx.ranges[i]);
   return found.sort((a,b)=>(a.end-a.start)-(b.end-b.start));
 }
 function paint(root:HTMLElement,value:string){
@@ -244,7 +245,7 @@ function showCode(offset?:number){
         rendered.set(l,row);
         const num=button(row,String(l),()=>{
           const chosen=analysis(current);
-          go(chosen.start<=l&&chosen.end>=l?current:occurrences.get(covering(src,l)[0].nodeId)![0],l);
+          go(includesLine(chosen,l)?current:occurrences.get(covering(src,l)[0].nodeId)![0],l);
         },"number");
         num.setAttribute("aria-label","定位 L"+l);
         paint(el(row,"code"),p.lines[j]);
@@ -259,7 +260,7 @@ function showCode(offset?:number){
     if(to<idx.size)button(code,"下一段源码 ↓",()=>showCode(to-20),"load");
   }
   for(const [l,row] of rendered){
-    row.classList.toggle("selected",l>=n.start&&l<=n.end);
+    row.classList.toggle("selected",includesLine(n,l));
     row.classList.toggle("target",at===l);
     if(at===l)row.setAttribute("aria-current","location");else row.removeAttribute("aria-current");
   }
@@ -298,7 +299,7 @@ function restore(){
   if(!s||key&&s.nodeId!==key)return fail("此节点或步骤已移除，请从大纲重新选择。");
   const n=analysis(s);
   if(params.has("source")&&params.get("source")!==n.sourceId)return fail("源码版本已变化，旧定位已失效。");
-  if(l!==undefined&&(!params.has("source")||!Number.isSafeInteger(l)||l<n.start||l>n.end))
+  if(l!==undefined&&(!params.has("source")||!Number.isSafeInteger(l)||!includesLine(n,l)))
     return fail("行号已失效或缺少原始版本信息。");
   summary.hidden=fileBar.hidden=code.hidden=false;copy.disabled=false;error.textContent="";
   current=s;line=l;

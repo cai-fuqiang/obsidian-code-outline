@@ -1,3 +1,4 @@
+import {label as rangeLabel} from "./ranges";
 import {PagesModal} from "./share-publish-modal";
 import {IndexModal} from "./index-modal";
 import {pin} from "./excerpt";
@@ -155,7 +156,7 @@ class ShareModal extends CodeOutlineModal {
         box.checked=r.selected;box.onchange=()=>{r.selected=box.checked;this.invalidate();};
         const e=r.node?.entry;
         const name=label.createSpan({text:(i+1)+". "+(e?.title??r.key)+" "+r.change});
-        name.createEl("small",{text:r.error||r.key+(e?" · "+e.ref.path+" L"+e.ref.start+"–"+e.ref.end:"")});
+        name.createEl("small",{text:r.error||r.key+(e?" · "+e.ref.path+" "+rangeLabel(e.ref):"")});
       }
       await this.preview();
     }catch(e){if(token===this.epoch)this.report.textContent=String(e);}

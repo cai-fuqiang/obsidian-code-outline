@@ -1,9 +1,10 @@
+import {includesLine} from "./ranges";
 import { Ref, parseRef } from "./source";
 
 export type LineNotes = ReadonlyMap<number,string>;
 
 export function canAttach(ref: Ref, line: number, url: string): boolean {
-  return ref.url.split("#")[0] === url.split("#")[0] && line >= ref.start && line <= ref.end;
+  return ref.url.split("#")[0] === url.split("#")[0] && includesLine(ref,line);
 }
 
 // This is a plain Markdown link. The prefix distinguishes it from prose links

@@ -204,6 +204,10 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   function select(a:number,b:number,expression?:string) {
     if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
     if (!rows.has(a) || !rows.has(b)) return;
+    if(source.ref.ranges&&source.ref.ranges.some((r,i,parts)=>i&&parts[i-1].end+1<r.start&&
+      Math.min(a,b)<r.start&&Math.max(a,b)>=r.start)){
+      reset();new Notice("请在同一段源码中选取。");return;
+    }
     anchor = a;
     if (!selection) initialTop = code.scrollTop;
     const ref = selection = fileRange(source.ref,Math.min(a,b),Math.max(a,b));

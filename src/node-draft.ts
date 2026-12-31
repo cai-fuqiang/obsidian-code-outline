@@ -3,7 +3,7 @@ import {declaration} from "./declarations";
 import type {Entry} from "./formats";
 import {kindStyle} from "./kinds";
 import {verifyPlacement} from "./ownership";
-import {contains,label} from "./ranges";
+import {contains,label,rangeKey} from "./ranges";
 import type {Patch} from "./reading-types";
 import {parseRef,type Ref} from "./source";
 import {allocateId,applyText,type TextChange} from "./transfer";
@@ -175,7 +175,7 @@ export class NodeDraft {
     const e=n.entry;
     let key=this.identities.get(e.id);
     if(!key){
-      key=JSON.stringify([this.before.byId.has(e.id)?e.id:"",e.ref.url,e.kind,e.rustMethod,declaration(e)?.qualified,
+      key=JSON.stringify([this.before.byId.has(e.id)?e.id:"",rangeKey(e.ref),e.kind,e.rustMethod,declaration(e)?.qualified,
         e.title,e.note,e.detail,[...e.lineNotes],e.status,e.style,
         Object.keys(this.seed.blocks).filter(item=>this.seed.blocks[item]===e.id)]);
       this.identities.set(e.id,key);
@@ -263,7 +263,7 @@ export class NodeDraft {
     if(next.nodes.length!==expected.length)throw Error("写入会改变其他节点，请检查缩进。");
     expected.forEach((e,i)=>{
       const n=next.nodes[i],a=n.entry;
-      if(a.id!==e.id||parentId(n)!==parentId(this.node(e.id))||a.title!==e.title||a.ref.url!==e.ref.url||
+      if(a.id!==e.id||parentId(n)!==parentId(this.node(e.id))||a.title!==e.title||rangeKey(a.ref)!==rangeKey(e.ref)||
         a.kind!==e.kind||a.target!==e.target||a.status!==e.status||a.rustMethod!==e.rustMethod||a.note!==e.note||
         a.style.color!==e.style.color||a.style.icon!==e.style.icon||a.detail!==e.detail||!sameNotes(a.lineNotes,e.lineNotes)||
         a.fieldType!==e.fieldType||a.fieldGroup!==e.fieldGroup||a.unsafeMetadata!==e.unsafeMetadata||

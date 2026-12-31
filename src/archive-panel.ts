@@ -9,7 +9,7 @@ import {archiveEdit,groupId} from "./archive";
 import {declarationPicker} from "./declaration-picker";
 import type {ArchiveContext,DestinationPlan} from "./archive-service";
 import type {FormValue} from "./modal";
-import {label} from "./ranges";
+import {label,rangeKey} from "./ranges";
 import type {Ref} from "./source";
 
 export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|null,
@@ -116,9 +116,9 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
   refresh.onclick=()=>void update();
   if(!ref())void update();
   const choice=(key:string)=>options.querySelector<HTMLSelectElement>(".co-archive-"+key)?.value;
-  return {active,update,ready:(url:string)=>plan?.analysis.ref.url===url,destination:()=>plan?.path,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
+  return {active,update,ready:(url:string)=>!!plan&&rangeKey(plan.analysis.ref)===url,destination:()=>plan?.path,dispose:()=>{token++;},save:async(value:FormValue,again:boolean)=>{
     if(busy)return;
-    if(!plan||plan.analysis.ref.url!==value.ref.url){new Notice(previewError||"请等待归档预览完成。");return;}
+    if(!plan||rangeKey(plan.analysis.ref)!==rangeKey(value.ref)){new Notice(previewError||"请等待归档预览完成。");return;}
     if(plan.ambiguous){new Notice("请选择目标笔记。");return;}
     busy=true;
     const link=mode.value==="link";

@@ -1,3 +1,5 @@
+import {classRange,rangeText} from "../../ranges";
+import type {Ref} from "../../source";
 import { isAnalysisStatus, statusMarker, type AnalysisStatus } from "../../analysis-state";
 import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
 import { parseStyle, Style, styleMarker } from "../../style";
@@ -22,7 +24,7 @@ function parts(body:string) {
   return {rawNote:body.slice(0,start),tokens:tokens.slice(first)};
 }
 
-export function parseMetadata(body:string) {
+export function parseMetadata(body:string,ref?:Ref) {
   const {rawNote,tokens}=parts(body);
   let rustMethod:string|undefined, fieldGroup:string|undefined, fieldType:string|undefined;
   let kind:Kind|undefined, target:string|undefined, style:Style|undefined, status:AnalysisStatus|undefined;
@@ -33,6 +35,16 @@ export function parseMetadata(body:string) {
     if(key==="type") {
       if (kind || !Object.hasOwn(kinds,value) || (link && (value!=="call" || !targetParts(link)))) unsafeMetadata=true;
       else {kind=value as Kind;target=link;}
+    } else if(key==="ranges"){
+      try{
+        if(!ref||link||ref.ranges)throw Error();
+        const parsed=classRange(ref,value.split(",").map(s=>{
+          const [start,end]=s.split("-").map(Number);
+          return {start,end};
+        }));
+        if(!parsed.ranges||parsed.url!==ref.url||rangeText(parsed)!==value)throw Error();
+        ref.ranges=parsed.ranges;
+      }catch{unsafeMetadata=true;}
     } else if(key==="rust-method"){
       try{
         const name=decodeURIComponent(value);
@@ -58,6 +70,7 @@ export function parseMetadata(body:string) {
       unknownMetadata.push(raw.trimStart());
     }
   }
+  if(ref?.ranges&&kind!=="class")unsafeMetadata=true;
   return {kind,target,status,rustMethod,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
@@ -68,6 +81,13 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const style=value.style || kindStyle(value.kind);
   const custom=styleMarker(style)!==styleMarker(kindStyle(value.kind)) ? styleMarker(style,true) : "";
   const type=typeMarker(value);
+  const ranges=value.ref.ranges;
+  if(ranges){
+    const normalized=classRange(value.ref,ranges);
+    if(value.kind!=="class"||!normalized.ranges||normalized.url!==value.ref.url||rangeText(normalized)!==rangeText(value.ref))
+      throw Error("请核对 Rust class 的分段范围。");
+  }
+  const segments=ranges?" <!-- co-ranges "+rangeText(value.ref)+" -->":"";
   const status=statusMarker(value.status);
   const note=value.note ? " "+value.note : "";
   const fieldType=value.fieldType?.trim();
@@ -81,7 +101,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
     if(method&&(value.kind!=="function"||method.url!==value.ref.url||!method.peers.has(method.qualified)))
       throw Error("Rust 方法与拆分预览不符，请从 Class 重新选择。");
     const marker=method?" <!-- co-rust-method "+encodeURIComponent(method.qualified).replaceAll("-","%2D")+" -->":"";
-    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+marker+" ^"+id;
+    return indent+"- ["+title+"]("+value.ref.url+")"+note+custom+type+status+decl+datatype+marker+segments+" ^"+id;
   }
   if(current.rustMethod&&current.ref.url!==value.ref.url)
     throw Error("请从 Class 重新选择 Rust 方法，不能直接改绑同行方法。");
@@ -111,7 +131,8 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   if (!keepStyle && !tokens.some(t=>t[1]==="style")) body+=custom;
   for(const [raw,key] of tokens) {
     if(key==="rust-method"&&value.kind!=="function")continue;
-    if(key==="type" && !keepType) body+=type;
+    if(key==="ranges"&&rangeText(current.ref)!==rangeText(value.ref))body+=segments;
+    else if(key==="type" && !keepType) body+=type;
     else if(key==="style" && !keepStyle) body+=custom;
     else if(key==="datatype" && changeType) body+=datatype;
     else if(key==="fieldset" && changeGroup) body+=marker;
@@ -121,6 +142,7 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
       if(token)body+=raw.slice(0,raw.indexOf("<"))+token;
     }else body+=raw;
   }
+  if(!current.ref.ranges)body+=segments;
   if(changeType&&!current.fieldType)body+=datatype;
   if(changeGroup&&!current.fieldGroup)body+=marker;
   if (!keepType && !tokens.some(t=>t[1]==="type")) body+=type;

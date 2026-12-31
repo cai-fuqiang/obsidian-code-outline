@@ -122,3 +122,11 @@ test("local mapping gets separate warning and a private source cannot be fetched
   const privateCatalog=catalog(privateDoc);
   await assert.rejects(generate(a.selectRecords(root,privateCatalog,privateDoc),privateCatalog),/未绑定/);
 });
+
+test("a segmented Rust class exports no source from the gap",async()=>{
+  const text="- [Vm](https://github.com/o/r/blob/"+"a".repeat(40)+"/src/lib.rs#L1-L10) <!-- co-type class --> <!-- co-ranges 1-2,9-10 --> ^co-vm";
+  const c=catalog(text),s=a.selectRecords({...root,id:"co-vm"},c,text);
+  const {article}=await generate(s,c);
+  assert.deepEqual(article.sources[0].segments,[{start:1,lines:["line 1","line 2"]},{start:9,lines:["line 9","line 10"]}]);
+  assert.doesNotMatch(a.shareHTML(article),/line 5/);
+});
