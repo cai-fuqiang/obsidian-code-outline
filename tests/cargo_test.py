@@ -43,6 +43,54 @@ impl Vm { fn one() {} fn two() {} }
 """
 
 
+# Same declarations at different offsets. The method body above and the
+# changed fields below prevent the whole-file fast path from masking errors.
+ITEMS = """/// A builder.
+#[derive(Debug)]
+pub struct Builder<B = ()> {
+    bitmap: B,
+}
+pub enum Error { Bad, Failed(u8) }
+pub trait Reader {
+    type Output;
+    const SIZE: usize;
+    fn read(&self) -> Self::Output;
+    fn ready(&self) -> bool { true }
+}
+pub type Result<T> = core::result::Result<T, Error>;
+pub const LIMIT: usize = 42;
+pub static COUNT: usize = 0;
+pub union Word { val: u32 }
+macro_rules! word { () => { 1 } }
+pub struct Marker;
+pub struct Pair(u8, u8);
+impl Reader for Vm {
+    type Output = u8;
+    const SIZE: usize = 1;
+}
+pub struct Changed { field: u8 }
+#[cfg(unix)]
+pub struct Platform;
+pub type Shared = u8;
+pub const Shared: u32 = 1;
+pub trait Other {
+    type Output;
+    fn ready(&self) -> bool { false }
+}
+pub struct Ambiguous;
+#[cfg(target_os = "linux")]
+pub struct Scoped;
+"""
+SOURCE += ITEMS
+TARGET += (ITEMS.replace("field: u8", "field: u16")
+           .replace("cfg(unix)", "cfg(windows)")
+           .replace("pub type Shared = u8;\npub const Shared: u32 = 1;",
+                    "pub const Shared: u32 = 1;\npub type Shared = u8;")
+           .replace("bool { false }", "bool { true }")
+           .replace("pub struct Scoped;", 'pub struct Scoped;\n#[cfg(target_os = "macos")]\npub struct Scoped;')
+           .replace("pub struct Ambiguous;", "#[cfg(unix)]\npub struct Ambiguous;\n#[cfg(windows)]\npub struct Ambiguous;"))
+
+
 class CargoTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="co cargo ")

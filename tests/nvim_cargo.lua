@@ -65,7 +65,7 @@ assert(question:find("选区无法逐行对应"))
 local prior=opened
 vim.cmd("7CodeOutlineRecord")
 eq(opened,prior)
-assert(question:find("签名变化") and not buttons:find("记住上游"))
+assert(question:find("签名变化") and not buttons:find("记住上游"),vim.inspect({notice,question,buttons}))
 answer=1
 vim.cmd("7CodeOutlineCopy")
 eq(copied,target.."#L9")
@@ -73,9 +73,10 @@ vim.cmd("7CodeOutlineCopy")
 eq(calls,5)
 vim.cmd("5CodeOutlineCopy")
 eq(copied,target.."#L7")
+local before = calls
 vim.cmd("8CodeOutlineCopy")
 eq(copied,"https://github.com/team/mono/blob/"..vim.env.PIN.."/api/src/moved.rs#L2")
-assert(question:find("文件移动"))
+eq(calls,before)
 vim.cmd("10CodeOutlineCopy")
 eq(copied,target.."#L12")
 vim.cmd("11CodeOutlineCopy")
@@ -83,7 +84,55 @@ eq(copied,target.."#L11")
 answer=2
 vim.cmd("12CodeOutlineCopy")
 eq(copied,target.."#L11")
-assert(question:find("多个方法"))
+assert(question:find("多个定义"))
+
+-- No prompts or extra upstream notices for unique unchanged definitions.
+local function exact(selection,range)
+  local count=calls
+  notice=nil
+  vim.cmd(selection.."CodeOutlineCopy")
+  eq(calls,count)
+  eq(copied,target.."#L"..range)
+  eq(notice,nil)
+end
+exact("15","16")          -- struct header
+exact("13,17","14-L18")   -- doc, attribute and fields
+exact("14,17","15-L18")
+exact("16","17")          -- field
+exact("18","19")          -- enum
+exact("19,24","20-L25")   -- trait with nested members
+for i=19,31 do exact(tostring(i),tostring(i+1)) end
+exact("33","34")          -- impl associated type
+exact("34","35")          -- impl associated const
+exact("39","41")          -- type and const with the same name
+exact("40","40")
+exact("47","51")          -- only one matching cfg branch
+exact("42","43")          -- unchanged member, changed enclosing trait
+local count=calls
+vim.cmd("15,17CodeOutlineRecord builder")
+assert(opened:find(target.."#L16-L18",1,true) and opened:find("upstream=1"))
+eq(calls,count)
+eq(notice,nil)
+local menu
+vim.fn.inputlist=function(options) menu=options; return 0 end
+vim.cmd("45CodeOutlineCopy")
+eq(#menu,3)
+eq(copied,target.."#L43")
+eq(calls,count)
+answer=2
+vim.cmd("36CodeOutlineCopy")
+eq(calls,count+1)
+assert(question:find("field: u16",1,true))
+eq(copied,original.."#L36")
+vim.cmd("38CodeOutlineCopy")
+eq(calls,count+2)
+assert(question:find("cfg(windows)",1,true))
+eq(copied,original.."#L38")
+vim.cmd("15CodeOutlineCopy!")
+eq(copied,original.."#L15")
+eq(calls,count+2)
+vim.cmd("11CodeOutlineCopy")
+eq(copied,target.."#L11")
 
 answer=1
 during=function() vim.fn.delete(config) end

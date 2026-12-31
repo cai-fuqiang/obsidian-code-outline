@@ -192,7 +192,7 @@ end
 
 local function execute(args, open)
   local remote = args.args ~= "" and args.args or nil
-  local ok, url = pcall(M.permalink, args.line1, args.line2, remote, args.bang and "current" or "choose")
+  local ok, url, origin = pcall(M.permalink, args.line1, args.line2, remote, args.bang and "current" or "choose")
   if not ok then
     vim.notify(url, vim.log.levels.WARN, { title = "Code Outline" })
     return
@@ -205,7 +205,7 @@ local function execute(args, open)
   if vim.fn.has("clipboard") == 1 then
     local copied, result = pcall(vim.fn.setreg, "+", url, "v")
     if copied and result == 0 then
-      vim.notify("已复制 " .. url)
+      if not (origin and origin.automatic) then vim.notify("已复制 " .. url) end
       return
     end
   end

@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.18.2
+
+- 扩展 Neovim 的 Rust 上游定位，支持结构体、枚举、trait 及其成员、类型别名、常量、静态变量、联合体和命名宏。唯一且未变化的定义自动匹配，保留选区。更新 `main` 的 `lua/code_outline/` 后重启 Neovim。
+- Neovim now maps unchanged Rust definitions to the pinned upstream revision without a prompt. Review differences and ambiguous matches before switching.
+
 ## 1.18.1
 
 - 修复批注收件箱在合并后仍可重复点击「合并所选」、导致多条提示遮挡界面的问题。已合并的批注保留勾选，可直接预览差异。无法合并时按钮禁用，悬停可查看原因。
