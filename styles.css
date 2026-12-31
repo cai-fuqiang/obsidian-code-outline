@@ -1163,8 +1163,8 @@ button.co-annotation-popout svg {width:1rem;height:1rem}
 
 .co-field-group-modal ul {max-height:32vh;overflow:auto;font-family:var(--font-monospace);font-size:var(--font-ui-small)}
 .co-field-group-modal label input {display:block;width:100%;margin:6px 0}
-.co-field-group-modal .co-group-options {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
-.co-field-group-modal .co-group-options button {white-space:normal;overflow-wrap:anywhere;height:auto;padding:5px 8px}
+:is(.co-field-group-modal,.co-card-picker) .co-group-options {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+:is(.co-field-group-modal,.co-card-picker) .co-group-options button {white-space:normal;overflow-wrap:anywhere;height:auto;padding:5px 8px}
 
 .co-access-modal .co-access-more summary {cursor:pointer;color:var(--text-muted);font-size:var(--font-ui-small);padding:7px 0}
 .co-access-modal .co-quick-picks {display:grid;gap:6px;max-height:26vh;overflow:auto;padding:2px;margin:8px 0}
@@ -1382,7 +1382,9 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-modal.co-card-details > .co-flex {margin:14px 0}
 .co-modal.co-card-details > code,.co-modal .co-card-member > code {color:var(--text-muted);font-size:.85em}
 .co-modal .co-card-member {display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--background-modifier-border)}
-.co-modal .co-card-member > div > div {margin-top:4px;color:var(--text-muted)}
+.co-modal .co-card-member .co-flex {margin:0}
+.co-modal.co-card-details .co-flex code,.co-card-choices code {white-space:normal;overflow-wrap:anywhere}
+.co-modal .co-card-member > div > div + div {margin-top:4px;color:var(--text-muted)}
 .co-modal.co-card-picker h3 {overflow-wrap:anywhere}
 .co-modal.co-card-picker input[type=search] {width:100%}
 .co-card-choices {max-height:45vh;overflow:auto;margin:12px 0}
@@ -1390,7 +1392,8 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-modal .co-card-choices label[hidden] {display:none}
 .co-modal .co-card-choices label:hover {background:var(--background-modifier-hover)}
 .co-card-choices label span {flex:1;overflow-wrap:anywhere}
-.co-card-choices code {color:var(--text-muted)}
+.co-card-choices code {color:var(--text-muted);max-width:55%;text-align:right}
+.co-card-picker > .co-flex input {flex:1;min-width:8em}
 .co-card-picker > .co-flex {justify-content:flex-end}
 
 .co-rust-settings { margin: 6px 0 14px; overflow-wrap: anywhere; }
