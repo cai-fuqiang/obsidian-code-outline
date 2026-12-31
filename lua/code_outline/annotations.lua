@@ -70,14 +70,22 @@ local function redraw()
     local icon, _, hl = M.status(row.status)
     -- An explicit line comment has no status of its own.
     local badge = row.span == -1 and "" or icon .. " "
+    local book = row.has_detail and "  📖" or ""
     local count = row.count > 1 and ("  +" .. (row.count - 1)) or ""
     local left = string.rep(" ", padding) .. prefix .. " "
-    local available = width - (above and 0 or start) - vim.fn.strdisplaywidth(left .. badge .. count) - 1
+    local room = width - (above and 0 or start) - 1
+    local available = room - vim.fn.strdisplaywidth(left .. badge .. book .. count)
+    local chunks
     if available >= 3 then
-      local chunks = {
+      chunks = {
         { left, "CoComment" }, { badge, hl },
-        { truncate(row.text, math.min(max_width, available)), "CoComment" }, { count, "CoCount" },
+        { truncate(row.text, math.min(max_width, available)), "CoComment" },
+        { book, "Special" }, { count, "CoCount" },
       }
+    elseif row.has_detail and vim.fn.strdisplaywidth(left .. "📖" .. count) <= room then
+      chunks = { { left, "CoComment" }, { "📖", "Special" }, { count, "CoCount" } }
+    end
+    if chunks then
       api.nvim_buf_set_extmark(0, ns, row.line - 1, 0, above
         and { virt_lines = { chunks }, virt_lines_above = true }
         or { virt_text = chunks, virt_text_pos = "eol" })
@@ -99,7 +107,10 @@ function M.render(entries)
   local function add(e, line, text, explicit)
     if not line or line < 1 or line > lines then return end
     text = vim.trim(text:gsub("%s+", " "))
-    if text == "" then return end
+    -- A line comment does not inherit the enclosing node's detail marker.
+    local has_detail = not explicit and vim.trim(e.detail or "") ~= ""
+    if text == "" and not has_detail then return end
+    if text == "" then text = "未命名笔记" end
     local row = by_line[line]
     if not row then
       row = { line = line, count = 0 }
@@ -107,6 +118,7 @@ function M.render(entries)
       table.insert(rows, row)
     end
     row.count = row.count + 1
+    row.has_detail = row.has_detail or has_detail
     local span = explicit and -1 or e["end"] - e.start
     if not row.span or span < row.span then
       row.text, row.status, row.span = text, e.status, span

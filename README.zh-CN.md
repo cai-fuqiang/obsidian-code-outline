@@ -1,4 +1,4 @@
-# Code Outline 1.17.1 中文指南
+# Code Outline 1.17.2 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -841,12 +841,12 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 
 使用 Neovim 0.10+，从 `main` 同步更新 `editors/` 和整个 `lua/code_outline/`，重启后按上节配置 `local_dir` 和 `vault`。只更新 Obsidian 的三个安装文件不会更新 Neovim 脚本。
 
-打开已提交的源码，函数或代码块的起始行会显示简述，简述为空时显示标题。逐行批注优先，同一行还有其他内容时会出现 `+N`。下例中的注释由 Neovim 绘制，复制、保存和 Git diff 都不包含它们。
+打开已提交的源码，函数或代码块的起始行会显示简述，简述为空时显示标题。有详细解释的节点在起始行显示 📖，按 `<leader>cp` 查看。逐行批注优先，同一行还有其他内容时会出现 `+N`。下例中的注释由 Neovim 绘制，复制、保存和 Git diff 都不包含它们。
 
 ```rust
-fn do_open(path: &Path) -> Result<File> {    // ✓ 文件打开的核心入口
+fn do_open(path: &Path) -> Result<File> {    // ✓ 文件打开的核心入口  📖
     let target = resolve_path(path)?;        // 路径解析，处理符号链接
-    check_permission(&target)?;              // 核对重试时的权限  +1
+    check_permission(&target)?;              // 核对重试时的权限  📖  +1
     File::open(target)
 }
 ```

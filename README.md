@@ -1,4 +1,4 @@
-# Code Outline 1.17.1
+# Code Outline 1.17.2
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -50,7 +50,7 @@ For Rust, paste a permalink and choose **Rust class**. From a single line you ca
 
 Use **隐藏未分析方法** in the outline toolbar to hide bare leaf methods of a Rust class. Methods with notes, status, child nodes, open previews, or incoming block links stay visible. Click the hidden count to restore them. This preference is local to each outline and leaves the Markdown unchanged.
 
-**Neovim annotations.** Update the editor scripts from `main` and [enable the local bridge](README.zh-CN.md#本机联动与草稿). Neovim 0.10+ shows summaries or titles beside matching source lines without editing the file. Use `<leader>cp` for the Markdown preview, `Tab` to cycle through notes, `o` to open the selected note and `q` to close. Jump with `]n` and `[n`, toggle with `<leader>ct`, or use `:CodeOutlineAnnotations above` for long lines. [Display and key settings](README.zh-CN.md#neovim-虚拟注释与详情浮窗).
+**Neovim annotations.** Update the editor scripts from `main` and [enable the local bridge](README.zh-CN.md#本机联动与草稿). Neovim 0.10+ shows summaries or titles beside matching source lines without editing the file. A 📖 marks a line where a note with details starts. Use `<leader>cp` for the Markdown preview, `Tab` to cycle through notes, `o` to open the selected note and `q` to close. Jump with `]n` and `[n`, toggle with `<leader>ct`, or use `:CodeOutlineAnnotations above` for long lines. [Display and key settings](README.zh-CN.md#neovim-虚拟注释与详情浮窗).
 
 **Rust dependencies in Neovim.** After `gd` opens a Cargo registry file, select the method and run `:CodeOutlineCopy` or `:CodeOutlineRecord`. Python 3.11+ checks the local source and release metadata against the cached `.crate`. For shared upstream notes, enable the local Vim bridge, bind a GitHub checkout and expand **Rust 固定分析版本**. Enter a revision and one source repository, crate and target directory per line, for example `rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls`. Verify and save the resolved commit. The bridge writes a per-vault `rust-upstream.json` containing local checkout paths and rules. Install the Rust Tree-sitter parser to compare methods. Review differences before using a reference implementation. Append `!` to Copy, Open, Record or QuickNote to use the current dependency for that operation. [Setup and version checks](README.zh-CN.md#neovim-中按固定上游版本读-rust-依赖).
 
