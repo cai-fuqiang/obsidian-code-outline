@@ -93,13 +93,30 @@ export class ReadingRows {
       (a.ref?.start??a.item.start)-(b.ref?.start??b.item.start)||(a.ref?.end??a.item.end)-(b.ref?.end??b.item.end)||a.item.seq-b.item.seq);
     return rows;
   }
-  span(rows:Row[]){
+  private sharedFile(rows:Row[]){
     const ref=rows[0]?.ref;
-    if(!ref||!rows.every(r=>r.ref&&sameFile(ref,r.ref)))return;
+    return ref&&rows.every(r=>r.ref&&sameFile(ref,r.ref))?ref:undefined;
+  }
+  span(rows:Row[]){
+    const ref=this.sharedFile(rows);
+    if(!ref)return;
     return fileRange(ref,Math.min(...rows.map(r=>r.ref!.start)),Math.max(...rows.map(r=>r.ref!.end)));
   }
+  singleMerge(rows:Row[]){
+    const ids=rows[0]?.ids;
+    return rows.length>1&&rows.length===ids.length&&rows.every(r=>r.ids===ids);
+  }
+  mergeReason(rows:Row[]){
+    if(rows.length<2)return "请至少勾选两条批注。";
+    if(this.singleMerge(rows))return "所选批注已合并，无需再次合并。";
+    if(rows.some(r=>r.ids.length>1))return "所选批注包含合并组。如需重新组合，请先拆开合并。";
+    if(rows.some(r=>this.state(r)!=="未处理"))return "只能合并未处理的批注。";
+    if(rows.some(r=>this.check(r)))return "请先核对旧稿与笔记。";
+    if(!this.sharedFile(rows))return "只能合并同一文件、同一提交的批注。";
+    return "";
+  }
   combine(rows:Row[]){
-    if(rows.length<2||rows.some(r=>r.ids.length!==1||this.state(r)!=="未处理"||this.check(r))||!this.span(rows))return false;
+    if(this.mergeReason(rows))return false;
     rows.sort((a,b)=>a.item.seq-b.item.seq);
     const ids=rows.map(r=>r.item.id),edit=this.edit(rows[0]);
     this.p.merges.push(ids);

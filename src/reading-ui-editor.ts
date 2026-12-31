@@ -32,7 +32,7 @@ export function context(box:HTMLElement,model:ReadingRows,current:Row){
     if(item===current.item)part.addClass("co-round-focus");
     const status=model.state(row);
     const title=["#"+item.seq,ref&&label(ref),kinds[item.kind],status!=="未处理"&&status,
-      head.ids.length>1&&head.ids.includes(item.id)&&"合并中"].filter(Boolean);
+      head.ids.length>1&&head.ids.includes(item.id)&&"已合并"].filter(Boolean);
     part.createDiv({text:title.join(" · "),cls:"co-round-meta"});
     part.createDiv({text:item.text,cls:"co-round-text"});
     if(!item.url||ref?.start!==item.start||ref.end!==item.end)
@@ -81,8 +81,15 @@ export function editor(box:HTMLElement,model:ReadingRows,row:Row,actions:Actions
   action(bar,"暂留",()=>actions.update({state:"later"}));
   action(bar,"忽略",()=>actions.update({state:"ignored"}));
   const same=peers.filter(r=>r.ids.length===1&&model.state(r)==="未处理");
-  if(ids.length>1)action(bar,"拆开合并",actions.split);
-  else if(same.length>1)action(bar,"合并同一位置",()=>actions.merge(same));
+  if(ids.length>1){
+    action(bar,"拆开合并",actions.split);
+    box.createDiv({text:"已合并为一份整理稿。核对后点「预览差异」，确认后再写入。",cls:"co-round-meta"});
+  }else if(same.length>1){
+    const button=action(bar,"合并同一位置",()=>actions.merge(same));
+    const reason=model.mergeReason(same);
+    button.disabled=!!reason;
+    button.title=reason||"合并此位置的未处理批注";
+  }
   const warning=model.warning(row);
   if(warning)box.createDiv({text:warning,cls:"co-round-warning"});
   if(model.check(row))action(box,"已核对旧稿与笔记",actions.review);

@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.18.1
+
+- 修复批注收件箱在合并后仍可重复点击「合并所选」、导致多条提示遮挡界面的问题。已合并的批注保留勾选，可直接预览差异。无法合并时按钮禁用，悬停可查看原因。
+- The inbox now disables invalid or repeated merges and keeps merged drafts selected for diff preview.
+
 ## 1.18.0
 
 - Neovim 支持离线阅读轮次。用 `<leader>cn` 批注行或选区，跨文件查看疑问和重点，暂停、重启后继续。修订和撤回保留原序。版本不一致时保留待定位文字。

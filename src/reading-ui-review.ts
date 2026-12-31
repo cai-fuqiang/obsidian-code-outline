@@ -14,6 +14,7 @@ export class ReadingReview {
   private preview=this.root.createDiv("co-round-preview");
   private footer=this.root.createDiv("co-round-bar co-round-foot");
   private status=this.footer.createSpan({cls:"co-round-grow",attr:{"aria-live":"polite"}});
+  private combine?:HTMLButtonElement;
   private inspect?:HTMLButtonElement;
   private write?:HTMLButtonElement;
   private safe?:HTMLButtonElement;
@@ -49,7 +50,7 @@ export class ReadingReview {
       });
       this.safe.title="添加当前筛选结果中无需人工核对的条目";
       action(this.footer,"取消全选",()=>{p.selected=[];this.changed();});
-      action(this.footer,"合并所选",()=>this.merge(this.model.rows.filter(r=>this.model.selected(r))));
+      this.combine=action(this.footer,"合并所选",()=>this.merge(this.model.rows.filter(r=>this.model.selected(r))));
       this.inspect=action(this.footer,"预览差异",()=>this.run(()=>this.compare()));
       this.write=action(this.footer,"写入所选",()=>this.run(()=>this.commit()),"mod-cta");
       this.write.disabled=true;
@@ -125,8 +126,7 @@ export class ReadingReview {
     this.collect();
   }
   private merge(rows:Row[]){
-    if(!this.model.combine(rows)){new Notice("请勾选同一文件、同一提交的多条未处理原稿。旧稿需先核对，已合并的组请先拆开。");return;}
-    this.rebuild(rows.map(row=>row.item.id));
+    if(this.model.combine(rows))this.rebuild(rows.map(row=>row.item.id));
   }
   private detail(row:Row){
     const model=this.model,{p}=model;
@@ -231,8 +231,14 @@ export class ReadingReview {
     const selected=model.rows.filter(r=>model.selected(r));
     const paths=new Set(selected.map(r=>model.head(r).result?.path).filter(Boolean));
     const count=model.rows.filter(r=>model.state(r)==="写入中断"||model.state(r)==="未处理"&&model.warning(r)).length;
+    const merged=model.singleMerge(selected);
+    if(this.combine){
+      const reason=model.mergeReason(selected);
+      this.combine.disabled=!!reason;
+      this.combine.title=reason||"按阅读顺序合成一份整理稿，保留原始批注。";
+    }
     this.status.textContent=visible.length+"/"+model.rows.length+" 条"+(this.writable?
-      " · 已选 "+selected.length+" 条 · "+paths.size+" 篇 · 待确认 "+count:" · 只读")+(this.pending?" · 核对中":"");
+      " · 已选 "+selected.length+" 条"+(merged?"（已合并为 1 组）":"")+" · "+paths.size+" 篇 · 待确认 "+count:" · 只读")+(this.pending?" · 核对中":"");
     if(this.inspect)this.inspect.disabled=!selected.length;
     if(this.report)this.report.disabled=!!this.pending;
     if(this.safe)this.safe.disabled=!!this.pending||!visible.some(r=>model.safe(r));

@@ -194,3 +194,75 @@ test("diff shows original and changed Markdown, and editing a target or mode inv
   await page.flush();
   page.close();
 });
+
+test("merged selections stay checked and previewable without repeat merges or stacked notices",async t=>{
+  const {open,docs,original,files,id}=fixture(t);
+  const page=open();
+  await page.show();
+  const select=n=>page.query('[aria-label="选择第 '+n+' 条"]').click();
+  const merge=page.find("合并所选");
+  assert.ok(merge.disabled);
+  select(2);
+  assert.ok(merge.disabled);
+  select(1);
+  page.click("合并所选");
+  assert.ok(merge.disabled);
+  await until(()=>page.find("拆开合并")&&page.query("textarea:enabled"));
+  assert.equal(page.root.querySelectorAll("input:checked").length,2);
+  assert.match(page.query(".co-round-foot").textContent,/已合并为 1 组/);
+  assert.match(page.query(".co-round-right").textContent,/预览差异/);
+  input(page.query("textarea"),"核对计数器");
+  const count=warnings.length;
+  for(let i=0;i<6;i++)merge.click();
+  assert.equal(warnings.length,count);
+  assert.equal(page.query("textarea").value,"核对计数器");
+  assert.ok(page.find("写入所选").disabled);
+  page.click("预览差异");
+  await until(()=>!page.find("写入所选").disabled);
+  assert.match(page.query(".co-round-preview").textContent,/核对计数器/);
+  assert.ok(merge.disabled);
+  page.click("返回整理");
+  select(3);
+  assert.ok(merge.disabled);
+  assert.match(merge.title,/拆开/);
+  select(3);
+  await page.flush();
+  assert.deepEqual((await files.load(id)).progress.merges,[[hex(1),hex(2)]]);
+  page.close();
+  const next=open();
+  await next.show();
+  assert.ok(next.find("合并所选").disabled);
+  assert.equal(next.query("textarea").value,"核对计数器");
+  next.click("拆开合并");
+  assert.equal(next.query("input:checked"),null);
+  next.query('[aria-label="选择第 1 条"]').click();
+  next.query('[aria-label="选择第 2 条"]').click();
+  assert.ok(!next.find("合并所选").disabled);
+  assert.deepEqual(docs,original);
+  await next.flush();
+  next.close();
+});
+
+test("merge controls explain incompatible versions and unreviewed legacy peers before clicking",async t=>{
+  const {open,json,folder}=fixture(t);
+  for(const n of [2,3]){
+    const file=folder+"/items/"+hex(n)+".json";
+    const item=JSON.parse(readFileSync(file,"utf8"));
+    if(n===2)item.url=url(3).replace("a".repeat(40),"b".repeat(40));
+    else item.needsReview=true;
+    json(file,item);
+  }
+  const page=open();
+  await page.show();
+  const same=page.find("合并同一位置");
+  assert.ok(same.disabled);
+  assert.match(same.title,/核对旧稿/);
+  for(const n of [1,2])page.query('[aria-label="选择第 '+n+' 条"]').click();
+  assert.ok(page.find("合并所选").disabled);
+  assert.match(page.find("合并所选").title,/同一提交/);
+  page.root.querySelectorAll(".co-round-link")[2].click();
+  page.click("已核对旧稿与笔记");
+  assert.ok(!page.find("合并同一位置").disabled);
+  await page.flush();
+  page.close();
+});
