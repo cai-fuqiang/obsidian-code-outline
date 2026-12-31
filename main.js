@@ -571,8 +571,8 @@ function validateDeclaration(d, selection2, limit) {
 }
 function declarationMarker(d, selection2) {
   validateDeclaration(d, selection2);
-  const identity4 = d.field ? "field " + d.name + "." + d.field : "decl struct " + d.name;
-  return " <!-- co-" + identity4 + " " + d.ref.start + " " + d.ref.end + " -->" + (selection2.url === d.ref.url ? "" : " <!-- co-selected " + selection2.start + " " + selection2.end + " -->");
+  const identity5 = d.field ? "field " + d.name + "." + d.field : "decl struct " + d.name;
+  return " <!-- co-" + identity5 + " " + d.ref.start + " " + d.ref.end + " -->" + (selection2.url === d.ref.url ? "" : " <!-- co-selected " + selection2.start + " " + selection2.end + " -->");
 }
 function declaration(e) {
   const tokens = e.unknownMetadata.filter((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
@@ -3611,17 +3611,17 @@ var Parser = class {
   ranges, to parse only those ranges. The tree returned in that
   case will start at `ranges[0].from`.
   */
-  startParse(input, fragments, ranges) {
+  startParse(input, fragments2, ranges) {
     if (typeof input == "string")
       input = new StringInput(input);
     ranges = !ranges ? [new Range(0, input.length)] : ranges.length ? ranges.map((r) => new Range(r.from, r.to)) : [new Range(0, 0)];
-    return this.createParse(input, fragments || [], ranges);
+    return this.createParse(input, fragments2 || [], ranges);
   }
   /**
   Run a full parse, returning the resulting tree.
   */
-  parse(input, fragments, ranges) {
-    let parse = this.startParse(input, fragments, ranges);
+  parse(input, fragments2, ranges) {
+    let parse = this.startParse(input, fragments2, ranges);
     for (; ; ) {
       let done = parse.advance();
       if (done)
@@ -4577,8 +4577,8 @@ function cutAt(tree, pos, side) {
   }
 }
 var FragmentCursor = class {
-  constructor(fragments, minRepeat) {
-    this.fragments = fragments;
+  constructor(fragments2, minRepeat) {
+    this.fragments = fragments2;
     this.minRepeat = minRepeat;
     this.i = 0;
     this.fragment = null;
@@ -4785,7 +4785,7 @@ var TokenCache = class {
   }
 };
 var Parse = class {
-  constructor(parser3, input, fragments, ranges) {
+  constructor(parser3, input, fragments2, ranges) {
     this.parser = parser3;
     this.input = input;
     this.ranges = ranges;
@@ -4802,7 +4802,7 @@ var Parse = class {
     this.topTerm = parser3.top[1];
     let { from } = ranges[0];
     this.stacks = [Stack.start(this, parser3.top[0], from)];
-    this.fragments = fragments.length && this.stream.end - from > parser3.bufferLength * 4 ? new FragmentCursor(fragments, parser3.minRepeatTerm) : null;
+    this.fragments = fragments2.length && this.stream.end - from > parser3.bufferLength * 4 ? new FragmentCursor(fragments2, parser3.minRepeatTerm) : null;
   }
   get parsedPos() {
     return this.minStackPos;
@@ -5160,10 +5160,10 @@ var LRParser = class _LRParser extends Parser {
     this.dialect = this.parseDialect();
     this.top = this.topRules[Object.keys(this.topRules)[0]];
   }
-  createParse(input, fragments, ranges) {
-    let parse = new Parse(this, input, fragments, ranges);
+  createParse(input, fragments2, ranges) {
+    let parse = new Parse(this, input, fragments2, ranges);
     for (let w2 of this.wrappers)
-      parse = w2(parse, input, fragments, ranges);
+      parse = w2(parse, input, fragments2, ranges);
     return parse;
   }
   /**
@@ -11222,19 +11222,19 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       if (/\S/.test(line2)) indent = Math.min(indent, (line2.match(/^\t*/) || [""])[0].length);
     }
     code2.style.setProperty("--co-indent", String(Number.isFinite(indent) ? indent : 0));
-    const fragments = [];
+    const fragments2 = [];
     if (prism && grammar) {
       try {
         const tokenRoot = createSpan();
         appendTokens(tokenRoot, prism.tokenize(numbers.map((n) => lines[n - 1]).join("\n"), grammar));
         let cell = createEl("code");
-        fragments.push(cell);
+        fragments2.push(cell);
         const visit = (node, classes) => {
           if (node.nodeType === 3) {
             (node.nodeValue || "").split("\n").forEach((part, i) => {
               if (i) {
                 cell = createEl("code");
-                fragments.push(cell);
+                fragments2.push(cell);
               }
               if (!part) return;
               if (!classes.length) {
@@ -11253,7 +11253,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         };
         visit(tokenRoot, []);
       } catch {
-        fragments.length = 0;
+        fragments2.length = 0;
       }
     }
     let drag;
@@ -11397,7 +11397,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           }
         };
       }
-      const text = fragments[index] || createEl("code");
+      const text = fragments2[index] || createEl("code");
       text.className = "co-preview-text";
       if (text.textContent !== lines[n - 1]) text.textContent = lines[n - 1];
       row.appendChild(number2);
@@ -16500,9 +16500,9 @@ var ArchiveService = class {
       if (snapshot.failed.length) throw Error("部分笔记读取失败，请重建索引后重试。");
       const shared = sharedNodes.filter((n) => contains(n.entry.ref, ref));
       const base = folder || this.folder(ref);
-      const identity4 = JSON.stringify([ref.repo.toLowerCase(), ref.path, base]);
-      if (!targets.has(identity4)) targets.set(identity4, destinations(snapshot.nodes, ref, base));
-      const found = targets.get(identity4), { fallback: fallback2 } = found;
+      const identity5 = JSON.stringify([ref.repo.toLowerCase(), ref.path, base]);
+      if (!targets.has(identity5)) targets.set(identity5, destinations(snapshot.nodes, ref, base));
+      const found = targets.get(identity5), { fallback: fallback2 } = found;
       const matches = found.other.filter((n) => identicalRange(n.entry.ref, ref));
       const mixed = reading && !found.paths.length ? matches.filter((n) => found.candidates.has(n.path)) : [];
       const paths = mixed.length ? [...new Set(mixed.map((n) => n.path))] : found.paths;
@@ -24349,6 +24349,47 @@ function styleControls(fields2, style, changed2) {
 // src/node-draft.ts
 var fields = (e) => ({ title: e.title, note: e.note, detail: e.detail, status: e.status, style: e.style, notes: [...e.lineNotes] });
 var parentId = (n) => n.parent?.entry.id || "";
+var fragments = ["block", "flow", "call", ""];
+function identity4(key3) {
+  const [id2, ref, kind, method, decl, title, note2, detail, notes2, status, style, items2] = JSON.parse(key3);
+  const original = { title, note: note2, detail, notes: notes2, status: status ?? void 0, style };
+  return { source: JSON.stringify([id2, ref, kind, method, decl]), original, items: items2 };
+}
+function mergeFields(base, draft, current, explicit = false) {
+  function merge(old, edited, fresh) {
+    if (edited === old) return fresh;
+    if (!explicit && fresh !== old && fresh !== edited) throw Error("同一字段已变化。");
+    return edited;
+  }
+  const notes2 = new Map(current.notes), before = new Map(base.notes), after = new Map(draft.notes);
+  for (const line2 of /* @__PURE__ */ new Set([...before.keys(), ...after.keys()])) {
+    const value = merge(before.get(line2), after.get(line2), notes2.get(line2));
+    if (value === void 0) notes2.delete(line2);
+    else notes2.set(line2, value);
+  }
+  return {
+    title: merge(base.title, draft.title, current.title),
+    note: merge(base.note, draft.note, current.note),
+    detail: merge(base.detail, draft.detail, current.detail),
+    status: merge(base.status, draft.status, current.status),
+    style: { color: merge(base.style.color, draft.style.color, current.style.color), icon: merge(base.style.icon, draft.style.icon, current.style.icon) },
+    notes: [...notes2]
+  };
+}
+function snapshots(ops) {
+  const seen = /* @__PURE__ */ new Set();
+  return ops.slice().reverse().filter((op) => {
+    if (op.type === "kind") seen.delete(op.id);
+    if (op.type !== "edit") return true;
+    if (seen.has(op.id)) return false;
+    seen.add(op.id);
+    return true;
+  }).reverse();
+}
+function withGroup(text, entry) {
+  const group2 = groupId(entry);
+  return group2 ? text.replace(/ \^co-[\w-]+(?=\n|$)/, " <!-- co-group " + group2 + " -->$&") : text;
+}
 function change(tree, changes, manual = tree.manual) {
   if (tree.text.includes("\r\n")) changes = changes.map((c) => ({ ...c, insert: c.insert.replace(/\r?\n/g, "\r\n") }));
   const next = new OutlineTree(applyText(tree.text, changes), manual);
@@ -24398,6 +24439,7 @@ var NodeDraft = class {
     return this.auto(id2) || this.hand(id2);
   }
   disabled(n) {
+    if (n.firstChild && n.count === n.firstChild.count + 1 && this.state.off.has(n.firstChild.entry.id) && this.wrapped(n.firstChild) && !this.state.edits.has(n.entry.id)) return true;
     for (let p = n; p; p = p.parent)
       if (this.state.off.has(p.entry.id) && (p === n || !this.before.byId.has(p.entry.id))) return true;
     return false;
@@ -24409,6 +24451,57 @@ var NodeDraft = class {
   edit(id2, patch, join = false) {
     this.apply({ type: "edit", id: id2, fields: { ...fields(this.value(id2)), ...patch } }, join);
   }
+  wrapped(n) {
+    return !!n.parent && this.state.ops.some((op) => op.type === "kind" && op.id === n.entry.id && op.wrapper === parentId(n));
+  }
+  typeChoices(id2) {
+    const n = this.node(id2), e = n.entry;
+    if (!this.editable(id2) || this.disabled(n) || this.before.byId.has(id2) || this.seed.restricted || id2 === this.seed.root || n.parent?.entry.kind === "class" || e.rustMethod || declaration(e) || e.target || e.unknownMetadata.some((m) => m !== "<!-- co-group " + groupId(e) + " -->" && m !== "<!-- co-inbox pending -->") || this.state.ops.some((op) => op.type === "kind" && op.wrapper === id2)) return [];
+    if (pending(e)) return fragments;
+    if (n.parent) return this.wrapped(n) ? [...fragments, "function"] : fragments;
+    return e.kind === "function" ? ["function", ...fragments] : [];
+  }
+  retype(id2, kind) {
+    const n = this.node(id2);
+    const wrapper = !n.parent && n.entry.kind === "function" ? allocateId(new Set(this.tree.byId.keys())) : void 0;
+    this.apply({ type: "kind", id: id2, kind, wrapper });
+  }
+  changeType(n, op) {
+    const { id: id2, wrapper } = op, kind = op.kind || void 0, e = n.entry, tree = this.tree;
+    if (!this.typeChoices(id2).includes(op.kind) || kind === e.kind) throw Error("请保留定义、声明或已有节点的类型。");
+    const old = kindStyle(e.kind), next = kindStyle(kind), custom = this.value(id2).style;
+    const style = { color: custom.color === old.color ? next.color : custom.color, icon: custom.icon === old.icon ? next.icon : custom.icon };
+    const edits = new Map(this.state.edits), added = new Set(this.state.added);
+    const prior = edits.get(id2);
+    if (prior) edits.set(id2, { ...prior, style });
+    let changes;
+    if (!n.parent && e.kind === "function") {
+      if (!wrapper || !/^co-[\w-]+$/.test(wrapper) || tree.byId.has(wrapper)) throw Error("请重新选择函数。");
+      const roots = Object.entries(this.seed.blocks).flatMap(([item, target]) => target === id2 ? this.seed.itemRefs?.[item] ?? [] : []);
+      const lines = [...e.lineNotes.keys(), ...this.value(id2).lineNotes.keys()];
+      const ranges = [...roots, ...tree.nodes.slice(n.index + 1, n.index + 1 + n.count).map((c) => c.entry.ref)];
+      const ref = roots.length ? fileRange(e.ref, Math.min(...ranges.map((r) => r.start), ...lines), Math.max(...ranges.map((r) => r.end), ...lines)) : e.ref;
+      if (!contains(e.ref, ref)) throw Error("选区不在当前函数中。");
+      const parent = withGroup(nodeText({ ref: e.ref, title: e.title, kind: "function", note: "", detail: "", lineNotes: /* @__PURE__ */ new Map(), parentId: "" }, wrapper, ""), e);
+      const child = nodeText({ ...e, kind, style, ref, parentId: wrapper }, id2, "  ");
+      const rest = retab(tree.text.slice(e.to, n.end), "", "  ");
+      changes = [{ from: e.from, to: n.end, insert: parent + "\n" + child + rest }];
+      added.add(wrapper);
+    } else if (kind === "function" && n.parent) {
+      const p = n.parent, root2 = p.entry;
+      if (!this.wrapped(n) || p.count !== n.count + 1 || edits.has(root2.id) || this.state.moved.has(root2.id))
+        throw Error("父函数已编辑或已有其他子节点，请先核对父函数。");
+      const text = withGroup(nodeText({ ...e, kind, style, ref: root2.ref, parentId: "" }, id2, ""), root2);
+      changes = [{ from: root2.from, to: n.end, insert: text + retab(tree.text.slice(e.to, n.end), e.indent, "") }];
+      added.delete(root2.id);
+    } else {
+      changes = tree.edit(n, { ...e, kind, style, parentId: parentId(n) });
+    }
+    const result = change(tree, changes), updated = result.byId.get(id2)?.entry;
+    if (!updated || updated.kind !== kind || updated.unsafeMetadata || !sameNotes(updated.lineNotes, e.lineNotes) || result.nodes.length !== tree.nodes.length + added.size - this.state.added.size || updated.detail !== e.detail || updated.note !== e.note || updated.title !== e.title || tree.nodes.some((c) => c !== n && !(kind === "function" && c === n.parent) && result.byId.get(c.entry.id)?.parent?.entry.id !== c.parent?.entry.id))
+      throw Error("修改类型无法完整保留原节点。");
+    return { tree: result, edits, added };
+  }
   add(parent, ref, kind, title, after) {
     const id2 = allocateId(new Set(this.tree.byId.keys()));
     this.apply({ type: "add", parent, id: id2, url: ref.url, kind, title, after });
@@ -24416,7 +24509,7 @@ var NodeDraft = class {
   }
   insert(op) {
     const { id: id2, parent, kind, after } = op, tree = this.tree, ref = parseRef(op.url);
-    if (!ref || !/^co-[\w-]+$/.test(id2) || tree.byId.has(id2) || this.seed.restricted || !["block", "call", "function"].includes(kind) || !op.title.trim() || /[\r\n]/.test(op.title)) throw Error("请核对新节点与目标笔记。");
+    if (!ref || !/^co-[\w-]+$/.test(id2) || tree.byId.has(id2) || this.seed.restricted || !["block", "call", "flow", "function"].includes(kind) || !op.title.trim() || /[\r\n]/.test(op.title)) throw Error("请核对新节点与目标笔记。");
     const anchor = parent ? this.node(parent) : void 0;
     if (anchor && (!this.rows.includes(anchor) || this.disabled(anchor) && !this.before.byId.has(parent))) throw Error("请先启用父节点。");
     if (kind === "function" !== !anchor) throw Error("函数定义须独立归档，逻辑块和调用点需要父节点。");
@@ -24476,7 +24569,9 @@ var NodeDraft = class {
     } else {
       const n = this.node(id2);
       if (!this.editable(id2)) throw Error("已有上下文节点只供定位。");
-      if (op.type === "edit") {
+      if (op.type === "kind") {
+        ({ tree, edits, added } = this.changeType(n, op));
+      } else if (op.type === "edit") {
         const f = op.fields;
         if (!f || ![f.title, f.note, f.detail].every((v) => typeof v === "string") || !f.style || !Array.isArray(f.notes) || f.notes.some((pair2) => !Array.isArray(pair2) || typeof pair2[1] !== "string" || !Number.isSafeInteger(pair2[0])))
           throw Error("草稿内容损坏，请重新核对。");
@@ -24557,28 +24652,43 @@ var NodeDraft = class {
       }
       if (op.type === "move") remember(op.move.target);
     }
-    return { keys, ops: this.state.ops };
+    return { keys, ops: snapshots(this.state.ops) };
+  }
+  applySnapshot(id2, op, key3) {
+    const current = fields(this.value(id2));
+    this.edit(id2, key3 ? mergeFields(identity4(key3).original, op.fields, current, true) : op.fields);
   }
   resume(saved) {
     const lookup = /* @__PURE__ */ new Map(), unmatched = [];
+    const sources = /* @__PURE__ */ new Map();
     for (const n of this.base.nodes) {
       if (!this.scope.has(n.block)) continue;
       const key3 = this.key(n);
       lookup.set(key3, lookup.has(key3) ? "" : n.entry.id);
+      const { source } = identity4(key3);
+      sources.set(source, sources.has(source) ? "" : n.entry.id);
     }
-    const map = (id2) => {
+    const map = (id2, allowMoreItems = false) => {
       if (!id2) return id2;
       if (!Object.hasOwn(saved.keys, id2)) {
         if (this.base.byId.has(id2)) throw Error("该节点已经写入，请核对原文。");
         return id2;
       }
-      const next = lookup.get(saved.keys[id2]);
-      if (!next) throw Error("来源已变化。");
-      return next;
+      const key3 = saved.keys[id2], next = lookup.get(key3);
+      if (next) return next;
+      const { source, items: items2 } = identity4(key3), target = sources.get(source);
+      if (!allowMoreItems || !target || !items2.length || !items2.every((item) => this.seed.blocks[item] === target)) throw Error("来源已变化。");
+      return target;
     };
-    for (const op of saved.ops) {
+    for (const op of snapshots(saved.ops)) {
       try {
-        const id2 = map(op.id);
+        if (op.type === "edit" && saved.keys[op.id] && !lookup.has(saved.keys[op.id])) {
+          const { source, items: items2, original } = identity4(saved.keys[op.id]), id3 = sources.get(source);
+          if (!id3 || !items2.some((item) => this.seed.blocks[item] === id3)) throw Error("选中的原稿已变化。");
+          this.edit(id3, mergeFields(original, op.fields, fields(this.node(id3).entry)));
+          continue;
+        }
+        const id2 = map(op.id, op.type === "kind");
         if (op.type === "add") this.apply({ ...op, id: id2, parent: map(op.parent), after: op.after && map(op.after) });
         else if (op.type === "move") this.apply({ ...op, id: id2, move: { ...op.move, target: op.move.target && map(op.move.target) } });
         else this.apply({ ...op, id: id2 });
@@ -24673,7 +24783,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
     const grid = root2.createDiv("co-draft-grid"), left = grid.createDiv("co-draft-left");
     const top = left.createDiv("co-draft-bar");
     top.createEl("strong", { text: "待写入节点" });
-    action(top, "＋ 添加", () => this.create("top")).title = "在所选笔记添加顶层函数";
+    action(top, "＋ 添加", () => this.create("top")).title = "在所选笔记添加函数或代码片段";
     this.query = left.createEl("input", { type: "search", attr: { placeholder: "搜索标题、路径、简注或行号", "aria-label": "搜索草稿" } });
     this.query.oninput = () => this.draw();
     this.list = left.createDiv("co-draft-list");
@@ -24870,7 +24980,9 @@ var DraftWorkbench = class extends CodeOutlineModal {
     this.list.querySelectorAll("[data-co-drop]").forEach((el) => delete el.dataset.coDrop);
   }
   tag(d, id2) {
-    return d.hand(id2) ? "手动新增" : !d.editable(id2) ? "已有" : d.before.byId.has(id2) ? "更新" : "新增";
+    const kind = d.node(id2).entry.kind;
+    const change2 = !d.editable(id2) ? "已有" : d.before.byId.has(id2) ? "更新" : "新增";
+    return change2 + " · " + (kind ? kinds[kind].label : "普通节点");
   }
   draw() {
     const pos = this.list.scrollTop, q2 = this.query.value.trim().toLowerCase();
@@ -24951,7 +25063,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
     action(bar, "添加子节点", () => this.create("child"));
     action(bar, "添加同级", () => this.create(n.parent ? "sibling" : "top"));
     if (d.editable(this.id)) {
-      if (n.parent && !d.disabled(n)) action(bar, "修改父节点", () => this.fields.querySelector(".co-parent-search")?.focus());
+      if (!d.disabled(n)) action(bar, "修改父节点", () => this.fields.querySelector(".co-draft-structure")?.focus());
       if (d.hand(this.id)) action(bar, "删除草稿", () => ask(bar, "移除该草稿及 " + n.count + " 个子节点？", "删除", () => {
         this.update(() => {
           d.apply({ type: "delete", id: this.id });
@@ -24964,7 +25076,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
   create(mode, ref, kind = "block") {
     if (this.ready) this.resetPreview();
     const d = this.book, n = d.node(this.id), top = mode === "top";
-    if (d.seed.restricted && !top) {
+    if (d.seed.restricted) {
       this.error("混排笔记仅可补充已有步骤。");
       return;
     }
@@ -24973,16 +25085,43 @@ var DraftWorkbench = class extends CodeOutlineModal {
       if (el !== box) el.remove();
     });
     this.source.prepend(box);
-    box.createEl("strong", { text: top ? "添加顶层函数" : mode === "child" ? "添加子节点" : "添加同级节点" });
+    box.createEl("strong", { text: top ? "添加节点" : mode === "child" ? "添加子节点" : "添加同级节点" });
     const destination2 = box.createEl("select", { attr: { "aria-label": "目标笔记" } });
     for (const b of this.books) destination2.createEl("option", { text: b.seed.path }).value = b.seed.path;
     destination2.value = d.seed.path;
     destination2.hidden = !top;
     const input = box.createEl("input", { type: "text", value: ref ? label(ref) : "", attr: { "aria-label": "源码范围", placeholder: "行号、范围（12–36）或源码永久链接" } });
-    const types = box.createEl("select", { attr: { "aria-label": "新增节点类型" } });
-    for (const key3 of ["block", "call", "function"]) types.createEl("option", { text: kinds[key3].label }).value = key3;
+    const types = box.createEl("label", { text: "节点类型" }).createEl("select", { attr: { "aria-label": "新增节点类型" } });
+    for (const key3 of ["block", "flow", "call", "function"]) types.createEl("option", { text: kinds[key3].label }).value = key3;
     types.value = top ? "function" : kind;
-    types.disabled = top;
+    const parents = box.createEl("label", { text: "父节点" }).createEl("select", { attr: { "aria-label": "新增节点父节点" } });
+    const fill = () => {
+      const book = this.books.find((b) => b.seed.path === destination2.value);
+      const selected = parents.value;
+      let range;
+      try {
+        range = parseRef(input.value.trim()) || parseRange(book === d ? n.entry.ref : book.rows[0].entry.ref, input.value);
+      } catch {
+      }
+      parents.empty();
+      if (types.value === "function") parents.createEl("option", { text: "顶层（无父节点）" }).value = "";
+      else {
+        for (const p of book.rows) {
+          if (range && !contains(p.entry.ref, range)) continue;
+          if (book.disabled(p) && !book.before.byId.has(p.entry.id)) continue;
+          let owner = p;
+          while (owner && owner.entry.kind !== "function") owner = owner.parent;
+          if (owner) parents.createEl("option", { text: book.value(p.entry.id).title + " · " + label(p.entry.ref) }).value = p.entry.id;
+        }
+        const anchor = mode === "sibling" ? n.parent : n;
+        if (selected && [...parents.options].some((o) => o.value === selected)) parents.value = selected;
+        else if (book === d && anchor && [...parents.options].some((o) => o.value === anchor.entry.id)) parents.value = anchor.entry.id;
+        if (!parents.options.length) parents.createEl("option", { text: "没有包含此范围的父节点" }).value = "";
+      }
+      parents.disabled = parents.options.length < 2;
+    };
+    input.oninput = types.onchange = destination2.onchange = fill;
+    fill();
     const title = box.createEl("input", { type: "text", attr: { placeholder: "节点标题，留空使用源码建议", "aria-label": "新节点标题" } });
     const bar = box.createDiv("co-draft-bar");
     action(bar, "取消", () => box.remove());
@@ -24992,7 +25131,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
       const lines = await this.store.get(range, false);
       if (!lines || range.end > lines.length) throw Error("请核对固定提交和源码范围。");
       const type = types.value;
-      let parent = mode === "child" ? this.id : n.parent?.entry.id || "";
+      const parent = parents.value;
       let suggested = lines[range.start - 1]?.trim().slice(0, 80);
       if (type === "function") {
         const fn2 = enclosing(lines, range);
@@ -25001,13 +25140,12 @@ var DraftWorkbench = class extends CodeOutlineModal {
           input.value = fn2.ref.url;
           throw Error("已扩展到完整函数 " + fn2.title + " · " + label(fn2.ref) + "，请核对后再次添加。");
         }
-        parent = "";
         suggested = fn2.title;
       }
       this.book = book;
       if (book !== d) this.id = [...book.targets][0];
       this.update(() => {
-        this.id = book.add(parent, range, type, title.value.trim() || suggested || label(range), parent && mode === "sibling" ? n.entry.id : void 0);
+        this.id = book.add(parent, range, type, title.value.trim() || suggested || label(range), parent && mode === "sibling" && n.parent?.entry.id === parent ? n.entry.id : void 0);
         this.query.value = "";
         this.folds.delete(book.seed.path + "#" + parent);
       });
@@ -25036,7 +25174,9 @@ var DraftWorkbench = class extends CodeOutlineModal {
       this.notice.createDiv({ text: "本次未选择，仍保留草稿 · " + path });
     for (const [book, ops] of this.issues) {
       const row = this.notice.createEl("details");
-      row.createEl("summary", { text: book.seed.path + " · " + ops.length + " 项草稿无法匹配，请核对" });
+      row.open = true;
+      row.createEl("summary", { text: book.seed.path + " · " + ops.length + " 项草稿待核对" });
+      row.createDiv({ text: "所选原稿或节点内容已变化。请重新勾选原稿，或在左侧选中目标节点后应用修改。" });
       for (const op of ops) {
         const item = row.createDiv();
         item.createSpan({ text: op.type === "edit" ? [op.fields.title, op.fields.note, op.fields.detail, ...op.fields.notes.map((a4) => a4.join(" "))].join(" · ") : op.type === "add" ? op.title + " " + op.url : op.type + " · " + op.id });
@@ -25053,12 +25193,12 @@ var DraftWorkbench = class extends CodeOutlineModal {
         };
         if (op.type === "edit") action(item, "应用到当前节点", () => {
           try {
-            book.edit(this.id, op.fields);
+            book.applySnapshot(this.id, op, this.opt.cache[book.seed.path].keys[op.id]);
             remove();
           } catch (e2) {
             this.error(e2);
           }
-        }).disabled = this.book !== book || !book.editable(this.id);
+        }).disabled = this.book !== book || !book.editable(this.id) || book.disabled(book.node(this.id));
         if (op.type === "add") action(item, "改挂到当前节点", () => {
           try {
             book.apply({ ...op, parent: op.kind === "function" ? "" : this.id, after: void 0 });
@@ -25109,8 +25249,8 @@ var DraftWorkbench = class extends CodeOutlineModal {
       }
     });
     const original = d.before.byId.get(id2)?.entry;
-    const meta2 = this.fields.createDiv("co-draft-bar");
-    meta2.createEl("strong", { text: e.kind ? kinds[e.kind].label : "普通节点" });
+    if (active) this.structure(d, n);
+    else this.fields.createEl("strong", { text: e.kind ? kinds[e.kind].label : "普通节点" });
     if (original && active) {
       const old = this.fields.createEl("details", { cls: "co-draft-original" });
       old.createEl("summary", { text: "对照原节点 · " + original.title });
@@ -25120,7 +25260,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
       this.fields.createDiv({ cls: "co-parent-help", text: this.opt.sources?.get(item) || item });
     if (!active) {
       this.fields.createEl("h3", { text: e.title });
-      this.fields.createDiv({ text: d.disabled(n) ? "已排除本次修改" : "已有节点 · 仅供定位" });
+      this.fields.createDiv({ text: d.disabled(n) ? "已排除本次修改" : this.issues.has(d) ? "请先核对上方草稿" : "已有节点 · 仅供定位" });
       this.fields.createDiv({ text: e.note + "\n" + proseEditor(e.detail).prose });
       this.dispose = dispose;
       return;
@@ -25142,9 +25282,28 @@ var DraftWorkbench = class extends CodeOutlineModal {
     const status = this.fields.createEl("label", { text: "分析状态" }).createEl("select");
     fillStatusSelect(status, e.status);
     status.onchange = () => this.update(() => d.edit(id2, { status: status.value || void 0 }), "", false);
-    if (n.parent) {
-      const search = this.fields.createEl("label", { text: "父节点" }).createEl("input", { type: "search", cls: "co-parent-search", attr: { placeholder: "搜索父节点或行号" } });
-      const select = this.fields.createEl("select", { attr: { "aria-label": "父节点" } });
+    this.fields.scrollTop = this.source.scrollTop = 0;
+  }
+  structure(d, n) {
+    const id2 = n.entry.id, choices2 = d.typeChoices(id2), kind = n.entry.kind || "";
+    const box = this.fields.createDiv("co-draft-structure");
+    box.tabIndex = -1;
+    const type = kindSelector(box.createEl("label", { text: "节点类型" }), n.entry.kind, "co-draft-kind");
+    for (const option2 of [...type.options]) if (option2.value !== kind && !choices2.includes(option2.value)) option2.remove();
+    type.disabled = type.options.length < 2;
+    type.onchange = () => {
+      const value = type.value;
+      type.value = kind;
+      this.update(() => d.retype(id2, value));
+    };
+    const select = box.createEl("label", { text: "父节点" }).createEl("select", { attr: { "aria-label": "父节点" } });
+    let hint = "";
+    if (!n.parent) {
+      select.createEl("option", { text: "顶层（无父节点）" }).value = "";
+      select.disabled = true;
+      hint = kind === "function" && choices2.length ? "切换为片段时，保留此函数作为父节点。" : "当前节点位于顶层。";
+    } else {
+      const search = box.createEl("input", { type: "search", cls: "co-parent-search", attr: { "aria-label": "搜索父节点", placeholder: "搜索父节点或行号" } });
       const fill = () => {
         select.empty();
         for (const p of d.rows) {
@@ -25166,13 +25325,16 @@ var DraftWorkbench = class extends CodeOutlineModal {
       };
       search.oninput = fill;
       fill();
+      search.hidden = select.options.length < 3;
+      if (select.disabled) hint = n.parent.entry.kind === "class" ? "Rust 成员须保留所属 Class。" : "当前只有一个符合源码范围和归属的父节点。";
       select.onchange = () => {
         const target = select.value;
         select.value = n.parent.entry.id;
         this.move(d, id2, { type: "inside", target, cross: true });
       };
     }
-    this.fields.scrollTop = this.source.scrollTop = 0;
+    if (type.disabled && d.before.byId.has(id2)) hint += " 已有节点保留原类型。";
+    if (hint) this.fields.createDiv({ cls: "co-parent-help", text: hint });
   }
   async preview() {
     if (this.ready) {
@@ -26927,11 +27089,11 @@ function createOutlineForms(ctx) {
     const d = declaration(n.entry);
     const editor2 = proseEditor(detail);
     const existingFields = d && !d.field ? tree.nodes.filter((child) => child.parent === n).flatMap((child) => declaration(child.entry)?.field || []) : void 0;
-    const identity4 = d ? { name: d.name, field: d.field || void 0, ref, root: d.field && n.parent ? n.parent.entry.ref : ref } : void 0;
+    const identity5 = d ? { name: d.name, field: d.field || void 0, ref, root: d.field && n.parent ? n.parent.entry.ref : ref } : void 0;
     new OutlineModal(
       ctx.app,
       ctx.store,
-      { ref, title, note: note2, detail: editor2.prose, lineNotes, style, kind, target, status, declaration: identity4, existingFields, fieldType: n.entry.fieldType, placement, parentId: n.parent?.entry.id || "" },
+      { ref, title, note: note2, detail: editor2.prose, lineNotes, style, kind, target, status, declaration: identity5, existingFields, fieldType: n.entry.fieldType, placement, parentId: n.parent?.entry.id || "" },
       true,
       tree.parents(n),
       (value) => ctx.writes.placed(view, value, ctx.writes.commit(view, tree, () => tree.edit(n, { ...value, detail: editor2.merge(value.detail) }), id2, value.parentId, void 0, false, void 0, value)),
@@ -32476,8 +32638,10 @@ var ReadingArchive = class {
     const rows = await Promise.all(group2.map((p) => resolve3(prepare, p)));
     if (approved !== JSON.stringify(group2)) throw Error("选择已变化，请重新预览。");
     const patch = composeReading(rows);
+    const itemRefs = Object.fromEntries(group2.flatMap((p) => p.ids.map((id2) => [id2, p.ref])));
     this.seeds.set(patch, {
       ...patch,
+      itemRefs,
       manual: rows[0].plan.analysis.tree.manual,
       restricted: rows.some((r) => !!r.plan.existingOnly.length)
     });
@@ -32767,10 +32931,10 @@ async function scanLegacy(files) {
       const ref = typeof data?.url === "string" && parseRef(data.url);
       if (!ref || typeof data.note !== "string" || !data.note.trim()) throw Error("缺少正文或有效永久链接");
       const text = data.note.trim(), url = ref.url;
-      const identity4 = typeof data.id === "string" && data.id ? "id:" + data.id : "file:" + name3.replace(/\.json.*$/, ".json");
-      const key3 = await fingerprint(JSON.stringify([identity4, url, text]));
-      const row = rows.get(key3) ?? { key: key3, identity: identity4, text, url, files: [], status: "", done: false, needsReview: false, importable: false };
-      if (!rows.has(key3)) counts.set(identity4, (counts.get(identity4) ?? 0) + 1);
+      const identity5 = typeof data.id === "string" && data.id ? "id:" + data.id : "file:" + name3.replace(/\.json.*$/, ".json");
+      const key3 = await fingerprint(JSON.stringify([identity5, url, text]));
+      const row = rows.get(key3) ?? { key: key3, identity: identity5, text, url, files: [], status: "", done: false, needsReview: false, importable: false };
+      if (!rows.has(key3)) counts.set(identity5, (counts.get(identity5) ?? 0) + 1);
       row.files.push(path);
       row.needsReview || (row.needsReview = name3.endsWith(".working"));
       row.done || (row.done = name3.endsWith(".done"));
@@ -32789,9 +32953,9 @@ async function scanLegacy(files) {
       });
     }
   }
-  return [...rows.values()].map(({ identity: identity4, done, ...r }) => {
+  return [...rows.values()].map(({ identity: identity5, done, ...r }) => {
     if (r.status) return r;
-    const conflict2 = (counts.get(identity4) ?? 0) > 1;
+    const conflict2 = (counts.get(identity5) ?? 0) > 1;
     r.importable = !done && !imported.has(r.key);
     r.needsReview || (r.needsReview = conflict2);
     r.status = (conflict2 ? "内容冲突 · " : "") + (done ? "已完成" : !r.importable ? "已导入" : r.needsReview ? "需核对" : "待整理");
