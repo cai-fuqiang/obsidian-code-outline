@@ -1,4 +1,4 @@
-# Code Outline 1.18.2
+# Code Outline 1.19.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -28,7 +28,9 @@ To cite a saved flow in a blog post, place the cursor in a paragraph and run **�
 
 ## Excalidraw cards
 
-Choose **复制… → Excalidraw 卡片** on a function, call site, data structure or Rust class. Functions paste as a name. For a type, choose recorded members or copy only the name. Paste onto an Obsidian Excalidraw canvas with Cmd+V or Ctrl+V. Select one card and run **查看 Excalidraw 卡片详情** to read the current notes and members, then press Esc to return. The editable shapes retain the note link and pinned source URL. The drawing itself stays a snapshot.
+Choose **复制… → Excalidraw 卡片** on a function, call site, data structure or Rust class. Functions paste as a name. For a type, choose recorded members or copy only the name. Paste onto an Obsidian Excalidraw canvas with Cmd+V or Ctrl+V. Select a type card and run **为 Excalidraw 卡片添加成员** to append missing members. Enter an optional group name to keep that batch together under a small heading, or select a field group from the note. Leave room below the card. Existing shapes and notes stay unchanged.
+
+Run **查看 Excalidraw 卡片详情** on a card or a single member inside the group. Fields show their recorded types. Use **查看类型** to read a missing type from the pinned source. For toolbar shortcuts, copy the [two optional scripts](scripts/excalidraw) into the vault’s configured Excalidraw scripts folder and pin them. Cards with members pasted before 1.19.0 retain whole-card details. Copy them again for row selection and appending.
 
 ## Floating source navigation
 

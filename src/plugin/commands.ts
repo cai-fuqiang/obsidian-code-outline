@@ -1,4 +1,4 @@
-import {showCardDetails,drawingView} from "../excalidraw-card";
+import {addCardMembers,showCardDetails,drawingView} from "../excalidraw-card";
 import {MethodOrganizationModal} from "../method-organization-modal";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice } from "obsidian";
@@ -32,12 +32,16 @@ export function registerCommands(ctx: Context) {
     return view;
   };
 
-  ctx.addCommand({id:"excalidraw-card-details",name:"查看 Excalidraw 卡片详情",checkCallback:checking=>{
-    if(!drawingView(ctx.app))return false;
-    if(!checking)void showCardDetails(ctx.app,ctx.index,node=>ctx.openIndexed(node))
-      .catch(e=>new Notice(e instanceof Error?e.message:String(e)));
-    return true;
-  }});
+  function drawingCommand(id:string,name:string,run:()=>Promise<void>){
+    ctx.addCommand({id,name,checkCallback:checking=>{
+      if(!drawingView(ctx.app))return false;
+      if(!checking)void run().catch(e=>new Notice(e instanceof Error?e.message:String(e)));
+      return true;
+    }});
+  }
+  drawingCommand("excalidraw-card-details","查看 Excalidraw 卡片详情",()=>
+    showCardDetails(ctx.app,ctx.index,ctx.store,node=>ctx.openIndexed(node)));
+  drawingCommand("excalidraw-card-add-members","为 Excalidraw 卡片添加成员",()=>addCardMembers(ctx.app,ctx.index));
   ctx.addCommand({id:"read-note-links",name:"阅读本篇源码引用",callback:()=>{
     const view=active();if(view)ctx.noteLinks(view);
   }});

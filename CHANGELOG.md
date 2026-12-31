@@ -2,6 +2,12 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.19.0
+
+- 在 Excalidraw 选中结构体或 class 卡片，运行「为 Excalidraw 卡片添加成员」追加尚未上图的成员。可沿用笔记的字段分组或给本批成员命名，默认仍只显示名称。
+- 「查看 Excalidraw 卡片详情」支持组内单选成员，查看字段类型和注释。未记录类型时可按需读取固定版本的声明。旧版带成员的卡片需重新复制才能使用行级操作。
+- Append members in optional subgroups and inspect individual fields on Excalidraw cards. Both commands have optional [toolbar scripts](https://github.com/cai-fuqiang/obsidian-code-outline/tree/main/scripts/excalidraw).
+
 ## 1.18.2
 
 - 扩展 Neovim 的 Rust 上游定位，支持结构体、枚举、trait 及其成员、类型别名、常量、静态变量、联合体和命名宏。唯一且未变化的定义自动匹配，保留选区。更新 `main` 的 `lua/code_outline/` 后重启 Neovim。
