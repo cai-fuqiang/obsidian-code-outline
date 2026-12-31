@@ -138,3 +138,52 @@ test("local source clicks do not expose co-git URLs to Obsidian's external proto
   assert.deepEqual(opened,[3,1]);assert.equal(selected.length,2);
   assert.deepEqual(external,[]);assert.equal(host.querySelectorAll('a[href^="co-git:"]').length,0);
 });
+
+test("a single selected node leads to preview, then explicit write, without a self-navigation button",async t=>{
+  const {seed,lines}=setup(),writes=[];
+  const w=new api.DraftWorkbench({},{get:async()=>lines},{seeds:[seed],cache:{},write:async r=>writes.push(r),done:()=>{}});
+  w.open();t.after(()=>w.modalEl.remove());
+  const q=s=>w.contentEl.querySelector(s);
+  const visible=name=>[...w.contentEl.querySelectorAll("button")].find(b=>!b.hidden&&b.textContent===name);
+  const cta=()=>q(".co-draft-foot .mod-cta:not([hidden])");
+  assert.equal(visible("下一项"),undefined);
+  assert.equal(visible("上一项"),undefined);
+  assert.equal(q(".co-draft-position").textContent,"仅选中 1 个节点");
+  const detail=q(".co-editor-fields textarea");
+  detail.value="通过配置实例化 Hypervisor";
+  detail.dispatchEvent(new window.Event("input"));
+  assert.equal(visible("确认写入"),undefined);
+  assert.equal(cta().textContent,"预览差异");
+  cta().click();await tick();
+  assert.equal(writes.length,0);
+  assert.match(q(".co-draft-diff").textContent,/实例化 Hypervisor/);
+  assert.equal(cta().textContent,"确认写入");assert.ok(!cta().disabled);
+  visible("返回编辑").click();await tick();
+  assert.equal(visible("确认写入"),undefined);
+  assert.equal(q(".co-editor-fields textarea").value,detail.value);
+  cta().click();await tick();cta().click();await tick();
+  assert.equal(writes.length,1);assert.match(writes[0][0].after,/实例化 Hypervisor/);
+});
+
+test("navigation follows selected nodes across notes and recovers when the focused node is excluded",async t=>{
+  const {seed,lines}=setup();
+  const seeds=[seed,{...seed,path:"Code/b.c.md"}];
+  const w=new api.DraftWorkbench({},{get:async()=>lines},{seeds,cache:{},write:async()=>assert.fail(),done:()=>{}});
+  w.open();t.after(()=>w.close());
+  const q=s=>w.contentEl.querySelector(s);
+  const nav=name=>[...w.contentEl.querySelectorAll("button")].find(b=>!b.hidden&&b.textContent===name);
+  assert.equal(q(".co-draft-position").textContent,"1 / 2");
+  nav("下一项").click();
+  assert.equal(w.book.seed.path,seeds[1].path);
+  assert.equal(q(".co-draft-position").textContent,"2 / 2");
+  nav("上一项").click();assert.equal(w.book.seed.path,seed.path);
+  q(".co-draft-row input").click();
+  assert.equal(nav("上一项"),undefined);
+  nav("定位选中项").click();assert.equal(w.book.seed.path,seeds[1].path);
+  assert.equal(nav("下一项"),undefined);
+  q(".co-draft-row.is-active input").click();
+  assert.equal(q(".co-draft-position").textContent,"未选中节点");
+  assert.equal(nav("定位选中项"),undefined);
+  nav("撤销").click();nav("撤销").click();
+  assert.equal(q(".co-draft-position").textContent,"1 / 2");
+});

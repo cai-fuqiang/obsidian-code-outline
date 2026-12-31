@@ -40,6 +40,9 @@ export class DraftWorkbench extends CodeOutlineModal {
   private query!:HTMLInputElement;
   private back!:HTMLButtonElement;
   private forward!:HTMLButtonElement;
+  private previousNode!:HTMLButtonElement;
+  private nextNode!:HTMLButtonElement;
+  private position!:HTMLElement;
   private inspect!:HTMLButtonElement;
   private confirmWrite!:HTMLButtonElement;
   private status!:HTMLElement;
@@ -71,8 +74,9 @@ export class DraftWorkbench extends CodeOutlineModal {
     header.createEl("h2",{text:"节点草稿工作台"});
     this.back=action(header,"撤销",()=>this.history(false));
     this.forward=action(header,"重做",()=>this.history(true));
-    action(header,"上一项",()=>this.step(-1));
-    action(header,"下一项",()=>this.step(1));
+    this.previousNode=action(header,"上一项",()=>this.step(-1));
+    this.position=header.createSpan({cls:"co-draft-position",attr:{"aria-live":"polite"}});
+    this.nextNode=action(header,"下一项",()=>this.step(1));
     this.notice=root.createDiv({cls:"co-draft-notice",attr:{"aria-live":"polite"}});
     const grid=root.createDiv("co-draft-grid"),left=grid.createDiv("co-draft-left");
     const top=left.createDiv("co-draft-bar");
@@ -153,7 +157,9 @@ export class DraftWorkbench extends CodeOutlineModal {
     }
   }
   private resetPreview(){
-    this.ready=undefined;this.confirmWrite.disabled=true;
+    this.ready=undefined;
+    this.confirmWrite.hidden=this.confirmWrite.disabled=true;
+    this.inspect.classList.add("mod-cta");
     this.panel.hidden=true;this.panel.empty();this.inspect.textContent="预览差异";
     this.source.hidden=this.fields.hidden=false;
   }
@@ -162,11 +168,12 @@ export class DraftWorkbench extends CodeOutlineModal {
     for(let p=book.node(id).parent;p;p=p.parent)this.folds.delete(book.seed.path+"#"+p.entry.id);
     this.render();
   }
-  private step(by:number){
+  private step(by:1|-1){
     const rows=this.books.flatMap(book=>book.rows.filter(n=>book.editable(n.entry.id)&&!book.disabled(n)).map(n=>({book,id:n.entry.id})));
-    if(!rows.length)return;
-    const i=rows.findIndex(r=>r.id===this.id&&r.book===this.book),r=rows[(i+by+rows.length)%rows.length];
-    this.query.value="";this.focus(r.book,r.id);
+    const i=rows.findIndex(r=>r.id===this.id&&r.book===this.book);
+    if(!rows.length||rows.length===1&&i===0)return;
+    const index=i<0?(by===1?0:rows.length-1):(i+by+rows.length)%rows.length;
+    this.query.value="";this.focus(rows[index].book,rows[index].id);
   }
   private move(book:NodeDraft,id:string,move:Move){
     const row=book.node(id);
@@ -231,7 +238,7 @@ export class DraftWorkbench extends CodeOutlineModal {
     const pos=this.list.scrollTop,q=this.query.value.trim().toLowerCase();
     this.list.empty();
     this.back.disabled=!this.undo.length;this.forward.disabled=!this.redo.length;
-    let count=0;
+    let count=0,current=0;
     for(const d of this.books){
       const path=d.seed.path;
       this.list.createDiv({cls:"co-draft-path",text:path});
@@ -240,7 +247,10 @@ export class DraftWorkbench extends CodeOutlineModal {
       let block="";
       for(const {n,entry:e} of rows){
         const id=e.id,key=path+"#"+id,selected=this.key===key,editable=d.editable(id),off=d.disabled(n);
-        if(editable&&!off)count++;
+        if(editable&&!off){
+          count++;
+          if(selected)current=count;
+        }
         if(q&&![e.title,e.note,e.ref.path,label(e.ref),path].join(" ").toLowerCase().includes(q))continue;
         let hidden=false;
         if(!q)for(let p=n.parent;p;p=p.parent)if(this.folds.has(path+"#"+p.entry.id)){hidden=true;break;}
@@ -276,6 +286,11 @@ export class DraftWorkbench extends CodeOutlineModal {
       }
     }
     this.list.scrollTop=pos;
+    this.previousNode.hidden=count<2;
+    this.nextNode.hidden=!count||count===1&&current===1;
+    this.nextNode.textContent=count===1&&!current?"定位选中项":"下一项";
+    this.position.textContent=!count?"未选中节点":count===1?"仅选中 1 个节点":
+      current?current+" / "+count:"已选 "+count+" 项";
     this.status.textContent=this.books.length+" 篇 · 选中 "+count+" 个节点"+(this.pending.size?" · "+this.pending.size+" 条行批注未完成":"");
   }
   private menu(d:NodeDraft,n:Row){
@@ -479,7 +494,10 @@ export class DraftWorkbench extends CodeOutlineModal {
       this.panel.createDiv({text:"新增 "+r.added+" · 更新 "+r.updated+" · 移动 "+r.moved+(items?" · "+items+" 条原稿":this.opt.sources?" · 仅手动添加，不生成批注回执":"")});
       diff(this.panel,r,r.ref);
     }
-    this.ready=results;this.confirmWrite.disabled=false;this.inspect.textContent="返回编辑";
+    this.ready=results;
+    this.inspect.classList.remove("mod-cta");
+    this.inspect.textContent="返回编辑";
+    this.confirmWrite.hidden=this.confirmWrite.disabled=false;
   }
   private async commit(){
     if(!this.ready)return;
