@@ -6,6 +6,8 @@ import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editors"))
 from permalink import permalink
+if sys.version_info >= (3, 11):
+    from cargo_test import CargoTest
 
 
 class LinkTest(unittest.TestCase):

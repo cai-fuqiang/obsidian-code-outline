@@ -1,4 +1,4 @@
-# Code Outline 1.15.0 中文指南
+# Code Outline 1.16.0 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -769,6 +769,27 @@ return {
 - 普通模式下按 `<leader>gy` 复制当前行，Visual 模式下复制整个选区。也可以用 `:CodeOutlineCopy`，或 `:12,20CodeOutlineCopy upstream` 指定行号和远端。`:CodeOutlineOpen` 在浏览器打开相同位置。`opts.key = false` 可关闭默认复制快捷键。
 - 默认依次选择 GitHub 的 `origin`、`upstream` 或唯一的其他 GitHub 远端。要手动指定，优先级依次为命令参数、`vim.b.code_outline_remote`、`opts.remote`、`vim.g.code_outline_remote`。
 
+### Neovim 中按固定上游版本读 Rust 依赖
+
+在 Kata 中用 `gd` 跳进 `~/.cargo/registry/src/` 后，可以直接选中方法执行 `:CodeOutlineCopy`。未配置映射时，命令根据实际打开的包生成发布提交链接。想让几个项目共享一份上游分析时，按下列步骤固定版本。
+
+1. 更新 `main` 分支的编辑器脚本，重启 Neovim。Cargo 缓存支持需要 Python 3.11+、本地 `.crate` 发布包和 GitHub 发布元数据。跨版本定位还需 Neovim 的 Rust Tree-sitter 解析器。普通 Git 工作树沿用原命令。
+2. 启用本机 Vim 联动，设置同一笔记库的 `g:code_outline_dir` 或 `opts.local_dir`。打开「配置本机 Git 仓库与编辑器」，将 `rust-vmm/rust-vmm` 绑定到本地仓库根目录。展开「Rust 固定分析版本」。
+3. 填入本地已有的提交、分支或标签。下方每行填写来源 GitHub 仓库、crate 名和上游相对目录，空格分隔。上游仓库根目录用 `.`。例如对旧版独立仓库使用合并后的 rust-vmm 目录。
+
+```text
+rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls
+rust-vmm/vm-memory vm-memory vm-memory
+rust-vmm/vmm-sys-util vmm-sys-util vmm-sys-util
+```
+
+4. 点「验证版本」，核对完整提交后点「保存分析版本」。同一来源仓库与 crate 只能对应一处。切换分支不会改变保存的提交，重新固定只影响后续操作。设置按库写入本机联动目录的 `rust-upstream.json`，含仓库名、工作树路径、提交和 crate 规则。停用联动会清除这份配置快照。
+5. 在 Neovim 选中方法，用 `:CodeOutlineCopy` 复制、`:CodeOutlineOpen` 打开、`:CodeOutlineRecord` 预览归档，或用 `:CodeOutlineQuickNote` 加入简注队列。需要本次使用实际依赖时，在命令名后加 `!`，如 `:146,155CodeOutlineRecord! 核对当前实现`。
+
+**怎样核对差异**　例如 `kvm-ioctls 0.12.1` 的 `VcpuFd::get_regs` 在 L146–155，上游 `4517e647` 中为 L233–242。命令会重新定位范围。实现或属性变化时可以查看差异并选择上游、当前依赖或取消。相同签名和相同路径的唯一匹配可以在本次会话中记住。签名变化、多个候选、需要将部分选区扩大为完整方法时须重新确认。无法定位时可选当前依赖，或取消后在上游工作树手动选择。选择上游仅表示阅读参考。在 Kata 的调用点用「关联定义」复用已归档的方法，注明实际依赖版本。
+
+**来源校验**　脚本读取 `CARGO_HOME` 或默认目录，对照本机缓存的发布包检查源码、`Cargo.toml` 和 `.cargo_vcs_info.json`。已绑定来源仓库且本地可读原提交时也会核对 Git 内容。缺少原提交时提示仅核对了发布包。上游定位只读取固定的本地 Git 对象，不切换分支。查找移动的方法时最多读取 48 个候选文件、合计 8 MiB。普通查询、标记和 LSP 候选不会套用上游行号。固定上游操作只影响 Neovim 的 Cargo registry 文件。
+
 ### 传统 Vim
 
 需要 Python 3 和 Git。把 [code-outline.vim](editors/code-outline.vim)、[permalink.py](editors/permalink.py) 放在同一目录。需要本机联动时再放入 [code-outline-local.vim](editors/code-outline-local.vim)。在 `vimrc` 中加入下面的配置。
@@ -781,7 +802,7 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 
 默认用 `origin`，其他远端可在加载前设置 `let g:code_outline_remote = 'upstream'`。没有系统剪贴板时，macOS 可用 `pbcopy`，其他环境可从无名寄存器粘贴。
 
-两个编辑器都依据本地 Git 的 `HEAD` 生成固定链接。文件未提交、缓冲区未保存或内容与提交不一致时会停止，以免行号指错位置。脚本无法确认该提交是否已推送到所选 GitHub 仓库。
+在普通 Git 工作树中，两个编辑器都依据本地 Git 的 `HEAD` 生成固定链接。文件未提交、缓冲区未保存或内容与提交不一致时会停止，以免行号指错位置。脚本无法确认该提交是否已推送到所选 GitHub 仓库。
 
 ### 通过 Obsidian 打开、查询和记录
 

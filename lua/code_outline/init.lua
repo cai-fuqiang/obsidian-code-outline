@@ -91,12 +91,26 @@ end
 
 -- Validate against the exact object referenced by the URL, not the working
 -- tree or the index. This also handles staged changes and detached HEAD.
-function M.permalink(first, last, remote)
+function M.permalink(first, last, remote, action)
   local file = vim.api.nvim_buf_get_name(0)
   if vim.bo.buftype ~= "" or file == "" then fail("请在源码文件中执行。") end
   if vim.bo.modified then fail("缓冲区有未保存的修改，无法保证行号准确。") end
-  if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
-  local url, data = committed_file(file, remote or vim.b.code_outline_remote)
+  local real = vim.uv.fs_realpath(file) or fail("当前文件不存在。")
+  local home = vim.env.CARGO_HOME
+  local registry = vim.uv.fs_realpath((home and home ~= "" and home or vim.fn.expand("~/.cargo")) .. "/registry/src")
+  local cargo = registry and real:sub(1,#registry+1) == registry.."/" and real:match("%.rs$")
+  local url, data, raw
+  if cargo then
+    if remote then fail("Cargo 缓存不支持指定远端，请使用固定分析版本或 !。") end
+    if action ~= "choose" and action ~= "current" then fail("请使用显式的复制、打开或归档命令。") end
+    local fd = assert(io.open(real, "rb"))
+    raw = fd:read("*a")
+    fd:close()
+    data = raw
+  else
+    if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
+    url, data = committed_file(file, remote or vim.b.code_outline_remote)
+  end
   data = data:gsub("\r\n","\n")
   first = first or vim.api.nvim_win_get_cursor(0)[1]
   last = last or first
@@ -107,8 +121,9 @@ function M.permalink(first, last, remote)
   local buffer = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, true), "\n")
   if vim.bo.bomb then data = data:gsub("^\239\187\191", "") end
   if buffer ~= data:gsub("\n$", "") or vim.bo.endofline ~= (data:sub(-1) == "\n") then
-    fail("当前文件与 HEAD 不一致，无法保证行号准确。")
+    fail(cargo and "缓冲区与 Cargo 缓存不一致。" or "当前文件与 HEAD 不一致，无法保证行号准确。")
   end
+  if cargo then return require("code_outline.rust_upstream").resolve(real,raw,first,last,action=="current") end
   return line_link(url, first, last)
 end
 
@@ -156,7 +171,7 @@ end
 
 local function execute(args, open)
   local remote = args.args ~= "" and args.args or nil
-  local ok, url = pcall(M.permalink, args.line1, args.line2, remote)
+  local ok, url = pcall(M.permalink, args.line1, args.line2, remote, args.bang and "current" or "choose")
   if not ok then
     vim.notify(url, vim.log.levels.WARN, { title = "Code Outline" })
     return
@@ -178,13 +193,14 @@ local function execute(args, open)
 end
 
 -- Obsidian owns both the index and the write. A URI can only open a preview.
-function M.note(mode, first, last, note)
+function M.note(mode, first, last, note, current)
   if mode == "preview" and (vim.b.code_outline_dir or vim.g.code_outline_dir or "") ~= "" then
     local ok, err = pcall(vim.fn.CodeOutlineLocalPreview, first, last)
     if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
     return
   end
-  local ok, link = pcall(M.permalink, first, last)
+  local action = mode=="record" and (current and "current" or "choose") or "current"
+  local ok, link, origin = pcall(M.permalink, first, last, nil, action)
   if not ok then
     vim.notify(link, vim.log.levels.WARN)
     return
@@ -192,6 +208,9 @@ function M.note(mode, first, last, note)
   local escape = function(s) return (encode(s):gsub("/", "%%2F")) end
   local vault = options.vault or vim.g.code_outline_vault
   local uri = "obsidian://code-outline?mode=" .. escape(mode) .. "&url=" .. escape(link)
+  if origin and mode=="record" then
+    uri = uri .. "&dependency=" .. escape(origin.dependency) .. "&upstream=" .. (origin.upstream and "1" or "0")
+  end
   if vault and vault ~= "" then uri = uri .. "&vault=" .. escape(vault) end
   if note and note ~= "" then uri = uri .. "&note=" .. escape(note) end
   local _, err = vim.ui.open(uri)
@@ -254,13 +273,13 @@ function M.setup(opts)
     References="references", Link="copy", Record="record",
   }) do
     vim.api.nvim_create_user_command("CodeOutline" .. suffix, function(args)
-      M.note(mode, args.line1, args.line2, args.args)
-    end, { range = true, nargs = mode == "record" and "*" or 0, force = true })
+      M.note(mode, args.line1, args.line2, args.args, args.bang)
+    end, { range = true, bang = mode == "record", nargs = mode == "record" and "*" or 0, force = true })
   end
   for _, name in ipairs({ "CodeOutlineCopy", "CodeOutlineOpen" }) do
     local open = name == "CodeOutlineOpen"
     vim.api.nvim_create_user_command(name, function(args) execute(args, open) end, {
-      range = true, nargs = "?", force = true,
+      range = true, bang = true, nargs = "?", force = true,
       desc = (open and "打开" or "复制") .. " GitHub Permalink",
     })
   end

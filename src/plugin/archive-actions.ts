@@ -15,7 +15,7 @@ type Context = Pick<CodeOutlinePlugin,
   "app" | "archives" | "openIndexed" | "store" | "tree">;
 
 export function createArchiveActions(ctx: Context) {
-  function archiveOnly(view?:EditorView,initial:Partial<FormValue>={},after?:(node:IndexedNode)=>void,sequence?:ArchiveSequence) {
+  function archiveOnly(view?:EditorView,initial:Partial<FormValue> & {originHint?:string}={},after?:(node:IndexedNode)=>void,sequence?:ArchiveSequence) {
     const archive=archiveContext(view,true,after,sequence);
     new OutlineModal(ctx.app,ctx.store,initial,false,[],()=>false,undefined,true,[],undefined,undefined,archive).openFor(view);
   }

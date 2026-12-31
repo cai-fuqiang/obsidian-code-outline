@@ -328,3 +328,67 @@ test("Rust class search follows local imports at the selected commit and exclude
   assert.equal(hit.owner,"impl Persist for VM");
   assert.equal(hit.qualified,"<crate::vm::Vm as Persist>::save()");
 });
+
+test("Rust analysis pins a verified monorepo commit, publishes only mapped crates, and clears stale snapshots",async t=>{
+  const {root,git,write}=fixture(t),{p,docs}=archiveDialog(t);
+  const before=[...docs],real=fs.realpathSync(root);
+  for(const crate of ["vm-memory","kvm-ioctls"]){
+    fs.mkdirSync(path.join(root,crate));
+    write(crate+"/Cargo.toml",'[package]\nname = "'+crate+'"\nversion = "1.0.0"\n');
+  }
+  git("add","-A");git("commit","-qm","two crates");
+  const sha=git("rev-parse","HEAD");
+  git("remote","add","upstream","git@github.com:example/mono.git");
+  const repo="example/mono",local=p.store.local,dir=fs.mkdtempSync(path.join(os.tmpdir(),"co-snapshot-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  p.bridge.folder=dir;
+  const file=path.join(dir,"rust-upstream.json");
+  await local.bind(repo,real,false);
+  assert.ok(!fs.existsSync(file));
+  const text="rust-vmm/kvm-ioctls kvm-ioctls kvm-ioctls\nrust-vmm/vm-memory vm-memory vm-memory";
+  for(const [version,rules] of [["missing",text],["HEAD",text.replace("kvm-ioctls\n","../kvm-ioctls\n")],
+    ["HEAD",text.replace("kvm-ioctls\n","vm-memory\n")],["HEAD",text+"\n"+text],["HEAD",""]]){
+    await assert.rejects(api.resolveAnalysis(repo,real,version,rules));
+  }
+  const settings=new api.GitSettings(p.app,local);settings.open();
+  const panel=document.querySelector(".co-rust-settings"),rev=panel.querySelector("input");
+  rev.value="HEAD";panel.querySelector("textarea").value=text;
+  const buttons=panel.querySelectorAll("button");
+  buttons[0].click();
+  for(let i=0;i<300&&rev.value!==sha;i++)await tick();
+  assert.equal(rev.value,sha,panel.textContent);
+  buttons[1].click();await tick();
+  const first=JSON.parse(fs.readFileSync(file,"utf8"));
+  assert.equal(first.rules.length,2);
+  assert.deepEqual(first.rules[0],{source:"rust-vmm/kvm-ioctls",crate:"kvm-ioctls",repo,sha,root:real,dir:"kvm-ioctls"});
+  assert.equal(fs.statSync(file).mode&0o777,0o600);
+  git("commit","--allow-empty","-qm","move HEAD");
+  await local.bind(repo,real,true);
+  assert.equal(local.mapping(repo).analysis.sha,sha);
+  const config=local.config();
+  config.repos["demo/repo"]=config.repos[repo];
+  assert.throws(()=>local.save(config),/重复/);
+  const clear=document.querySelector(".co-rust-settings").querySelectorAll("button")[2];
+  clear.click();await tick();assert.ok(!fs.existsSync(file));
+  assert.equal(local.mapping(repo).analysis,undefined);
+  const restored=local.config();restored.repos[repo].analysis=await api.resolveAnalysis(repo,real,sha.slice(0,10),text);
+  local.save(restored);assert.ok(fs.existsSync(file));
+  await p.bridge.disable();assert.ok(!fs.existsSync(file));settings.close();
+  assert.deepEqual([...docs],before);
+});
+
+test("editor record identifies a reference version only while its permalink is selected",async t=>{
+  let protocol;
+  api.Plugin.prototype.registerObsidianProtocolHandler=(_id,fn)=>{protocol=fn;};
+  t.after(()=>{delete api.Plugin.prototype.registerObsidianProtocolHandler;});
+  const {q,docs}=archiveDialog(t),before=[...docs];
+  const url="https://github.com/example/mono/blob/"+"a".repeat(40)+"/kvm/src/lib.rs#L2-L5";
+  protocol({mode:"record",url,dependency:"kvm-ioctls@0.12.1",upstream:"1"});
+  await tick();
+  const hint=q(".co-editor-source .co-parent-help");
+  assert.match(hint.textContent,/上游参考.*kvm-ioctls@0.12.1.*example\/mono/);
+  const input=q(".co-editor-source input");
+  input.value=url.replace("L2","L3");input.dispatchEvent(new window.Event("input"));
+  for(let i=0;i<100&&!hint.hidden;i++)await tick();
+  assert.ok(hint.hidden);assert.deepEqual([...docs],before);
+});

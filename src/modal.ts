@@ -60,7 +60,7 @@ export class OutlineModal extends CodeOutlineModal {
     if(this.detached)this.detached.detach();
     else this.close();
   }
-  constructor(app: App, private store: SourceStore, private initial: Partial<FormValue>,
+  constructor(app: App, private store: SourceStore, private initial: Partial<FormValue> & {originHint?:string},
     private editing: boolean, private parents: ParentOption[],
     private saveValue: (value: FormValue, again: boolean) => boolean,
     private remove?: () => void, private newBlock = false, private descendants: Entry[] = [], private defining?:{ref:Ref;title:string},
@@ -90,6 +90,7 @@ export class OutlineModal extends CodeOutlineModal {
     const url = field("源码永久链接 · 从一行开始",source).createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
+    const hint=this.initial.originHint?source.createDiv({cls:"co-parent-help",text:this.initial.originHint}):undefined;
     const repo=()=>parseRef(url.value.trim())?.repo;
     const binding=this.store.local&&gitBinding(source,this.store.local,repo,()=>{
       if(!this.alive||form.inert)return false;
@@ -368,6 +369,7 @@ export class OutlineModal extends CodeOutlineModal {
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
+      if(hint)hint.hidden=ref?.url!==this.initial.ref?.url;
       void binding?.(ref?.repo);
       checkDuplicates();
       review(ref);

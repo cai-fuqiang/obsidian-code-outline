@@ -1,4 +1,4 @@
-# Code Outline 1.15.0
+# Code Outline 1.16.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -49,6 +49,8 @@ To use a local checkout, paste a permalink in **按源码归档**. On the **本�
 For Rust, paste a permalink and choose **Rust class**. From a single line you can select the enclosing declaration or implementation. Review the fields and methods by block, then save. Each child keeps its own source range. For methods sharing a line, select the qualified names in the Class preview. For a saved Rust data structure, open the pencil menu and choose **转换为 Rust class…** to preview the conversion. Edit **声明行号** to correct a declaration range separately.
 
 Use **隐藏未分析方法** in the outline toolbar to hide bare leaf methods of a Rust class. Methods with notes, status, child nodes, open previews, or incoming block links stay visible. Click the hidden count to restore them. This preference is local to each outline and leaves the Markdown unchanged.
+
+**Rust dependencies in Neovim.** After `gd` opens a Cargo registry file, select the method and run `:CodeOutlineCopy` or `:CodeOutlineRecord`. Python 3.11+ checks the local source and release metadata against the cached `.crate`. For shared upstream notes, enable the local Vim bridge, bind a GitHub checkout and expand **Rust 固定分析版本**. Enter a revision and one source repository, crate and target directory per line, for example `rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls`. Verify and save the resolved commit. The bridge writes a per-vault `rust-upstream.json` containing local checkout paths and rules. Install the Rust Tree-sitter parser to compare methods. Review differences before using a reference implementation. Append `!` to Copy, Open, Record or QuickNote to use the current dependency for that operation. [Setup and version checks](README.zh-CN.md#neovim-中按固定上游版本读-rust-依赖).
 
 Keep distant `impl` blocks in separate ranges. Use **查找其他文件的实现** to find implementations in the same crate at the pinned commit and copy their permalinks for separate archiving. The floating outline and knowledge panel group recorded methods by receiver and trait, preserving each source location. Explicit local imports, including grouped imports and aliases, can connect modules. Glob imports, macros and custom module paths may need manual review.
 

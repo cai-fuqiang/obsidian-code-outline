@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.16.0
+
+- Neovim 支持从 Cargo registry 的 Rust 源码复制发布提交链接、打开定义、归档和记录简注。需要 Python 3.11+，请同步更新 main 分支的编辑器脚本。
+- 在本机 Git 设置中可为多个 crate 固定同一个上游分析提交。启用本机联动并安装 Rust Tree-sitter 后，跨版本重新定位方法、查看差异，归档预览显示来源及目标版本。命令加 `!` 可临时使用当前依赖。
+
 ## 1.15.0
 
 - 节点菜单「复制… → Excalidraw 卡片」支持函数、调用点、数据结构和 Rust class。默认仅显示名称，可搜索并勾选要放入图中的成员。

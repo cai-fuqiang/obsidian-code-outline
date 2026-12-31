@@ -17,7 +17,7 @@ type Context = Pick<CodeOutlinePlugin,
 
 export function createExternalEditor(ctx: Context) {
   function register() {
-    const local=ctx.store.local=new LocalGit(ctx.app);
+    const local=ctx.bridge.local=ctx.store.local=new LocalGit(ctx.app,()=>ctx.bridge.publishAnalysis());
     ctx.addCommand({id:"local-git",name:"配置本机 Git 仓库与编辑器",callback:()=>new GitSettings(ctx.app,local).open()});
     ctx.store.openEditor=ref=>void ctx.bridge.jump(local,ref).then(result=>new Notice(result),error=>{
       const message=createFragment();
@@ -42,7 +42,11 @@ export function createExternalEditor(ctx: Context) {
     ctx.registerObsidianProtocolHandler?.("code-outline",data=>{
       const ref=parseRef(data.url||"");
       if(!ref){new Notice("请输入带提交 SHA 和行号的源码永久链接。");return;}
-      if(data.mode==="record")ctx.archiveOnly(undefined,{ref,note:(data.note||"").replace(/[\r\n]/g," ")});
+      if(data.mode==="record"){
+        const dependency=/^[\w-]+@[\w.+-]{1,80}$/.test(data.dependency||"")?data.dependency:"";
+        const originHint=dependency?(data.upstream==="1"?"上游参考 · 来源 ":"当前依赖 · ")+dependency+" → "+ref.repo+" @ "+ref.sha.slice(0,12):undefined;
+        ctx.archiveOnly(undefined,{ref,originHint,note:(data.note||"").replace(/[\r\n]/g," ")});
+      }
       else if(data.mode==="jump")void jumpSource(ref).catch(e=>new Notice(String(e)));
       else lookupSource(ref,data.mode);
     });

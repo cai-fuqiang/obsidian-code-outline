@@ -5,7 +5,9 @@ import {noteScope} from "./reading-state";
 import {readState,writeState} from "./local-state";
 import type {Ref} from "./source";
 
-export type Mapping={root:string;fallback:boolean};
+type CrateRule={source:string;crate:string;dir:string};
+type Analysis={sha:string;rules:CrateRule[]};
+export type Mapping={root:string;fallback:boolean;analysis?:Analysis};
 type Config={session:string;repos:Record<string,Mapping>};
 declare function require(name:"child_process"):{execFile:(file:string,args:string[],opts:object,cb:(error:Error|null,data:Uint8Array)=>void)=>void};
 declare function require(name:"fs"):{promises:{realpath(path:string):Promise<string>;readFile(path:string):Promise<Uint8Array>}};
@@ -83,10 +85,59 @@ export async function gitSource(ref:Ref,map:Mapping){
   return {root,data};
 }
 
+function validateRules(rules:CrateRule[]){
+  if(!Array.isArray(rules)||!rules.length||rules.length>128)throw Error("请填写 1 至 128 条 crate 规则。");
+  for(const r of rules){
+    if(!r||typeof r.source!=="string"||!/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(r.source)||
+       typeof r.crate!=="string"||!/^[\w-]+$/.test(r.crate)||typeof r.dir!=="string"||
+       (r.dir!==""&&r.dir.split("/").some(p=>!/^[-\w.]+$/.test(p)||p==="."||p==="..")))
+      throw Error("每行填写来源 owner/repo、crate 名、目标相对目录（根目录填 .）。");
+  }
+}
+
+export function rustRules(repos:Config["repos"]){
+  const seen=new Set<string>();
+  return Object.entries(repos).flatMap(([repo,map])=>{
+    if(!map.analysis)return [];
+    const {sha,rules}=map.analysis;
+    if(repo.startsWith("local:")||!/^([0-9a-f]{40})$/.test(sha))throw Error("无效的 Rust 分析版本。");
+    validateRules(rules);
+    return rules.map(({source,crate,dir})=>{
+      const key=source.toLowerCase()+" "+crate;
+      if(seen.has(key))throw Error("重复的 Rust 依赖映射："+key);
+      seen.add(key);
+      const sourceRoot=repos[source.toLowerCase()]?.root;
+      return {source,crate,dir,repo,root:map.root,sha,...sourceRoot?{sourceRoot}:{}};
+    });
+  });
+}
+
+export async function resolveAnalysis(repo:string,root:string,revision:string,text:string):Promise<Analysis>{
+  if(repo.startsWith("local:")||!/^[\w][\w./-]*$/.test(revision))throw Error("请填写 GitHub 仓库的提交、分支或标签。");
+  const rules=text.trim().split(/\r?\n/).filter(s=>s.trim()).map(line=>{
+    const fields=line.trim().split(/\s+/);
+    if(fields.length!==3)throw Error("每条规则需要三个字段，请用空格分隔。");
+    const [source,crate,dir]=fields;
+    return {source:source.toLowerCase(),crate,dir:dir==="."?"":dir};
+  });
+  validateRules(rules);
+  const dir=await verifyRepo(repo,root);
+  const sha=(await git(dir,["rev-parse","--verify","--end-of-options",revision+"^{commit}"],"无法解析分析提交")).trim();
+  const analysis={sha,rules};
+  rustRules({[repo]:{root:dir,fallback:false,analysis}});
+  for(const rule of rules){
+    const file=(rule.dir?rule.dir+"/":"")+"Cargo.toml";
+    const manifest=await git(dir,["cat-file","blob",sha+":"+file],"未找到 "+file);
+    const pkg=manifest.split(/^\s*\[package\]\s*(?:#.*)?$/m)[1]?.split(/^\s*\[/m)[0];
+    if(pkg?.match(/^\s*name\s*=\s*["']([\w-]+)["']/m)?.[1]!==rule.crate)throw Error(file+" 包名与 "+rule.crate+" 不匹配。");
+  }
+  return analysis;
+}
+
 export class LocalGit {
   private key:string;
   private remotes=new Map<string,Set<string>>();
-  constructor(app:App){this.key="git:"+noteScope(app,"repos");}
+  constructor(app:App,private changed?:()=>void){this.key="git:"+noteScope(app,"repos");}
   config():Config{
     let storage:Storage;
     try{storage=window.localStorage;}catch{return {session:"",repos:{}};}
@@ -97,15 +148,19 @@ export class LocalGit {
     return config;
   }
   save(config:Config){
+    rustRules(config.repos);
     writeState(window.localStorage,this.key,JSON.stringify(config));
     this.remotes.clear();
+    this.changed?.();
   }
   async bind(repo:string,dir:string,fallback:boolean,active=()=>true){
     const name=repo.trim().toLowerCase();
     const root=await verifyRepo(name,dir.trim());
     if(!active())return false;
     const config=this.config();
-    config.repos[name]={root,fallback:fallback&&!name.startsWith("local:")};
+    const old=config.repos[name];
+    if(old?.analysis&&old.root!==root)throw Error("请先清除固定分析版本，再更换本地仓库。");
+    config.repos[name]={...old,root,fallback:fallback&&!name.startsWith("local:")};
     this.save(config);
     return true;
   }
@@ -164,7 +219,7 @@ export class GitSettings extends CodeOutlineModal {
     };
     action(el,"保存会话",async()=>{
       if(!/^[\w-]{0,48}$/.test(session.value))throw Error("会话名限 48 位英文、数字、下划线和连字符。");
-      config.session=session.value;this.local.save(config);new Notice("已保存本机编辑器会话。");
+      this.local.save({...this.local.config(),session:session.value});new Notice("已保存本机编辑器会话。");
     });
     const repo=input("仓库","torvalds/linux 或 local:team/project");
     const dir=input("工作树根目录","绝对路径");
@@ -176,9 +231,42 @@ export class GitSettings extends CodeOutlineModal {
     for(const [name,map] of Object.entries(config.repos)){
       const row=el.createDiv("co-git-row");
       row.createDiv({text:name+" · "+(map.fallback?"允许 GitHub 回退":"仅本地")+" · "+map.root});
+      if(!name.startsWith("local:")){
+        const details=el.createEl("details",{cls:"co-rust-settings"});
+        details.createEl("summary",{text:"Rust 固定分析版本 · "+(map.analysis?.sha.slice(0,12)??"未配置")});
+        details.createDiv({cls:"co-parent-help",text:"启用本机 Vim 联动后供 Neovim 使用。每行填来源 GitHub 仓库、crate 名、目标目录，根目录填 ."});
+        const rev=details.createEl("input",{type:"text",attr:{placeholder:"提交、分支或标签","aria-label":"分析版本"}});
+        rev.value=map.analysis?.sha??"";
+        const rules=details.createEl("textarea",{attr:{rows:"4",placeholder:"rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls\nrust-vmm/vm-memory vm-memory vm-memory","aria-label":"crate 映射"}});
+        rules.value=map.analysis?.rules.map(r=>[r.source,r.crate,r.dir||"."].join(" ")).join("\n")??"";
+        const info=details.createDiv({cls:"co-parent-help",attr:{role:"status"}});
+        const persist=(analysis?:Analysis)=>{
+          const latest=this.local.config(),target=latest.repos[name];
+          if(!target||target.root!==map.root||JSON.stringify(target.analysis)!==JSON.stringify(map.analysis))
+            throw Error("绑定已变化，请重新打开设置。");
+          if(analysis)target.analysis=analysis;else delete target.analysis;
+          this.local.save(latest);this.onOpen();
+        };
+        let checked:Analysis|undefined,token=0;
+        rev.oninput=rules.oninput=()=>{token++;checked=undefined;info.textContent="";};
+        action(details,"验证版本",async()=>{
+          const id=++token;checked=undefined;info.textContent="正在验证…";
+          try{
+            const result=await resolveAnalysis(name,map.root,rev.value.trim(),rules.value);
+            if(id!==token)return;
+            checked=result;rev.value=result.sha;
+            info.textContent="将固定到 "+result.sha+" · "+result.rules.length+" 条映射";
+          }catch(e){if(id===token)info.textContent=String(e);}
+        });
+        action(details,"保存分析版本",async()=>{
+          if(!checked)throw Error("请先验证版本并核对完整提交。");
+          persist(checked);
+        });
+        if(map.analysis)action(details,"清除分析版本",async()=>persist());
+      }
       action(row,"检查映射",async()=>{await verifyRepo(name,map.root);new Notice(name+" 映射有效");});
       action(row,"编辑",async()=>{repo.value=name;dir.value=map.root;fallback.checked=map.fallback;});
-      action(row,"解除绑定",async()=>{delete config.repos[name];this.local.save(config);this.onOpen();});
+      action(row,"解除绑定",async()=>{const latest=this.local.config();delete latest.repos[name];this.local.save(latest);this.onOpen();});
     }
   }
 }

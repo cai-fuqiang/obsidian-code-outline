@@ -15,9 +15,10 @@ function! s:Dir() abort
   return get(b:, 'code_outline_dir', get(g:, 'code_outline_dir', ''))
 endfunction
 
-function! s:Link(first,last) abort
+function! s:Link(first,last,...) abort
   if has('nvim')
-    let [l:ok,l:result]=luaeval('{pcall(require("code_outline").permalink,_A[1],_A[2])}',[a:first,a:last])
+    let [l:ok,l:result; l:metadata]=luaeval('{pcall(require("code_outline").permalink,_A[1],_A[2],nil,_A[3])}',[a:first,a:last,get(a:000,0,v:null)])
+    if !l:ok && l:result==#'已取消。' | return '' | endif
     if !l:ok | throw 'Code Outline: '.l:result | endif
     return l:result
   endif
@@ -178,8 +179,9 @@ function! s:Input(id,key) abort
   return 1
 endfunction
 
-function! s:Quick(first,last,note) abort
-  let l:link=s:Link(a:first,a:last)
+function! s:Quick(first,last,note,current) abort
+  let l:link=s:Link(a:first,a:last,a:current?'current':'choose')
+  if empty(l:link) | return | endif
   let l:dir=s:Dir()
   if !empty(a:note)
     call CodeOutlineEnqueue(l:dir,l:link,a:note)
@@ -193,7 +195,7 @@ function! s:Quick(first,last,note) abort
   endif
 endfunction
 
-command! -range -nargs=* CodeOutlineQuickNote call <SID>Quick(<line1>,<line2>,<q-args>)
+command! -range -bang -nargs=* CodeOutlineQuickNote call <SID>Quick(<line1>,<line2>,<q-args>,<bang>0)
 command! CodeOutlineRefresh call <SID>Refresh(1)
 augroup CodeOutlineLocal
   autocmd!

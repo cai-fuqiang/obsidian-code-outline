@@ -1,5 +1,5 @@
 import {decodeCandidates,editorPermalink,fingerprint,type Receipt} from "./editor-candidates";
-import type {LocalGit} from "./local-git";
+import {rustRules,type LocalGit} from "./local-git";
 import {accessDetail} from "./field-access";
 import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
@@ -20,7 +20,10 @@ type Files={
   rename(from:string,to:string):Promise<void>;
   unlink(path:string):Promise<void>;
 };
-declare function require(name:"fs"): {promises:Files};
+declare function require(name:"fs"): {promises:Files;
+  writeFileSync(path:string,data:string,options:{mode:number;flag:string}):void;
+  renameSync(from:string,to:string):void;unlinkSync(path:string):void;
+};
 declare function require(name:"os"): {homedir():string};
 function missing(error:unknown){
   return !!error&&typeof error==="object"&&"code" in error&&error.code==="ENOENT";
@@ -77,6 +80,7 @@ export class EditorBridge {
     await this.fs.mkdir(dir,{recursive:true,mode:0o700});
     if(this.disabled)return;
     this.folder=dir;this.lastFolder=dir;
+    this.publishAnalysis();
     this.dirty=true;
     if(this.timer===undefined)this.timer=window.setInterval(()=>void this.tick(),1800);
     await this.tick();
@@ -95,6 +99,24 @@ export class EditorBridge {
     try{await navigator.clipboard.writeText(this.folder);new Notice("已启用本机 Vim 联动，目录已复制。");}
     catch{new Notice("Vim 联动目录："+this.folder,15000);}
   }
+  local?:LocalGit;
+  // A small per-vault snapshot, independent of the note index. Never put Git
+  // remote URLs (which may contain credentials) or user notes in this file.
+  publishAnalysis(){
+    if(!this.folder||!this.local)return;
+    const fs=require("fs"),file=this.folder+"/rust-upstream.json",generation=crypto.randomUUID();
+    const tmp=file+"."+generation;
+    const remove=(path:string)=>{try{fs.unlinkSync(path);}catch(e){if(!missing(e))throw e;}};
+    try{
+      const rules=rustRules(this.local.config().repos);
+      if(!rules.length){remove(file);return;}
+      fs.writeFileSync(tmp,JSON.stringify({format:1,generation,rules}),{mode:0o600,flag:"wx"});
+      fs.renameSync(tmp,file);
+    }catch(e){
+      remove(file);remove(tmp);
+      new Notice("无法同步 Neovim 固定分析版本。"+String(e));
+    }
+  }
   changed(){this.dirty=true;}
   stop(){
     this.disabled=true;
@@ -107,7 +129,7 @@ export class EditorBridge {
     const id=readState(window.localStorage,this.key);
     if(id)writeState(window.localStorage,this.key+"-previous",id);
     writeState(window.localStorage,this.key,"");
-    if(dir)await this.fs.unlink(dir+"/index.json").catch((e:unknown)=>{if(!missing(e))throw e;});
+    if(dir)for(const name of ["rust-upstream.json","index.json"])await this.fs.unlink(dir+"/"+name).catch((e:unknown)=>{if(!missing(e))throw e;});
     new Notice("已停止 Vim 联动。未处理的草稿保留在 "+dir);
   }
   async jump(local:LocalGit,ref:Ref){
