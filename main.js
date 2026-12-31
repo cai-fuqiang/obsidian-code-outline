@@ -51,7 +51,19 @@ __export(main_exports, {
   default: () => CodeOutlinePlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian73 = require("obsidian");
+
+// src/trait-modal.ts
+var import_commands = require("@codemirror/commands");
+var import_view2 = require("@codemirror/view");
+
+// src/modal-base.ts
+var import_obsidian = require("obsidian");
+var CodeOutlineModal = class extends import_obsidian.Modal {
+  constructor(app, variant = "default") {
+    super(app);
+    this.modalEl.addClass("co-dialog", "co-dialog-" + variant);
+  }
+};
 
 // src/ranges.ts
 function fileRange(ref, start2, end2) {
@@ -295,1838 +307,8 @@ function legacyRustName(old, title, path) {
   return old === (symbol[1] || "") + symbol[2] || old === symbol[2] || !symbol[1] && old === title.split("::").slice(-2).join("::");
 }
 
-// src/rust-structure.ts
-var closes = { ")": "(", "]": "[", "}": "{" };
-function scanRust(lines) {
-  const clean = [], pairs = [];
-  const stack = [];
-  let comment2 = 0, quote = "", rawEnd = "", epoch = 0;
-  for (const raw of lines) {
-    let text = "";
-    const line2 = clean.length + 1;
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i], next = raw[i + 1];
-      if (rawEnd) {
-        if (raw.startsWith(rawEnd, i)) {
-          text += " ".repeat(rawEnd.length);
-          i += rawEnd.length - 1;
-          rawEnd = "";
-        } else text += " ";
-      } else if (comment2) {
-        if (c === "/" && next === "*") {
-          comment2++;
-          text += "  ";
-          i++;
-        } else if (c === "*" && next === "/") {
-          comment2--;
-          text += "  ";
-          i++;
-        } else text += " ";
-      } else if (quote) {
-        text += " ";
-        if (c === "\\" && next) {
-          text += " ";
-          i++;
-        } else if (c === quote) quote = "";
-      } else if (c === "/" && next === "/") {
-        text += " ".repeat(raw.length - i);
-        break;
-      } else if (c === "/" && next === "*") {
-        comment2++;
-        text += "  ";
-        i++;
-      } else {
-        const rawStart = /^(?:br|cr|r)(#*)"/.exec(raw.slice(i));
-        if (rawStart && (i === 0 || !/\w/.test(raw[i - 1]))) {
-          rawEnd = '"' + rawStart[1];
-          text += " ".repeat(rawStart[0].length);
-          i += rawStart[0].length - 1;
-        } else if (c === '"') {
-          quote = c;
-          text += " ";
-        } else if (c === "'") {
-          const literal2 = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'/u.exec(raw.slice(i));
-          if (literal2) {
-            text += " ".repeat(literal2[0].length);
-            i += literal2[0].length - 1;
-          } else text += c;
-        } else text += c;
-      }
-    }
-    clean.push(text);
-    for (let column = 0; column < text.length; column++) {
-      const c = text[column];
-      if ("([{".includes(c)) {
-        stack.push({ token: c, at: { line: line2, column }, epoch, opaque: !!stack.at(-1)?.opaque || /(?:\b\w+!|macro_rules!\s+\w+)\s*$/.test(text.slice(0, column)) });
-        continue;
-      }
-      if (!closes[c]) continue;
-      const top = stack.pop();
-      if (!top || top.token !== closes[c]) {
-        stack.length = 0;
-        epoch++;
-        continue;
-      }
-      const open = top.at;
-      let start2 = open.line, name3, flow2;
-      let uncertain2 = top.epoch !== epoch || top.opaque;
-      if (top.token === "{") {
-        let first = open.line, head = clean[first - 1].slice(0, open.column);
-        while (first > 1 && open.line - first < 40 && !/[;{}]/.test(head) && clean[first - 2].trim() && !/[;{}]/.test(clean[first - 2])) {
-          first--;
-          head = clean[first - 1] + "\n" + head;
-        }
-        const boundary = Math.max(head.lastIndexOf(";"), head.lastIndexOf("{"), head.lastIndexOf("}"));
-        const lead = head.slice(boundary + 1);
-        const prefix3 = lead.trim();
-        const fn2 = /(?:^|\n)\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*?>\s*)?\(/.exec(lead);
-        const closedParams = fn2 && prefix3.includes(")") && !/=>|!\s*\(|=\s*$/.test(prefix3);
-        if (fn2 && closedParams) {
-          name3 = fn2[1];
-          start2 = first + head.slice(0, boundary + 1 + fn2.index).split("\n").length - 1 + (fn2[0].startsWith("\n") ? 1 : 0);
-        } else {
-          const branch2 = /^(?:\s*}\s*)?(else\s+if|if|else|match|while|for|loop)\b/.exec(prefix3);
-          const arm = /^([^{};]+?)\s*=>\s*$/.exec(prefix3);
-          if (branch2 || arm) {
-            flow2 = (arm ? arm[1] + " =>" : prefix3).trim().replace(/\s+/g, " ").slice(0, 150);
-            start2 = first + head.slice(0, boundary + 1).split("\n").length - 1;
-          } else if (/^(?:pub\s+)?(?:impl|trait)\b/.test(prefix3)) {
-            start2 = first + head.slice(0, boundary + 1).split("\n").length - 1;
-          }
-        }
-        if (stack.some((p) => p.token !== "{") || /\b\w+!\s*$/.test(prefix3)) uncertain2 = true;
-      }
-      pairs.push({ open, close: { line: line2, column }, start: start2, functionBody: !!name3, uncertain: uncertain2, name: name3, flow: flow2 });
-    }
-  }
-  return {
-    clean,
-    pairs,
-    functionAt: (line2) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line2 && p.close.line >= line2),
-    blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && clean[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || p.start !== first || p.close.line !== last)),
-    pairAt: (line2, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line2 && pt2.column === col))
-  };
-}
-function rustFlowAt(lines, line2) {
-  const scan = scanRust(lines);
-  const matches = scan.pairs.filter((p2) => !p2.uncertain && p2.flow && p2.start === line2 && scan.clean[p2.open.line - 1][p2.open.column] === "{");
-  if (matches.length !== 1) return;
-  const p = matches[0];
-  if (!/^[,;]?\s*$/.test(scan.clean[p.close.line - 1].slice(p.close.column + 1).trim())) return;
-  return { end: p.close.line, title: p.flow };
-}
-
-// src/structure.ts
-function scanC(lines) {
-  const clean = [], pairs = [];
-  const stack = [];
-  const closing = { ")": "(", "]": "[", "}": "{" };
-  let comment2 = false, quote = "", continuation2 = false, epoch = 0;
-  for (const raw of lines) {
-    const line2 = clean.length + 1;
-    let text = "";
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i], next = raw[i + 1];
-      if (comment2) {
-        if (c === "*" && next === "/") {
-          comment2 = false;
-          text += "  ";
-          i++;
-        } else text += " ";
-      } else if (quote) {
-        text += " ";
-        if (c === "\\" && next) {
-          text += " ";
-          i++;
-        } else if (c === quote) quote = "";
-      } else if (c === "/" && next === "/") {
-        break;
-      } else if (c === "/" && next === "*") {
-        comment2 = true;
-        text += "  ";
-        i++;
-      } else if (c === "'" || c === '"') {
-        quote = c;
-        text += " ";
-      } else text += c;
-    }
-    if (quote && !raw.endsWith("\\")) {
-      quote = "";
-      epoch++;
-    }
-    if (continuation2 || /^\s*#/.test(text) || raw.endsWith("\\")) {
-      continuation2 = raw.endsWith("\\");
-      epoch++;
-      clean.push("");
-      continue;
-    }
-    clean.push(text);
-    for (let column = 0; column < text.length; column++) {
-      const c = text[column];
-      if ("([{".includes(c)) {
-        stack.push({ token: c, at: { line: line2, column }, epoch });
-        continue;
-      }
-      if (!closing[c]) continue;
-      const top = stack.pop();
-      if (!top || top.token !== closing[c]) {
-        epoch++;
-        stack.length = 0;
-        continue;
-      }
-      const open = top.at;
-      let start2 = open.line, functionBody = false;
-      if (top.token === "{") {
-        let prefix3 = clean[start2 - 1].slice(0, open.column);
-        while (start2 > 1 && open.line - start2 < 24 && !/[;{}]/.test(prefix3) && clean[start2 - 2].trim() && !/[;{}]/.test(clean[start2 - 2])) {
-          start2--;
-          prefix3 = clean[start2 - 1] + " " + prefix3;
-        }
-        const tail = prefix3.slice(Math.max(prefix3.lastIndexOf(";"), prefix3.lastIndexOf("{"), prefix3.lastIndexOf("}")) + 1).trim();
-        functionBody = !stack.length && /^[\w\s*]+\b[a-zA-Z_]\w*\s*\([^;{}]*\)\s*$/.test(tail) && !/^(?:(?:for|while|switch|if|else|do)\b|[A-Z0-9_]+\s*\()/.test(tail);
-      }
-      pairs.push({ open, close: { line: line2, column }, start: start2, functionBody, uncertain: top.epoch !== epoch });
-    }
-  }
-  return {
-    pairs,
-    clean,
-    functionAt: (line2) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line2 && p.close.line >= line2),
-    blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && lines[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || first !== p.start || last !== p.close.line)),
-    pairAt: (line2, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line2 && pt2.column === col))
-  };
-}
-function flowAt(lines, line2, path = "") {
-  if (/\.rs$/i.test(path)) return rustFlowAt(lines, line2);
-  const { clean, pairs } = scanC(lines);
-  const text = clean[line2 - 1] || "";
-  const start2 = /^\s*(?:}\s*)?(else\s+if|if|else|switch|while|for|case|default)\b/.exec(text);
-  if (!start2) return;
-  const keyword2 = start2[1];
-  const directive = (n2) => /^\s*#/.test(lines[n2 - 1]) || /\\$/.test(lines[n2 - 1]);
-  const finish = (end2, title2) => {
-    for (let n2 = line2; n2 <= end2; n2++) if (directive(n2)) return;
-    return { end: end2, title: title2.trim().replace(/\s+/g, " ").slice(0, 150) };
-  };
-  if (keyword2 === "case" || keyword2 === "default") {
-    const outer = pairs.find((p) => !p.uncertain && p.open.line < line2 && p.close.line > line2 && clean[p.open.line - 1][p.open.column] === "{");
-    if (!outer || !text.includes(":")) return;
-    let last = line2;
-    for (let n2 = line2 + 1; n2 < outer.close.line; n2++) {
-      if (directive(n2)) return;
-      const s = clean[n2 - 1].trim();
-      if (/^(?:case\b|default\s*:)/.test(s)) break;
-      if (/[{}]/.test(s)) return;
-      if (s) last = n2;
-    }
-    if (!/^(?:break|return|goto|continue)\b.*;\s*$/.test(clean[last - 1].trim())) return;
-    return finish(last, text.split(":")[0]);
-  }
-  let n = line2, col = start2[0].length;
-  if (keyword2 !== "else") {
-    const open = text.indexOf("(", col);
-    if (open < 0 || text.slice(col, open).trim()) return;
-    const condition = pairs.find((p) => !p.uncertain && p.open.line === line2 && p.open.column === open);
-    if (!condition) return;
-    n = condition.close.line;
-    col = condition.close.column + 1;
-  }
-  const title = lines.slice(line2 - 1, n - 1).concat(lines[n - 1].slice(0, col)).join(" ").replace(/^\s*}\s*/, "");
-  while (n <= lines.length && !clean[n - 1].slice(col).trim()) {
-    if (directive(n)) return;
-    n++;
-    col = 0;
-  }
-  if (n > lines.length || directive(n)) return;
-  const body = clean[n - 1].slice(col);
-  if (body.trimStart().startsWith("{")) {
-    const block = pairs.find((p) => !p.uncertain && p.open.line === n && p.open.column === col + body.indexOf("{"));
-    if (!block) return;
-    const tail = clean[block.close.line - 1].slice(block.close.column + 1).trim();
-    if (tail && !/^else\b/.test(tail)) return;
-    return finish(block.close.line, title);
-  }
-  if (/^\s*(?:if|else|for|while|do|switch)\b/.test(body)) return;
-  for (let i = n; i <= Math.min(lines.length, n + 12); i++) {
-    const s = i === n ? body : clean[i - 1];
-    if (directive(i) || /[{}]/.test(s)) return;
-    if (s.includes(";")) return /^[^;]*;\s*$/.test(s) ? finish(i, title) : void 0;
-  }
-}
-function callName(lines, first, last, path = "") {
-  const text = scanSource(lines, path).clean.slice(first - 1, last).join(" ");
-  if (/\.rs$/i.test(path)) return rustCallName(text, path);
-  const match = Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)).find((m) => !/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
-  return match?.[1];
-}
-function localFunctions(lines, name3, path = "") {
-  if (/\.rs$/i.test(path)) return scanRust(lines).pairs.filter((p) => p.functionBody && !p.uncertain && p.name === name3).map((p) => ({ start: p.start, end: p.close.line }));
-  if (!/^[a-zA-Z_]\w*$/.test(name3)) return [];
-  const { clean, pairs } = scanC(lines);
-  return pairs.filter((p) => {
-    if (!p.functionBody || p.uncertain) return false;
-    const header2 = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
-    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header2)?.[1] === name3;
-  }).map((p) => ({ start: p.start, end: p.close.line }));
-}
-function supportsStructure(path) {
-  return /\.(?:c|h|rs)$/i.test(path);
-}
-function scanSource(lines, path) {
-  return /\.rs$/i.test(path) ? scanRust(lines) : scanC(lines);
-}
-
-// src/declarations.ts
-var tag = /^[A-Za-z_]\w*$/;
-var member = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
-function validateDeclaration(d, selection2, limit) {
-  if (!tag.test(d.name) || d.field !== void 0 && !member.test(d.field))
-    throw Error("请填写结构体名和有效的字段路径，例如 d_u.d_alias。");
-  if (!contains(d.root, d.ref) || !contains(d.ref, selection2) || !d.field && d.ref.url !== d.root.url || limit !== void 0 && d.root.end > limit)
-    throw Error("请检查范围。结构体须覆盖声明，声明须覆盖原选区。");
-}
-function declarationMarker(d, selection2) {
-  validateDeclaration(d, selection2);
-  const identity5 = d.field ? "field " + d.name + "." + d.field : "decl struct " + d.name;
-  return " <!-- co-" + identity5 + " " + d.ref.start + " " + d.ref.end + " -->" + (selection2.url === d.ref.url ? "" : " <!-- co-selected " + selection2.start + " " + selection2.end + " -->");
-}
-function declaration(e) {
-  const tokens = e.unknownMetadata.filter((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
-  if (tokens.length !== 1) return;
-  const m = /^<!-- co-(decl struct|field) ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*) (\d+) (\d+) -->$/.exec(tokens[0]);
-  if (!m || Number(m[3]) !== e.ref.start || Number(m[4]) !== e.ref.end) return;
-  const [name3, ...path] = m[2].split(".");
-  if (m[1] === "field" !== !!path.length) return;
-  return { name: name3, field: path.join("."), qualified: m[2] };
-}
-function hasDeclaration(e) {
-  return e.unknownMetadata.some((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
-}
-function correctedMarker(entry, ref, token) {
-  const d = declaration(entry);
-  if (!d || !sameFile(entry.ref, ref)) throw Error("声明范围只能在同一文件、同一提交内调整。");
-  if (/^<!-- co-(decl struct|field) /.test(token))
-    return token.replace(/ \d+ \d+ -->$/, " " + ref.start + " " + ref.end + " -->");
-  const selected = /^<!-- co-selected (\d+) (\d+) -->$/.exec(token);
-  if (selected && (Number(selected[1]) < ref.start || Number(selected[2]) > ref.end)) return "";
-  return token;
-}
-function members(statement) {
-  if (/[(){}:=#\\]/.test(statement)) return [];
-  const parts2 = statement.trim().split(",");
-  const names = [];
-  for (const [i, part] of parts2.entries()) {
-    const m = /\b([a-zA-Z_]\w*)\s*(?:\[[\w\s]*\]\s*)*$/.exec(part);
-    if (!m) return [];
-    const prefix3 = part.slice(0, m.index).trim();
-    if (i === 0) {
-      const type = prefix3.replace(/(?:\s*\*\s*(?:const|volatile|restrict|__\w+)?\s*)+$/, "").trim();
-      if (!/^(?:(?:const|volatile|restrict|__\w+)\s+)*(?:(?:struct|union|enum)\s+[a-zA-Z_]\w*|(?:(?:signed|unsigned|long|short)\s+)*[a-zA-Z_]\w*)$/.test(type) || /^(?:struct|union|enum|const|volatile)$/.test(type)) return [];
-    } else if (!/^(?:\*\s*(?:const|volatile|restrict|__\w+)?\s*)*$/.test(prefix3)) return [];
-    names.push(m[1]);
-  }
-  return names;
-}
-function scanDeclarations(lines, ref, scan = scanC(lines)) {
-  const empty2 = { declarations: [] };
-  const { clean, pairs } = scan;
-  const enclosing2 = pairs.filter((p) => p.start <= ref.start && p.close.line >= ref.end && clean[p.open.line - 1][p.open.column] === "{");
-  const pair2 = enclosing2.at(-1);
-  if (pair2 && enclosing2.some((p) => p.open.line === pair2.open.line && p.open.column < pair2.open.column)) return empty2;
-  if (!pair2 || pair2.functionBody) return empty2;
-  const { open, close } = pair2;
-  const prefix3 = clean.slice(pair2.start - 1, open.line - 1).concat(clean[open.line - 1].slice(0, open.column)).join("\n");
-  const header2 = /(?:^|[;}])\s*((?:typedef\s+)?struct\s+([a-zA-Z_]\w*)\s*)$/.exec(prefix3);
-  if (!header2) return empty2;
-  const name3 = header2[2], first = open.line - header2[1].split("\n").length + 1;
-  const root2 = fileRange(ref, first, close.line), structure2 = { name: name3, root: root2 };
-  if (!contains(root2, ref)) return empty2;
-  const declarations = [];
-  if (ref.start === first && ref.end === close.line || ref.end <= open.line)
-    declarations.push({ name: name3, root: root2, ref: root2 });
-  if (ref.start < open.line || ref.end > close.line) return { structure: structure2, declarations };
-  const anonymous = /* @__PURE__ */ new Map();
-  for (const p of enclosing2) {
-    if (p === pair2 || p.uncertain || p.open.line >= p.close.line) continue;
-    if (/^\s*union\s*\{\s*$/.test(clean[p.open.line - 1]) && /^\s*};\s*$/.test(clean[p.close.line - 1]))
-      anonymous.set(p.open.line, p.close.line);
-  }
-  let unionEnd = 0;
-  let depth = 0, conditional = 0, start2 = 0, statement = "", uncertain2 = false;
-  for (let line2 = open.line; line2 <= close.line; line2++) {
-    if (line2 === unionEnd) {
-      unionEnd = 0;
-      continue;
-    }
-    if (!start2 && !depth && !conditional && !unionEnd && anonymous.has(line2)) {
-      unionEnd = anonymous.get(line2);
-      continue;
-    }
-    const raw = lines[line2 - 1];
-    const directive = /^\s*#\s*(\w*)/.exec(raw);
-    if (directive) {
-      if (/^(if|ifdef|ifndef)$/.test(directive[1])) conditional++;
-      if (directive[1] === "endif") conditional = Math.max(0, conditional - 1);
-      if (start2) uncertain2 = true;
-      continue;
-    }
-    const code2 = clean[line2 - 1].slice(line2 === open.line ? open.column + 1 : 0, line2 === close.line ? close.column : void 0);
-    for (const c of code2) {
-      if (!start2 && /\s/.test(c)) continue;
-      start2 || (start2 = line2);
-      if (conditional) uncertain2 = true;
-      if (c === "{") depth++;
-      if (c === "}") depth--;
-      if (c !== ";" || depth !== 0) {
-        statement += c;
-        continue;
-      }
-      if (!uncertain2 && start2 <= ref.start && line2 >= ref.end) {
-        for (const field of members(statement)) declarations.push({ name: name3, root: root2, field, ref: fileRange(ref, start2, line2) });
-      }
-      start2 = 0;
-      statement = "";
-      uncertain2 = false;
-    }
-    if (start2) statement += " ";
-    if (line2 >= ref.end && (!start2 || start2 > ref.start)) break;
-  }
-  return { structure: structure2, declarations };
-}
-
-// src/ownership.ts
-var sameFileIdentity = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.path === b.path;
-function groupId(e) {
-  return e.unknownMetadata.map((s) => /^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
-}
-var pending = (e) => !["class", "struct", "function"].includes(e.kind ?? "") && e.unknownMetadata.includes("<!-- co-inbox pending -->");
-var managed = (e) => !e.indent && ["class", "function", "struct", "macro", "global"].includes(e.kind || "") || !!groupId(e) || pending(e) || hasDeclaration(e) || e.unknownMetadata.includes("<!-- co-archive symbol -->");
-var sourceName = (r) => r.repo + "/" + r.path;
-var definitionReference = (e) => e.kind === "block" && e.unknownMetadata.includes("<!-- co-definition-ref -->") && /^\[\[[^\[\]|]+#?\^co-[\w-]+\|函数定义\]\]/.test(e.note);
-var conflictsWith = (e, ref) => !definitionReference(e) && !sameFileIdentity(e.ref, ref);
-function verifyIdentity(entries, ref, path = "") {
-  const conflict2 = entries.find((e) => conflictsWith(e, ref));
-  if (conflict2) {
-    const reason = conflict2.ref.repo.toLowerCase() === ref.repo.toLowerCase() ? "跨越源码文件" : "属于另一个仓库";
-    throw Error((path ? path + " · " : "") + "目标已被其他源码占用，" + reason + "：" + sourceName(conflict2.ref) + " 与 " + sourceName(ref) + " 冲突，请更换归档目录。");
-  }
-}
-function definitionKey({ entry: e, parent }) {
-  const d = declaration(e), r = e.ref;
-  if (!d && !["function", "class", "struct", "macro", "global"].includes(e.kind || "")) return;
-  return JSON.stringify([r.repo.toLowerCase(), r.path, r.sha, r.start, r.end, rangeText(r), e.kind, d?.qualified, d?.field ? parent?.entry.id : void 0]);
-}
-var fragmentKind = (kind) => !kind || kind === "block" || kind === "flow" || kind === "call";
-var analysisNode = (e) => fragmentKind(e.kind) && !hasDeclaration(e) && !pending(e) && !definitionReference(e);
-function functionOwner(parent) {
-  for (let n = parent; n; n = n.parent) {
-    if (n.entry.kind === "function") return n.entry;
-    if (hasDeclaration(n.entry) || definitionReference(n.entry) || pending(n.entry) || n.entry.kind && !["call", "flow", "block"].includes(n.entry.kind)) return;
-  }
-}
-function verifyPlacement(entry, parent, { original, verifiedMembers, transfer }) {
-  if (definitionReference(entry)) return;
-  const p = parent?.entry;
-  if (p && !contains(p.ref, entry.ref)) throw Error("选区跨越所属范围、文件或版本，请独立归档或重新选择。");
-  const d = declaration(entry);
-  if (d?.field) {
-    if (!p || declaration(p)?.qualified !== d.name || original?.parent && original.parent.entry.ref.url !== p.ref.url && (transfer || original.parent.entry.id !== p.id))
-      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
-    return;
-  }
-  if (analysisNode(entry)) {
-    const prior = functionOwner(original?.parent), owner = functionOwner(parent);
-    const changedFunction = prior && (!owner || (transfer || owner.id !== prior.id) && (owner.ref.url !== prior.ref.url || owner.rustMethod !== prior.rustMethod));
-    if (!p && entry.kind || !verifiedMembers && changedFunction)
-      throw Error("片段须保留在所属节点内，不能更换所属函数。专题请使用普通引用、卡片或流程步骤。");
-    return;
-  }
-  if (p?.kind === "class") {
-    if (original?.parent?.entry.id === p.id && original.entry.kind === "function" && entry.ref.url !== original.entry.ref.url && !verifiedMembers)
-      throw Error("更换方法范围前请重新核对 Rust 成员归属。");
-    if (!/\.rs$/i.test(entry.ref.path) || entry.kind && !["function", "struct", "global", "block"].includes(entry.kind) || !verifiedMembers && (transfer || original?.parent?.entry.id !== p.id))
-      throw Error("请使用按所属 Class 整理，核对实际成员。");
-    return;
-  }
-  if (p && ["function", "class", "macro", "global"].includes(entry.kind || ""))
-    throw Error("完整定义请独立归档，通过调用点关联。");
-  if (p?.kind === "struct") throw Error("结构体下只允许所属字段和分析节点。");
-}
-function verifyOwnership(before, next, { verifiedMembers, path = "", transferred, rustMethods }) {
-  const changed2 = /* @__PURE__ */ new Set();
-  for (const node of next.nodes) {
-    const { entry, parent } = node, old = before.byId.get(entry.id);
-    if (old && old.entry.rustMethod !== entry.rustMethod && entry.kind === "function")
-      throw Error("Rust 方法来源已变化，请从 Class 重新选择。");
-    if (!old || old.parent?.entry.id !== parent?.entry.id || rangeKey(old.entry.ref) !== rangeKey(entry.ref) || old.entry.kind !== entry.kind || old.parent?.entry.kind !== parent?.entry.kind || parent && changed2.has(parent) && functionOwner(old.parent)?.id !== functionOwner(parent)?.id || old.parent && (!parent || rangeKey(old.parent.entry.ref) !== rangeKey(parent.entry.ref)) && contains(old.parent.entry.ref, old.entry.ref) || definitionReference(old.entry) !== definitionReference(entry))
-      changed2.add(node);
-  }
-  if (changed2.size) {
-    const original = before.nodes.find((n) => managed(n.entry))?.entry;
-    const owner = original ?? next.nodes.find((n) => managed(n.entry))?.entry;
-    if (owner) {
-      if (original) verifyIdentity(before.nodes.map((n) => n.entry), owner.ref, path);
-      verifyIdentity(next.nodes.map((n) => n.entry), owner.ref, path);
-    }
-    const siblings = /* @__PURE__ */ new Map();
-    for (const n of next.nodes) {
-      if (!n.parent || pending(n.entry) || definitionReference(n.entry)) continue;
-      const peers = siblings.get(n.parent) ?? [];
-      peers.push(n);
-      siblings.set(n.parent, peers);
-    }
-    for (const n of changed2) {
-      if (!n.parent || pending(n.entry) || definitionReference(n.entry)) continue;
-      const old = before.byId.get(n.entry.id);
-      if (old?.parent?.entry.id === n.parent.entry.id && rangeKey(old.entry.ref) === rangeKey(n.entry.ref)) continue;
-      for (const other of siblings.get(n.parent) ?? []) {
-        const a4 = n.entry.ref, b = other.entry.ref;
-        if (n !== other && intersects(a4, b) && !contains(a4, b) && !contains(b, a4))
-          throw Error("选区与「" + other.entry.title + "」" + label(b) + " 部分交叉，请调整范围。");
-      }
-    }
-    const seen = /* @__PURE__ */ new Map();
-    const distinct = (left, right) => {
-      const a4 = left.entry, b = right.entry;
-      if (a4.kind !== "function" || !a4.rustMethod || !b.rustMethod || a4.rustMethod === b.rustMethod || a4.ref.url !== b.ref.url || !/\.rs$/i.test(a4.ref.path)) return false;
-      const peers = rustMethods?.get(a4.ref.url);
-      if (peers?.has(a4.rustMethod) && peers.has(b.rustMethod)) return true;
-      const x = transferred?.get(a4.id), y = transferred?.get(b.id);
-      return x?.parent?.entry.kind === "class" && x.parent === y?.parent && x.entry.rustMethod === a4.rustMethod && y.entry.rustMethod === b.rustMethod;
-    };
-    for (const n of next.nodes) {
-      const old = before.byId.get(n.entry.id);
-      if (old && old.entry.ref.sha !== n.entry.ref.sha)
-        throw Error("请通过版本复制或迁移切换提交。");
-      if (old && rangeKey(old.entry.ref) !== rangeKey(n.entry.ref)) {
-        for (const [line2, note2] of old.entry.lineNotes) {
-          if (includesLine(n.entry.ref, line2)) continue;
-          if (!next.nodes.some((s) => !before.byId.has(s.entry.id) && s.parent === n.parent && contains(old.entry.ref, s.entry.ref) && s.entry.lineNotes.get(line2) === note2))
-            throw Error("新范围不包含「" + old.entry.title + "」的行批注 L" + line2 + "。");
-        }
-      }
-      const key4 = definitionKey(n);
-      if (!key4) continue;
-      const others = seen.get(key4) ?? [];
-      for (const other of others) {
-        const moved = (node) => {
-          const prior = before.byId.get(node.entry.id);
-          return !prior || definitionKey(prior) !== key4;
-        };
-        if ((moved(n) || moved(other)) && !distinct(n, other)) {
-          const existing = moved(n) ? other.entry : n.entry;
-          throw Error("已有相同定义：" + path + "#^" + existing.id + " · " + existing.title + " " + label(existing.ref));
-        }
-      }
-      others.push(n);
-      seen.set(key4, others);
-    }
-  }
-  for (const node of next.nodes) {
-    const { entry, parent } = node;
-    const old = before.byId.get(entry.id);
-    if (changed2.has(node)) {
-      const origin2 = transferred?.get(entry.id);
-      const carried = origin2?.parent && parent && transferred?.get(parent.entry.id) === origin2.parent;
-      verifyPlacement(entry, parent, {
-        original: origin2 ?? old,
-        transfer: !!origin2,
-        verifiedMembers: verifiedMembers || !!carried && parent?.entry.kind === "class"
-      });
-    }
-    if (!hasDeclaration(entry)) continue;
-    if (old && old.parent?.entry.id === parent?.entry.id && rangeKey(old.entry.ref) === rangeKey(entry.ref) && old.parent?.entry.ref.url === parent?.entry.ref.url && before.text.slice(old.entry.from, old.entry.to) === next.text.slice(entry.from, entry.to)) continue;
-    const d = declaration(entry);
-    if (!d) throw Error("声明标记与源码范围不符，请检查 " + entry.title + " 的永久链接。");
-    if (d.field && !changed2.has(node)) verifyPlacement(entry, parent, { original: old });
-    if (!d.field && parent && entry.kind !== "struct")
-      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
-  }
-}
-
-// src/formats/detect.ts
-function literalLines(text) {
-  const skip = /* @__PURE__ */ new Set();
-  let fence;
-  let yaml = false;
-  const lines = text.split("\n");
-  for (const [i, line2] of lines.entries()) {
-    if (skip.has(i)) continue;
-    if (i === 0 && line2.trim() === "---") yaml = true;
-    if (yaml) {
-      skip.add(i);
-      if (i > 0 && /^(---|\.\.\.)\s*$/.test(line2)) yaml = false;
-      continue;
-    }
-    if (!fence && /^\s+<!-- co-detail -->\s*$/.test(line2)) {
-      const indent = line2.slice(0, line2.indexOf("<"));
-      const end2 = indent + "<!-- /co-detail -->";
-      for (let j2 = i + 1; j2 < lines.length; j2++) {
-        if (lines[j2].trimEnd() === end2) {
-          for (let k = i; k <= j2; k++) skip.add(k);
-          break;
-        }
-        if (lines[j2].trim() && !lines[j2].startsWith(indent)) break;
-      }
-      continue;
-    }
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line2);
-    if (fence) {
-      skip.add(i);
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = void 0;
-    } else if (marker) {
-      fence = marker[1];
-      skip.add(i);
-    }
-  }
-  return skip;
-}
-var FORMAT_VERSION = 1;
-var FORMAT_MARKER = "<!-- code-outline format=" + FORMAT_VERSION + " -->";
-var prefix = /^\s*<!--\s*code-outline\b/i;
-var valid = /^\s*<!--\s*code-outline\s+format\s*=\s*([1-9]\d*)\s*-->\s*$/;
-var bullet = /^\s*[-*+]\s+/;
-function scanNote(text) {
-  let pos = 0;
-  const lines = text.split("\n").map((raw) => {
-    const text2 = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    const line2 = { text: text2, from: pos, to: pos + text2.length };
-    pos += raw.length + 1;
-    return line2;
-  });
-  const skip = literalLines(text);
-  const markers = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line2 = lines[i];
-    if (skip.has(i) || !prefix.test(line2.text)) continue;
-    const version2 = valid.exec(line2.text)?.[1];
-    const marker = { line: i + 1, from: line2.from, headerEnd: line2.to, to: line2.to, version: version2, supported: version2 === String(FORMAT_VERSION) };
-    const previous = markers.at(-1);
-    if (previous && previous.first === void 0 && !text.slice(previous.to, line2.from).trim()) {
-      marker.supported = previous.supported = false;
-      marker.version = previous.version = void 0;
-    }
-    markers.push(marker);
-    let j2 = i + 1;
-    while (j2 < lines.length && !lines[j2].text.trim()) j2++;
-    const title = /^##[ \t]+(.+?)\s*$/.exec(lines[j2]?.text || "")?.[1]?.trim();
-    if (title) {
-      marker.heading = { from: lines[j2].from, to: lines[j2].to, title };
-      marker.to = lines[j2++].to;
-      while (j2 < lines.length && !lines[j2].text.trim()) j2++;
-    }
-    if (j2 === lines.length || !bullet.test(lines[j2].text)) continue;
-    marker.first = lines[j2].from;
-    if (marker.supported) continue;
-    for (let k = j2; k < lines.length; k++) {
-      const raw = lines[k].text;
-      if (!raw.trim()) continue;
-      if (!skip.has(k) && prefix.test(raw)) break;
-      if (k > j2 && !/^\s/.test(raw) && (!bullet.test(raw) || !lines[k - 1].text.trim())) break;
-      marker.to = lines[k].to;
-    }
-    while (i + 1 < lines.length && lines[i + 1].from <= marker.to) skip.add(++i);
-  }
-  return { lines, skip, markers };
-}
-function blockedAt(markers, pos) {
-  return markers.find((m) => pos >= m.from && (pos <= m.to || m.first !== void 0 && pos < m.first));
-}
-function blockIdLines(text) {
-  const result = /* @__PURE__ */ new Map();
-  if (!text.includes("^co-")) return result;
-  const lines = text.split("\n"), skip = literalLines(text);
-  for (const [i, line2] of lines.entries()) {
-    if (skip.has(i)) continue;
-    const id2 = /(?:^|[ \t])\^(co-[a-zA-Z0-9-]+)[ \t]*\r?$/.exec(line2)?.[1];
-    if (!id2) continue;
-    const rows = result.get(id2) ?? [];
-    rows.push(i + 1);
-    result.set(id2, rows);
-  }
-  return result;
-}
-function duplicateMessage(path, id2, rows) {
-  return "块 ID 重复 · " + path + "#^" + id2 + (rows ? " · 第 " + rows.join("、") + " 行" : "");
-}
-function checkBlockId(text, path, id2) {
-  const rows = blockIdLines(text).get(id2);
-  if (rows && rows.length > 1) throw Error(duplicateMessage(path, id2, rows));
-}
-
-// src/text-validation.ts
-function hasControlCharacter(text) {
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 32) return true;
-  return false;
-}
-
-// src/modal-base.ts
-var import_obsidian = require("obsidian");
-var CodeOutlineModal = class extends import_obsidian.Modal {
-  constructor(app, variant = "default") {
-    super(app);
-    this.modalEl.addClass("co-dialog", "co-dialog-" + variant);
-  }
-};
-
-// src/local-git.ts
-var import_obsidian3 = require("obsidian");
-
-// src/local-state.ts
-var LOCAL_VERSION = 1;
-var prefix2 = "code-outline:v" + LOCAL_VERSION + ":";
-function readState(storage, key4) {
-  return storage?.getItem(prefix2 + key4) ?? storage?.getItem("code-outline:" + key4);
-}
-function writeState(storage, key4, data) {
-  storage?.setItem(prefix2 + key4, data);
-}
-
-// src/reading-state.ts
-var import_obsidian2 = require("obsidian");
-var ids = (value) => Array.isArray(value) ? value.filter((s) => typeof s === "string") : [];
-var pixel = (v) => Number.isFinite(v) ? v : 0;
-function noteScope(app, path) {
-  if (!app || !path) return "";
-  const adapter = app.vault?.adapter;
-  const vault = adapter?.getBasePath?.() ?? app.vault?.getName?.();
-  return JSON.stringify([vault, path]);
-}
-var lastKey = (app) => "reader-vault:" + noteScope(app, "last");
-function lastReading(app) {
-  try {
-    const saved = JSON.parse(readState(window.localStorage, lastKey(app)) || "null");
-    if (typeof saved?.path === "string" && saved.path.endsWith(".md") && typeof saved.id === "string" && /^co-[a-zA-Z0-9-]+$/.test(saved.id) && typeof saved.url === "string") return { path: saved.path, id: saved.id, url: saved.url };
-  } catch {
-  }
-}
-function readingState(app, view) {
-  const path = view.state.field(import_obsidian2.editorInfoField, false)?.file?.path;
-  const key4 = "reader:" + noteScope(app, path) + ":";
-  const storage = () => path ? view.dom.ownerDocument.defaultView?.localStorage : void 0;
-  return {
-    last() {
-      try {
-        return readState(storage(), key4 + "last");
-      } catch {
-        return null;
-      }
-    },
-    load(entry, entries) {
-      try {
-        const s = JSON.parse(readState(storage(), key4 + entry.id) || "null");
-        if (s?.id !== entry.id || s.url !== entry.ref.url) return;
-        const p = s.position;
-        const urls = s.refs && new Map(entries().map((e) => [e.id, e.ref.url]));
-        const matching = (id2) => !urls || urls.has(id2) && urls.get(id2) === s.refs?.[id2];
-        return {
-          ...s,
-          grouped: s.grouped === true,
-          closedGroups: ids(s.closedGroups),
-          listTop: pixel(s.listTop ?? 0),
-          width: pixel(s.width) || 26,
-          collapsed: ids(s.collapsed).filter(matching),
-          details: ids(s.details).filter(matching),
-          top: pixel(s.top),
-          left: pixel(s.left),
-          line: pixel(s.line),
-          offset: pixel(s.offset),
-          position: p && {
-            top: pixel(p.top),
-            left: pixel(p.left),
-            folded: ids(p.folded).filter(matching),
-            before: Math.max(0, Math.floor(pixel(p.before))),
-            after: Math.max(0, Math.floor(pixel(p.after))),
-            contextOpen: p.contextOpen === true
-          }
-        };
-      } catch {
-        return;
-      }
-    },
-    save(s, entries) {
-      try {
-        const hidden = /* @__PURE__ */ new Set([...s.collapsed, ...s.details, ...s.position?.folded || []]);
-        const refs = Object.fromEntries(entries.filter((e) => hidden.has(e.id)).map((e) => [e.id, e.ref.url]));
-        writeState(storage(), key4 + s.id, JSON.stringify({ ...s, refs }));
-        writeState(storage(), key4 + "last", s.id);
-        if (path) writeState(storage(), lastKey(app), JSON.stringify({ path, id: s.id, url: s.url }));
-      } catch {
-      }
-    }
-  };
-}
-function bookmark(code2, active) {
-  const top = code2.getBoundingClientRect().top;
-  const rows = code2.querySelectorAll(".co-preview-row:not([hidden])");
-  let lo = 0, hi = rows.length;
-  while (lo < hi) {
-    const mid = lo + hi >>> 1;
-    if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
-    else hi = mid;
-  }
-  const row = rows[lo];
-  return {
-    active,
-    line: Number(row?.dataset.line) || 0,
-    offset: row ? row.getBoundingClientRect().top - top : 0,
-    top: code2.scrollTop,
-    left: code2.scrollLeft
-  };
-}
-function restorePosition(code2, mark) {
-  code2.scrollTop = mark.top;
-  code2.scrollLeft = mark.left;
-  const row = code2.querySelector('.co-preview-row[data-line="' + mark.line + '"]');
-  if (row && !row.hidden && row.offsetHeight)
-    code2.scrollTop += row.getBoundingClientRect().top - code2.getBoundingClientRect().top - mark.offset;
-}
-
-// src/local-git.ts
-function git(root2, args, reason, allowNoMatch = false) {
-  const env = { ...process.env, LC_ALL: "C", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_ALLOW_PROTOCOL: "" };
-  for (const name3 of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) delete env[name3];
-  return new Promise((resolve4, reject) => {
-    require("child_process").execFile("git", ["-C", root2, ...args], { env, encoding: "buffer", timeout: 12e3, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, data) => {
-      if (error && allowNoMatch && error.code === 1) return resolve4("");
-      if (error) return reject(Error(reason + "（请检查 Git 安装、权限和本地对象）"));
-      try {
-        resolve4(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data));
-      } catch {
-        reject(Error("Git 输出不是有效的 UTF-8 文本。"));
-      }
-    });
-  });
-}
-async function githubRemotes(root2) {
-  const remotes = await git(root2, ["remote", "-v"], "无法检查 GitHub 远端");
-  const names = /* @__PURE__ */ new Set();
-  for (const line2 of remotes.split("\n")) {
-    const url = line2.match(/^\S+\s+(\S+) \(fetch\)(?: \[.*\])?$/)?.[1];
-    const name3 = url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
-    if (name3) names.add(name3.replace(/\.git$/i, "").toLowerCase());
-  }
-  return names;
-}
-async function verifyRepo(repo, root2) {
-  if (!/^(?:local:)?(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) throw Error("仓库名应为 owner/repo 或 local:团队代号/仓库代号。");
-  if (!require("path").isAbsolute(root2)) throw Error("请填写 Git 工作树根目录的绝对路径。");
-  const fs = require("fs").promises;
-  const top = (await git(root2, ["rev-parse", "--show-toplevel"], "仓库映射失效")).trimEnd();
-  const real = await fs.realpath(root2);
-  if (await fs.realpath(top) !== real) throw Error("映射目录必须是仓库根目录。");
-  if (repo.startsWith("local:")) {
-    const id2 = await git(root2, ["config", "--local", "--get", "codeoutline.id"], "请先设置仓库本机 codeoutline.id");
-    if ("local:" + id2.trim().toLowerCase() !== repo.toLowerCase()) throw Error("内部仓库标识与 codeoutline.id 不符。");
-  } else {
-    if (!(await githubRemotes(root2)).has(repo.toLowerCase())) throw Error("GitHub 远端与 " + repo + " 不匹配。");
-  }
-  return real;
-}
-async function verifiedCommit(ref, map) {
-  const root2 = await verifyRepo(ref.repo, map.root);
-  if (!/^[a-f0-9]{40}$/.test(ref.sha) || ref.path.split("/").some((p) => !p || p === "." || p === ".." || hasControlCharacter(p) || /[\\]/.test(p))) throw Error("提交或源码路径无效。");
-  if ((await git(root2, ["cat-file", "-t", ref.sha], "本地缺少提交 " + ref.sha)).trim() !== "commit") throw Error("指定对象不是提交。");
-  return root2;
-}
-async function gitDefinitionFiles(ref, map, name3, kind = "function") {
-  if (!/^[A-Za-z_]\w*$/.test(name3)) throw Error("函数名无效。");
-  const root2 = await verifiedCommit(ref, map);
-  const rust2 = /\.rs$/i.test(ref.path);
-  const pattern = kind === "type" ? "(^|[^[:alnum:]_])" + name3 + "([^[:alnum:]_]|$)" : rust2 ? "fn[[:space:]]+(r#)?" + name3 + "([^[:alnum:]_]|$)" : "(^|[^[:alnum:]_])" + name3 + "[[:space:]]*(\\(|$)";
-  try {
-    const matches = await git(root2, ["grep", "-I", "-z", "-l", "-E", "-e", pattern, ref.sha, "--", ...rust2 ? ["*.rs"] : ["*.c", "*.h"]], "无法搜索本地提交", true);
-    return matches.split("\0").filter((s) => s.startsWith(ref.sha + ":")).map((s) => s.slice(ref.sha.length + 1));
-  } catch {
-    const tree = await git(root2, ["ls-tree", "-rz", "--name-only", ref.sha], "无法列出本地提交的文件");
-    return tree.split("\0").filter((path) => (rust2 ? /\.rs$/i : /\.[ch]$/i).test(path));
-  }
-}
-async function gitSource(ref, map) {
-  const root2 = await verifiedCommit(ref, map);
-  const data = await git(root2, ["cat-file", "blob", ref.sha + ":" + ref.path], "该提交缺少文件或对象过大：" + ref.path);
-  if (data.includes("\0")) throw Error("不支持二进制源码。");
-  return { root: root2, data };
-}
-function validateRules(rules) {
-  if (!Array.isArray(rules) || !rules.length || rules.length > 128) throw Error("请填写 1 至 128 条 crate 规则。");
-  for (const r of rules) {
-    if (!r || typeof r.source !== "string" || !/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(r.source) || typeof r.crate !== "string" || !/^[\w-]+$/.test(r.crate) || typeof r.dir !== "string" || r.dir !== "" && r.dir.split("/").some((p) => !/^[-\w.]+$/.test(p) || p === "." || p === ".."))
-      throw Error("每行填写来源 owner/repo、crate 名、目标相对目录（根目录填 .）。");
-  }
-}
-function rustRules(repos) {
-  const seen = /* @__PURE__ */ new Set();
-  return Object.entries(repos).flatMap(([repo, map]) => {
-    if (!map.analysis) return [];
-    const { sha, rules } = map.analysis;
-    if (repo.startsWith("local:") || !/^([0-9a-f]{40})$/.test(sha)) throw Error("无效的 Rust 分析版本。");
-    validateRules(rules);
-    return rules.map(({ source, crate, dir }) => {
-      const key4 = source.toLowerCase() + " " + crate;
-      if (seen.has(key4)) throw Error("重复的 Rust 依赖映射：" + key4);
-      seen.add(key4);
-      const sourceRoot = repos[source.toLowerCase()]?.root;
-      return { source, crate, dir, repo, root: map.root, sha, ...sourceRoot ? { sourceRoot } : {} };
-    });
-  });
-}
-async function resolveAnalysis(repo, root2, revision2, text) {
-  if (repo.startsWith("local:") || !/^[\w][\w./-]*$/.test(revision2)) throw Error("请填写 GitHub 仓库的提交、分支或标签。");
-  const rules = text.trim().split(/\r?\n/).filter((s) => s.trim()).map((line2) => {
-    const fields2 = line2.trim().split(/\s+/);
-    if (fields2.length !== 3) throw Error("每条规则需要三个字段，请用空格分隔。");
-    const [source, crate, dir2] = fields2;
-    return { source: source.toLowerCase(), crate, dir: dir2 === "." ? "" : dir2 };
-  });
-  validateRules(rules);
-  const dir = await verifyRepo(repo, root2);
-  const sha = (await git(dir, ["rev-parse", "--verify", "--end-of-options", revision2 + "^{commit}"], "无法解析分析提交")).trim();
-  const analysis = { sha, rules };
-  rustRules({ [repo]: { root: dir, fallback: false, analysis } });
-  for (const rule of rules) {
-    const file2 = (rule.dir ? rule.dir + "/" : "") + "Cargo.toml";
-    const manifest = await git(dir, ["cat-file", "blob", sha + ":" + file2], "未找到 " + file2);
-    const pkg = manifest.split(/^\s*\[package\]\s*(?:#.*)?$/m)[1]?.split(/^\s*\[/m)[0];
-    if (pkg?.match(/^\s*name\s*=\s*["']([\w-]+)["']/m)?.[1] !== rule.crate) throw Error(file2 + " 包名与 " + rule.crate + " 不匹配。");
-  }
-  return analysis;
-}
-var LocalGit = class {
-  constructor(app, changed2) {
-    this.changed = changed2;
-    this.remotes = /* @__PURE__ */ new Map();
-    this.key = "git:" + noteScope(app, "repos");
-  }
-  config() {
-    let storage;
-    try {
-      storage = window.localStorage;
-    } catch {
-      return { session: "", repos: {} };
-    }
-    const config = JSON.parse(readState(storage, this.key) || '{"session":"","repos":{}}');
-    if (typeof config?.session !== "string" || !config.repos || typeof config.repos !== "object" || Array.isArray(config.repos) || Object.values(config.repos).some((map) => typeof map?.root !== "string" || typeof map.fallback !== "boolean"))
-      throw Error("本机 Git 映射格式无效。");
-    return config;
-  }
-  save(config) {
-    rustRules(config.repos);
-    writeState(window.localStorage, this.key, JSON.stringify(config));
-    this.remotes.clear();
-    this.changed?.();
-  }
-  async bind(repo, dir, fallback2, active = () => true) {
-    const name3 = repo.trim().toLowerCase();
-    const root2 = await verifyRepo(name3, dir.trim());
-    if (!active()) return false;
-    const config = this.config();
-    const old = config.repos[name3];
-    if (old?.analysis && old.root !== root2) throw Error("请先清除固定分析版本，再更换本地仓库。");
-    config.repos[name3] = { ...old, root: root2, fallback: fallback2 && !name3.startsWith("local:") };
-    this.save(config);
-    return true;
-  }
-  // Cache-only callers must not start Git. Direct bindings always win.
-  mapping(repo) {
-    const key4 = repo.toLowerCase(), { repos } = this.config();
-    if (repos[key4] || key4.startsWith("local:")) return repos[key4];
-    for (const [name3, map] of Object.entries(repos)) {
-      const names = this.remotes.get(map.root);
-      if (names?.has(name3) && names.has(key4)) return map;
-    }
-  }
-  async resolve(repo) {
-    const direct = this.mapping(repo);
-    if (direct || repo.startsWith("local:")) return direct;
-    const { repos } = this.config();
-    for (const [name3, map] of Object.entries(repos)) {
-      if (name3.startsWith("local:") || this.remotes.has(map.root)) continue;
-      const names = await githubRemotes(map.root).catch(() => void 0);
-      if (names) this.remotes.set(map.root, names);
-    }
-    return this.mapping(repo);
-  }
-  async location(ref) {
-    const map = await this.resolve(ref.repo);
-    if (!map) throw Error("尚未配置本机仓库映射。");
-    const { root: root2, data } = await gitSource(ref, map);
-    const lines = data.replace(/\r?\n$/, "").split(/\r?\n/);
-    if (!data || ref.end > lines.length) throw Error("行号超出提交中的文件范围。");
-    const path = require("path").join(root2, ref.path);
-    let current = false;
-    try {
-      const fs = require("fs").promises;
-      current = await fs.realpath(path) === path && (await git(root2, ["rev-parse", "HEAD"], "无法读取 HEAD")).trim() === ref.sha && new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await fs.readFile(path)) === data;
-    } catch {
-    }
-    return { path, current, lines, start: ref.start, end: ref.end, sha: ref.sha, root: root2, eol: data.endsWith("\n") };
-  }
-};
-var GitSettings = class extends CodeOutlineModal {
-  constructor(app, local) {
-    super(app);
-    this.local = local;
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-  onOpen() {
-    const el = this.contentEl, config = this.local.config();
-    el.empty();
-    el.addClass("co-modal");
-    el.createEl("h2", { text: "本机 Git 仓库与编辑器" });
-    const input = (label2, hint) => el.createEl("label", { cls: "co-form-field", text: label2 }).createEl("input", { type: "text", attr: { placeholder: hint } });
-    const session = input("Vim / Neovim 会话", "默认 default");
-    session.value = config.session;
-    const action2 = (host, text, run) => {
-      const b = host.createEl("button", { type: "button", text });
-      b.onclick = () => void run().catch((e) => new import_obsidian3.Notice(String(e)));
-    };
-    action2(el, "保存会话", async () => {
-      if (!/^[\w-]{0,48}$/.test(session.value)) throw Error("会话名限 48 位英文、数字、下划线和连字符。");
-      this.local.save({ ...this.local.config(), session: session.value });
-      new import_obsidian3.Notice("已保存本机编辑器会话。");
-    });
-    const repo = input("仓库", "torvalds/linux 或 local:team/project");
-    const dir = input("工作树根目录", "绝对路径");
-    const fallback2 = el.createEl("label", { text: "仅公开仓库允许回退到 GitHub（可能上传路径和提交号）" }).createEl("input", { type: "checkbox" });
-    action2(el, "验证并绑定", async () => {
-      await this.local.bind(repo.value, dir.value, fallback2.checked);
-      this.onOpen();
-    });
-    for (const [name3, map] of Object.entries(config.repos)) {
-      const row = el.createDiv("co-git-row");
-      row.createDiv({ text: name3 + " · " + (map.fallback ? "允许 GitHub 回退" : "仅本地") + " · " + map.root });
-      if (!name3.startsWith("local:")) {
-        const details = el.createEl("details", { cls: "co-rust-settings" });
-        details.createEl("summary", { text: "Rust 固定分析版本 · " + (map.analysis?.sha.slice(0, 12) ?? "未配置") });
-        details.createDiv({ cls: "co-parent-help", text: "启用本机 Vim 联动后供 Neovim 使用。每行填来源 GitHub 仓库、crate 名、目标目录，根目录填 ." });
-        const rev = details.createEl("input", { type: "text", attr: { placeholder: "提交、分支或标签", "aria-label": "分析版本" } });
-        rev.value = map.analysis?.sha ?? "";
-        const rules = details.createEl("textarea", { attr: { rows: "4", placeholder: "rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls\nrust-vmm/vm-memory vm-memory vm-memory", "aria-label": "crate 映射" } });
-        rules.value = map.analysis?.rules.map((r) => [r.source, r.crate, r.dir || "."].join(" ")).join("\n") ?? "";
-        const info = details.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
-        const persist = (analysis) => {
-          const latest = this.local.config(), target = latest.repos[name3];
-          if (!target || target.root !== map.root || JSON.stringify(target.analysis) !== JSON.stringify(map.analysis))
-            throw Error("绑定已变化，请重新打开设置。");
-          if (analysis) target.analysis = analysis;
-          else delete target.analysis;
-          this.local.save(latest);
-          this.onOpen();
-        };
-        let checked, token = 0;
-        rev.oninput = rules.oninput = () => {
-          token++;
-          checked = void 0;
-          info.textContent = "";
-        };
-        action2(details, "验证版本", async () => {
-          const id2 = ++token;
-          checked = void 0;
-          info.textContent = "正在验证…";
-          try {
-            const result = await resolveAnalysis(name3, map.root, rev.value.trim(), rules.value);
-            if (id2 !== token) return;
-            checked = result;
-            rev.value = result.sha;
-            info.textContent = "将固定到 " + result.sha + " · " + result.rules.length + " 条映射";
-          } catch (e) {
-            if (id2 === token) info.textContent = String(e);
-          }
-        });
-        action2(details, "保存分析版本", async () => {
-          if (!checked) throw Error("请先验证版本并核对完整提交。");
-          persist(checked);
-        });
-        if (map.analysis) action2(details, "清除分析版本", async () => persist());
-      }
-      action2(row, "检查映射", async () => {
-        await verifyRepo(name3, map.root);
-        new import_obsidian3.Notice(name3 + " 映射有效");
-      });
-      action2(row, "编辑", async () => {
-        repo.value = name3;
-        dir.value = map.root;
-        fallback2.checked = map.fallback;
-      });
-      action2(row, "解除绑定", async () => {
-        const latest = this.local.config();
-        delete latest.repos[name3];
-        this.local.save(latest);
-        this.onOpen();
-      });
-    }
-  }
-};
-
-// src/source.ts
-var import_obsidian4 = require("obsidian");
-function parseRef(url) {
-  const match = /^(?:https:\/\/github\.com\/|co-git:\/\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
-  if (!match) return null;
-  const [, owner, name3, hash2, encoded, first, last] = match;
-  if ([owner, name3].some((s) => s === "." || s === "..")) return null;
-  let parts2;
-  try {
-    parts2 = encoded.split("/").map((s) => decodeURIComponent(s));
-  } catch {
-    return null;
-  }
-  if (parts2.some((s) => !s || s === "." || s === ".." || hasControlCharacter(s) || /[/\\\x7f]/.test(s))) return null;
-  const start2 = Number(first), end2 = Number(last || first);
-  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || end2 < start2) return null;
-  const internal = url.startsWith("co-git://");
-  const repo = (internal ? "local:" : "") + owner + "/" + name3, sha = hash2.toLowerCase(), path = parts2.join("/");
-  if (parts2.some((s) => /[\ud800-\udfff]/u.test(s))) return null;
-  const canonical = (internal ? "co-git://" : "https://github.com/") + owner + "/" + name3 + "/blob/" + sha + "/" + parts2.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start2 + (end2 === start2 ? "" : "-L" + end2);
-  return { repo, sha, path, start: start2, end: end2, url: canonical };
-}
-function snippet(lines, ref) {
-  if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) || ref.start < 1 || ref.end < ref.start || ref.end > lines.length) return [];
-  return ref.ranges?.flatMap((r) => lines.slice(r.start - 1, r.end)) ?? lines.slice(ref.start - 1, ref.end);
-}
-function suggestTitle(lines, ref) {
-  const selected = snippet(lines, ref);
-  for (const raw of selected) {
-    const s = raw.trim();
-    const structure2 = /^(?:typedef\s+|pub\s+)?(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)\s*(?:[<{:]|$)/.exec(s);
-    if (structure2) return structure2[1];
-    const branch2 = /^(if|else\s+if|switch|match|while|for)\s*(\([^\n]*\)|.+?)(?:\s*\{|$)/.exec(s);
-    if (branch2) return (branch2[1] + " " + branch2[2]).trim();
-    const rust2 = /\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(s);
-    if (rust2) return rust2[1] + "()";
-    const c = /\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:\{|$)/.exec(s);
-    if (c && !["return", "sizeof"].includes(c[1])) return c[1] + "()";
-    const call = /\b([a-zA-Z_]\w*)\s*\(/.exec(s);
-    if (call && !s.startsWith("return ") && !s.startsWith("/*") && !s.startsWith("*") && !s.startsWith("//")) return call[1] + "()";
-    const ret = /^return\b.*?;?$/.exec(s);
-    if (ret) return ret[0];
-    const arm = /^(case\s+[^:]+|default)\s*:|^(.+?)\s*=>/.exec(s);
-    if (arm) return arm[1] || arm[2];
-  }
-  return ref.path.split("/").pop() + ":" + ref.start;
-}
-var MAX_ENTRIES = 32;
-var MAX_CHARS = 24 * 1024 * 1024;
-var encodedPath = (ref) => ref.path.split("/").map(encodeURIComponent).join("/");
-var rawUrl = (ref) => "https://raw.githubusercontent.com/" + ref.repo + "/" + ref.sha + "/" + encodedPath(ref);
-async function downloadSource(ref) {
-  const raw = await (0, import_obsidian4.requestUrl)({ url: rawUrl(ref), throw: false }).catch(() => null);
-  if (raw?.status === 200) return raw.text;
-  const reason = (status) => status ? "HTTP " + status : "网络连接失败";
-  const failure = "源码下载失败（GitHub Raw " + reason(raw?.status);
-  if (raw && raw.status !== 408 && raw.status < 500) throw new Error(failure + "）");
-  const api = await (0, import_obsidian4.requestUrl)({
-    url: "https://api.github.com/repos/" + ref.repo + "/contents/" + encodedPath(ref) + "?ref=" + ref.sha,
-    headers: { Accept: "application/vnd.github.raw+json" },
-    throw: false
-  }).catch(() => null);
-  if (api?.status === 200) return api.text;
-  throw new Error(failure + "，GitHub API " + reason(api?.status) + "）");
-}
-function splitSource(text) {
-  if (!text) return [];
-  return text.replace(/\r?\n$/, "").split(/\r?\n/);
-}
-var SOURCE_DB_VERSION = 1;
-var message = (error) => error instanceof Error ? error.message : String(error);
-var SourceStore = class {
-  constructor(loader) {
-    this.loader = loader;
-    this.memory = /* @__PURE__ */ new Map();
-    this.pending = /* @__PURE__ */ new Map();
-    this.db = null;
-    this.generation = 0;
-    // Navigation can inspect already-read files, without invoking Git or HTTP.
-    this.localCache = /* @__PURE__ */ new Map();
-  }
-  open() {
-    if (!this.db) this.db = new Promise((resolve4) => {
-      try {
-        if (typeof indexedDB === "undefined") {
-          resolve4(null);
-          return;
-        }
-        const req = indexedDB.open("code-outline-sources", SOURCE_DB_VERSION);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains("files")) req.result.createObjectStore("files", { keyPath: "key" });
-        };
-        req.onsuccess = () => {
-          req.result.onversionchange = () => {
-            req.result.close();
-            this.db = null;
-          };
-          resolve4(req.result);
-        };
-        req.onerror = () => resolve4(null);
-        req.onblocked = () => resolve4(null);
-      } catch {
-        resolve4(null);
-      }
-    });
-    return this.db;
-  }
-  async read(key4) {
-    const db = await this.open();
-    if (!db) return void 0;
-    return new Promise((resolve4) => {
-      try {
-        const req = db.transaction("files", "readonly").objectStore("files").get(key4);
-        req.onsuccess = () => resolve4(req.result?.content);
-        req.onerror = () => resolve4(void 0);
-      } catch {
-        resolve4(void 0);
-      }
-    });
-  }
-  async save(key4, content2) {
-    const db = await this.open();
-    if (!db || content2.length > MAX_CHARS) return;
-    await new Promise((resolve4) => {
-      try {
-        const tx = db.transaction("files", "readwrite"), store = tx.objectStore("files");
-        store.put({ key: key4, content: content2, used: Date.now() });
-        const req = store.getAll();
-        req.onsuccess = () => {
-          const entries = req.result.sort((a4, b) => b.used - a4.used);
-          let chars = 0;
-          entries.forEach((entry, i) => {
-            chars += entry.content.length;
-            if (i >= MAX_ENTRIES || chars > MAX_CHARS) store.delete(entry.key);
-          });
-        };
-        tx.oncomplete = tx.onerror = tx.onabort = () => resolve4();
-      } catch {
-        resolve4();
-      }
-    });
-  }
-  cacheKey(ref) {
-    return ref.repo.toLowerCase() + "/" + ref.sha + "/" + ref.path;
-  }
-  // One key scan bounds IndexedDB reads by cache size even in a large vault.
-  async cachedKeys() {
-    const db = await this.open();
-    const keys = new Set(this.memory.keys());
-    if (db) await new Promise((resolve4) => {
-      try {
-        const req = db.transaction("files", "readonly").objectStore("files").getAllKeys();
-        req.onsuccess = () => {
-          for (const k of req.result) keys.add(String(k));
-          resolve4();
-        };
-        req.onerror = () => resolve4();
-      } catch {
-        resolve4();
-      }
-    });
-    return (ref) => {
-      const key4 = this.cacheKey(ref);
-      if (!this.localCache.has(key4) && !keys.has(key4)) return false;
-      const map = this.local?.mapping(ref.repo);
-      return map ? this.localCache.get(key4)?.root === map.root : !ref.repo.startsWith("local:") && keys.has(key4);
-    };
-  }
-  async cached(ref) {
-    const key4 = this.cacheKey(ref);
-    const map = this.local?.mapping(ref.repo), local = this.localCache.get(key4);
-    if (map) return local?.root === map.root ? local.lines : void 0;
-    if (ref.repo.startsWith("local:")) return;
-    const text = this.memory.get(key4) ?? await this.read(key4);
-    return text === void 0 ? void 0 : splitSource(text);
-  }
-  // File contents and repository searches share the same boundary. An empty
-  // local result is definitive. Only a failed operation can trigger fallback.
-  async fromSource(ref, local, github2) {
-    const generation = this.generation;
-    const internal = ref.repo.startsWith("local:") || ref.url.startsWith("co-git://");
-    const map = await this.local?.resolve(ref.repo);
-    if (generation !== this.generation) throw Error("源码读取已取消。");
-    if (internal && !map) throw Error("内部仓库未绑定，请配置本机 Git 仓库。");
-    let warning = "";
-    if (map) {
-      try {
-        return { value: await local(map), source: "本地 Git", warning, mapped: true };
-      } catch (error) {
-        if (internal || !map.fallback || generation !== this.generation) throw error;
-        warning = "本地 Git 读取失败（" + message(error) + "），已回退 GitHub。";
-      }
-    }
-    try {
-      return { value: await github2(), source: "GitHub", warning, mapped: !!map };
-    } catch (error) {
-      if (warning) throw Error(warning + message(error));
-      throw error;
-    }
-  }
-  async get(ref, checkRange = true, origin2) {
-    const generation = this.generation;
-    const { value: lines, ...info } = await this.fromSource(ref, async (map) => {
-      const { data } = await gitSource(ref, map);
-      const lines2 = splitSource(data), key4 = this.cacheKey(ref);
-      if (generation !== this.generation) return lines2;
-      this.localCache.delete(key4);
-      this.localCache.set(key4, { root: map.root, lines: lines2, size: data.length });
-      let size2 = 0, count = 0;
-      for (const [id2, file2] of [...this.localCache].reverse()) {
-        size2 += file2.size;
-        if (size2 > MAX_CHARS || ++count > MAX_ENTRIES) this.localCache.delete(id2);
-      }
-      return lines2;
-    }, () => this.remote(ref));
-    if (info.source === "本地 Git" && checkRange && !snippet(lines, ref).length) throw Error("链接行号超出本地提交中的文件范围。");
-    origin2?.(info);
-    return lines;
-  }
-  async remote(ref) {
-    const key4 = this.cacheKey(ref);
-    const cached = this.memory.get(key4);
-    if (cached !== void 0) return splitSource(cached);
-    let job = this.pending.get(key4);
-    if (!job) {
-      const generation = this.generation;
-      job = (async () => {
-        let content2 = await this.read(key4);
-        if (content2 === void 0) {
-          if (generation !== this.generation) throw Error("源码读取已取消。");
-          content2 = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
-          if (generation === this.generation) await this.save(key4, content2);
-        }
-        if (generation === this.generation && content2.length <= MAX_CHARS) {
-          this.memory.delete(key4);
-          this.memory.set(key4, content2);
-          let total = Array.from(this.memory.values()).reduce((n, v) => n + v.length, 0);
-          while (this.memory.size > MAX_ENTRIES || total > MAX_CHARS) {
-            const oldest = this.memory.keys().next().value;
-            total -= this.memory.get(oldest).length;
-            this.memory.delete(oldest);
-          }
-        }
-        return splitSource(content2);
-      })();
-      this.pending.set(key4, job);
-      const current = job;
-      void job.then(() => {
-        if (this.pending.get(key4) === current) this.pending.delete(key4);
-      }, () => {
-        if (this.pending.get(key4) === current) this.pending.delete(key4);
-      });
-    }
-    return job;
-  }
-  close() {
-    this.generation++;
-    this.localCache.clear();
-    this.memory.clear();
-    this.pending.clear();
-    void this.db?.then((db) => db?.close());
-    this.db = null;
-  }
-  async clear() {
-    this.generation++;
-    this.localCache.clear();
-    this.memory.clear();
-    this.pending.clear();
-    const db = await this.open();
-    if (!db) return;
-    await new Promise((resolve4, reject) => {
-      try {
-        const tx = db.transaction("files", "readwrite");
-        tx.objectStore("files").clear();
-        tx.oncomplete = () => resolve4();
-        tx.onerror = tx.onabort = () => reject(new Error("缓存清除失败"));
-      } catch (error) {
-        reject(error instanceof Error ? error : Error(String(error)));
-      }
-    });
-  }
-};
-
-// src/annotations.ts
-function canAttach(ref, line2, url) {
-  return ref.url.split("#")[0] === url.split("#")[0] && includesLine(ref, line2);
-}
-function readAnnotation(body, ref) {
-  const match = /^\[L(\d+)\]\(((?:https|co-git):\/\/[^\s)]+)\)\s+💬\s+(.+)$/u.exec(body);
-  if (!match) return null;
-  const anchor = parseRef(match[2]);
-  if (!anchor || anchor.start !== Number(match[1]) || anchor.start !== anchor.end || !canAttach(ref, anchor.start, anchor.url)) return null;
-  return [anchor.start, match[3]];
-}
-function encodeAnnotation(ref, line2, text) {
-  if (!Number.isSafeInteger(line2) || !canAttach(ref, line2, ref.url) || !text.trim() || /[\r\n]/.test(text) || /\^[\w-]+\s*$/.test(text)) throw Error("行批注应为单行，末尾不能包含块 ID。");
-  return "[L" + line2 + "](" + ref.url.split("#")[0] + "#L" + line2 + ") 💬 " + text.trim();
-}
-function sameNotes(a4, b) {
-  if (a4.size !== b.size) return false;
-  for (const [line2, text] of a4) if (b.get(line2) !== text) return false;
-  return true;
-}
-
-// src/formats/model.ts
-var width = (s) => {
-  let n = 0;
-  for (const ch of s) n += ch === "	" ? 4 - n % 4 : 1;
-  return n;
-};
-
-// src/analysis-state.ts
-var analysisStatuses = {
-  draft: { label: "待整理", icon: "inbox", hint: "临时笔记，稍后整理", pending: true },
-  supplement: { label: "待补充", icon: "file-plus", hint: "还缺示例或细节", pending: true },
-  verify: { label: "待验证", icon: "flask-conical", hint: "已有猜测，需要验证", pending: true },
-  review: { label: "待复审", icon: "git-compare", hint: "重新核对已有结论", pending: true },
-  todo: { label: "待分析", icon: "circle", hint: "留待之后阅读", pending: true },
-  doing: { label: "分析中", icon: "clock", hint: "正在梳理代码逻辑", pending: true },
-  question: { label: "有疑问", icon: "circle-help", hint: "还有问题没想明白", pending: true },
-  done: { label: "已理解", icon: "check-circle", hint: "已弄清代码逻辑", pending: false },
-  organized: { label: "已整理", icon: "folder-check", hint: "笔记已整理完毕", pending: false }
-};
-function isAnalysisStatus(value) {
-  return Object.hasOwn(analysisStatuses, value);
-}
-function statusMarker(status) {
-  if (status === void 0) return "";
-  if (!isAnalysisStatus(status)) throw Error("分析状态无效。");
-  return " <!-- co-status " + status + " -->";
-}
-function statusLabel(status) {
-  return status ? analysisStatuses[status].label : "未标记";
-}
-function matchesWork(node, filter, error) {
-  if (filter === "broken") return !!error;
-  if (filter === "all") return true;
-  const unlinked = node.kind === "call" && !node.target && !node.implementations;
-  if (filter === "unlinked") return unlinked;
-  if (filter === "unset") return !node.status;
-  if (filter === "pending") return !!error || unlinked || !!node.status && analysisStatuses[node.status].pending;
-  return node.status === filter;
-}
-function fillStatusSelect(select, status) {
-  select.createEl("option", { text: "未标记" }).value = "";
-  for (const [id2, item] of Object.entries(analysisStatuses)) select.createEl("option", { text: item.label, attr: { title: item.hint } }).value = id2;
-  select.value = status || "";
-}
-function styleStatus(el, status) {
-  el.classList.add("co-analysis-status");
-  el.dataset.status = status;
-  el.textContent = statusLabel(status);
-}
-
-// src/style.ts
-var colors = {
-  default: "默认",
-  purple: "紫色",
-  blue: "蓝色",
-  green: "绿色",
-  orange: "橙色",
-  red: "红色",
-  pink: "玫红",
-  cyan: "青色"
-};
-var icons = {
-  box: "Rust class 图标",
-  hash: "宏符号",
-  variable: "变量符号",
-  boxes: "数据结构图标",
-  "square-function": "函数符号",
-  layers: "层叠",
-  "arrow-up-right": "调用箭头",
-  none: "无图标",
-  star: "重点",
-  "git-branch": "分支",
-  "circle-help": "疑问",
-  "triangle-alert": "注意",
-  lightbulb: "想法",
-  bookmark: "书签",
-  "check-circle": "已确认"
-};
-var plain = { color: "default", icon: "none" };
-function styleMarker({ color, icon } = plain, force = false) {
-  return !force && color === "default" && icon === "none" ? "" : " <!-- co-style " + color + " " + icon + " -->";
-}
-function parseStyle(body) {
-  const match = /(?:^| )<!-- co-style ([a-z]+) ([a-z-]+) -->$/.exec(body);
-  if (!match || !Object.hasOwn(colors, match[1]) || !Object.hasOwn(icons, match[2]))
-    return { style: plain, note: body };
-  return { style: { color: match[1], icon: match[2] }, note: body.slice(0, match.index) };
-}
-
-// src/kinds.ts
-var kinds = {
-  function: { label: "函数定义", color: "purple", icon: "square-function" },
-  class: { label: "Rust class", color: "cyan", icon: "box" },
-  struct: { label: "数据结构", color: "blue", icon: "boxes" },
-  macro: { label: "宏定义", color: "pink", icon: "hash" },
-  global: { label: "全局变量", color: "cyan", icon: "variable" },
-  block: { label: "逻辑块", color: "blue", icon: "layers" },
-  flow: { label: "控制流", color: "orange", icon: "git-branch" },
-  call: { label: "函数调用", color: "green", icon: "arrow-up-right" }
-};
-function kindStyle(kind) {
-  if (!kind) return { ...plain };
-  const { color, icon } = kinds[kind];
-  return { color, icon };
-}
-function kindSelector(parent, kind, cls) {
-  const select = parent.createEl("select", { cls, attr: { "aria-label": "节点类型" } });
-  select.createEl("option", { text: "普通节点" }).value = "";
-  for (const [id2, item] of Object.entries(kinds)) select.createEl("option", { text: item.label }).value = id2;
-  select.value = kind || "";
-  return select;
-}
-var qualifier = /^(?:(?:struct |trait |enum |type )?(?:[A-Za-z_]\w*::)+|<\w+(?:::\w+)* as \w+(?:::\w+)*>::)/;
-function qualifiedLink(title, target) {
-  const prefix3 = qualifier.exec(title)?.[0] ?? "";
-  const name3 = title.slice(prefix3.length);
-  if (prefix3 && /^\w+(?:\.\w+)*(?:\(\))?$/.test(name3)) return prefix3 + "[[" + target + "|" + name3 + "]]";
-  return "[[" + target + "|" + title + "]]";
-}
-function pastedBlockLink(raw) {
-  const link = raw.replace(qualifier, "");
-  return link.startsWith("[[") ? link : raw;
-}
-function targetParts(link) {
-  const match = /^([^#|[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);
-  if (match) return { file: match[1], id: match[2] };
-}
-function typeMarker({ kind, target }) {
-  if (!kind) return "";
-  if (target && (kind !== "call" || !targetParts(target))) throw Error("函数定义引用无效");
-  return " <!-- co-type " + kind + " -->" + (target ? " [[" + target + "|函数定义]]" : "");
-}
-
-// src/formats/v1/header.ts
-var heading = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>(?:https|co-git):\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
-var metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^[\]|]+)\|函数定义\]\])?/g;
-function parts(body) {
-  const tokens = Array.from(body.matchAll(metadata));
-  let start2 = body.length, first = tokens.length;
-  while (first > 0) {
-    const t2 = tokens[first - 1];
-    if (t2.index + t2[0].length !== start2) break;
-    start2 = t2.index;
-    first--;
-  }
-  return { rawNote: body.slice(0, start2), tokens: tokens.slice(first) };
-}
-function canSegment(kind, ref) {
-  return kind === "class" ? /\.rs$/i.test(ref.path) : !kind || kind === "block";
-}
-function parseMetadata(body, ref) {
-  const { rawNote, tokens } = parts(body);
-  let rustMethod, fieldGroup, fieldType;
-  let kind, target, style, status;
-  const unknownMetadata = [];
-  let unsafeMetadata = /<!--\s*co-/.test(rawNote);
-  for (const [raw, key4, payload, link] of tokens) {
-    const value = payload.trim();
-    if (key4 === "type") {
-      if (kind || !Object.hasOwn(kinds, value) || link && (value !== "call" || !targetParts(link))) unsafeMetadata = true;
-      else {
-        kind = value;
-        target = link;
-      }
-    } else if (key4 === "ranges") {
-      try {
-        if (!ref || link || ref.ranges) throw Error();
-        const parsed = segmentedRange(ref, value.split(",").map((s) => {
-          const [start2, end2] = s.split("-").map(Number);
-          return { start: start2, end: end2 };
-        }));
-        if (!parsed.ranges || parsed.url !== ref.url || rangeText(parsed) !== value) throw Error();
-        ref.ranges = parsed.ranges;
-      } catch {
-        unsafeMetadata = true;
-      }
-    } else if (key4 === "rust-method") {
-      try {
-        const name3 = decodeURIComponent(value);
-        if (rustMethod || link || !name3.endsWith("()") || !name3.includes("::") || /[\r\n\0]/.test(name3)) unsafeMetadata = true;
-        else rustMethod = name3;
-      } catch {
-        unsafeMetadata = true;
-      }
-    } else if (key4 === "fieldset" || key4 === "datatype") {
-      try {
-        const name3 = decodeURIComponent(value);
-        if ((key4 === "fieldset" ? fieldGroup : fieldType) || link || !name3.trim() || /[\r\n]/.test(name3) || name3.includes("\0")) unsafeMetadata = true;
-        else if (key4 === "fieldset") fieldGroup = name3;
-        else fieldType = name3;
-      } catch {
-        unsafeMetadata = true;
-      }
-    } else if (key4 === "status") {
-      if (status || link || !isAnalysisStatus(value)) unsafeMetadata = true;
-      else status = value;
-    } else if (key4 === "style") {
-      const parsed = parseStyle(raw.trim());
-      if (style || parsed.note || link) unsafeMetadata = true;
-      else style = parsed.style;
-    } else {
-      if (link) unsafeMetadata = true;
-      unknownMetadata.push(raw.trimStart());
-    }
-  }
-  if (ref?.ranges && !canSegment(kind, ref)) unsafeMetadata = true;
-  return { kind, target, status, rustMethod, fieldGroup, fieldType, style: style || kindStyle(kind), note: rawNote.trim(), unknownMetadata, unsafeMetadata };
-}
-function writeHeader(value, id2, indent, original, current) {
-  if (current?.unsafeMetadata || /<!--\s*co-/.test(value.note))
-    throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
-  const title = value.title.replace(/[\\[\]]/g, "\\$&");
-  const style = value.style || kindStyle(value.kind);
-  const custom = styleMarker(style) !== styleMarker(kindStyle(value.kind)) ? styleMarker(style, true) : "";
-  const type = typeMarker(value);
-  const ranges = value.ref.ranges;
-  if (ranges) {
-    const normalized = segmentedRange(value.ref, ranges);
-    if (!canSegment(value.kind, value.ref) || !normalized.ranges || normalized.url !== value.ref.url || rangeText(normalized) !== rangeText(value.ref))
-      throw Error("分段范围仅支持普通节点、逻辑块和 Rust class。");
-  }
-  const segments = ranges ? " <!-- co-ranges " + rangeText(value.ref) + " -->" : "";
-  const status = statusMarker(value.status);
-  const note2 = value.note ? " " + value.note : "";
-  const fieldType = value.fieldType?.trim();
-  const changeType = fieldType !== void 0 && fieldType !== (current?.fieldType || "");
-  if (changeType && (!(current ? declaration(current)?.field : value.declaration?.field) || /[\r\n\0]/.test(fieldType)))
-    throw Error("字段类型无效。");
-  const datatype = changeType && fieldType ? " <!-- co-datatype " + encodeURIComponent(fieldType).replaceAll("-", "%2D") + " -->" : "";
-  if (!current || !original) {
-    const decl = value.declaration ? declarationMarker(value.declaration, value.selection || value.ref) : "";
-    const method = value.method;
-    if (method && (value.kind !== "function" || method.url !== value.ref.url || !method.peers.has(method.qualified)))
-      throw Error("Rust 方法与拆分预览不符，请从 Class 重新选择。");
-    const marker2 = method ? " <!-- co-rust-method " + encodeURIComponent(method.qualified).replaceAll("-", "%2D") + " -->" : "";
-    return indent + "- [" + title + "](" + value.ref.url + ")" + note2 + custom + type + status + decl + datatype + marker2 + segments + " ^" + id2;
-  }
-  if (current.rustMethod && current.ref.url !== value.ref.url)
-    throw Error("请从 Class 重新选择 Rust 方法，不能直接改绑同行方法。");
-  const resize = hasDeclaration(current) && current.ref.url !== value.ref.url;
-  if (resize || hasDeclaration(current) && current.kind !== value.kind) {
-    const prior = declaration(current), next = value.declaration;
-    if (!prior || !next || next.ref.url !== value.ref.url || prior.name !== next.name || prior.field !== (next.field || "") || current.kind !== value.kind && (prior.field || value.kind !== "struct"))
-      throw Error("请在编辑窗口调整声明范围，结构名和字段路径不能修改。");
-    validateDeclaration(next, value.ref);
-    for (const line2 of value.lineNotes.keys()) if (line2 < value.ref.start || line2 > value.ref.end)
-      throw Error("新范围不包含「" + current.title + "」的行批注 L" + line2 + "。");
-  }
-  const old = heading.exec(original)?.groups;
-  if (!old || old.id !== id2) throw Error("节点格式已变化，无法安全写回。");
-  const { rawNote, tokens } = parts(old.body);
-  const group2 = value.fieldGroup?.trim();
-  const changeGroup = group2 !== void 0 && group2 !== (current.fieldGroup || "");
-  if (changeGroup && (!declaration(current)?.field || /[\r\n]/.test(group2) || group2.includes("\0"))) throw Error("字段分组无效。");
-  const marker = changeGroup && group2 ? " <!-- co-fieldset " + encodeURIComponent(group2).replaceAll("-", "%2D") + " -->" : "";
-  const keepType = value.kind === current.kind && value.target === current.target;
-  const keepStatus = value.status === current.status;
-  const keepStyle = value.kind === current.kind && styleMarker(style) === styleMarker(current.style);
-  let body = value.note === current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0] || " ") + value.note : "";
-  if (!keepStyle && !tokens.some((t2) => t2[1] === "style")) body += custom;
-  for (const [raw, key4] of tokens) {
-    if (key4 === "rust-method" && value.kind !== "function") continue;
-    if (key4 === "ranges" && rangeText(current.ref) !== rangeText(value.ref)) body += segments;
-    else if (key4 === "type" && !keepType) body += type;
-    else if (key4 === "style" && !keepStyle) body += custom;
-    else if (key4 === "datatype" && changeType) body += datatype;
-    else if (key4 === "fieldset" && changeGroup) body += marker;
-    else if (key4 === "status" && !keepStatus) body += status;
-    else if (resize && ["decl", "field", "selected"].includes(key4)) {
-      const token = correctedMarker(current, value.ref, raw.trimStart());
-      if (token) body += raw.slice(0, raw.indexOf("<")) + token;
-    } else body += raw;
-  }
-  if (!current.ref.ranges) body += segments;
-  if (changeType && !current.fieldType) body += datatype;
-  if (changeGroup && !current.fieldGroup) body += marker;
-  if (!keepType && !tokens.some((t2) => t2[1] === "type")) body += type;
-  if (!keepStatus && !tokens.some((t2) => t2[1] === "status")) body += status;
-  if (value.kind === "struct" && value.declaration && !hasDeclaration(current))
-    body += declarationMarker(value.declaration, value.ref);
-  const url = current.ref.url === value.ref.url ? old.url : value.ref.url;
-  return old.start + (value.title === current.title ? old.title : title) + "](" + url + ")" + body + old.end;
-}
-
-// src/formats/v1/parser.ts
-function parseV1({ lines, skip }) {
-  const entries = [];
-  const ids2 = /* @__PURE__ */ new Set();
-  for (let i = 0; i < lines.length; i++) {
-    if (skip.has(i)) continue;
-    const line2 = lines[i];
-    if (!line2.text.includes("^co-")) continue;
-    const m = heading.exec(line2.text);
-    if (!m || ids2.has(m.groups.id)) continue;
-    const { id: id2, title, url, body, indent } = m.groups;
-    const ref = parseRef(url);
-    if (!ref) continue;
-    ids2.add(id2);
-    const entry = {
-      id: id2,
-      title: title.replace(/\\([[\]\\])/g, "$1"),
-      ...parseMetadata(body, ref),
-      detail: "",
-      ref,
-      lineNotes: /* @__PURE__ */ new Map(),
-      indent,
-      from: line2.from,
-      to: line2.to
-    };
-    if (entry.rustMethod && (entry.kind !== "function" || !/\.rs$/i.test(ref.path))) entry.unsafeMetadata = true;
-    const details = [];
-    let detailIndent;
-    let j2 = i + 1;
-    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j2]?.text || "");
-    if (begin && width(begin[1]) > width(entry.indent)) {
-      const end2 = begin[1] + "<!-- /co-detail -->";
-      let k = j2 + 1;
-      for (; k < lines.length && lines[k].text.trimEnd() !== end2; k++) {
-        if (lines[k].text && !lines[k].text.startsWith(begin[1])) break;
-      }
-      if (lines[k]?.text.trimEnd() === end2) {
-        detailIndent = begin[1];
-        for (let n = j2 + 1; n < k; n++) details.push(lines[n].text.slice(begin[1].length));
-        entry.to = lines[k].to;
-        j2 = k + 1;
-      } else entry.unsafeMetadata = true;
-    }
-    for (; j2 < lines.length; j2++) {
-      const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j2].text);
-      if (!child || skip.has(j2) || width(child[1]) <= width(entry.indent) || detailIndent !== void 0 && detailIndent !== child[1] || /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
-      detailIndent = child[1];
-      const annotation = readAnnotation(child[2], ref);
-      if (!annotation && ref.ranges && readAnnotation(child[2], { ...ref, ranges: void 0 })) entry.unsafeMetadata = true;
-      if (begin && !annotation) break;
-      if (annotation) {
-        if (entry.lineNotes.has(annotation[0])) entry.unsafeMetadata = true;
-        else entry.lineNotes.set(...annotation);
-      } else details.push(child[2]);
-      entry.to = lines[j2].to;
-    }
-    entry.detail = details.join("\n");
-    entries.push(entry);
-    i = j2 - 1;
-  }
-  return entries;
-}
-
-// src/formats/v1/serializer.ts
-function nodeText(value, id2, indent, original, current, fieldIndent) {
-  const text = singleNode(value, id2, indent, original, current);
-  if (!value.classMembers?.length && !value.fields?.length) return text;
-  const nested = fieldIndent ?? indent + (indent.includes("	") ? "	" : "  ");
-  if (value.classMembers?.length) {
-    if (value.kind !== "class" || value.fields?.length) throw Error("请将成员添加到 Rust class 节点。");
-    const children2 = value.classMembers.map((member2) => nodeText({
-      ...member2,
-      note: "",
-      detail: "",
-      lineNotes: /* @__PURE__ */ new Map(),
-      parentId: id2
-    }, member2.id, nested));
-    return [text, ...children2].join("\n");
-  }
-  if (!value.fields?.length) return text;
-  const owner = current && declaration(current) || value.declaration;
-  if (!owner || owner.field) throw Error("请选择数据结构作为字段的父节点。");
-  const type = value.title.replace(/^struct /, "");
-  const prefix3 = modulePath(value.ref.path);
-  const rustOwner = /^(?:\w+::)+\w+$/.test(type) && type.endsWith("::" + owner.name) ? type : prefix3 ? prefix3 + "::" + owner.name : owner.name;
-  const children = value.fields.map(({ id: childId, field, fieldType, note: note2, ref }) => singleNode({
-    title: /\.rs$/i.test(ref.path) ? rustOwner + "." + field : field,
-    kind: "block",
-    fieldType,
-    note: note2,
-    ref,
-    detail: "",
-    lineNotes: /* @__PURE__ */ new Map(),
-    parentId: id2,
-    declaration: { name: owner.name, root: value.ref, field, ref }
-  }, childId, nested));
-  return [text, ...children].join("\n");
-}
-function singleNode(value, id2, indent, original, current) {
-  const [oldHeader, ...oldDetails] = original?.split("\n") || [];
-  const header2 = writeHeader(value, id2, indent, oldHeader, current);
-  const notes2 = value.lineNotes;
-  if (current && current.detail === value.detail && sameNotes(notes2, current.lineNotes))
-    return [header2, ...oldDetails].join("\n");
-  const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
-  const prefix3 = childIndent + "- ";
-  const remaining = new Map(notes2);
-  const keepDetails = value.detail === current?.detail;
-  const details = [];
-  const annotations = [];
-  let insideDetail = false;
-  for (const raw of oldDetails) {
-    if (raw.trim() === "<!-- co-detail -->") insideDetail = true;
-    const annotation = !insideDetail && current && readAnnotation(raw.replace(/^\s*[-*+]\s+/, "").trimEnd(), current.ref);
-    if (annotation) {
-      const [line2, old] = annotation;
-      const next = remaining.get(line2);
-      if (next !== void 0) {
-        const unchanged = next === old && current.ref.url.split("#")[0] === value.ref.url.split("#")[0];
-        const updated = unchanged ? raw : prefix3 + encodeAnnotation(value.ref, line2, next);
-        (keepDetails ? details : annotations).push(updated);
-        remaining.delete(line2);
-      }
-    } else if (keepDetails) details.push(raw);
-    if (raw.trim() === "<!-- /co-detail -->") insideDetail = false;
-  }
-  if (!keepDetails && value.detail) {
-    for (const line2 of ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"])
-      details.push(line2 ? childIndent + line2 : "");
-  }
-  for (const [line2, text] of [...remaining].sort(([a4], [b]) => a4 - b))
-    annotations.push(prefix3 + encodeAnnotation(value.ref, line2, text));
-  return [header2, ...details, ...annotations].join("\n");
-}
-
-// src/formats/index.ts
-function parseScanned(note2) {
-  return parseV1(note2);
-}
-function parseEntries(text) {
-  return parseScanned(scanNote(text));
-}
-
-// src/symbols.ts
-var symbolRelations = {
-  宏引用: "macro",
-  变量读取: "global",
-  变量写入: "global",
-  变量读写: "global",
-  变量初始化: "global"
-};
-function symbolTarget(kind) {
-  return Object.hasOwn(symbolRelations, kind) ? symbolRelations[kind] : void 0;
-}
-function definitionName(kind, lines) {
-  const first = lines[0]?.trim() || "";
-  if (kind === "macro") return /^(?:#\s*define\s+|macro_rules!\s*)([A-Za-z_]\w*)\b/.exec(first)?.[1];
-  if (kind !== "global") return;
-  const rust2 = /^(?:pub(?:\([^)]*\))?\s+)?(?:static\s+(?:mut\s+)?|const\s+)([A-Za-z_]\w*)\s*:/.exec(first);
-  if (rust2) return rust2[1];
-  const text = lines.slice(0, 12).map((s) => s.replace(/\/\/.*/, "")).join(" ").replace(/\/\*.*?\*\//g, " ").trim();
-  if (/^(?:typedef|return|if|else|for|while|switch|extern)\b/.test(text)) return;
-  const head = text.split(/[=;{]/, 1)[0].trim();
-  if (!head || /[,()]/.test(head) || /;\s*\S/.test(text.split("=")[0])) return;
-  if (/^[^=;{}]*=[^;{}]*,\s*[A-Za-z_]\w*\s*(?:[=;]|$)/.test(text)) return;
-  const match = /^([A-Za-z_][\w:\s*]*[\s*])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*$/.exec(head);
-  if (!match || /^(?:struct|enum|union|class|static|const|volatile)$/.test(match[1].trim())) return;
-  return match[2];
-}
-function symbolName(expression, line2) {
-  if (expression && /^[A-Za-z_]\w*$/.test(expression)) return expression;
-  const plain3 = line2.replace(/\/\/.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
-  const names = Array.from(new Set(plain3.match(/\b[A-Za-z_]\w*/g))).filter((n) => !/^(?:return|if|else|while|for|sizeof|case|switch|static|const|int|void|NULL|true|false)$/.test(n));
-  return names.length === 1 ? names[0] : "";
-}
-
-// src/rust-class.ts
-var import_state = require("@codemirror/state");
+// src/definition-picker.ts
+var import_obsidian18 = require("obsidian");
 
 // node_modules/@lezer/common/dist/index.js
 var DefaultBufferLength = 1024;
@@ -3742,9 +1924,9 @@ var Stack = class _Stack {
   /**
   @internal
   */
-  reduce(action2) {
+  reduce(action3) {
     var _a4;
-    let depth = action2 >> 19, type = action2 & 65535;
+    let depth = action3 >> 19, type = action3 & 65535;
     let { parser: parser3 } = this.p;
     let lookaheadRecord = this.reducePos < this.pos - 25 && this.setLookAhead(this.pos);
     let dPrec = parser3.dynamicPrecedence(type);
@@ -3759,7 +1941,7 @@ var Stack = class _Stack {
         this.storeNode(type, this.reducePos, this.reducePos, lookaheadRecord ? 8 : 4, true);
       return;
     }
-    let base = this.stack.length - (depth - 1) * 3 - (action2 & 262144 ? 6 : 0);
+    let base = this.stack.length - (depth - 1) * 3 - (action3 & 262144 ? 6 : 0);
     let start2 = base ? this.stack[base - 2] : this.p.ranges[0].from;
     if (type < parser3.minRepeatTerm && start2 == this.reducePos && this.reducePos < this.pos)
       this.reducePos = this.pos;
@@ -3775,7 +1957,7 @@ var Stack = class _Stack {
       }
     }
     let bufferBase = base ? this.stack[base - 1] : 0, count = this.bufferBase + this.buffer.length - bufferBase;
-    if (type < parser3.minRepeatTerm || action2 & 131072) {
+    if (type < parser3.minRepeatTerm || action3 & 131072) {
       let pos = parser3.stateFlag(
         this.state,
         1
@@ -3783,7 +1965,7 @@ var Stack = class _Stack {
       ) ? this.pos : this.reducePos;
       this.storeNode(type, start2, pos, count + 4, true);
     }
-    if (action2 & 262144) {
+    if (action3 & 262144) {
       this.state = this.stack[base];
     } else {
       let baseStateID = this.stack[base - 3];
@@ -3842,11 +2024,11 @@ var Stack = class _Stack {
   /**
   @internal
   */
-  shift(action2, type, start2, end2) {
-    if (action2 & 131072) {
-      this.pushState(action2 & 65535, this.pos);
-    } else if ((action2 & 262144) == 0) {
-      let nextState = action2, { parser: parser3 } = this.p;
+  shift(action3, type, start2, end2) {
+    if (action3 & 131072) {
+      this.pushState(action3 & 65535, this.pos);
+    } else if ((action3 & 262144) == 0) {
+      let nextState = action3, { parser: parser3 } = this.p;
       this.pos = end2;
       let skipped = parser3.stateFlag(
         nextState,
@@ -3870,11 +2052,11 @@ var Stack = class _Stack {
   /**
   @internal
   */
-  apply(action2, next, nextStart, nextEnd) {
-    if (action2 & 65536)
-      this.reduce(action2);
+  apply(action3, next, nextStart, nextEnd) {
+    if (action3 & 65536)
+      this.reduce(action3);
     else
-      this.shift(action2, next, nextStart, nextEnd);
+      this.shift(action3, next, nextStart, nextEnd);
   }
   // Add a prebuilt (reused) node into the buffer.
   /**
@@ -3936,16 +2118,16 @@ var Stack = class _Stack {
   */
   canShift(term) {
     for (let sim = new SimulatedStack(this); ; ) {
-      let action2 = this.p.parser.stateSlot(
+      let action3 = this.p.parser.stateSlot(
         sim.state,
         4
         /* ParseState.DefaultReduce */
       ) || this.p.parser.hasAction(sim.state, term);
-      if (action2 == 0)
+      if (action3 == 0)
         return false;
-      if ((action2 & 65536) == 0)
+      if ((action3 & 65536) == 0)
         return true;
-      sim.reduce(action2);
+      sim.reduce(action3);
     }
   }
   // Apply up to Recover.MaxNext recovery actions that conceptually
@@ -4027,17 +2209,17 @@ var Stack = class _Stack {
       if (seen.includes(state))
         return;
       seen.push(state);
-      return parser3.allActions(state, (action2) => {
-        if (action2 & (262144 | 131072)) ;
-        else if (action2 & 65536) {
-          let rDepth = (action2 >> 19) - depth;
+      return parser3.allActions(state, (action3) => {
+        if (action3 & (262144 | 131072)) ;
+        else if (action3 & 65536) {
+          let rDepth = (action3 >> 19) - depth;
           if (rDepth > 1) {
-            let term = action2 & 65535, target = this.stack.length - rDepth * 3;
+            let term = action3 & 65535, target = this.stack.length - rDepth * 3;
             if (target >= 0 && parser3.getGoto(this.stack[target], term, false) >= 0)
               return rDepth << 19 | 65536 | term;
           }
         } else {
-          let found = explore(action2, depth + 1);
+          let found = explore(action3, depth + 1);
           if (found != null)
             return found;
         }
@@ -4180,8 +2362,8 @@ var SimulatedStack = class {
     this.stack = start2.stack;
     this.base = this.stack.length;
   }
-  reduce(action2) {
-    let term = action2 & 65535, depth = action2 >> 19;
+  reduce(action3) {
+    let term = action3 & 65535, depth = action3 >> 19;
     if (depth == 0) {
       if (this.stack == this.start.stack)
         this.stack = this.stack.slice();
@@ -4791,11 +2973,11 @@ var TokenCache = class {
       token.end = this.stream.clipPos(start2 + 1);
     }
   }
-  putAction(action2, token, end2, index) {
+  putAction(action3, token, end2, index) {
     for (let i = 0; i < index; i += 3)
-      if (this.actions[i] == action2)
+      if (this.actions[i] == action3)
         return index;
-    this.actions[index++] = action2;
+    this.actions[index++] = action3;
     this.actions[index++] = token;
     this.actions[index++] = end2;
     return index;
@@ -5009,14 +3191,14 @@ var Parse = class {
     }
     let actions = this.tokens.getActions(stack);
     for (let i = 0; i < actions.length; ) {
-      let action2 = actions[i++], term = actions[i++], end2 = actions[i++];
+      let action3 = actions[i++], term = actions[i++], end2 = actions[i++];
       let last = i == actions.length || !split;
       let localStack = last ? stack : stack.split();
       let main = this.tokens.mainToken;
-      localStack.apply(action2, term, main ? main.start : localStack.pos, end2);
+      localStack.apply(action3, term, main ? main.start : localStack.pos, end2);
       if (verbose)
-        console.log(base + this.stackID(localStack) + ` (via ${(action2 & 65536) == 0 ? "shift" : `reduce of ${parser3.getName(
-          action2 & 65535
+        console.log(base + this.stackID(localStack) + ` (via ${(action3 & 65536) == 0 ? "shift" : `reduce of ${parser3.getName(
+          action3 & 65535
           /* Action.ValueMask */
         )}`} for ${parser3.getName(term)} @ ${start2}${localStack == stack ? "" : ", split"})`);
       if (last)
@@ -5269,19 +3451,19 @@ var LRParser = class _LRParser extends Parser {
   /**
   @internal
   */
-  validAction(state, action2) {
-    return !!this.allActions(state, (a4) => a4 == action2 ? true : null);
+  validAction(state, action3) {
+    return !!this.allActions(state, (a4) => a4 == action3 ? true : null);
   }
   /**
   @internal
   */
-  allActions(state, action2) {
+  allActions(state, action3) {
     let deflt = this.stateSlot(
       state,
       4
       /* ParseState.DefaultReduce */
     );
-    let result = deflt ? action2(deflt) : void 0;
+    let result = deflt ? action3(deflt) : void 0;
     for (let i = this.stateSlot(
       state,
       1
@@ -5293,7 +3475,7 @@ var LRParser = class _LRParser extends Parser {
         else
           break;
       }
-      result = action2(pair(this.data, i + 1));
+      result = action3(pair(this.data, i + 1));
     }
     return result;
   }
@@ -5667,7 +3849,7 @@ var literal = t();
 var string = t(literal);
 var number = t(literal);
 var content = t();
-var heading2 = t(content);
+var heading = t(content);
 var keyword = t();
 var operator = t();
 var punctuation = t();
@@ -5905,31 +4087,31 @@ var tags = {
   /**
   [Content](#highlight.tags.content) that represents a heading.
   */
-  heading: heading2,
+  heading,
   /**
   A level 1 [heading](#highlight.tags.heading).
   */
-  heading1: t(heading2),
+  heading1: t(heading),
   /**
   A level 2 [heading](#highlight.tags.heading).
   */
-  heading2: t(heading2),
+  heading2: t(heading),
   /**
   A level 3 [heading](#highlight.tags.heading).
   */
-  heading3: t(heading2),
+  heading3: t(heading),
   /**
   A level 4 [heading](#highlight.tags.heading).
   */
-  heading4: t(heading2),
+  heading4: t(heading),
   /**
   A level 5 [heading](#highlight.tags.heading).
   */
-  heading5: t(heading2),
+  heading5: t(heading),
   /**
   A level 6 [heading](#highlight.tags.heading).
   */
-  heading6: t(heading2),
+  heading6: t(heading),
   /**
   A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
   */
@@ -6247,6 +4429,832 @@ var parser = LRParser.deserialize({
   tokenPrec: 18860
 });
 
+// node_modules/@lezer/cpp/dist/index.js
+var RawString2 = 1;
+var templateArgsEndFallback = 2;
+var MacroName = 3;
+var R = 82;
+var L = 76;
+var u = 117;
+var U = 85;
+var a = 97;
+var z = 122;
+var A = 65;
+var Z = 90;
+var Underscore = 95;
+var Zero2 = 48;
+var Quote2 = 34;
+var ParenL = 40;
+var ParenR = 41;
+var Space = 32;
+var GreaterThan2 = 62;
+var rawString = new ExternalTokenizer((input) => {
+  if (input.next == L || input.next == U) {
+    input.advance();
+  } else if (input.next == u) {
+    input.advance();
+    if (input.next == Zero2 + 8) input.advance();
+  }
+  if (input.next != R) return;
+  input.advance();
+  if (input.next != Quote2) return;
+  input.advance();
+  let marker = "";
+  while (input.next != ParenL) {
+    if (input.next == Space || input.next <= 13 || input.next == ParenR) return;
+    marker += String.fromCharCode(input.next);
+    input.advance();
+  }
+  input.advance();
+  for (; ; ) {
+    if (input.next < 0)
+      return input.acceptToken(RawString2);
+    if (input.next == ParenR) {
+      let match = true;
+      for (let i = 0; match && i < marker.length; i++)
+        if (input.peek(i + 1) != marker.charCodeAt(i)) match = false;
+      if (match && input.peek(marker.length + 1) == Quote2)
+        return input.acceptToken(RawString2, 2 + marker.length);
+    }
+    input.advance();
+  }
+});
+var fallback = new ExternalTokenizer((input) => {
+  if (input.next == GreaterThan2) {
+    if (input.peek(1) == GreaterThan2)
+      input.acceptToken(templateArgsEndFallback, 1);
+  } else {
+    let sawLetter = false, i = 0;
+    for (; ; i++) {
+      if (input.next >= A && input.next <= Z) sawLetter = true;
+      else if (input.next >= a && input.next <= z) return;
+      else if (input.next != Underscore && !(input.next >= Zero2 && input.next <= Zero2 + 9)) break;
+      input.advance();
+    }
+    if (sawLetter && i > 1) input.acceptToken(MacroName);
+  }
+}, { extend: true });
+var cppHighlighting = styleTags({
+  "typedef struct union enum class typename decltype auto template operator friend noexcept namespace using requires concept import export module __attribute__ __declspec __based": tags.definitionKeyword,
+  "extern MsCallModifier MsPointerModifier extern static register thread_local inline const volatile restrict _Atomic mutable constexpr constinit consteval virtual explicit VirtualSpecifier Access": tags.modifier,
+  "if else switch for while do case default return break continue goto throw try catch": tags.controlKeyword,
+  "co_return co_yield co_await": tags.controlKeyword,
+  "new sizeof delete static_assert": tags.operatorKeyword,
+  "NULL nullptr": tags.null,
+  this: tags.self,
+  "True False": tags.bool,
+  "TypeSize PrimitiveType": tags.standard(tags.typeName),
+  TypeIdentifier: tags.typeName,
+  FieldIdentifier: tags.propertyName,
+  "CallExpression/FieldExpression/FieldIdentifier": tags.function(tags.propertyName),
+  "ModuleName/Identifier": tags.namespace,
+  "PartitionName": tags.labelName,
+  StatementIdentifier: tags.labelName,
+  "Identifier DestructorName": tags.variableName,
+  "CallExpression/Identifier": tags.function(tags.variableName),
+  "CallExpression/ScopedIdentifier/Identifier": tags.function(tags.variableName),
+  "FunctionDeclarator/Identifier FunctionDeclarator/DestructorName": tags.function(tags.definition(tags.variableName)),
+  NamespaceIdentifier: tags.namespace,
+  OperatorName: tags.operator,
+  ArithOp: tags.arithmeticOperator,
+  LogicOp: tags.logicOperator,
+  BitOp: tags.bitwiseOperator,
+  CompareOp: tags.compareOperator,
+  AssignOp: tags.definitionOperator,
+  UpdateOp: tags.updateOperator,
+  LineComment: tags.lineComment,
+  BlockComment: tags.blockComment,
+  Number: tags.number,
+  String: tags.string,
+  "RawString SystemLibString": tags.special(tags.string),
+  CharLiteral: tags.character,
+  EscapeSequence: tags.escape,
+  "UserDefinedLiteral/Identifier": tags.literal,
+  PreprocArg: tags.meta,
+  "PreprocDirectiveName #include #ifdef #ifndef #if #define #else #endif #elif": tags.processingInstruction,
+  MacroName: tags.special(tags.name),
+  "( )": tags.paren,
+  "[ ]": tags.squareBracket,
+  "{ }": tags.brace,
+  "< >": tags.angleBracket,
+  ". ->": tags.derefOperator,
+  ", ;": tags.separator
+});
+var spec_identifier2 = { __proto__: null, bool: 36, char: 36, int: 36, float: 36, double: 36, void: 36, size_t: 36, ssize_t: 36, intptr_t: 36, uintptr_t: 36, charptr_t: 36, int8_t: 36, int16_t: 36, int32_t: 36, int64_t: 36, uint8_t: 36, uint16_t: 36, uint32_t: 36, uint64_t: 36, char8_t: 36, char16_t: 36, char32_t: 36, char64_t: 36, const: 70, volatile: 72, restrict: 74, _Atomic: 76, mutable: 78, constexpr: 80, constinit: 82, consteval: 84, struct: 88, __declspec: 92, final: 148, override: 148, public: 152, private: 152, protected: 152, virtual: 154, extern: 160, static: 162, register: 164, inline: 166, thread_local: 168, __attribute__: 172, __based: 178, __restrict: 180, __uptr: 180, __sptr: 180, _unaligned: 180, __unaligned: 180, noexcept: 194, requires: 198, TRUE: 798, true: 798, FALSE: 800, false: 800, typename: 218, class: 220, template: 234, throw: 248, __cdecl: 256, __clrcall: 256, __stdcall: 256, __fastcall: 256, __thiscall: 256, __vectorcall: 256, try: 260, catch: 264, export: 282, import: 286, case: 296, default: 298, if: 308, else: 314, switch: 318, do: 322, while: 324, for: 330, return: 334, break: 338, continue: 342, goto: 346, co_return: 350, co_yield: 354, using: 362, typedef: 366, namespace: 380, new: 398, delete: 400, co_await: 402, concept: 406, enum: 410, static_assert: 414, friend: 422, union: 424, explicit: 430, operator: 444, module: 456, signed: 518, unsigned: 518, long: 518, short: 518, decltype: 528, auto: 530, sizeof: 566, NULL: 572, nullptr: 586, this: 588 };
+var spec_ = { __proto__: null, "<": 767 };
+var spec_templateArgsEnd = { __proto__: null, ">": 135 };
+var spec_scopedIdentifier = { __proto__: null, operator: 388, new: 576, delete: 582 };
+var parser2 = LRParser.deserialize({
+  version: 14,
+  states: "$<[Q!QQVOOP'gOUOOO([OWO'#CdO,UQUO'#CgO,`QUO'#FjO-vQbO'#CxO.XQUO'#CxO0WQUO'#KaO0_QUO'#CwO0jOpO'#DvO0rQ!dO'#D]OOQR'#JP'#JPO5[QVO'#GUO5iQUO'#JWOOQQ'#JW'#JWO8}QUO'#KtO<hQUO'#KtO?OQVO'#E^O?`QUO'#E^OOQQ'#Ed'#EdOOQQ'#Ee'#EeO?eQVO'#EfO@[QVO'#EiOBXQUO'#FPOByQUO'#FhOOQR'#Fj'#FjOCOQUO'#FjOOQR'#LX'#LXOOQR'#LW'#LWOEWQVO'#KWOF{QUO'#L_OGYQUO'#KxOGnQUO'#L_OH`QUO'#LaOOQR'#HU'#HUOOQR'#HV'#HVOOQR'#HW'#HWOOQR'#LT'#LTOOQR'#J`'#J`Q!QQVOOOHnQVO'#FOOIZQUO'#EhOIbQUOOOK^QVO'#HgOKnQUO'#HgONYQUO'#KxONdQUO'#KxOOQQ'#Kx'#KxO!!bQUO'#KxOOQQ'#Js'#JsO!!oQUO'#HxOOQQ'#Ka'#KaO!&aQUO'#KaO!&}QUO'#KWO!(}QVO'#I]O!(}QVO'#I`OCTQUO'#KWOOQQ'#Ip'#IpOOQQ'#KW'#KWO!-QQUO'#KaOOQR'#K`'#K`O!-XQUO'#DZO!/pQUO'#KuOOQQ'#Ku'#KuO!/wQUO'#KuO!0OQUO'#ETO!0TQUO'#EWO!0YQUO'#FRO8}QUO'#FPO!QQVO'#F^O!0_Q#vO'#F`O!0jQUO'#FkO!0rQUO'#FpO!0wQVO'#FrO!0rQUO'#FuO!3vQUO'#FvO!3{QVO'#FxO!4VQUO'#FzO!4[QUO'#F|O!4aQUO'#GOO!4fQVO'#GQO!(}QVO'#GSO!4mQUO'#GpO!4{QUO'#GYO!(}QVO'#FeO!6YQUO'#FeO!6_QVO'#G`O!6fQUO'#GaO!6qQUO'#GnO!6vQUO'#GrO!6{QUO'#GzO!7mQ&lO'#HiO!:pQUO'#GuO!;QQUO'#HXO!;]QUO'#HZO!;eQUO'#DXO!;eQUO'#HuO!;eQUO'#HvO!;|QUO'#HwO!<_QUO'#H|O!=SQUO'#H}O!>xQVO'#IbO!(}QVO'#IdO!?SQUO'#IgO!?ZQVO'#IjP!AQO!LQO'#CaP!A]{,UO'#CbP!6q{,UO'#CbP!Ah{7[O'#CbP!6q{,UO'#CbP!Am{,UO'#CbP!AxOSO'#IzPOOO)CEp)CEpOOOO'#I}'#I}O!BSOWO,59OOOQR,59O,59OO!(}QVO,59VOOQQ,59X,59XOOQR'#Do'#DoO!(}QVO,5;ROOQR,5<U,5<UO!B_QUO,59ZO!(}QVO,5>qOOQR'#IX'#IXOOQR'#IY'#IYOOQR'#IZ'#IZOOQR'#I['#I[O!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!D^QVO,5>zOOQQ,5?W,5?WO!FPQVO'#CjO!IxQUO'#CzOOQQ,59d,59dOOQQ,59c,59cOOQQ,5<},5<}O!JVQ&lO,5=mO!?SQUO,5?RO!LyQVO,5?UO!MQQbO,59dO!M]QVO'#FYOOQQ,5?P,5?PO!MmQVO,59WO!MtO`O,5:bO!MyQbO'#D^O!N[QbO'#KeO!NjQbO,59wO!NrQbO'#CxO# TQUO'#CxO# YQUO'#KaO# dQUO'#CwOOQR-E<}-E<}O# oQUO,5AvO# vQVO'#EfO@[QVO'#EiOBXQUO,5;kOOQR,5<p,5<pO#$oQUO'#KWO#$vQUO'#KWO!(}QVO'#IUO8}QUO,5;kO#%ZQ&lO'#HiO#(bQUO'#CtO#+VQbO'#CxO#+[QUO'#CwO#.xQUO'#KaOOQQ-E=U-E=UO#1]QUO,5A`O#1gQUO'#KaO#1qQUO,5A`OOQR,5Av,5AvOOQQ,5>l,5>lO#3uQUO'#CgO#4kQUO,5>pO#6^QUO'#IeOOQR'#JO'#JOO#6fQUO,5:xO#7SQUO,5:xO#7sQUO,5:xO#8hQUO'#CuO!0TQUO'#CmOOQQ'#JX'#JXO#7SQUO,5:xO#8pQUO,5;QO!4{QUO'#DOO#9yQUO,5;QO#:OQUO,5>QO#;[QUO'#DOO#;rQUO,5>{O#;wQUO'#LOO#=QQUO,5;TO#=YQVO,5;TO#=dQUO,5;TOOQQ,5;T,5;TO#?]QUO'#LdO#?dQUO,5>UO#?iQbO'#CxO#?tQUO'#GcO#?yQUO'#E^O#@jQUO,5;kO#ARQUO'#LUO#AZQUO,5;rOKnQUO'#HfOBXQUO'#HgO#A`QUO'#KxO!6qQUO'#HjO#BWQUO'#CuO!0wQVO,5<SOOQQ'#Cg'#CgOOQR'#Jj'#JjO#B]QVO,5=`OOQQ,5?Z,5?ZO#DfQbO'#CxO#DqQUO'#GcOOQQ'#Jk'#JkOOQQ-E=i-E=iOGYQUO,5AyOGnQUO,5AyO#DvQUO,5A{O#ERQUO'#G|OOQR,5Ay,5AyO#DvQUO,5AyO#E^QUO'#HOO#EfQUO,5A{OOQR,5A{,5A{OOQR,5A|,5A|O#EtQVO,5A|OOQR-E=^-E=^O#GnQVO,5;jOOQR,5;j,5;jO#IoQUO'#EjO#JtQUO'#EwO#KkQVO'#ExO#M}QUO'#EvO#NVQUO'#EyO$ UQUO'#EzOOQQ'#LR'#LRO$ {QUO,5;SO$#RQUO'#EvOOQQ,5;S,5;SO$$OQUO,5;SO$%qQUO,5:yO$([QVO,5>PO$(fQUO'#E[O$(sQUO,5>ROOQQ,5>S,5>SO$,aQVO'#C|OOQQ-E=q-E=qOOQQ,5>d,5>dOOQQ,59a,59aO$,kQUO,5>wO$.kQUO,5>zO!6qQUO,59uO$/OQUO,5;qO$/]QUO,5<{O!0TQUO,5:oOOQQ,5:r,5:rO$/hQUO,5;mO$/mQUO'#KtOBXQUO,5;kOOQR,5;x,5;xO$0^QUO'#FbO$0lQUO'#FbO$0qQUO,5;zO$4[QVO'#FmO!0wQVO,5<VO!0rQUO,5<VO!0YQUO,5<[O$4cQVO'#GUO$7_QUO,5<^O!0wQVO,5<aO$:uQVO,5<bO$;SQUO,5<dOOQR,5<d,5<dO$<]QUO,5<dOOQR,5<f,5<fOOQR,5<h,5<hOOQQ'#Fi'#FiO$<bQUO,5<jO$<gQUO,5<lOOQR,5<l,5<lO$=mQUO,5<nO$>sQUO'#L^O$>{QUO,5<rO$?WQUO,5=[O$?]QUO,5=[O!4{QUO,5<tO$?eQUO,5<tO$?yQUO,5<PO$APQVO,5<PO$CbQUO,5<zOOQR,5<z,5<zOOQR,5<{,5<{O$?]QUO,5<{O$DhQUO,5<{O$DsQUO,5=YO!(}QVO,5=^O!(}QVO,5=fO#NsQUO,5=mOOQQ,5>T,5>TO$FxQUO,5>TO$GSQUO,5>TO$GXQUO,5>TO$G^QUO,5>TO!6qQUO,5>TO$I[QUO'#KaO$IcQUO,5=oO$InQUO,5=aOKnQUO,5=oO$JhQUO,5=sOOQR,5=s,5=sO$JpQUO,5=sO$L{QVO'#H[OOQQ,5=u,5=uO!;`QUO,5=uO%#vQUO'#KqO%#}QUO'#KbO%$cQUO'#KqO%$mQUO'#DyO%%OQUO'#D|O%'{QUO'#KbOOQQ'#Kb'#KbO%)nQUO'#KbO%#}QUO'#KbO%)sQUO'#KbOOQQ,59s,59sOOQQ,5>a,5>aOOQQ,5>b,5>bO%){QUO'#HzO%*TQUO,5>cOOQQ,5>c,5>cO%-oQUO,5>cO%-zQUO,5>hO%1fQVO,5>iO%1mQUO,5>|O# vQVO'#EfO%4sQUO,5>|OOQQ,5>|,5>|O%5dQUO,5?OO%7hQUO,5?RO!<_QUO,5?RO%9dQUO,5?UO%=PQVO,5?UPOOO'#I|'#I|P%=WO!LQO,58{POOO,58{,58{P!Am{,UO,58|P%=c{,UO,58|P%=q{7[O,58|PO{O'#Jw'#JwP%>S{,UO'#LkPOOO'#Lk'#LkP%>Y{,UO'#LkPOOO,58|,58|POOO,5?f,5?fP%>_OSO,5?fOOOO-E<{-E<{OOQR1G.j1G.jO%>fQUO1G.qO%?lQUO1G0mOOQQ1G0m1G0mO%@xQUO'#CpO%CXQbO'#CxO%CdQUO'#CsO%CiQUO'#CsO%CnQUO1G.uO#BWQUO'#CrOOQQ1G.u1G.uO%EqQUO1G4]O%FwQUO1G4^O%HjQUO1G4^O%J]QUO1G4^O%LOQUO1G4^O%MqQUO1G4^O& dQUO1G4^O&#VQUO1G4^O&$xQUO1G4^O&&kQUO1G4^O&(^QUO1G4^O&*PQUO1G4^O&+rQUO'#KVO&,{QUO'#KVO&-TQUO,59UOOQQ,5=P,5=PO&/]QUO,5=PO&/gQUO,5=PO&/lQUO,5=PO&/qQUO,5=PO!6qQUO,5=PO#NsQUO1G3XO&/{QUO1G4mO!<_QUO1G4mO&1wQUO1G4pO&3jQVO1G4pOOQQ1G/O1G/OOOQQ1G.}1G.}OOQQ1G2i1G2iO!JVQ&lO1G3XO&3qQUO'#LVO@[QVO'#EiO&4zQUO'#F]OOQQ'#Jb'#JbO&5PQUO'#FZO&5[QUO'#LVO&5dQUO,5;tO&5iQUO1G.rOOQQ1G.r1G.rOOQR1G/|1G/|O&7[Q!dO'#JQO&7aQbO,59xO&9rQ!eO'#D`O&9yQ!dO'#JSO&:OQbO,5APO&:OQbO,5APOOQR1G/c1G/cO&:ZQbO1G/cO&:`Q&lO'#GeO&;^QbO,59dOOQR1G7b1G7bO#@jQUO1G1VO&;iQUO1G1^OBXQUO1G1VO&=zQUO'#CzO#+VQbO,59dO&AmQUO1G6zOOQR-E<|-E<|O&CPQUO1G0dO#6fQUO1G0dOOQQ-E=V-E=VO#7SQUO1G0dOOQQ1G0l1G0lO&CtQUO,59jOOQQ1G3l1G3lO&D[QUO,59jO&DrQUO,59jO!MmQVO1G4gO!(}QVO'#JZO&E^QUO,5AjOOQQ1G0o1G0oO!(}QVO1G0oO!6qQUO'#JpO&EfQUO,5BOOOQQ1G3p1G3pOOQR1G1V1G1VO&IcQVO'#FOO!MmQVO,5;sOOQQ,5;s,5;sOBXQUO'#JdO&K_QUO,5ApO&KgQVO'#E[OOQR1G1^1G1^O&NUQUO'#LdOOQR1G1n1G1nOOQR-E=h-E=hOOQR1G7e1G7eO#DvQUO1G7eOGYQUO1G7eO#DvQUO1G7gOOQR1G7g1G7gO&N^QUO'#G}O&NfQUO'#L`OOQQ,5=h,5=hO&NtQUO,5=jO&NyQUO,5=kOOQR1G7h1G7hO#EtQVO1G7hO' OQUO1G7hO'!UQVO,5=kOOQR1G1U1G1UO$/UQUO'#E]O'!zQUO'#E]OOQQ'#LQ'#LQO'#eQUO'#LPO'#pQUO,5;UO'#xQUO'#ElO'$]QUO'#ElO'$pQUO'#EtOOQQ'#J]'#J]O'$uQUO,5;cO'%lQUO,5;cO'&gQUO,5;dO''mQVO,5;dOOQQ,5;d,5;dO''wQVO,5;dO''mQVO,5;dO'(OQUO,5;bO'({QUO,5;eO')WQUO'#KwO')`QUO,5:vO')eQUO,5;fOOQQ1G0n1G0nOOQQ'#J^'#J^O'(OQUO,5;bO!4{QUO'#E}OOQQ,5;b,5;bO'*`QUO'#E`O',YQUO'#E{OHuQUO1G0nO',_QUO'#EbOOQQ'#JY'#JYO'-wQUO'#KyOOQQ'#Ky'#KyO'.qQUO1G0eO'/iQUO1G3kO'0oQVO1G3kOOQQ1G3k1G3kO'0yQVO1G3kO'1QQUO'#LgO'2^QUO'#K_O'2lQUO'#K^O'2wQUO,59hO'3PQUO1G/aO'3UQUO'#FPOOQR1G1]1G1]OOQR1G2g1G2gO$?]QUO1G2gO'3`QUO1G2gO'3kQUO1G0ZOOQR'#Ja'#JaO'3pQVO1G1XO'9iQUO'#FTO'9nQUO1G1VO!6qQUO'#JeO'9|QUO,5;|O$0lQUO,5;|OOQQ'#Fc'#FcOOQQ,5;|,5;|O':[QUO1G1fOOQR1G1f1G1fO':dQUO,5<XO$/UQUO'#FWOBXQUO'#FWO':kQUO,5<XO!(}QVO,5<XO':sQUO,5<XO':xQVO1G1qO!0wQVO1G1qOOQR1G1v1G1vO'@hQUO1G1xOOQR1G1{1G1{O'@mQUO1G1|OBXQUO1G2]O'AvQVO1G1|O'D[QUO1G1|O'DaQUO'#GWO8}QUO1G2]OOQR1G2O1G2OOOQR1G2U1G2UOOQR1G2W1G2WOOQR1G2Y1G2YO$?]QUO'#JiO'DfQUO,5AxO'DnQUO1G2^O!4{QUO1G2^OOQR1G2v1G2vO'DvQUO1G2vO$?eQUO1G2`OOQQ'#Cv'#CvO'D{QUO'#G[O'EvQUO'#G[O'E{QUO'#LYO'FZQUO'#G_OOQQ'#LZ'#LZO'FiQUO1G2`O'FnQVO1G1kO'IPQVO'#GUOBXQUO'#FWOOQR'#Jf'#JfO'FnQVO1G1kO'IZQUO'#FvOOQR1G2f1G2fO'I`QUO1G2gO'IeQUO'#JhO'3`QUO1G2gO!(}QVO1G2tO'ImQUO1G2xO'JvQUO1G3QO'K|QUO1G3XOOQQ1G3o1G3oO'LbQUO1G3oOOQR1G3Z1G3ZO'LgQUO'#KaO'3UQUO'#L[OGnQUO'#L_OOQR'#Gy'#GyO#DvQUO'#LaOOQR'#HQ'#HQO'LqQUO'#GvO'$pQUO'#GuOOQR1G2{1G2{O'MnQUO1G2{O'NeQUO1G3ZO'NpQUO1G3_O'NuQUO1G3_OOQR1G3_1G3_O'N}QUO'#H]OOQR'#H]'#H]O(!WQUO'#H]O!(}QVO'#H`O!(}QVO'#H_OOQR'#Lc'#LcO(!]QUO'#LcOOQR'#Jm'#JmO(!bQVO,5=vOOQQ,5=v,5=vO(!iQUO'#H^O(!qQUO'#HZOOQQ1G3a1G3aO(!{QUO,5@|OOQQ,5@|,5@|O%)nQUO,5@|O%)sQUO,5@|O%$mQUO,5:eO(&jQUO'#KrO(&xQUO'#KrOOQQ,5:e,5:eOOQQ'#JT'#JTO('TQUO'#D}O('_QUO'#KxOGnQUO'#L_O((ZQUO'#D}OOQQ'#Hp'#HpOOQQ'#Hr'#HrOOQQ'#Hs'#HsOOQQ'#Ks'#KsOOQQ'#JV'#JVO((eQUO,5:hOOQQ,5:h,5:hO()bQUO'#L_O()oQUO'#HtO(*VQUO,5@|O(*^QUO'#H{O(*iQUO'#LfO(*qQUO,5>fO(*vQUO'#LeOOQQ1G3}1G3}O(.mQUO1G3}O(.tQUO1G3}O(.{QUO1G4TO(0RQUO1G4TO(0WQUO,5BUO!6qQUO1G4hO!(}QVO'#IiOOQQ1G4m1G4mO(0]QUO1G4mO(2`QVO1G4pPOOO-E<z-E<zPOOO1G.g1G.gPOOO1G.h1G.hP!Am{,UO1G.hP(4`QUO'#LmP(4k{7[O1G.hPO{O-E=u-E=uPOOO,5BV,5BVP(4y{,UO,5BVPOOO1G5Q1G5QO!(}QVO7+$]O(5OQUO'#CzOOQQ,59_,59_O(5ZQbO,59dO(5fQbO,59_OOQQ,59^,59^OOQQ7+)w7+)wO!MmQVO'#JvO(5qQUO,5@qOOQQ1G.p1G.pOOQQ1G2k1G2kO(5yQUO1G2kO(6OQUO7+(sOOQQ7+*X7+*XO(8dQUO7+*XO(8kQUO7+*XO(2`QVO7+*[O#NsQUO7+(sO(8xQVO'#JcO(9]QUO,5AqO(9eQUO,5;vOOQQ'#Cp'#CpOOQQ,5;w,5;wO!(}QVO'#F[OOQQ-E=`-E=`O!MmQVO,5;uOOQQ1G1`1G1`OOQQ,5?l,5?lOOQQ-E=O-E=OOOQR'#Dg'#DgOOQR'#Di'#DiOOQR'#Dl'#DlO(:nQ!eO'#KfO(:uQMkO'#KfO(:|Q!eO'#KfOOQR'#Kf'#KfOOQR'#JR'#JRO(;TQ!eO,59zOOQQ,59z,59zO(;[QbO,5?nOOQQ-E=Q-E=QO(;jQbO1G6kOOQR7+$}7+$}OOQR7+&q7+&qOOQR7+&x7+&xO'9nQUO7+&qO(;uQUO7+&OO#6fQUO7+&OO(<jQUO1G/UO(=QQUO1G/UO(=lQUO7+*ROOQQ7+*V7+*VO(?_QUO,5?uOOQQ-E=X-E=XO(@hQUO7+&ZOOQQ,5@[,5@[OOQQ-E=n-E=nO(@mQUO'#LVO@[QVO'#EiO(AyQUO1G1_OOQQ1G1_1G1_O(CSQUO,5@OOOQQ,5@O,5@OOOQQ-E=b-E=bO(ChQUO'#KwOOQR7+-P7+-PO#DvQUO7+-POOQR7+-R7+-RO(CuQUO,5=iO#ERQUO'#JlO(DWQUO,5AzOOQR1G3U1G3UOOQR1G3V1G3VO(DfQUO7+-SOOQR7+-S7+-SO(F^QUO,5:wO(G{QUO'#EwO!(}QVO,5;VO(HnQUO,5:wO(HxQUO'#EpO(IZQUO'#EzOOQQ,5;Z,5;ZO#KkQVO'#ExO(IqQUO,5:wO(IxQUO'#EyO#GuQUO'#J[O(KbQUO,5AkOOQQ1G0p1G0pO(KmQUO,5;WO!<_QUO,5;^O(LWQUO,5;_O(LfQUO,5;WO(NxQUO,5;`OOQQ-E=Z-E=ZO) QQUO1G0}OOQQ1G1O1G1OO) {QUO1G1OO)#RQVO1G1OO)#YQVO1G1OO)#dQUO1G0|OOQQ1G0|1G0|OOQQ1G1P1G1PO)$aQUO'#JqO)$kQUO,5AcOOQQ1G0b1G0bOOQQ-E=[-E=[O)$sQUO,5;iO!<_QUO,5;iO)%pQVO,5:zO)%wQUO,5;gO$ {QUO7+&YOOQQ7+&Y7+&YO!(}QVO'#EfO)&OQUO,5:|OOQQ'#Kz'#KzOOQQ-E=W-E=WOOQQ,5Ae,5AeOOQQ'#Jn'#JnO))sQUO7+&PPOQQ7+&P7+&POOQQ7+)V7+)VO)*kQUO7+)VO)+qQVO7+)VOOQQ,5>m,5>mO$)hQVO'#JuO)+xQUO,5@xOOQQ1G/S1G/SOOQQ7+${7+${O),TQUO7+(RO),YQUO7+(ROOQR7+(R7+(RO$?]QUO7+(ROOQQ7+%u7+%uOOQR-E=_-E=_O!0YQUO,5;oOOQQ,5@P,5@POOQQ-E=c-E=cO$0lQUO1G1hOOQQ1G1h1G1hOOQR7+'Q7+'QOOQR1G1s1G1sOBXQUO,5;rO),vQUO,5<YO),}QUO1G1sO).WQUO1G1sO!0wQVO7+']O).]QVO7+']O)3{QUO7+'dO)4QQVO7+'hO)6fQUO7+'wO)6pQUO7+'hO)7vQVO7+'hOKnQUO7+'wO$?OQUO,5<rOOQQ,5@T,5@TOOQQ-E=g-E=gO!4{QUO7+'xO)7}QUO7+'xOOQR7+(b7+(bO)8SQUO7+'zO)8XQUO,5<vO'D{QUO,5<vO)9PQUO,5<vO'D{QUO,5<vOOQQ,5<w,5<wO)9bQVO,5<xO'FZQUO'#JgO)9lQUO,5AtO)9tQUO,5<yOOQR7+'z7+'zO):PQVO7+'VO)6iQUO'#LUOOQR-E=d-E=dO)<bQVO,5<bOOQQ,5@S,5@SO!6qQUO,5@SOOQQ-E=f-E=fO)>yQUO7+(`O)@PQUO7+(dO)@UQVO7+(dOOQQ7+(l7+(lOOQQ7+)Z7+)ZO)@^QUO'#KqO)@hQUO'#KqOOQR,5=b,5=bO)@uQUO,5=bO!;eQUO,5=bO!;eQUO,5=bO!;eQUO,5=bOOQR7+(g7+(gOOQR7+(u7+(uOOQR7+(y7+(yOOQR,5=w,5=wO)@zQUO,5=zO)BQQUO,5=yOOQR,5A},5A}OOQR-E=k-E=kOOQQ1G3b1G3bO)CWQUO,5=xO)C]QVO'#EfOOQQ1G6h1G6hO%)nQUO1G6hO%)sQUO1G6hOOQQ1G0P1G0POOQQ-E=R-E=RO)EtQUO,5A^O(&jQUO'#JUO)FPQUO,5A^O)FPQUO,5A^O)FXQUO,5:iO8}QUO,5:iOOQQ,5>],5>]O)FcQUO,5AyO)FjQUO'#EVO)GtQUO'#EVO)H_QUO,5:iO)HiQUO'#HlO)HiQUO'#HmOOQQ'#Kv'#KvO)IWQUO'#KvO!(}QVO'#HnOOQQ,5:i,5:iO)IxQUO,5:iO!MmQVO,5:iOOQQ-E=T-E=TOOQQ1G0S1G0SOOQQ,5>`,5>`O)I}QUO1G6hO!(}QVO,5>gO)MlQUO'#JtO)MwQUO,5BQOOQQ1G4Q1G4QO)NPQUO,5BPOOQQ,5BP,5BPOOQQ7+)i7+)iO*#nQUO7+)iOOQQ7+)o7+)oO*(mQVO1G7pO**oQUO7+*SO**tQUO,5?TO*+zQUO7+*[POOO7+$S7+$SP*-mQUO'#LnP*-uQUO,5BXP!Am{,UO7+$SPOOO1G7q1G7qO*-zQUO<<GwOOQQ1G.y1G.yOOQQ'#IT'#ITO*/mQUO,5@bOOQQ,5@b,5@bOOQQ-E=t-E=tOOQQ7+(V7+(VOOQQ<<Ms<<MsO*0vQUO<<MsO*2yQUO<<MvO*4lQUO<<L_O*5QQUO,5?}OOQQ,5?},5?}OOQQ-E=a-E=aOOQQ1G1b1G1bO*6ZQUO,5;vO*7aQUO1G1aOOQQ1G1a1G1aOOQR,5AQ,5AQO*8jQ!eO,5AQO*8qQMkO,5AQO*8xQ!eO,5AQOOQR-E=P-E=POOQQ1G/f1G/fO*9PQ!eO'#DwOOQQ1G5Y1G5YOOQR<<J]<<J]O*9WQUO<<IjO*9{QUO7+$pOOQQ<<Iu<<IuO(8xQVO,5;ROOQR<=!k<=!kOOQQ1G3T1G3TOOQQ,5@W,5@WOOQQ-E=j-E=jOOQR<=!n<=!nO*:xQUO1G0cO*;PQUO'#EzO*;aQUO1G0cO*;hQUO'#JOO*=OQUO1G0qO!(}QVO1G0qOOQQ,5;[,5;[OOQQ,5;],5;]OOQQ,5?v,5?vOOQQ-E=Y-E=YO!<_QUO1G0xO*>_QUO1G0xOOQQ1G0y1G0yO*>pQUO'#ElOOQQ1G0z1G0zOOQQ7+&j7+&jO*?UQUO7+&jO*@[QVO7+&jOOQQ7+&h7+&hOOQQ,5@],5@]OOQQ-E=o-E=oO*AWQUO1G1TO*AbQUO1G1TO*A{QUO1G0fOOQQ1G0f1G0fO*CRQUO'#LSO*CZQUO1G1ROOQQ<<It<<ItOOQQ'#Hb'#HbO',_QUO,5={OOQQ'#Hd'#HdO',_QUO,5=}OOQQ-E=l-E=lPOQQ<<Ik<<IkPOQQ-E=m-E=mOOQQ<<Lq<<LqO*C`QUO'#LiO*DlQUO'#LhOOQQ,5@a,5@aOOQQ-E=s-E=sOOQR<<Km<<KmO$?]QUO<<KmO*DzQUO<<KmOOQR1G1Z1G1ZOOQQ7+'S7+'SO!MmQVO1G1tO*EPQUO1G1tOOQR7+'_7+'_OOQR<<Jw<<JwO!0wQVO<<JwOOQR<<KO<<KOO*E[QUO<<KSO*FbQVO<<KSOKnQUO<<KcO!MmQVO<<KcO*FiQUO<<KSO!0wQVO<<KSO*GrQUO<<KSO*GwQUO<<KcO*HSQUO<<KdOOQR<<Kd<<KdOOQR<<Kf<<KfO*HXQUO1G2bO)8XQUO1G2bO'D{QUO1G2bO*HjQUO1G2dO*IpQVO1G2dOOQQ1G2d1G2dO*IzQVO1G2dO*JRQUO,5@ROOQQ-E=e-E=eOOQQ1G2e1G2eO*JaQUO1G1|O*KjQVO1G1|O*KqQUO1G1|OOQQ1G5n1G5nOOQR<<Kz<<KzOOQR<<LO<<LOO*KvQVO<<LOO*LRQUO<<LOOOQR1G2|1G2|O*LWQUO1G2|O*L_QUO1G3eOOQR1G3d1G3dOOQQ7+,S7+,SO%)nQUO7+,SO*LjQUO1G6xO*LjQUO1G6xO(&jQUO,5?pO*LrQUO,5?pOOQQ-E=S-E=SO*L}QUO1G0TOOQQ1G0T1G0TO*MXQUO1G0TO!MmQVO1G0TO*M^QUO1G0TOOQQ1G3w1G3wO*MhQUO,5:qO)FjQUO,5:qO*NUQUO,5:qO)FjQUO,5:qO$$TQUO,5:uO*NsQVO,5>VO)HiQUO'#JrO*N}QUO1G0TO+ `QVO1G0TOOQQ1G3u1G3uO+ gQUO,5>WO+ rQUO,5>XO+!aQUO,5>YO+#gQUO1G0TO%)sQUO7+,SO+$mQUO1G4ROOQQ,5@`,5@`OOQQ-E=r-E=rOOQQ<<MT<<MTOOQQ<<Mn<<MnO+%vQUO1G4oP+'yQUO'#JxP+(RQUO,5BYPO{O1G7s1G7sPOOO<<Gn<<GnOOQQANC_ANC_OOQR1G6l1G6lO+(ZQ!eO,5:cOOQQ,5:c,5:cO+(bQUO1G0mO+)nQUO7+&]O+*}QUO7+&dO++`QUO,5;WOOQQ<<JU<<JUO++nQUO7+&oOOQQ7+&Q7+&QO!4{QUO'#J_O+,iQUO,5AnOOQQ7+&m7+&mOOQQ1G3g1G3gO+,qQUO1G3iOOQQ,5>n,5>nO+0fQUOANAXOOQRANAXANAXO+0kQUO7+'`OOQRAN@cAN@cO+1wQVOAN@nO+2OQUOAN@nO!0wQVOAN@nO+3XQUOAN@nO+3^QUOAN@}O+3iQUOAN@}O+4oQUOAN@}OOQRAN@nAN@nO!MmQVOAN@}OOQRANAOANAOO+4tQUO7+'|O)8XQUO7+'|OOQQ7+(O7+(OO+5VQUO7+(OO+6]QVO7+(OO+6dQVO7+'hO+6kQUOANAjOOQR7+(h7+(hOOQR7+)P7+)PO+6pQUO7+)PO+6uQUO7+)POOQQ<= n<= nO+6}QUO7+,dO+7VQUO1G5[OOQQ1G5[1G5[O+7bQUO7+%oOOQQ7+%o7+%oO+7sQUO7+%oO+ `QVO7+%oOOQQ7+)a7+)aO+7xQUO7+%oO+9OQUO7+%oO!MmQVO7+%oO+9YQUO1G0]O*MhQUO1G0]O)FjQUO1G0]OOQQ1G0a1G0aO+9wQUO1G3qO+:}QVO1G3qOOQQ1G3q1G3qO+;XQVO1G3qO+;`QUO,5@^OOQQ-E=p-E=pOOQQ1G3r1G3rO%)nQUO<= nOOQQ7+*Z7+*ZPOQQ,5@d,5@dPOQQ-E=v-E=vOOQQ1G/}1G/}OOQQ,5?y,5?yOOQQ-E=]-E=]OOQRG26sG26sO+;wQUOG26YO!0wQVOG26YO+=QQUOG26YOOQRG26YG26YO!MmQVOG26iO!0wQVOG26iO+=VQUOG26iO+>]QUOG26iO+>bQUO<<KhOOQQ<<Kj<<KjOOQRG27UG27UOOQR<<Lk<<LkO+>sQUO<<LkOOQQ7+*v7+*vOOQQ<<IZ<<IZO+>xQUO<<IZO!MmQVO<<IZO+>}QUO<<IZO+@TQUO<<IZO+ `QVO<<IZOOQQ<<L{<<L{O+@fQUO7+%wO*MhQUO7+%wOOQQ7+)]7+)]O+ATQUO7+)]O+BZQVO7+)]OOQQANEYANEYO!0wQVOLD+tOOQRLD+tLD+tO+BbQUOLD,TO+ChQUOLD,TOOQRLD,TLD,TO!0wQVOLD,TOOQRANBVANBVOOQQAN>uAN>uO+CmQUOAN>uO+DsQUOAN>uO!MmQVOAN>uO+DxQUO<<IcOOQQ<<Lw<<LwOOQR!$( `!$( `O!0wQVO!$( oOOQR!$( o!$( oOOQQG24aG24aO+EgQUOG24aO+FmQUOG24aOOQR!)9EZ!)9EZOOQQLD){LD){O+FrQUO'#CgO(gQUO'#CgO+JoQUO'#CzO+M`QUO'#CzO!FZQUO'#CzO+NXQUO'#CzO+NlQUO'#CzO,$_QUO'#CzO,$oQUO'#CzO,$}QUO'#CzO,%[QbO,59dO,%gQbO,59dO,%rQbO,59dO,%}QbO'#CxO,&`QbO'#CxO,&qQbO'#CxO,'SQUO'#CgO,)gQUO'#CgO,)tQUO'#CgO,,lQUO'#CgO,/oQUO'#CgO,0PQUO'#CgO,1uQUO'#CgO,4uQUO'#CgO,5SQUO'#CgO,5^QUO,5:xO#?yQUO,5:xO#?yQUO,5:xO#=iQUO'#LdO,5zQbO'#CxO,6VQbO'#CxO,6bQbO'#CxO,6mQbO'#CxO#7SQUO'#E^O,6xQUO'#E^O,8VQUO'#HgO,8wQbO'#CxO,9SQbO'#CxO,9_QUO'#CwO,9dQUO'#CwO,9iQUO'#CpO,9wQbO,59dO,:SQbO,59dO,:_QbO,59dO,:jQbO,59dO,:uQbO,59dO,;QQbO,59dO,;]QbO,59dO,5^QUO1G0dO,;hQUO1G0dO#?yQUO1G0dO,6xQUO1G0dO,=uQUO'#KaO,>VQUO'#CzO,>eQbO,59dO,5^QUO7+&OO,;hQUO7+&OO,>pQUO'#EwO,?cQUO'#EzO,@SQUO'#E^O,@XQUO'#GcO,@^QUO'#CwO,@cQUO'#CxO,@hQUO'#CxO,@mQUO'#GcO,@rQUO'#CwO,@wQUO'#KaO,AeQUO'#KaO,AoQUO'#CwO,AzQUO'#CwO,BVQUO'#CwO,;hQUO,5:xO,6xQUO,5:xO,6xQUO,5:xO,BbQUO'#KaO,BuQbO'#CxO,CQQUO'#CsO,CVQUO'#E^",
+  stateData: ",C{~O(pOSSOSRPQVPQ'ePQ'gPQ'hPQ'iPQ'jPQ'kPQ'lPQ'mPQ(qPQ~O*cOS~OPmO]eOb!]Oe!POmTOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!VfO!X!XO!Y!WO!i!YO!opO!r!`O!s!aO!t!aO!u!bO!v!aO!x!cO!{!dO#V#QO#a#VO#b#TO#i#OO#p!xO#t!fO#v!eO$R!gO$T!hO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO${!tO$}!uO%U!yO%_#ZO%`#[O%a#YO%c!zO%e#UO%g!{O%l#SO%o!|O%v!}O%|#PO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(xRO)WYO)ZaO)]|O)^{O)`iO)a!ZO)cXO)ocO)pdO~OR#cOV#^O'e#_O'g#`O'h#aO'i#aO'j#bO'k#bO'l#`O'm#`O(q#]O~OX#eO(u#gO(w#eO~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX({ZX(|$]X(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)`ZX)aZX)qZX~O)`jX!UZX~P(gO]$PO!V#nO!X#}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO(}#mO)O#mO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO~Oe$TO%Y$UO'[$VO'_$WO)P$QO~Om$XO~O!T$YO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX~Om$XO~P.^Om$XO!g$[O)q$[O~OX$]O)d$]O~O!R$^O)V)XP)a)XP~OPmO]$gOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~Om$aO#t$nO(xRO~P0}O](_Xb'zXe(_Xm'zXm(_Xs'zXs(_Xt'zXt(_Xu'zXu(_Xv'zXv(_Xw'zXw(_Xx'zXx(_Xy'zXy(_Xz'zXz(_X|'zX!O'zX!V(_X!o(_X!r'zX!r(_X!s'zX!s(_X!t'zX!t(_X!u'zX!u(_X!v'zX!v(_X!x'zX!x(_X!{(_X#a'zX#b'zX%e'zX%l'zX%o(_X%v(_X&m'zX&r'zX&s'zX(x'zX(x(_X)Z(_X)](_X)^(_X~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO&r#WO&s$yO])hXe)hXm)hX!V)hX!{)hX%v)hX(x)hX)Z)hX)])hX)^)hX~O)`$xO~P:qOPmO]eOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO!|%TO(x$zO~P<oO)Z%UO~Ob!]Om$aO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x;XO~P<oOPmO]$gOb%SOm;UO!V$hO!W%aO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x;YO)Z%fO)]%kO)^%kO~O(|%oO~O)`#lO~O(x%pO](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OP%qO(vQO~PCTO]%jOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO%o!|O%v!}O)Z;jO)]|O)^|O~Om%tO!o%yO(x$zO~PEbO!TxO#v!eO(|%{O)q&OO])lX!V)lX~O]%jOe!POm%tO!V%mO!{!dO%v!}O(x$zO)Z;jO)]|O)^|O~O!TxO#v!eO)`&RO)q&SO~O!U&VO~P!QO]&[O!TxO!V&YO)Z&XO)]&]O)^&]O~Oq&WO~PHuO]&eO!V&dO~OPmO]eOe!PO!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO%v$oO(x$zO~PIjO]%jOe!POm;fO!V%mO!{!dO%v$oO(x$zO)Z;jO)]|O)^|O~Oq&hO](zX])lX!V(zX!V)lX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX[)lX!U(zX~O!g$[O)q$[O~PL`O!g(zX)q(zX~PL`O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!U(zX~O])lX!V)lX[)lX~PNnOb&jO&m!RO]&lXe&lXm&lXs&lXt&lXu&lXv&lXw&lXx&lXy&lXz&lX!O&lX!V&lX!r&lX!s&lX!t&lX!u&lX!v&lX!x&lX!{&lX%v&lX&r&lX&s&lX(x&lX)Z&lX)]&lX)^&lX)`&lX[&lX!T&lX!X&lX!Y&lX![&lX!^&lX!_&lX!a&lX!b&lX!e&lX!f&lX!h&lX({&lX(}&lX)O&lX)[&lX)_&lX)a&lX!g&lX)q&lX!W&lXQ&lX!d&lX(|&lX!U&lX#v&lX~Oq&hOm)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~P.^O!g$[O)q$[O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O])TXe)TXm)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~O]$PO~P!*tO]&nO~O])iXb)iXe)iXm)iXs)iXt)iXu)iXv)iXw)iXx)iXy)iXz)iX|)iX!O)iX!V)iX!o)iX!r)iX!s)iX!t)iX!u)iX!v)iX!x)iX!{)iX#a)iX#b)iX%e)iX%l)iX%o)iX%v)iX&m)iX&r)iX&s)iX(x)iX)Z)iX)])iX)^)iX~O(vQO~P!-^O%U&pO~P!-^O]&qO~O]$PO~O!TxO~O$W&yO(x%pO(|&xO~O]&zOx&|O~O]&zO~OPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#p!xO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O]'RO~O!T$YO)`'TO~P!(}O)`'VO~O)`'WO~O(x'XO~O)`'[O~P!(}Om;hO%U'aO%e'aO(x;ZO~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O(|'eO~O)`'gO~P!(}O!TxO(x%pO)q'iO~O(x%pO~O]'lO~O]'mOe%nXm%nX!V%nX!{%nX%v%nX(x%nX)Z%nX)]%nX)^%nX~O]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~P8}O]%jOb!TOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO)Z;jO)]|O)^|O~Om;iOq&WO%v$oO(x;[O~P!8mO(x%pO(|'yO)`'zO~O]&eO!T'|O~Om$qO!O!_O!T(TO!l(YO(x$pO(|(SO)WYO~Om$qO|(aO!T(^O#b(aO(x$pO~Ob!TOm$qO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O](cO~OPmOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)cXO)ocO)pdO~O](eO)a(fO~P!=XO]$PO~P!<_OPmO]$gOb%SOm;UO!V(lO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O(r(mO(s(mO(t(oO~OY(pO(vQO(x%pO~O'f(pO~OS(vO(q#]O*`(uO~O]$PO(p(yO~Q'nXX#eO(u({O(w#eO~Oe)VOm)QO&r#WO(x)PO~O!Y'Sa!['Sa!^'Sa!_'Sa!a'Sa!b'Sa!e'Sa!f'Sa!h'Sa({'Sa)Z'Sa)['Sa)]'Sa)^'Sa)_'Sa)`'Sa)a'Sa!g'Sa)q'Sa['Sa!W'Sa(|'Sa!U'SaQ'Sa!d'Sa~OPmOb%SOm;UO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO]'Sa!V'Sa!X'Sa(}'Sa)O'Sa~P!BmO!T$YO[(yP~P!(}O]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!ToX!VoX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX({%WX(}%WX)O%WX)ZoX)Z%WX)[%WX)]oX)]%WX)^oX)^%WX)_%WX)`%WX)a%WX)qnX[%WX~O)`oX[oX!U%WX~P!FZO])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~P8}OPmO]$gOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!V)qO~P!KVOe)tO%Y)uO)P$QO~O!T$YO!V)wO(})xO!U)yP~P!KVO!T$YO~P!(}O)b*PO~Om*QO]!QX!h!QX)V!QX)a!QX~O]*SO!h*TO)V)XX)a)XX~O)V*WO)a*XO~Oe$TO%Y*YO'[$VO'_$WO)P$QO~Om*ZO~Om*ZO[)TX~P.^Om*ZO!g$[O)q$[O~O)`*[O~P:qOPmO]$gOb!]Om$aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~Oq&hO~P!&}Oq&hO!W(zX(|(zXQ(zX!d(zX~PNnO]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~O]jXejXmhXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX!TjX!hjX)ajX)qjX[jX~O!ljX(|jX)`jX!XjX!YjX![jX!^jX!_jX!ajX!bjX!ejX!fjX({jX(}jX)OjX)[jX)_jX!gjX!WjXQjX!djX!UjX#vjX#TjX#VjX#pjXbjX|jX!ojX#ajX#bjX#ijX#tjX${jX%cjX%ejX%kjX%ljX%ojX&mjX)WjX~P#&XO)P*`O~Om*aO~O])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX!T)TX!X)TX!Y)TX![)TX!^)TX!_)TX!a)TX!b)TX!e)TX!f)TX!h)TX({)TX(})TX)O)TX)[)TX)_)TX)a)TX!g)TX)q)TX[)TX!W)TXQ)TX!d)TX(|)TX!U)TX#v)TX~Om*aO~P#+aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO])hae)ham)ha!V)ha!{)ha%v)ha(x)ha)Z)ha)])ha)^)haQ)ha!d)ha!h)ha)a)ha)q)ha[)ha!T)ha(|)ha)`)ha~O&r#WO&s$yO~P#/POq&hOm)TX~P#+aO&r)ha~P#/PO]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX[ZX~O!WZX(|ZX!UZXQZX!dZX~P#1xO]$PO!V#nO!X#}O(}#mO)O#mO~O!Y&xa![&xa!^&xa!_&xa!a&xa!b&xa!e&xa!f&xa!g&xa!h&xa({&xa)Z&xa)[&xa)]&xa)^&xa)_&xa)`&xa)a&xa)q&xa[&xa!W&xa(|&xa!U&xaQ&xa!d&xa~P#4YOm;rO!T$YO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PKnOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PKnO]&eO!V&dO[#Qa!T#Qa!h#Qa#v#Qa)`#Qa)q#QaQ#Qa!d#Qa(|#Qa~Oq&hO!T$YO~O[*hO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[*hO~O[*jO]&eO!V&dO~O]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~O[rXQrX!drX!hrX)arX)`rX~P#:ZO[*mO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W)rX~P#4YO!W*pO!h*qO~O!W*pO!h*qO~P!(}O!W*pO~Oq&hO!g$[O!h*rO)q$[O](zX!V(zX!W(zX!W*WX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)a(zX~O!h(zX~P#=iO!W*tO~Oe$TO%Y*YO)P:|O~Om;uO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PBXO]*{O!T*vO!V&dO!h*yO#v!eO)q*wO)`)xX~O!h*yO)`)xX~O)`*|O~Oq&hO])lX!T)lX!V)lX!h)lX#v)lX)`)lX)q)lX[)lXQ)lX!d)lX(|)lX~Oq&hO~OP%qO(vQO]%ha!V%ha!X%ha!Y%ha![%ha!^%ha!_%ha!a%ha!b%ha!e%ha!f%ha!h%ha(x%ha({%ha(}%ha)O%ha)Z%ha)[%ha)]%ha)^%ha)_%ha)`%ha)a%ha!g%ha)q%ha[%ha!W%ha(|%ha!U%haQ%ha!d%ha~Oe$TO%Y$UO)P:yO~Om;RO~O!TxO#v!eO)q&OO~Om<fO&r#WO(x;qO~O$Z+YO%`+ZO~O!TxO#v!eO)`+[O)q+]O~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO$Z+YO%_#ZO%`+_O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!U+`O~P!QOb!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a+fO#b+gO#i+hO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO)WYO~OQ)sP!d)sP~P#GuO]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO)Z&XO)]&]O)^&]O~O[#kX!T#kX#v#kX)`#kX)q#kXQ#kX!d#kX!h#kX)a#kX!x#kX(|#kX~P#IyOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!W+nO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z+oO)^$mO)a!ZO)cXO)ocO)pdO~O]&eO!V+pO~O]&[O!V&YO)WYO)Z&XO)]&]O)^&]O)a+sO[)kP~P8}O]&[O!V&YO)Z&XO)]&]O)^&]O~O[#nX!T#nX#v#nX)`#nX)q#nXQ#nX!d#nX!h#nX)a#nX!x#nX(|#nX~P#NsO!TxO])uX!V)uX~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O#T+{O#p+|O)O+yO)]+wO)^+wO~O]#jX!T#jX!V#jX[#jX#v#jX)`#jX)q#jXQ#jX!d#jX!h#jX)a#jX!x#jX(|#jX~P$!WO#V,OO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO])mP!T)mP!V)mP#v)mP(|)mP)q)mP[)mP!h)mP)`)mP~O!x)mPQ)mP!d)mP~P$$TOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)^$mO)a!ZO)cXO)ocO)pdO~O!W,VO)Z,WO~P$&OO)WYO)a+sO[)kP~P8}O]&eO!V&dO[&Za!T&Za!h&Za#v&Za)`&Za)q&ZaQ&Za!d&Za(|&Za~OPmO]$gOb!]Om;WOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;]O)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~OQ)QP!d)QP~P$)hO]$PO!V#nO(}#mO)O#mO!X'Pa!Y'Pa!['Pa!^'Pa!_'Pa!a'Pa!b'Pa!e'Pa!f'Pa!h'Pa({'Pa)Z'Pa)['Pa)]'Pa)^'Pa)_'Pa)`'Pa)a'Pa!g'Pa)q'Pa['Pa!W'Pa(|'Pa!U'PaQ'Pa!d'Pa~O]$PO!V#nO!X#}O(}#mO)O#mO~P!BmO!TxO#t!fO)WYO~P8}O!TxO(x%pO)q,aO~O#x,fO~OQ)hX!d)hX!h)hX)a)hX)q)hX[)hX!T)hX(|)hX)`)hX~P:qO(|,jO(},hO)W$UX)`$UX~O(x,kO~O)WYO)`,nO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O(x;^O~P$0yOPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O$h,xO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO$}!uO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O${-OO(x;XO)`,|O~P$7dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-QO)a$OO~P#4YO)`-QO~O)`-RO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-SO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-TO)a$OO~P#4YO!h-UO)`*QX~Oq&hO)WYO)q-XO~O)`-YO~Om;hO(x;ZO~O]-aO!{!dO&r#WO&s$yO(x-]O)Z-^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|-dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xa!o$Xa!{$Xa#i$Xa#p$Xa#t$Xa#v$Xa$R$Xa$T$Xa$Y$Xa$Z$Xa${$Xa%U$Xa%c$Xa%g$Xa%o$Xa%|$Xa(m$Xa)]$Xa!U$Xa$c$Xa~P$0yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-jO)a$OO~P#4YOm-lO!TxO)q,aO~O)q-nO~O]&]a!X&]a!Y&]a![&]a!^&]a!_&]a!a&]a!b&]a!e&]a!f&]a!h&]a({&]a(}&]a)O&]a)[&]a)]&]a)^&]a)_&]a)`&]a)a&]a!g&]a)q&]a[&]a!W&]a!T&]a#v&]a(|&]a!U&]aQ&]a!d&]a~O)Z-rO!V&]a~P$DxO[-rO~O!W-rO~O!V-sO)Z&]a~P$DxO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX~Om;xO~P$GhO]&eO!V&dO)`-tO~Om;mO!o-wO#V,OO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO!n.QO(x,kO~O)WYO)`.SO~OPmO]$gOb%SOm;UO!T.XO!V$hO!X!XO!Y!WO!i!YO#V.`O#a._O%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)O.WO)Z$mO)^$mO)`.UO)a!ZO)cXO)ocO)pdO~O!U.^O~P$JxO])eXe)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)`)eX[)eX!h)eX)a)eX!X)eX!Y)eX![)eX!^)eX!_)eX!a)eX!b)eX!e)eX!f)eX({)eX(})eX)O)eX)[)eX)_)eX!g)eX)q)eX!W)eXQ)eX!d)eX#T)eX#V)eX#p)eX#v)eXb)eX|)eX!o)eX#a)eX#b)eX#i)eX#t)eX${)eX%c)eX%e)eX%k)eX%l)eX%o)eX&m)eX)W)eX!U)eX~Om*aO~P$MSOm$qO!T(TO!l.eO(x$pO(|(SO)WYO~Oq&hOm)eX~P$MSOm$qO!n.jO!o.jO(x$pO)WYO~Om;nO!U.uO!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mO!T(TO!l.eO(|(SO])UXe)UXm)UXs)UXt)UXu)UXv)UXw)UXx)UXy)UXz)UX!O)UX!V)UX!r)UX!s)UX!t)UX!u)UX!v)UX!x)UX!{)UX%v)UX&r)UX&s)UX(x)UX)Z)UX)])UX)^)UX~O)`)UX[)UX!X)UX!Y)UX![)UX!^)UX!_)UX!a)UX!b)UX!e)UX!f)UX!h)UX({)UX(})UX)O)UX)[)UX)_)UX)a)UX!g)UX)q)UX!W)UXQ)UX!d)UX!U)UX#v)UX~P%%{O!T(TO~O!T(TO(|(SO~O(x%pO!U*YP~O!T(^O(|.|O]&kae&kam&kas&kat&kau&kav&kaw&kax&kay&kaz&ka!O&ka!V&ka!r&ka!s&ka!t&ka!u&ka!v&ka!x&ka!{&ka%v&ka&r&ka&s&ka(x&ka)Z&ka)]&ka)^&ka)`&ka[&ka!X&ka!Y&ka![&ka!^&ka!_&ka!a&ka!b&ka!e&ka!f&ka!h&ka({&ka(}&ka)O&ka)[&ka)_&ka)a&ka!g&ka)q&ka!W&kaQ&ka!d&ka!U&ka#v&ka~Om$qO!T(^O(x$pO~O&r#WO&s$yO]&pae&pam&pas&pat&pau&pav&paw&pax&pay&paz&pa!O&pa!V&pa!r&pa!s&pa!t&pa!u&pa!v&pa!x&pa!{&pa%v&pa(x&pa)Z&pa)]&pa)^&pa)`&pa[&pa!T&pa!X&pa!Y&pa![&pa!^&pa!_&pa!a&pa!b&pa!e&pa!f&pa!h&pa({&pa(}&pa)O&pa)[&pa)_&pa)a&pa!g&pa)q&pa!W&paQ&pa!d&pa(|&pa!U&pa#v&pa~O&s/RO~P!(}O!Y#sO![#tO!f#|O)Z#oO!^'Ua!_'Ua!a'Ua!b'Ua!e'Ua!h'Ua({'Ua)['Ua)]'Ua)^'Ua)_'Ua)`'Ua)a'Ua!g'Ua)q'Ua['Ua!W'Ua(|'Ua!U'UaQ'Ua!d'Ua~P#4YO!V'dX!X'dX!Y'dX!['dX!^'dX!_'dX!a'dX!b'dX!e'dX!f'dX!h'dX({'dX(}'dX)O'dX)Z'dX)['dX)]'dX)^'dX)_'dX)a'dX['dX~O]/TO)`'dX!g'dX)q'dX!W'dX(|'dX!U'dXQ'dX!d'dX~P%3`O!Y#sO![#tO!f#|O)Z#oO!^'Wa!_'Wa!a'Wa!b'Wa!e'Wa!h'Wa({'Wa)['Wa)]'Wa)^'Wa)_'Wa)`'Wa)a'Wa!g'Wa)q'Wa['Wa!W'Wa(|'Wa!U'WaQ'Wa!d'Wa~P#4YO]$PO!T$YO!V/UO&r#WO&s$yO~O!X'Za!Y'Za!['Za!^'Za!_'Za!a'Za!b'Za!e'Za!f'Za!h'Za({'Za(}'Za)O'Za)Z'Za)['Za)]'Za)^'Za)_'Za)`'Za)a'Za!g'Za)q'Za['Za!W'Za(|'Za!U'ZaQ'Za!d'Za~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^a)`'^a!g'^a)q'^a['^a!W'^a(|'^a!U'^aQ'^a!d'^a~P#4YOPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O!W/XO~P%;VO(r(mO(s(mO(t/ZO~OS(vO]$PO(q#]O*`(uO~OS(vO]/^O'f/]O(q#]O*`(uO~OS/bO(q#]O*`/aO~O]$PO~Q'na!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|/dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`#Zi[#Zi~P#4YO]dXmhXqdXqjX!VdX!XdX!YdX![dX!^dX!_dX!adX!bdX!edX!fdX!gdX!hdX({dX(}dX)OdX)ZdX)[dX)]dX)^dX)_dX)`dX)adX)qdX[dX!WdX(|dX!TdX#vdX!UdXQdX!ddX~Oe/fO%Y*YO)P/eO~Om/gO~Om/hO~Oq&hO]ci!Vci!Xci!Yci![ci!^ci!_ci!aci!bci!eci!fci!gci!hci({ci(}ci)Oci)Zci)[ci)]ci)^ci)_ci)`ci)aci)qci[ci!Wci(|ci!UciQci!dci~O!W/jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO![#tO)Z#oO!Y&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y&zi![&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)Z&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)]#pO)^#rO)_#jO!h&zi({&zi)[&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!a&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!f#|O)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO!h&zi({&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(yX~P#4YO!h/kO[(yX~O[/mO~O]%Xaq%Xa!X%Xa!Y%Xa![%Xa!^%Xa!_%Xa!a%Xa!b%Xa!e%Xa!f%Xa!h%Xa({%Xa(}%Xa)O%Xa)[%Xa)]%Xa)^%Xa)_%Xa)`%Xa)a%Xa!g%Xa)q%Xa[%Xa!W%Xa!T%Xa#v%Xa(|%Xa!U%XaQ%Xa!d%Xa~O)Z/nO!V%Xa~P&-YO[/nO~O!W/nO~O!V/oO)Z%Xa~P&-YO!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^i)`'^i!g'^i)q'^i['^i!W'^i(|'^i!U'^iQ'^i!d'^i~P#4YO!W/tO~P%;VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/vO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U)yX~P#4YO(x/yO~O!V/{O(})xO)q/}O~O!h/vO!U)yX~O!U0OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h`i({`i)``i!g`i)q`i[`i!W`i(|`i!U`iQ`i!d`i~P#4YO!R0PO~Om*QO]!Qa!h!Qa)V!Qa)a!Qa~OP0XO]0WOm0XO!R0XO!T0UO!V0VO!X0XO!Y0XO![0XO!^0XO!_0XO!a0XO!b0XO!e0XO!f0XO!g0XO!h0XO!i0XO(vQO(|0XO(}0XO)O0XO)Z0RO)[0SO)]0SO)^0TO)_#jO)`0XO)a0XO)cXO~O[0[O~P&7rO!R$^O~O!h*TO)V)Xa)a)Xa~O)V0`O~O])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~Oe)tO%Y*YO)P$QO~O)`0bO~O]oXeoXmnXqoXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX!ToX!hoX)aoX[oXQoX!doX~O!loX(|oX)`oX!XoX!YoX![oX!^oX!_oX!aoX!boX!eoX!foX({oX(}oX)OoX)[oX)_oX!goX)qoX!WoX!UoX#voX#ToX#VoX#poXboX|oX!ooX#aoX#boX#ioX#toX${oX%coX%eoX%koX%loX%ooX&moX)WoX~P&;nOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO~O])hie)him)hi!V)hi!{)hi%v)hi(x)hi)Z)hi)])hi)^)hiQ)hi!d)hi!h)hi)a)hi)q)hi[)hi!T)hi&r)hi(|)hi)`)hi~P&@lO]&eO!V&dO[#Qi!T#Qi!h#Qi#v#Qi)`#Qi)q#QiQ#Qi!d#Qi(|#Qi~O[raQra!dra!hra)ara)`ra~P#:ZO[raQra!dra!hra)ara)`ra~P#IyO]&eO!V+pO[raQra!dra!hra)ara)`ra~O!h*nO!W)ra~O!h*rO!W*Wa~OPmOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!X!XO!Y!WO!i!YO!s!aO!t!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)`iO)a!ZO)cXO)ocO)pdO~O]eOe!POmTO!T*vO!U&VO!V0pO!opO!r!`O!u!bO!{!dO#i#OO#p!xO#t!fO$R!gO$T!hO${!tO$}!uO%U!yO%c!zO%g!{O%o!|O%v!}O%|#PO(xRO(})xO)ZaO)]|O)^{O~P&EnO!h*yO)`)xa~OPmO]$gOb!]Om;WO|#RO!T$YO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[(yP[)kP~P&@lO!h*rO!W*WX~O]$PO!T$YO~O!h0{O!T*SX#v*SX)q*SX~O)`0}O~O)`1OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`1QO)a$OO~P#4YO)`1OO~P!?ZO]1[Oe!POm%dO!V1YO!{!dO%v$oO(x$zO)Z1SO)a1VO~O)]1WO)^1WO)q1TOQ#PX!d#PX!h#PX[#PX~P'!]O!h1]OQ)sX!d)sX~OQ1_O!d1_O~O)a1bO)q1aOQ#`X!d#`X!h#`X~P!<_O)a1bO)q1aOQ#`X!d#`X!h#`X~P!;eOq&WO~O[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~P#IyO]&eO!V+pO[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~O!W1gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W1gO)Z1iO~P$&OO!W1gO~P!(}O]#ja!T#ja!V#ja[#ja#v#ja)`#ja)q#jaQ#ja!d#ja!h#ja)a#ja!x#ja(|#ja~P$!WO[1mO]&eO!V+pO~O!h1nO[)kX~O[1pO~O]&eO!V+pO[#na!T#na#v#na)`#na)q#naQ#na!d#na!h#na)a#na!x#na(|#na~O]1tOs#SXt#SXu#SXv#SXw#SXx#SXy#SXz#SX!T#SX!V#SX#T#SX#p#SX)O#SX)]#SX)^#SX!l#SX!x#SX#V#SX#v#SX(|#SX)q#SX[#SX!h#SX)`#SXQ#SX!d#SX)a#SX~O]1uO~O]1xOm$qO!V$hO#V#QO(x$pO)ocO)pdO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO~O])mX!T)mX!V)mX!x)mX#v)mX(|)mX)q)mX[)mX!h)mX)`)mXQ)mX!d)mX~P',vO!x!cO]#Ri!T#Ri!V#Ri#v#Ri(|#Ri)q#Ri[#Ri!h#Ri)`#RiQ#Ri!d#Ri~O!W2QO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W2QO)Z2SO~P$&OO!W2QO~P!(}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*ZX!d*ZX!h*ZX~P#4YO)a2TOQ)RX!d)RX!h)RX~O!h2UOQ)QX!d)QX~OQ2WO!d2WO~O[2XO~O#t$nO)WYO~P8}Om-lO!TxO)q2]O~O[2^O~O#x,fOP#ui]#uib#uie#uim#uis#uit#uiu#uiv#uiw#uix#uiy#uiz#ui|#ui!O#ui!T#ui!V#ui!X#ui!Y#ui!i#ui!o#ui!r#ui!s#ui!t#ui!u#ui!v#ui!x#ui!{#ui#V#ui#a#ui#b#ui#i#ui#p#ui#t#ui#v#ui$R#ui$T#ui$Y#ui$Z#ui$`#ui$e#ui$g#ui$h#ui$k#ui$m#ui$o#ui$q#ui$s#ui$u#ui$w#ui${#ui$}#ui%U#ui%_#ui%`#ui%a#ui%c#ui%e#ui%g#ui%l#ui%o#ui%v#ui%|#ui&m#ui&r#ui&s#ui'Q#ui'R#ui'V#ui'Y#ui'a#ui'b#ui(m#ui(v#ui(x#ui)W#ui)Z#ui)]#ui)^#ui)`#ui)a#ui)c#ui)o#ui)p#ui!U#ui$c#ui!n#ui%k#ui~O]&eO~O]&eO!TxO!V&dO#v!eO~O(|2cO(},hO)W$Ua)`$Ua~O)WYO)`2eO~O[2fO~P,`O[2fO)`#lO~O[2fO~O$c2kOP$_i]$_ib$_ie$_im$_is$_it$_iu$_iv$_iw$_ix$_iy$_iz$_i|$_i!O$_i!T$_i!V$_i!X$_i!Y$_i!i$_i!o$_i!r$_i!s$_i!t$_i!u$_i!v$_i!x$_i!{$_i#V$_i#a$_i#b$_i#i$_i#p$_i#t$_i#v$_i$R$_i$T$_i$Y$_i$Z$_i$`$_i$e$_i$g$_i$h$_i$k$_i$m$_i$o$_i$q$_i$s$_i$u$_i$w$_i${$_i$}$_i%U$_i%_$_i%`$_i%a$_i%c$_i%e$_i%g$_i%l$_i%o$_i%v$_i%|$_i&m$_i&r$_i&s$_i'Q$_i'R$_i'V$_i'Y$_i'a$_i'b$_i(m$_i(v$_i(x$_i)W$_i)Z$_i)]$_i)^$_i)`$_i)a$_i)c$_i)o$_i)p$_i!U$_i~O]1xO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`2nO)a$OO~P#4YOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`2qO)a!ZO)cXO)ocO)pdO~P&@lO)`2nO~O(x-]O~O!h-UO)`*Qa~O)WYO)q2vO~O)`2xO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO(x-]O)Z-^O~O)Z2}O~O]&eO!V3PO!h3QO)`)|X~O]-aO!{!dO(x-]O)Z-^O~O)`3TO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xi!o$Xi!{$Xi#i$Xi#p$Xi#t$Xi#v$Xi$R$Xi$T$Xi$Y$Xi$Z$Xi${$Xi%U$Xi%c$Xi%g$Xi%o$Xi%|$Xi(m$Xi)]$Xi!U$Xi$c$Xi~P$0yOm;VO(x:xO~P0}O]3XO~O)`2[O~O!u3ZO(x%pO~O[3^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h3_O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[3`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO]&eO!V+pO!T%ui#v%ui)`%ui)q%ui~O!W3aO~Om;TO)`)TX~P$GhOb!TOm$qO|3gO#a#VO#b3fO#t!fO%e#UO%l3hO&m!RO&r#WO&s!TO(x$pO)WYO~P&@lOm;mO!o-wO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO]&eO!V&dO)`3jO~O)`3kO~O)WYO)`3kO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`3lO)a$OO~P#4YO)`3lO~O)`3oO~O!U3qO~P$JxOm$qO(x$pO~O]3sO!T'|O~P',bO!T(TO!l3vO(|(SO])Uae)Uam)Uas)Uat)Uau)Uav)Uaw)Uax)Uay)Uaz)Ua!O)Ua!V)Ua!r)Ua!s)Ua!t)Ua!u)Ua!v)Ua!x)Ua!{)Ua%v)Ua&r)Ua&s)Ua(x)Ua)Z)Ua)])Ua)^)Ua)`)Ua[)Ua!X)Ua!Y)Ua![)Ua!^)Ua!_)Ua!a)Ua!b)Ua!e)Ua!f)Ua!h)Ua({)Ua(})Ua)O)Ua)[)Ua)_)Ua)a)Ua!g)Ua)q)Ua!W)UaQ)Ua!d)Ua!U)Ua#v)Ua~Om$qO!n.jO!o.jO(x$pO~O!h3zO)a3|O!T)fX~O!o4OO)WYO~P8}O)`4PO~PGYO]4UOm)QO!T$YO!{!dO%v$oO&r#WO(x)PO(|4YO)Z4RO)]4VO)^4VO~O)`4ZO)q4]O~P('fOm;nO!U4_O!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mOm;nO%v!}O(x;`O~P!8mO(|4`O~Om$qO!T(TO(x$pO(|(SO)WYO~O!l3vO~P()tO)q4bO!U&oX!h&oX~O!h4cO!U*YX~O!U4eO~Ob4gOm$qO&m!RO(x$pO~O!T(^O]&kie&kim&kis&kit&kiu&kiv&kiw&kix&kiy&kiz&ki!O&ki!V&ki!r&ki!s&ki!t&ki!u&ki!v&ki!x&ki!{&ki%v&ki&r&ki&s&ki(x&ki)Z&ki)]&ki)^&ki)`&ki[&ki!X&ki!Y&ki![&ki!^&ki!_&ki!a&ki!b&ki!e&ki!f&ki!h&ki({&ki(}&ki)O&ki)[&ki)_&ki)a&ki!g&ki)q&ki!W&kiQ&ki!d&ki!U&ki#v&ki~O(|&ki~P(+UO(|.|O~P(+UO[4jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[4jO~O[4kO~O]$PO!T$YO!V'Zi!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~OPmOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)a!ZO)cXO)ocO)pdO]#]aq#]a!T#]a!V#]a)Z#]a)]#]a)^#]a~O(x%pO)a4pO[*bP~OS(vO'f4rO(q#]O*`(uO~O*`4sO~OmnXqoXq&wX~Oe4uO%Y*YO)P/eO~Oe4uO%Y*YO)P4vO~O!h/kO[(ya~O!W4zO~O]&eO!V+pO!T%uq#v%uq)`%uq)q%uq~O]$PO!T$YO!X'Zq!Y'Zq!['Zq!^'Zq!_'Zq!a'Zq!b'Zq!e'Zq!f'Zq!h'Zq({'Zq(}'Zq)O'Zq)Z'Zq)['Zq)]'Zq)^'Zq)_'Zq)`'Zq)a'Zq!g'Zq)q'Zq['Zq!W'Zq(|'Zq!U'ZqQ'Zq!d'Zq~O!V'Zq~P(6dO!V/UO&r#WO&s$yO~P(6dO!T$YO!V)wO(})xO!U(VX!h(VX~P!KVO!h/vO!U)ya~O!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!U5WO~P&7rO!W5WO~P&7rO[5WO~P&7rO[5]O~P&7rO]5^O!h'va)V'va)a'va~O!h*TO)V)Xi)a)Xi~O]&eO!V&dO[#Qq!T#Qq!h#Qq#v#Qq)`#Qq)q#QqQ#Qq!d#Qq(|#Qq~O[riQri!dri!hri)ari)`ri~P#IyO]&eO!V+pO[riQri!dri!hri)ari)`ri~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'Tq)`'Tq!g'Tq)q'Tq['Tq!W'Tq(|'Tq!U'TqQ'Tq!d'Tq~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W'}a!h'}a~P#4YO!W5cO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h5dO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO!U)yX~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h#{i)`#{i~P#4YO]*{O!T$YO!V&dO)q*wO!h(Wa)`(Wa~O!h1nO[)kX]'dX~P%3`O)a5fO!T%qa!h%qa#v%qa)q%qa~O!h0{O!T*Sa#v*Sa)q*Sa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`5iO)a$OO~P#4YO]1[Oe!POm;fO!V1YO!{!dO%v$oO(x$zO)Z<SO)]5kO)^5kO~OQ#Pa!d#Pa!h#Pa[#Pa~P(ElO]1[Oe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V1YO!{!dO!|%TO%v$oO(x$zOQ#kX!d#kX!h#kX[#kX~Om%dO)Z1SO)]<TO)^<TO~P(FnO]&eOQ#Pa!d#Pa!h#Pa[#Pa~O!V&dO)q5oO~P(H]O(x%pOQ#dX!d#dX!h#dX[#dX~O)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P'!]O!V+pO~P(H]O]1[Ob!TOe!POm;gO|#RO!V1YO!{!dO#a#VO#b#TO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO(x;[O)WYO)Z<SO)]5kO)^5kO)a+sO[)kP~P&@lO!h1]OQ)sa!d)sa~Oq&hO)q5tOQ#`am)TX!d#`a!h#`a)a)TX~P$GhO(x-]OQ#ga!d#ga!h#ga~Oq&hO)q5tOQ#`a])eXe)eXm)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!d#`a!h#`a!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)a)eX~O#a5wO#b5wO~O]&eO!V+pO[#ki!T#ki#v#ki)`#ki)q#kiQ#ki!d#ki!h#ki)a#ki!x#ki(|#ki~O!W5yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W5yO~P!(}O!W5yO)Z5{O~P$&OO]#ji!T#ji!V#ji[#ji#v#ji)`#ji)q#jiQ#ji!d#ji!h#ji)a#ji!x#ji(|#ji~P$!WO)WYO)a5}O~P8}O!h1nO[)ka~O&r#WO&s$yO!T#qa!x#qa#v#qa(|#qa)q#qa[#qa!h#qa)`#qaQ#qa!d#qa)a#qa~P#NsO[6SO~P!(}O[)vP~P!4{O)[6YO)]6WO]#Ua!T#Ua!V#Ua)Z#Ua)^#Uas#Uat#Uau#Uav#Uaw#Uax#Uay#Uaz#Ua!l#Ua!x#Ua#T#Ua#V#Ua#p#Ua#v#Ua(|#Ua)O#Ua)q#Uab#Uae#Uam#Ua|#Ua!O#Ua!o#Ua!r#Ua!s#Ua!t#Ua!u#Ua!v#Ua!{#Ua#a#Ua#b#Ua#i#Ua#t#Ua${#Ua%c#Ua%e#Ua%k#Ua%l#Ua%o#Ua%v#Ua&m#Ua&r#Ua&s#Ua(x#Ua)W#Ua)`#Ua[#Ua!h#UaQ#Ua!d#Ua~O!x!cO]#Rq!T#Rq!V#Rq#v#Rq(|#Rq)q#Rq[#Rq!h#Rq)`#RqQ#Rq!d#Rq~O!W6_O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W6_O~P!(}O!h2UOQ)Qa!d)Qa~O)`6dO~Om-lO!TxO)q6eO~O]*{O!T$YO!V&dO!h*yO)`)xX~O)q6iO~P),eO[6kO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[6kO~O$c6mOP$_q]$_qb$_qe$_qm$_qs$_qt$_qu$_qv$_qw$_qx$_qy$_qz$_q|$_q!O$_q!T$_q!V$_q!X$_q!Y$_q!i$_q!o$_q!r$_q!s$_q!t$_q!u$_q!v$_q!x$_q!{$_q#V$_q#a$_q#b$_q#i$_q#p$_q#t$_q#v$_q$R$_q$T$_q$Y$_q$Z$_q$`$_q$e$_q$g$_q$h$_q$k$_q$m$_q$o$_q$q$_q$s$_q$u$_q$w$_q${$_q$}$_q%U$_q%_$_q%`$_q%a$_q%c$_q%e$_q%g$_q%l$_q%o$_q%v$_q%|$_q&m$_q&r$_q&s$_q'Q$_q'R$_q'V$_q'Y$_q'a$_q'b$_q(m$_q(v$_q(x$_q)W$_q)Z$_q)]$_q)^$_q)`$_q)a$_q)c$_q)o$_q)p$_q!U$_q~O)`6nO~OPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`6pO)a!ZO)cXO)ocO)pdO~P&@lO(|6rO)q*wO~P),eO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`6pO)a$OO~P#4YO[6tO~P!(}O)`6xO~O)`6yO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO(x-]O)Z-^O~O]&eO!V3PO!h%Oa)`%Oa[%Oa~O!W7PO)Z7QO~P$&OO!h3QO)`)|a~O[7TO]&eO!V3PO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xq!o$Xq!{$Xq#i$Xq#p$Xq#t$Xq#v$Xq$R$Xq$T$Xq$Y$Xq$Z$Xq${$Xq%U$Xq%c$Xq%g$Xq%o$Xq%|$Xq(m$Xq)]$Xq!U$Xq$c$Xq~P$0yOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)WYO)Z$mO)^$mO)`7VO)a!ZO)cXO)ocO)pdO~P&@lO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`7YO)a$OO~P#4YO)`7ZO~OP7[O(vQO~Om*aO)`)eX~P$GhOq&hOm)TX)`)eX~P$GhO)`7^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&Sa~P#4YO!U7`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO)`7aO~OPmO]$gOb!]Om;WO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[)kP~P&@lO!h3zO)a7eO!T)fa~O!h3zO!T)fa~O)`7jO)q7lO~P('fO)`7nO~PGYO]4UOm)QOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~O)Z7rO~O]&eO!T*vO!V7tO!h7uO#v!eO(|4YO~O)`7jO)q7wO~P)GyO]4UOm)QO!{!dO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~Oq&hO])jX!T)jX!V)jX!h)jX#v)jX(|)jX)`)jX)q)jX[)jX~O)`7jO~O!T(TO!l7}O(|(SO])Uie)Uim)Uis)Uit)Uiu)Uiv)Uiw)Uix)Uiy)Uiz)Ui!O)Ui!V)Ui!r)Ui!s)Ui!t)Ui!u)Ui!v)Ui!x)Ui!{)Ui%v)Ui&r)Ui&s)Ui(x)Ui)Z)Ui)])Ui)^)Ui)`)Ui[)Ui!X)Ui!Y)Ui![)Ui!^)Ui!_)Ui!a)Ui!b)Ui!e)Ui!f)Ui!h)Ui({)Ui(})Ui)O)Ui)[)Ui)_)Ui)a)Ui!g)Ui)q)Ui!W)UiQ)Ui!d)Ui!U)Ui#v)Ui~O(x%pO!U(hX!h(hX~O!h4cO!U*Ya~Oq&hO]*Xae*Xam*Xas*Xat*Xau*Xav*Xaw*Xax*Xay*Xaz*Xa!O*Xa!T*Xa!V*Xa!r*Xa!s*Xa!t*Xa!u*Xa!v*Xa!x*Xa!{*Xa%v*Xa&r*Xa&s*Xa(x*Xa)Z*Xa)]*Xa)^*Xa)`*Xa[*Xa!X*Xa!Y*Xa![*Xa!^*Xa!_*Xa!a*Xa!b*Xa!e*Xa!f*Xa!h*Xa({*Xa(}*Xa)O*Xa)[*Xa)_*Xa)a*Xa!g*Xa)q*Xa!W*XaQ*Xa!d*Xa(|*Xa!U*Xa#v*Xa~O!T(^O]&kqe&kqm&kqs&kqt&kqu&kqv&kqw&kqx&kqy&kqz&kq!O&kq!V&kq!r&kq!s&kq!t&kq!u&kq!v&kq!x&kq!{&kq%v&kq&r&kq&s&kq(x&kq)Z&kq)]&kq)^&kq)`&kq[&kq!X&kq!Y&kq![&kq!^&kq!_&kq!a&kq!b&kq!e&kq!f&kq!h&kq({&kq(}&kq)O&kq)[&kq)_&kq)a&kq!g&kq)q&kq!W&kqQ&kq!d&kq(|&kq!U&kq#v&kq~OPmOb%SOm;UO!T$YO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO~O]*^i!V*^i!X*^i!Y*^i![*^i!^*^i!_*^i!a*^i!b*^i!e*^i!f*^i!h*^i({*^i(}*^i)O*^i)Z*^i)[*^i)]*^i)^*^i)_*^i)`*^i)a*^i!g*^i)q*^i[*^i!W*^i(|*^i!U*^iQ*^i!d*^i~P*'YO[8SO~O!W8TO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^q)`'^q!g'^q)q'^q['^q!W'^q(|'^q!U'^qQ'^q!d'^q~P#4YO!h8UO[*bX~O[8WO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h_y)`_y!g_y)q_y[_y!W_y(|_y!U_yQ_y!d_y~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(ja!h(ja~P#4YO]$PO!T$YO!V'Zy!X'Zy!Y'Zy!['Zy!^'Zy!_'Zy!a'Zy!b'Zy!e'Zy!f'Zy!h'Zy({'Zy(}'Zy)O'Zy)Z'Zy)['Zy)]'Zy)^'Zy)_'Zy)`'Zy)a'Zy!g'Zy)q'Zy['Zy!W'Zy(|'Zy!U'ZyQ'Zy!d'Zy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^y)`'^y!g'^y)q'^y['^y!W'^y(|'^y!U'^yQ'^y!d'^y~P#4YO]&eO!V+pO!T%uy#v%uy)`%uy)q%uy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va!h(Va~P#4YO!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U#}i!h#}i~P#4YO!U8ZO~P&7rO!W8ZO~P&7rO[8ZO~P&7rO[8]O~P&7rO]&eO!V&dO[#Qy!T#Qy!h#Qy#v#Qy)`#Qy)q#QyQ#Qy!d#Qy(|#Qy~O]&eO!V+pO[rqQrq!drq!hrq)arq)`rq~O]&eOQ#Pi!d#Pi!h#Pi[#Pi~O!V+pO~P*:gOQ#nX!d#nX!h#nX[#nX~P(ElO!V&dO~P*:gOQ(PX](PXe'rXm'rXs(PXt(PXu(PXv(PXw(PXx(PXy(PXz(PX!V(PX!d(PX!h(PX!{'rX%v'rX(x'rX)Z(PX)](PX)^(PX[(PX~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_i!d#_i!h#_i[#_i~P#4YO&r#WO&s$yOQ#fi!d#fi!h#fi~O(x-]O)a1bO)q1aOQ#`X!d#`X!h#`X~O!W8bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8bO~P!(}O!T#qi!x#qi#v#qi(|#qi)q#qi[#qi!h#qi)`#qiQ#qi!d#qi)a#qi~O]&eO!V+pO~P*@cO]&[O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~P*@cO[8dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!h8eO[)vX~O[8gO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*]X!d*]X!h*]X~P#4YO)a8jOQ*[X!d*[X!h*[X~O)`8lO~O[$bi!h#{a)`#{a~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`8oO)a$OO~P#4YO[8qO~P!(}O[8qO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[8qO~O]&eO!V&dO(|8wO~O)`8xO~O]&eO!V3PO!h%Oi)`%Oi[%Oi~O!W8{O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8{O)Z8}O~P$&OO!W8{O~P!(}O]&eO!V3PO!h(Za)`(Za~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9OO)a$OO~P#4YO)`2qO~P!(}O)`9OO~OP%qO[9PO(vQO~O[9PO~O)`9QO~P%%{O#T9TO)O.WO)`9RO~O!h3zO!T)fi~O)a9XO!T'xa!h'xa~O)`9ZO)q9]O~P)GyO)`9ZO~O)`9ZO)q9aO~P('fOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P)HiO]&eO!V7tO!T!ya!h!ya#v!ya(|!ya)`!ya)q!ya[!ya~O!W9hO)Z9iO~P$&OO!T$YO!h7uO(|4YO)`9ZO)q9aO~O!T$YO~P#EtO[9lO]&eO!V7tO~O]&eO!V7tO!T&aa!h&aa#v&aa(|&aa)`&aa)q&aa[&aa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&ba~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9ZO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U&oi!h&oi~P#4YO!V/UO]']i!T']i!X']i!Y']i![']i!^']i!_']i!a']i!b']i!e']i!f']i!h']i({']i(}']i)O']i)Z']i)[']i)]']i)^']i)_']i)`']i)a']i!g']i)q']i[']i!W']i(|']i!U']iQ']i!d']i~O(x%pO)a9oO~O!h8UO[*ba~O[9qO~P&7rO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va)`#Zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_q!d#_q!h#_q[#_q~P#4YO&r#WO&s$yOQ#fq!d#fq!h#fq~O)q5tOQ#`a!d#`a!h#`a~O]&eO!V+pO!T#qq!x#qq#v#qq(|#qq)q#qq[#qq!h#qq)`#qqQ#qq!d#qq)a#qq~O!h8eO[)va~O)]6WO]&Vi!T&Vi!V&Vi)Z&Vi)[&Vi)^&Vis&Vit&Viu&Viv&Viw&Vix&Viy&Viz&Vi!l&Vi!x&Vi#T&Vi#V&Vi#p&Vi#v&Vi(|&Vi)O&Vi)q&Vib&Vie&Vim&Vi|&Vi!O&Vi!o&Vi!r&Vi!s&Vi!t&Vi!u&Vi!v&Vi!{&Vi#a&Vi#b&Vi#i&Vi#t&Vi${&Vi%c&Vi%e&Vi%k&Vi%l&Vi%o&Vi%v&Vi&m&Vi&r&Vi&s&Vi(x&Vi)W&Vi)`&Vi[&Vi!h&ViQ&Vi!d&Vi~O)`9tO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[$bq!h#{i)`#{i~P#4YO[9vO~P!(}O[9vO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9vO~O]&eO!V&dO(|9yO~O[9zO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9zO~O]&eO!V3PO!h%Oq)`%Oq[%Oq~O!W:OO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:OO~P!(}O)`6pO~P!(}O)`:PO~O)`:QO~O)O.WO)`:QO~O!h3zO!T)fq~O)a:SO!T'xi!h'xi~O!T$YO!h7uO(|4YO)`:TO)q:VO~O)`:TO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:TO)a$OO~P#4YO)`:TO)q:YO~P)GyO]&eO!V7tO!T!yi!h!yi#v!yi(|!yi)`!yi)q!yi[!yi~O!W:^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:^O)Z:`O~P$&OO!W:^O~P!(}O]&eO!V7tO!T(fa!h(fa(|(fa)`(fa)q(fa~O[:bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:bO~O[:gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:gO~O]&eO!V3PO!h%Oy)`%Oy[%Oy~O)`:hO~O)`:iO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:iO)a$OO~P#4YO!T$YO!h7uO(|4YO)`:iO)q:lO~O]&eO!V7tO!T!yq!h!yq#v!yq(|!yq)`!yq)q!yq[!yq~O!W:nO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:nO~P!(}O[:pO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:pO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:rO)a$OO~P#4YO)`:rO~O]&eO!V7tO!T!yy!h!yy#v!yy(|!yy)`!yy)q!yy[!yy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:vO)a$OO~P#4YO)`:vO~O]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(|$]X(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX~O]%WXmnXqoXq%WX!ToX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX[%WXQ%WX!d%WX~O)`%WX!W%WX(|%WX!U%WX~P+HoO]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX[oX[%WX!hoX)aoX~O)`oX)qoX~P+KPO]%WXmnXqoXq%WX!V%WX!h%WXQ%WX!d%WX[%WX~O!T%WX#v%WX)`%WX)q%WX(|%WX~P+MjOQoXQ%WX!ToX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!doX!d%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX~P+KPO]oX]%WXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX~O!ToX(|oX)`oX)qoX~P,!bOmnXqoX!h%WX)`%WX~OeoX!VoX)`%WX~P,!bOe)tO%Y)uO)P:yO~Oe)tO%Y)uO)P;OO~Oe)tO%Y)uO)P:zO~Oe$TO%Y*YO'[$VO'_$WO)P:yO~Oe$TO%Y*YO'[$VO'_$WO)P:{O~Oe$TO%Y*YO'[$VO'_$WO)P:}O~O[jX]jXsjXtjXujXvjXwjXxjXyjXzjX!VjX&rjX&sjX)ZjX)]jX)^jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX~P#1xO]ZXmhXqZXqjX!VZX!hZX)`ZX)qZX~O!TZX#vZX(|ZX~P,({OmhXqjX!hZX)WjX)`ZX)qjX~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX[ZX[jX!hjX)ajX)qjX~O)`ZX~P,*YO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!hjX&rjX&sjX({ZX(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)aZX)ajX)qZX~OQZXQjX!dZX!djX~P,,sO]jXejXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX~P#1xO[ZX[jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX)qjX~P,,sO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX)`jX~O!TjX(|jX)qjX~P,2uOejX!VjX~P,2uOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PBXOe$TO%Y*YO)P:yO~Oe$TO%Y*YO)P:zO~Oe$TO%Y*YO)P;PO~Oe$TO%Y*YO)P;QO~O]%jOe!POm%dOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!{!dO!|%TO%v$oO(x$zO)Z;kO)];lO)^;lO~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x$zO)Z;kO)];lO)^;lO~Oe$TO%Y$UO)P:zO~Oe$TO%Y$UO)P;OO~Om;TO~Om;SO~O]dXmhXqjX!TdX~Oe)tO%Y*YO)P:yO~Oe)tO%Y*YO)P:zO~Oe)tO%Y*YO)P:{O~Oe)tO%Y*YO)P:|O~Oe)tO%Y*YO)P:}O~Oe)tO%Y*YO)P;PO~Oe)tO%Y*YO)P;QO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P,8VO])TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)q)TX~Om;SO!T)TX(|)TX)`)TX~P,<UO]&wXmnXqoX!T&wX~Oe4uO%Y*YO)P<OO~Om;fO)Z<SO)]5kO)^5kO~P(FnOe!POm%dO!{!dO%v$oO(x$zO~O]1[O!V1YO)Z1SO)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P,?QO)Z;dO~Om;rO~Om;sO~Om;tO~Om;vO~Om;wO~Om;xO~Om;vO!T$YOQ)TX!d)TX!h)TX)a)TX[)TX)q)TX~P$GhOm;tO!T$YO~P$GhOm;rO!g$[O)q$[O~Om;tO!g$[O)q$[O~Om;vO!g$[O)q$[O~Om;sO[)TX!h)TX)a)TX)q)TX~P$GhOe/fO%Y*YO)P<OO~Om<PO~O)Z<dO~OV'e'h'i'g(v)c!R(xS(q%Z!Y!['je%[!i'R!f]'f*c'k(}!^!_'l'm'l~",
+  goto: "%8g*cPPPPP*d*qP*tPP.jPP5P8Q8Q;[P;[>fP?P?c?wFpMq!&v!-_P!4Y!4}!5rP!6^PPPPPPPP!6wP!8aP!9r!;[P!;bPPPPPP!;eP!;ePP!;ePP!;qPPPPPP!=s!AZP!A^PP!Az!BoPPPPP!BsP?S!DUPP?S!F]!H^!Hl!JR!KrP!K}P!L^!L^# n#$}#&e#)q#,{!H^#-VPP!H^#-^#-d#-V#-V#-gP#-k#.Y#.Y#.Y#.Y!KrP#.s#/U#1kP#2PP#3lP#3p#3x#4m#4x#7W#7`#7`#3pP#3pP#7g#7mP#7wPP#8d#9R#9s#8dP#:e#:qP#8dP#8dPP#8d#8dP#8dP#8dP#8dP#8dP#8dP#8dP#:t#7w#;bP#;wP#<^#<^#<^#<^#<k#3pP#=R#BO#BmPPPPPPPP#CeP#CsP#CsP#DP#G^#;mPP#Cm#GpP#HT#H`#Hf#Hf#Cm#I[P#3p#3p#3p#3p#3pP!L^#Iv#I}#I}#I}#JR# h#J]# h#Ja!Hl!Hl!Hl#Jd#N|!Hl?S?S?S$%u!Bo!Bo!Bo!Bo!Bo!Bo!6w!6w!6w$&YP$'u$(T!6w$(ZPP!6w$*i$*l#C[$*o;[8Q$-u$/p$1a$3P8QPP8Q$4s8QP8Q8QP8QP$7y8QP8QPP8Q$8VPPPPPPPPP*qP$;_$;e$;k$>S$@Y$@`$@v$AQ$A]$Al$Ar$CQ$DP$DW$D_$De$Dm$Dw$D}$EY$E`$Ei$Eq$E|$FS$F^$Fd$Fn$Ft$F{$G[$Gb$GhP$Gn$Gv$G}$H]$Iy$JP$JV$J^$JjPPPPPPPPPPPP$Jp$JtPPPPP%#v$*i%#y%'R%)ZPP%)h%)kPPPPPPPPPP%)w%*z%+Q%+U%,{%.Y%.{%/S%1c%1iPPP%1s%2O%2R%2X%3`%3c%3m%3w%3{%5P%5r%5x#CeP%6c%6i%6y%6|%7^%7j%7n%7t%7z$*i$*l$*l%7}%8QP%8a%8dQ#dPa(s#b(p(q(r(t/]/_4rR#dP'`mO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pU%qm%r7[Q&o!`Q(p#^d0X*S0U0V0W0Z5X5Y5Z5^8[R7[3_b}Oaewx{!g&U*v&v$k[!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}1T1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pS%bf0p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS%sm!YS&w!h#PS'^!t'aQ'j!yQ'k!zQ(p#aQ(q#^Q(r#_Q*}%mQ,]&nQ,b&pQ-k'iQ-r'tS.y(^4cQ/n)lQ0m*rQ2Y,aQ2a,hQ2t-UQ3Y-lQ4l/TQ4p/^Q5p1VQ6f2]Q7X3ZQ8k6eQ9o8UR;e1Y$|#iS!]${%S%V%]&l&m'S'Z']'d'f(d(h(k(|(})W)X)Y)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:sQ&r!dQ(j#ZQ(x#cQ)o$V[*x%g*]0s2h2o3VQ,c&qQ/V(iQ/](qQ/c(yS/q)n/WQ0z+VS4{/r/sR8Y4|'a![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p'a!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ)T#mS+V%{0{Q/z)xk4X.n3}4R4U4V7m7o7p7r7u9c9d:]Q)V#mk4W.n3}4R4U4V7m7o7p7r7u9c9d:]l)U#m.n3}4R4U4V7m7o7p7r7u9c9d:]T+V%{0{[UOwx!g&U*vW$b[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.v&|<Vaf{|!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%O%P%U%_%j%o&S&Y&d&{'O'Q'l'm'x'|(c(l)q)w*e*g*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0e0p1R1T1Y1i1j1t1x2S2k2q2r3P4Y4]4b4k5d5k5o5{6i6m6p6q6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p;j<SQ<W1[d<X&z'R'e,|-d-e-h2n3U3XW<Y&h*{2U3s^<Z!t'a'i,a-U2]6eQ<[#OT<g%{0{[VOwx!g&U*vW$c[e$g(eQ$r.|!j$s_!f!u!}#V#Z$U$V$n%W&W&[&e&o'b(j)o)u+a+f+y,^,p-P-X-v.k1]1a1n1s1u2v4O5t8e&^$|af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.mQ'u#O|(P#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fl)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S-u'w.OQ3b-{U;}(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<S^<Z!t'a'i,a-U2]6eW<]&h*{2U3sd<^&z'R'e,|-d-e-h2n3U3XQ<e1[T<g%{0{!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!v$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$S%ngnp|#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dQ'_!tz(R#R#S#T#U(Q(S(X(a,O._.`.f.g.x3f3g3h3z6X6Z7ff-b'c-[-^-a2z2{2}3Q6{6|8zQ1`+fQ1c+gQ2s-OQ3c-{Q4f.|Q5v1bR8a5w!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!x$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+f+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$U%ngnp|!t#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d|(R#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fQ3c-{R4f.|[WOwx!g&U*vW$d[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<SQ<W1[^<Z!t'a'i,a-U2]6eQ<[#O&^<_af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pd<`&z'R'e,|-d-e-h2n3U3XW<a&h*{2U3sT<g%{0{p$RT$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)r$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<Pp$ST$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)s$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<P^&g}!O$k$l%b%l;ed&k!U$v%R%n'_(R1`1c3c4fV/i)T)U4XS%[e$gQ,Y&hQ/S(eQ2w-XQ6T1uQ6a2UQ6w2vR9r8e#}!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8e#[^O[_`wx!f!g!}#O$U$f$n$u$w&U&W&[&e&o&t&z'R'e'w(T)u*b*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4O_(X#R#S#T+g3f3g3h#}ZO[wx!g!k#R#S#T%o&U&W&[&e&o&y&z&{'O'Q'R'_'e'w'{(Q(S(T(X*v*{+a+g,^,m,p,v-W-d-e-h-v-{.O.R.f.k.t.x1[1]1n2k2s3U3X3f3g3h3s6m6t8q9v9z:b:g:pQ$_YR0]*TR*V$_e0X*S0U0V0W0Z5X5Y5Z5^8[$f#{S%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)_)`)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:se0X*S0U0V0W0Z5X5Y5Z5^8['`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pe0X*S0U0V0W0Z5X5Y5Z5^8[R5_0]^(W#R#S#T+g3f3g3hY.d(Q(U(X(Y7_U3u.b.e.xS7c3v4aR9m7}^(V#R#S#T+g3f3g3h[.c(Q(U(W(X(Y7_W3t.b.d.e.xU7b3u3v4aS9U7c7}R:a9mT.r(T.td]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OQ%vnT1},S2O!jbOaenpwx{|!g#O%O%P%U%j%y&U'w'x(T*e*g*v-w.O.m.t.v0e1R1[2r5k6q;j<Sf-_'c-[-^-a2z2{2}3Q6{6|8zj4S.n3}4R4U4V7m7o7p7r7u9c9d:]r<Ug$i%f%k&u*_*y,q,{-f2g;b;c;d;y;{<Qi<h+b1S1W;k;l;z;|<R<T<b<c<d!O&`y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<Tz&cz%Q%Y%g&f'v*]*d,g.P0c0d0s1U2h2o3V5a5l6v8sS(O#Q.`n+q&Z*l+k+r+u-q/p0g1Z1f5O5b5j6P8cQ2`,f^3O-`2|3S6z7R8y9}e7s4T7i7q7y7z9`9b9j:[:mS+c&W1]Y+s&[&e*{1[3sR5}1n#w!POaegnpwx{|!g#O$i%O%P%U%f%j%k%y&U&u'w'x(T*_*e*g*v*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d`oOwx!g&U'w*v.O#U!Paeg{|#O$i%O%P%U%f%j%k&u'x*_*e*g*y+b,q,{-f0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dU%xnp-wQ+S%yS.l(T.tT4Q.m.vW+w&`+q+x1kV,P&c,Q7sQ+}&bU,P&c,Q7sQ.O'wT.Z'|.]'`![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'W!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pW1z,O.`6X6ZR2m,x!WjO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pY%Xe$g(e1x3sQ'U!nS)O#k5dQ,r&zQ,}'RS.V'|.]Q2j,sQ6u2qQ7W3XQ8r6pR9w8o'W![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'ayO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,O,U,W,s,v,|-d-e-h-n.W.X.].`/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6X6Z6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ&byS'w#O-|R1d+hS+c&W1]R5x1dQ1X+bR5q1WR1X+bT+c&W1]z&^%Z&X&[&]'n)m*i*k+b+j/u0f1R1S1W1[1r5k6Q<S<TQ&_yR1v+}!P&^y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<TQ+z&`S,R&c7sS1l+q+xQ1|,QR5|1k!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pS%|o.lS&Qq-yQ&ayQ&s!eQ'h!yQ*u%gU+Q%x%}4QS+U%z&PQ+v&_Q,_&oS,`&p'jQ,w&}S0a*],gS0w+R+SQ0y+TQ1w+}S2[,b-mQ5`0cQ5e0xQ6V1vQ6d2ZQ6g2`Q7x4TQ9^7iR:Z9`[uOwx!g&U*vQ,_&oQ-}'wQ3d-{R3i.OxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eS%|o.lS&Qq-yQ*u%gU+Q%x%}4QS+U%z&PS0a*],gS0w+R+SQ0y+TQ5`0cQ5e0xQ7x4TQ9^7iR:Z9`T,d&s,e]uOwx!g&U*v[uOwx!g&U*vQ,_&oQ,s&zQ,|'RW-g'e-d-h3UQ-}'wQ3d-{Q3i.OR7V3X[%hg$i,q,{-f2gR0t*y^$ZV!U$c$|%R<]<^Q'U!nS)e$P*{S){$Y*vQ*O$[Y*x%g*]0s2o3VQ/V(iS/q)n/WS0i*m4kS0r*w6iQ0z+VQ4[.nQ4x/kS4{/r/sS5Q/v5dQ5V/}Q6j2hU7k3}4T4]Q8Y4|Q8u6rY9[7i7l7m7v7wQ9|8wW:U9Y9]9`9aQ:e9yU:k:V:X:YR:t:lS){$Y*vT5Q/v5dZ)y$Y)z*v/v5dQ&y!hR'{#PS,l&x'yQ2d,jR6h2cxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pV$j['O-e!XkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:p!WhO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR'Y!q!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR,s&zQ&{!iQ&}!jQ'Q!lR,v&|R,t&zxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pX-g'e-d-h3U[uOwx!g&U*vQ-P'RQ-}'wS.r(T.tR3i.O[uOwx!g&U*vQ-P'RW-g'e-d-h3UT.r(T.tg-b'c-[-^-a2z2{2}3Q6{6|8zylOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pb!OOaewx{!g&U*v&|$l[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS'^!t'aQ-k'iQ2Y,aQ2t-UQ6f2]R8k6ej$TT$a%d%t;U;V;W;f;g;h;i;m;ni)t$X*Z;R;S;T;r;s;t;u;v;w;xj$TT$a%d%t;U;V;W;f;g;h;i;m;nh)t$X*Z;R;S;T;r;s;t;u;v;w;xS/f)Q<fV4u/g/h<P[uOwx!g&U*vQ-}'wR3i.O[uOwx!g&U*vT.r(T.t'`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pR7]3_[uOwx!g&U*vQ-}'wS.r(T.tR3i.O[pOwx!g&U*vQ%ynS-w'w.OT.m(T.tS%}o.lS+R%x4QR0x+SQ+W%{R5g0{S%|o.lS&Qq-yU+Q%x%}4QS+U%z&PS0w+R+SQ0y+TQ5e0xQ7x4TQ9^7iR:Z9``qOwx!g&U(T*v.tS%zn-wU&Pp.m.vQ+T%yT-y'w.OS'}#Q.`R.a(OT.Y'|.]S.Z'|.]Q9S7`R:R9TT6X1y8iR6Z1y#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&}![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&|![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pk4W.n3}4R4U4V7m7o7p7r7u9c9d:]Q4[.nS7k3}4TU9[7i7m7vS:U9Y9`R:k:X#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR4g.|Q(`#US.}(_(aS4h/O/PR8R4iQ.z(^R8P4c#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8ep$y`$f$u%Z&t'c(b(i)n*i-[/s1r5u6Q8`q)S#m%{.n0{3}4R4U4V7m7o7p7r7u9c9d:]R,Z&hR6b2U'X!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$q#tS%V%]'S'Z']'d'f(d(h(k(|(})W)X)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$]#uS%V%]'S'Z']'d'f(k(|(})W)[)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$Z#vS%V%]'S'Z']'d'f(k(|(})W)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$c#yS%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s'X![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ/W(iQ/r)nQ4|/sR9n8T']![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ(n#]R/Y(nQ#fQR(z#fU%Oa;j<Sb%We$g&h(e-X1u2U2v8eQ'b!u!Q*c%O%W'b*e*k+m,U0e0f1j2z6{7O7o8z9c9g:];b;y;z<Q<R<bS*e%P%UQ*k%ZS+m&Y1YQ,U&dQ0e*gQ0f*iQ1j+pQ2z-^S6{2{2}Q7O3PQ7o4RQ8z6|S9c7p7rQ9g7tQ:]9dQ;b%fS;y;c;dS;z<c<dQ<Q;{Q<R;|T<b1S;k[[Owx!g&U*vl$e['O(Q+a,^,m,p-W-e-v.R.f.k.xl'O!k%o&{'Q,v2k6m6t8q9v9z:b:g:p^(Q#R#S#T+g3f3g3h`+a&W&[&e*{1[1]1n3sS,^&o-{Q,m&yU,p&z'R3XS-W'_2sW-e'e-d-h3US-v'w.OQ.R'{Q.f(SS.k(T.tR.x(XQ*R$^R0Q*RQ0Z*SQ5X0UQ5Y0VQ5Z0WY5[0Z5X5Y5Z8[R8[5^Q*U$_S0^*U0_R0_*VS.g(S.fS3x.g7fR7f3zQ3{.hS7d3y3|U7h3{7d9VR9V7eQ.t(TR4^.t!|_O[wx!f!g!}#O$U$n&U&W&[&e&o&z'R'e'w(T)u*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4OU$t_$w*bU$w`$f&tR*b$uU%Pa;j<Sd*f%P*g2{6|7p9d;c;{;|<cQ*g%UQ2{-^Q6|2}Q7p4RQ9d7rQ;c%fQ;{;dQ;|<dT<c1S;kS,Q&c7sR1{,QS*o%]/xR0k*oQ1^+dR5s1^U+j&X1S<SR1e+jQ+x&`Q1k+qT1q+x1kQ8f6TR9s8fQwOS&Tw&UT&Ux*vQ,e&sR2_,eW)z$Y*v/v5dR/|)zU/w)v){0oR5R/w[*z%g%h*]2h2o3VR0u*zQ,i&wR2b,iQ-h'eQ3U-dT3W-h3UQ3R-`R7S3RQ-m'jQ2Z,bT3[-m2ZQ-V'^R2u-VS%rm7[R+P%rdnOwx!g&U'w(T*v.O.tR%wnQ0|+WR5h0|Q.]'|R3p.]Q2O,SR6[2OU*s%b*};eR0n*sS1o+s0vR6O1oQ7v4TQ9Y7iU9k7v9Y:XR:X9`$O!SO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v.|1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR&i!SQ4d.zR8Q4dQ2V,ZR6c2VS/l)d)eR4y/l^(t#b(p(q(r/]/_4rR/`(tQ8V4pR9p8VT)f$P*{!USO[wx!g!k%o&U&{'O'Q'e,v-d-e-h2k3U6m6t8q9v9z:b:g:pj${a{$m%_+o,W1i2S5{7Q8}9i:`Y%Ve$g(e1x3sY%]f$h(l)q*qQ&l!WQ&m!XQ'S!nQ'Z!rQ']!sQ'd!vQ'f!xQ(d#XQ(h#YS(k#[+_Q(|#hQ(}#kQ)W#nQ)X#sQ)Y#tQ)Z#uQ)[#vQ)]#wQ)^#xQ)_#yQ)`#zQ)a#{Q)b#|Q)c#}S)d$P*{Q)p$WQ)v$YQ)}$[Q+^&SS+l&Y1YQ,T&dQ,X&hQ,o&zQ,z'RQ-o'lQ-p'mS.T'|.]Q/Q(cS/x)w0pS0h*m4kQ0j*nQ0o*vQ0q*wQ1P+]S1h+m+pQ2R,UQ2i,sS2p,|7VQ3]-nQ3m.WQ3n.XQ4m/UQ4n/XQ4t/dQ4w/kQ4}/tQ5P/vQ5T/{Q5U/}Q5n1TQ5z1jQ6R1tQ6`2US6o2n9OQ6s2qQ6}3PQ7U3XQ7{4YQ7|4]Q8O4bQ8^5dQ8_5oQ8m6iQ8p6pQ8t6rQ8|7OS9_7l7wQ9f7tQ9u8oQ9{8wS:W9]9aQ:_9gQ:d9yS:j:V:YR:s:lR,[&hd]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4O#r$}ae!u$g%O%P%U%W%Z%f&Y&d&h'b(e*e*g*i*k+m+p,U-X-^0e0f1Y1j1u2U2v2z2{2}3P4R6{6|7O7o7p7r7t8e8z9c9d9g:];b;c;d;j;k;y;z;{;|<Q<R<b<c<dQ%vnS+i&X+jW+w&`+q+x1kU,P&c,Q7sQ1s+yT5m1S<S``Owx!g&U'w*v.OS$f[-vQ$u_b%Ze$g&h(e-X1u2U2v8e!h&t!f!}#O$U$n&W&[&e&o&z'R'e(T)u*{+a,^,p,|-P-d-e-h-{.k.t.v1[1]1n2n3U3X3s4OQ'c!uS(b#V+fQ(i#ZS)n$V(jQ*i%WQ-['bQ/s)oQ1r+yQ5u1aQ6Q1sR8`5tS(Z#R3gS([#S3hV(]#T+g3fR$`Ye0Y*S0U0V0W0Z5X5Y5Z5^8[W(U#R#S#T+gQ(_#US.b(Q(XS.h(S.fQ/P(aW1z,O.`6X6ZQ3e-{Q3r._Q3y.gQ4a.xU7_3f3g3hQ7g3zR9W7fQ.i(SR3w.fT.s(T.tdgOwx!g&U&o'w*v-{.OU$i[,^-vQ&u!fQ'n!}Q'x#OQ)m$UQ*_$n`+b&W&[&e*{1[1]1n3sQ,q&zQ,{'RY-f'e-d-h3U3XS.n(T.tQ/u)uQ1R+aS2g,p-eS2r,|-PS3}.k.vQ6q2nR7m4Od]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OR%vnQ4T.nQ7i3}Q7q4RQ7y4UQ7z4VQ9`7mU9b7o7p7rQ9j7uS:[9c9dR:m:]Z+t&[&e*{1[3spzOnpwx!g%y&U'w(T*v-w.O.m.t.v[%Qa%f1S;j;k<SU%Ye%j1[Q%gg^&f{|%k1W5k;l<TQ'v#OQ*]$ib*d%O%P%U;b;c;d<b<c<dQ,g&uQ.P'xQ0c*_[0d*e*g;y;z;{;|Q0s*yQ1U+bQ2h,qQ2o,{S3V-f2gU5a0e<Q<RQ5l1RQ6v2rR8s6qQ,S&cR9e7sS1y,O.`Q8h6XR8i6Z[%`f$h(l)q)w0pR0l*qR+e&WQ+d&WR5r1]S&Zy+}Q*l%ZU+k&X1S<SS+r&[1[W+u&]1W5k<TQ-q'nQ/p)mS0g*i*kQ1Z+bQ1f+jQ5O/uQ5b0fQ5j1RQ6P1rR8c6QR6U1uYvOwx&U*vR&v!gW%ig,q,{-fT*^$i2gT)|$Y*v[uOwx!g&U*vQ'P!kQ+O%oQ,u&{Q,y'QQ2l,vQ6l2kQ8n6mQ8v6tQ9x8qQ:c9vQ:f9zQ:o:bQ:q:gR:u:pxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eX-g'e-d-h3UQ-c'cR2y-[S-`'c-[Q2|-^Q3S-aU6z2z2{2}Q7R3QS8y6{6|R9}8zQ'`!tR-Z'a[rOwx!g&U*vS-x'w.OT.o(T.tR+X%{[sOwx!g&U*vS-z'w.OT.p(T.t[tOwx!g&U*vT.q(T.tT.['|.]X%cf%m0p1YQ/O(_R4i/PR.{(^R(g#XQ(w#bU/[(p(q(rS4o/]/_R8X4rR/_(rR4q/^",
+  nodeNames: "⚠ RawString > MacroName LineComment BlockComment PreprocDirective #include String EscapeSequence SystemLibString Identifier ) ( ArgumentList ConditionalExpression AssignmentExpression CallExpression PrimitiveType FieldExpression FieldIdentifier DestructorName TemplateMethod ScopedFieldIdentifier NamespaceIdentifier TemplateType TypeIdentifier ScopedTypeIdentifier ScopedNamespaceIdentifier :: NamespaceIdentifier TypeIdentifier TemplateArgumentList < TypeDescriptor const volatile restrict _Atomic mutable constexpr constinit consteval StructSpecifier struct MsDeclspecModifier __declspec Attribute AttributeName Identifier AttributeArgs { } [ ] UpdateOp ArithOp ArithOp ArithOp LogicOp BitOp BitOp BitOp CompareOp CompareOp CompareOp > CompareOp BitOp UpdateOp , Number CharLiteral AttributeArgs VirtualSpecifier BaseClassClause Access virtual FieldDeclarationList FieldDeclaration extern static register inline thread_local AttributeSpecifier __attribute__ PointerDeclarator MsBasedModifier __based MsPointerModifier FunctionDeclarator ParameterList ParameterDeclaration PointerDeclarator FunctionDeclarator Noexcept noexcept RequiresClause requires True False ParenthesizedExpression CommaExpression LambdaExpression LambdaCaptureSpecifier TemplateParameterList OptionalParameterDeclaration TypeParameterDeclaration typename class VariadicParameterDeclaration VariadicDeclarator ReferenceDeclarator OptionalTypeParameterDeclaration VariadicTypeParameterDeclaration TemplateTemplateParameterDeclaration template AbstractFunctionDeclarator AbstractPointerDeclarator AbstractArrayDeclarator AbstractParenthesizedDeclarator AbstractReferenceDeclarator ThrowSpecifier throw TrailingReturnType CompoundStatement FunctionDefinition MsCallModifier TryStatement try CatchClause catch LinkageSpecification Declaration InitDeclarator InitializerList InitializerPair SubscriptDesignator FieldDesignator ExportDeclaration export ImportDeclaration import ModuleName PartitionName HeaderName CaseStatement case default LabeledStatement StatementIdentifier ExpressionStatement IfStatement if ConditionClause Declaration else SwitchStatement switch DoStatement do while WhileStatement ForStatement for ReturnStatement return BreakStatement break ContinueStatement continue GotoStatement goto CoReturnStatement co_return CoYieldStatement co_yield AttributeStatement ForRangeLoop AliasDeclaration using TypeDefinition typedef PointerDeclarator FunctionDeclarator ArrayDeclarator ParenthesizedDeclarator ThrowStatement NamespaceDefinition namespace ScopedIdentifier Identifier OperatorName operator ArithOp BitOp CompareOp LogicOp new delete co_await ConceptDefinition concept UsingDeclaration enum StaticAssertDeclaration static_assert ConcatenatedString TemplateDeclaration FriendDeclaration friend union FunctionDefinition ExplicitFunctionSpecifier explicit FieldInitializerList FieldInitializer DefaultMethodClause DeleteMethodClause FunctionDefinition OperatorCast operator TemplateInstantiation FunctionDefinition FunctionDefinition Declaration ModuleDeclaration module RequiresExpression RequirementList SimpleRequirement TypeRequirement CompoundRequirement ReturnTypeRequirement ConstraintConjuction LogicOp ConstraintDisjunction LogicOp ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator TemplateFunction OperatorName StructuredBindingDeclarator ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator BitfieldClause FunctionDefinition FunctionDefinition Declaration FunctionDefinition Declaration AccessSpecifier UnionSpecifier ClassSpecifier EnumSpecifier SizedTypeSpecifier TypeSize EnumeratorList Enumerator DependentType Decltype decltype auto PlaceholderTypeSpecifier ParameterPackExpansion ParameterPackExpansion FieldIdentifier PointerExpression SubscriptExpression BinaryExpression ArithOp LogicOp LogicOp BitOp UnaryExpression LogicOp BitOp UpdateExpression CastExpression SizeofExpression sizeof CoAwaitExpression CompoundLiteralExpression NULL NewExpression new NewDeclarator DeleteExpression delete ParameterPackExpansion nullptr this UserDefinedLiteral ParamPack #define PreprocArg #if #ifdef #ifndef #else #endif #elif PreprocDirectiveName Macro Program",
+  maxTerm: 433,
+  nodeProps: [
+    ["group", -35, 1, 8, 11, 15, 16, 17, 19, 71, 72, 100, 101, 102, 104, 191, 208, 229, 242, 243, 270, 271, 272, 277, 280, 281, 282, 284, 285, 286, 287, 290, 292, 293, 294, 295, 296, "Expression", -13, 18, 25, 26, 27, 43, 255, 256, 257, 258, 262, 263, 265, 266, "Type", -19, 126, 129, 147, 150, 152, 153, 158, 160, 163, 164, 166, 168, 170, 172, 174, 176, 178, 179, 188, "Statement"],
+    ["isolate", -4, 4, 5, 8, 10, ""],
+    ["openedBy", 12, "(", 52, "{", 54, "["],
+    ["closedBy", 13, ")", 51, "}", 53, "]"]
+  ],
+  propSources: [cppHighlighting],
+  skippedNodes: [0, 3, 4, 5, 6, 7, 10, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 308, 349, 350],
+  repeatNodeCount: 43,
+  tokenData: "&AbMfR!UOX$eXY/]YZ5gZ]$e]^1g^p$epq/]qr5}rs8Zst:Ttu$euv!AWvw!Cbwx!Eqxy!Flyz!Gmz{!Hn{|!Iw|}!LX}!O!MY!O!P# m!P!Q#8a!Q!R#@T!R![$'k![!]$@f!]!^$Bn!^!_$Co!_!`%C`!`!a%Dg!a!b%HP!b!c$e!c!n%IQ!n!o%Jl!o!w%IQ!w!x%Jl!x!}%IQ!}#O%Mx#O#P& }#P#Q&3[#Q#R&5a#R#S%IQ#S#T$e#T#i%IQ#i#j&6j#j#o%IQ#o#p&8[#p#q&9]#q#r&;o#r#s&<p#s;'S$e;'S;=`/V<%lO$e,j$n[)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,f%kY)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d,U&`W'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U&{TOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,U'_P;=`<%l&Z,U'gZ'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U(_X'f,UOY&ZYZ&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,f)P])d`OY%dYZ&ZZw%dwx&Zxz%dz{)x{!P%d!P!Q)x!Q#O%d#O#P&Z#P;'S%d;'S;=`*g<%lO%d`)}U)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x`*dP;=`<%l)x,f*jP;=`<%l%d,Y*tY(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m,Y+i](wSOY*mYZ&ZZr*mrs&Zsz*mz{,b{!P*m!P!Q,b!Q#O*m#O#P&Z#P;'S*m;'S;=`-P<%lO*mS,gU(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,bS,|P;=`<%l,b,Y-SP;=`<%l*m,j-^_)d`(wSOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{.]{!P$e!P!Q.]!Q#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$ed.dX)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]d/SP;=`<%l.],j/YP;=`<%l$eMf/jb)d`(wS(p<`'f,U*c1pOX$eXY/]YZ0rZ]$e]^1g^p$epq/]qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$e<`0wT(p<`XY0rYZ0r]^0rpq0r#O#P1W<`1ZQYZ0r]^1a<`1dPYZ0rGz1rb)d`(wS(p<`'f,UOX$eXY1gYZ0rZ]$e]^1g^p$epq1gqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$eGf3PZ'f,UOY&ZYZ3rZ]&Z]^4u^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGf3y^(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGf4zX'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZMQ5nT*`1p(p<`XY0rYZ0r]^0rpq0r#O#P1WF`6[^%^#t'QQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`7e[%]#t!a8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eKz8f[)d`(uS(v=j'f,UOY%dZr%drs9[sw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d/[9eY*P#t)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dGz:^h)d`(wS'f,UOX$eXY:TZp$epq:Tqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!};x!}#O$e#O#P'b#P#T$e#T#W;x#W#X=`#X#YFz#Y#];x#]#^!)O#^#o;x#o;'S$e;'S;=`/V<%lO$eGz<Tc)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz=ke)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y>|#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz?Xe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z@j#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz@ue)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^BW#^#o;x#o;'S$e;'S;=`/V<%lO$eGzBce)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#b;x#b#cCt#c#o;x#o;'S$e;'S;=`/V<%lO$eGzDPe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#YEb#Y#o;x#o;'S$e;'S;=`/V<%lO$eGzEoc)d`(wS'e<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzGVg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#aHn#a#b;x#b#c!!n#c#o;x#o;'S$e;'S;=`/V<%lO$eGzHyg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^Jb#^#g;x#g#hMh#h#o;x#o;'S$e;'S;=`/V<%lO$eGzJme)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#ZLO#Z#o;x#o;'S$e;'S;=`/V<%lO$eGzL]c)d`(wS'f,U'l<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzMse)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y! U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz! cc)d`(wS'j<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!!ye)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!$[#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!$ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^!%x#^#o;x#o;'S$e;'S;=`/V<%lO$eGz!&Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!'f#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!'sc)d`(wS'f,U'k<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!)Zg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!*r#Z#b;x#b#c!7l#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!+Pg)d`(wS'g<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!,h#X#b;x#b#c!1[#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!,se)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!.U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!.ae)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!/r#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!0Pc)d`(wS'h<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!1ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!2x#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!3Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!4f#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!4qe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!6S#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!6ac)d`(wS'i<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!7we)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#V;x#V#W!9Y#W#o;x#o;'S$e;'S;=`/V<%lO$eGz!9ee)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#a!:v#a#o;x#o;'S$e;'S;=`/V<%lO$eGz!;Re)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#i;x#i#j!<d#j#o;x#o;'S$e;'S;=`/V<%lO$eGz!<oe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!>Q#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!>]e)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!?n#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!?{c)d`(wSV<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eF`!Ae^)d`(wS%Z#t![8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Bl[!g:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Co_)^8O)d`(wS%[#t'f,UOY$eZr$ers%dsv$evw!Dnwx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!D{[)]8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCb!E|Y)bW(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mLS!Fw[)d`(wS]Kn'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^!Gx[[r)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!H{^)Z8O)d`(wS%Z#t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!JU`)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|!KW|!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Kc[)d`!X:t(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr!Ld[!h8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Mga)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx}$e}!O!KW!O!P$e!P!Q-V!Q!_$e!_!`!Ba!`!a!Nl!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Nw[)O:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr# x^)d`(wS'f,U(}8OOY$eZr$ers%dsw$ewx*mx!O$e!O!P#!t!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#!}])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P##v!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#$R[)a8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj#%So)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#'Tx!P$e!P!Q-V!Q![#$w![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY#'[Z(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#'}![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#(Wo(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#'Tx!P*m!P!Q+d!Q![#'}![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#*bm(wS!i8O'f,UOY*mZr*mrs&Zs{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#,d_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#-c![!c*m!c!i#-c!i#O*m#O#P'b#P#T*m#T#Z#-c#Z;'S*m;'S;=`-P<%lO*mCY#-lk(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#,]x!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#/jf(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q!h*m!h!i#/a!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#Y*m#Y#Z#/a#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#1Zo)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#3ea)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#4j![!c$e!c!i#4j!i#O$e#O#P'b#P#T$e#T#Z#4j#Z;'S$e;'S;=`/V<%lO$eCj#4uk)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#,]x!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#6uh)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!h$e!h!i#6j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#Y$e#Y#Z#6j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eMf#8la)d`(wS%Z#t![8OOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{#9q{!P$e!P!Q#:g!Q!_$e!_!`!Ba!`#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$eMf#9zX)d`(wS(qMQOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]Mf#:pY)d`(wSSMQOY#:gZr#:grs#;`sw#:gwx#?Wx#O#:g#O#P#<h#P;'S#:g;'S;=`#?}<%lO#:gMb#;gW)d`SMQOY#;`Zw#;`wx#<Px#O#;`#O#P#<h#P;'S#;`;'S;=`#?Q<%lO#;`MQ#<UUSMQOY#<PZ#O#<P#O#P#<h#P;'S#<P;'S;=`#>z<%lO#<PMQ#<mUSMQOY#<PZ#O#<P#O#P#=P#P;'S#<P;'S;=`#>z<%lO#<PMQ#=UYSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c#f#<P#f#g#=t#g;'S#<P;'S;=`#>z<%lO#<PMQ#=yUSMQOY#<PZ#O#<P#O#P#>]#P;'S#<P;'S;=`#>z<%lO#<PMQ#>bWSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c;'S#<P;'S;=`#>z<%lO#<PMQ#>}P;=`<%l#<PMb#?TP;=`<%l#;`MU#?_W(wSSMQOY#?WZr#?Wrs#<Ps#O#?W#O#P#<h#P;'S#?W;'S;=`#?w<%lO#?WMU#?zP;=`<%l#?WMf#@QP;=`<%l#:gCj#@`t)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$)z#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$<_#m;'S$e;'S;=`/V<%lO$eCY#BwZ(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#Cj![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#Csp(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Bpx!O*m!O!P#Ew!P!Q+d!Q![#Cj![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#FQo(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#H[q(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#Jj_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!i#HR!i#O*m#O#P'b#P#T*m#T#Z#HR#Z;'S*m;'S;=`-P<%lO*mCY#Kru(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#Nbq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$!tq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$%Wu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$'vp)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$*T_)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$,U!R![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$+]])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$,at)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$.q#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eCj$.z])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$/|a)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$1^r)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY$3o_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![$4n![!c*m!c!i$4n!i#O*m#O#P'b#P#T*m#T#Z$4n#Z;'S*m;'S;=`-P<%lO*mCY$4wr(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx!O*m!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY$7[u(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx{*m{|#,]|}*m}!O#,]!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj$9zu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx{$e{|#3[|}$e}!O#3[!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$<hc)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$=s!R![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$>Ov)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#U$1R#U#V$1R#V#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eGz$@q^(|9b)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$e![!]$Am!]#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eFh$Ax[m:|)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$By[)`8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eM^$C|aq8O%]#t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!^$ER!^!_%=a!_!`%?z!`!a%B_!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER3h$E[_)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER!b$F^TO!`$FZ!`!a$Fm!a;'S$FZ;'S;=`$Fr<%lO$FZ!b$FrO$W!b!b$FuP;=`<%l$FZ3d$GP])d`'f,UOY$FxYZ$FZZw$Fxwx$Gxx!P$Fx!P!Q%0n!Q!`$Fx!`!a%3]!a#O$Fx#O#P%.w#P;'S$Fx;'S;=`%4W<%lO$Fx3S$G}Z'f,UOY$GxYZ$FZZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S$Hs]OY$GxYZ$IlZz$Gxz{$Mo{!P$Gx!P!Q$Mo!Q!`$Gx!`!a%$S!a#O$Gx#O#P%$u#P;'S$Gx;'S;=`%0h<%lO$Gx-h$IqZ'f,UOY$IlYZ$FZZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$JgXOz$Ilz{$FZ{!P$Il!P!Q$FZ!Q!`$Il!`!a$KS!a;'S$Il;'S;=`$Ks<%lO$Il-h$KZW$W!b'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z-h$KvP;=`<%l$Il-h$LO]'f,UOY$IlYZ$IlZ]$Il]^$Lw^!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$L|Z'f,UOY$IlYZ$IlZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il'|$MrXOY$MoYZ$FZZ!`$Mo!`!a$N_!a#O$Mo#O#P$Nf#P;'S$Mo;'S;=`%#|<%lO$Mo'|$NfO$W!bY&j'|$NiUO!`$Mo!`!a$N{!a;'S$Mo;'S;=`%#^;=`<%l% j<%lO$Mo'|% QW$W!bOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j% mWOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j%![OY&j&j%!_RO;'S% j;'S;=`%!h;=`O% j&j%!kXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l% j<%lO% j&j%#ZP;=`<%l% j'|%#aXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Mo<%lO% j'|%$PP;=`<%l$Mo3S%$]W$W!bY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z3S%$z['f,UOY$GxYZ$MoZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%%wY$W!b'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%&lY'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%'_]OY%&gYZ&ZZz%&gz{% j{!P%&g!P!Q% j!Q!`%&g!`!a%(W!a#O%&g#O#P%(w#P;'S%&g;'S;=`%,{<%lO%&g1p%(_WY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z1p%(|Y'f,UOY%&gYZ% jZ!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%)q]'f,UOY%&gYZ&ZZ]%&g]^%*j^!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%*oZ'f,UOY%&gYZ&ZZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%+g['f,UOY%&gYZ%&gZ]%&g]^%*j^!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%,`XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l%&g<%lO% j1p%-OP;=`<%l%&g3S%-W]'f,UOY$GxYZ$IlZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.UZ'f,UOY$GxYZ$IlZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.|^'f,UOY$GxYZ$GxZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%/{XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Gx<%lO% j3S%0kP;=`<%l$Gx3d%0s_)d`OY$FxYZ$IlZw$Fxwx$Gxxz$Fxz{%1r{!P$Fx!P!Q%1r!Q!`$Fx!`!a%3]!a#O$Fx#O#P%$u#P;'S$Fx;'S;=`%4W<%lO$Fx(^%1wZ)d`OY%1rYZ$FZZw%1rwx$Mox!`%1r!`!a%2j!a#O%1r#O#P$Nf#P;'S%1r;'S;=`%3V<%lO%1r(^%2sU$W!bY&j)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x(^%3YP;=`<%l%1r3d%3hY$W!bY&j)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d3d%4ZP;=`<%l$Fx3W%4e](wS'f,UOY%4^YZ$FZZr%4^rs$Gxs!P%4^!P!Q%5^!Q!`%4^!`!a%7{!a#O%4^#O#P%.w#P;'S%4^;'S;=`%8v<%lO%4^3W%5c_(wSOY%4^YZ$IlZr%4^rs$Gxsz%4^z{%6b{!P%4^!P!Q%6b!Q!`%4^!`!a%7{!a#O%4^#O#P%$u#P;'S%4^;'S;=`%8v<%lO%4^(Q%6gZ(wSOY%6bYZ$FZZr%6brs$Mos!`%6b!`!a%7Y!a#O%6b#O#P$Nf#P;'S%6b;'S;=`%7u<%lO%6b(Q%7cU$W!bY&j(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,b(Q%7xP;=`<%l%6b3W%8WY$W!bY&j(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m3W%8yP;=`<%l%4^3h%9Ta)d`(wSOY$ERYZ$IlZr$ERrs$Fxsw$ERwx%4^xz$ERz{%:Y{!P$ER!P!Q%:Y!Q!`$ER!`!a%<W!a#O$ER#O#P%$u#P;'S$ER;'S;=`%=Z<%lO$ER(b%:a])d`(wSOY%:YYZ$FZZr%:Yrs%1rsw%:Ywx%6bx!`%:Y!`!a%;Y!a#O%:Y#O#P$Nf#P;'S%:Y;'S;=`%<Q<%lO%:Y(b%;eX$W!bY&j)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.](b%<TP;=`<%l%:Y3h%<e[$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e3h%=^P;=`<%l$ERM^%=n`)d`(wS%[#t!f8O'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!_$ER!_!`%>p!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%>{_!g:t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%@X_%]#t!b8O)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%AW!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%Ai[%]#t!b8O$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e2U%Bj[Y&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Ck^)q#v)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Dt_%]#t)d`(wS!d8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`%Es!`!a%Fv!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%FQ[%]#t!b8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%GT^)d`(wS%[#t!f8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,l%H[[({Q)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf%Iac)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eMf%J{c)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eIQ%LaY)d`(v=j'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dCY%MYY(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mF`%NT]!V:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!}$e!}#O%N|#O#P'b#P;'S$e;'S;=`/V<%lO$e,l& X[)WQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eGz&!Sb'f,UOY&#[YZ&#{Z]&#[]^&%Q^!P&#[!P!Q&%t!Q![&&Y![!w&#[!w!x&'p!x#O&#[#O#P&/`#P#i&#[#i#j&+h#j#l&#[#l#m&0Y#m;'S&#[;'S;=`&3U<%lO&#[,j&#cWXd'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGz&$U^Xd(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGz&%XXXd'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&%yTXdOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,j&&aXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&&|![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'TXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'u]'f,UOY&ZZ!P&Z!P!Q&x!Q![&(n![!c&Z!c!i&(n!i#O&Z#O#P'b#P#T&Z#T#Z&(n#Z;'S&Z;'S;=`'[<%lO&Z,j&(s]'f,UOY&ZZ!P&Z!P!Q&x!Q![&)l![!c&Z!c!i&)l!i#O&Z#O#P'b#P#T&Z#T#Z&)l#Z;'S&Z;'S;=`'[<%lO&Z,j&)q]'f,UOY&ZZ!P&Z!P!Q&x!Q![&*j![!c&Z!c!i&*j!i#O&Z#O#P'b#P#T&Z#T#Z&*j#Z;'S&Z;'S;=`'[<%lO&Z,j&*o]'f,UOY&ZZ!P&Z!P!Q&x!Q![&+h![!c&Z!c!i&+h!i#O&Z#O#P'b#P#T&Z#T#Z&+h#Z;'S&Z;'S;=`'[<%lO&Z,j&+m]'f,UOY&ZZ!P&Z!P!Q&x!Q![&,f![!c&Z!c!i&,f!i#O&Z#O#P'b#P#T&Z#T#Z&,f#Z;'S&Z;'S;=`'[<%lO&Z,j&,k]'f,UOY&ZZ!P&Z!P!Q&x!Q![&-d![!c&Z!c!i&-d!i#O&Z#O#P'b#P#T&Z#T#Z&-d#Z;'S&Z;'S;=`'[<%lO&Z,j&-i]'f,UOY&ZZ!P&Z!P!Q&x!Q![&.b![!c&Z!c!i&.b!i#O&Z#O#P'b#P#T&Z#T#Z&.b#Z;'S&Z;'S;=`'[<%lO&Z,j&.g]'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![!c&Z!c!i&#[!i#O&Z#O#P'b#P#T&Z#T#Z&#[#Z;'S&Z;'S;=`'[<%lO&Z,j&/gZXd'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&0_]'f,UOY&ZZ!P&Z!P!Q&x!Q![&1W![!c&Z!c!i&1W!i#O&Z#O#P'b#P#T&Z#T#Z&1W#Z;'S&Z;'S;=`'[<%lO&Z,j&1]]'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&2]]Xd'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&3XP;=`<%l&#[Cr&3g]!W7^)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P#Q&4`#Q;'S$e;'S;=`/V<%lO$e-d&4k[)Vx)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&5n^)d`(wS%[#t'f,U!_8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf&6ye)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q!Y%IQ!Y!Z%Jl!Z![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eCj&8g[!T8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&9j`)d`(wS%[#t'f,U!^8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P#p$e#p#q&:l#q;'S$e;'S;=`/V<%lO$eF`&:y[)[8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^&;z[!Ur)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e/j&<}e)d`(wS%[#t'RQ'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&>ie)d`(wS'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&@Vc)d`(wSeY'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![&?z![!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e",
+  tokenizers: [rawString, fallback, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, new LocalTokenGroup("j~RQYZXz{^~^O(s~~aP!P!Qd~iO(t~~", 25, 356)],
+  topRules: { "Program": [0, 307] },
+  dynamicPrecedences: { "17": 1, "65": 1, "87": 1, "94": 1, "119": 1, "184": 1, "187": -10, "240": -10, "241": 1, "244": -1, "246": -10, "247": 1, "262": -1, "267": 2, "268": 2, "306": -10, "371": 3, "425": 1, "426": 3, "427": 1, "428": 1 },
+  specialized: [{ term: 362, get: (value) => spec_identifier2[value] || -1 }, { term: 33, get: (value) => spec_[value] || -1 }, { term: 66, get: (value) => spec_templateArgsEnd[value] || -1 }, { term: 369, get: (value) => spec_scopedIdentifier[value] || -1 }],
+  tokenPrec: 24852
+});
+
+// src/definition-search.ts
+var import_obsidian17 = require("obsidian");
+
+// src/text-validation.ts
+function hasControlCharacter(text) {
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 32) return true;
+  return false;
+}
+
+// src/local-git.ts
+var import_obsidian3 = require("obsidian");
+
+// src/local-state.ts
+var LOCAL_VERSION = 1;
+var prefix = "code-outline:v" + LOCAL_VERSION + ":";
+function readState(storage, key4) {
+  return storage?.getItem(prefix + key4) ?? storage?.getItem("code-outline:" + key4);
+}
+function writeState(storage, key4, data) {
+  storage?.setItem(prefix + key4, data);
+}
+
+// src/reading-state.ts
+var import_obsidian2 = require("obsidian");
+var ids = (value) => Array.isArray(value) ? value.filter((s) => typeof s === "string") : [];
+var pixel = (v) => Number.isFinite(v) ? v : 0;
+function noteScope(app, path) {
+  if (!app || !path) return "";
+  const adapter = app.vault?.adapter;
+  const vault = adapter?.getBasePath?.() ?? app.vault?.getName?.();
+  return JSON.stringify([vault, path]);
+}
+var lastKey = (app) => "reader-vault:" + noteScope(app, "last");
+function lastReading(app) {
+  try {
+    const saved = JSON.parse(readState(window.localStorage, lastKey(app)) || "null");
+    if (typeof saved?.path === "string" && saved.path.endsWith(".md") && typeof saved.id === "string" && /^co-[a-zA-Z0-9-]+$/.test(saved.id) && typeof saved.url === "string") return { path: saved.path, id: saved.id, url: saved.url };
+  } catch {
+  }
+}
+function readingState(app, view) {
+  const path = view.state.field(import_obsidian2.editorInfoField, false)?.file?.path;
+  const key4 = "reader:" + noteScope(app, path) + ":";
+  const storage = () => path ? view.dom.ownerDocument.defaultView?.localStorage : void 0;
+  return {
+    last() {
+      try {
+        return readState(storage(), key4 + "last");
+      } catch {
+        return null;
+      }
+    },
+    load(entry, entries) {
+      try {
+        const s = JSON.parse(readState(storage(), key4 + entry.id) || "null");
+        if (s?.id !== entry.id || s.url !== entry.ref.url) return;
+        const p = s.position;
+        const urls = s.refs && new Map(entries().map((e) => [e.id, e.ref.url]));
+        const matching = (id2) => !urls || urls.has(id2) && urls.get(id2) === s.refs?.[id2];
+        return {
+          ...s,
+          grouped: s.grouped === true,
+          closedGroups: ids(s.closedGroups),
+          listTop: pixel(s.listTop ?? 0),
+          width: pixel(s.width) || 26,
+          collapsed: ids(s.collapsed).filter(matching),
+          details: ids(s.details).filter(matching),
+          top: pixel(s.top),
+          left: pixel(s.left),
+          line: pixel(s.line),
+          offset: pixel(s.offset),
+          position: p && {
+            top: pixel(p.top),
+            left: pixel(p.left),
+            folded: ids(p.folded).filter(matching),
+            before: Math.max(0, Math.floor(pixel(p.before))),
+            after: Math.max(0, Math.floor(pixel(p.after))),
+            contextOpen: p.contextOpen === true
+          }
+        };
+      } catch {
+        return;
+      }
+    },
+    save(s, entries) {
+      try {
+        const hidden = /* @__PURE__ */ new Set([...s.collapsed, ...s.details, ...s.position?.folded || []]);
+        const refs = Object.fromEntries(entries.filter((e) => hidden.has(e.id)).map((e) => [e.id, e.ref.url]));
+        writeState(storage(), key4 + s.id, JSON.stringify({ ...s, refs }));
+        writeState(storage(), key4 + "last", s.id);
+        if (path) writeState(storage(), lastKey(app), JSON.stringify({ path, id: s.id, url: s.url }));
+      } catch {
+      }
+    }
+  };
+}
+function bookmark(code2, active) {
+  const top = code2.getBoundingClientRect().top;
+  const rows = code2.querySelectorAll(".co-preview-row:not([hidden])");
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+    else hi = mid;
+  }
+  const row = rows[lo];
+  return {
+    active,
+    line: Number(row?.dataset.line) || 0,
+    offset: row ? row.getBoundingClientRect().top - top : 0,
+    top: code2.scrollTop,
+    left: code2.scrollLeft
+  };
+}
+function restorePosition(code2, mark) {
+  code2.scrollTop = mark.top;
+  code2.scrollLeft = mark.left;
+  const row = code2.querySelector('.co-preview-row[data-line="' + mark.line + '"]');
+  if (row && !row.hidden && row.offsetHeight)
+    code2.scrollTop += row.getBoundingClientRect().top - code2.getBoundingClientRect().top - mark.offset;
+}
+
+// src/local-git.ts
+function git(root2, args, reason, allowNoMatch = false) {
+  const env = { ...process.env, LC_ALL: "C", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_ALLOW_PROTOCOL: "" };
+  for (const name3 of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) delete env[name3];
+  return new Promise((resolve4, reject) => {
+    require("child_process").execFile("git", ["-C", root2, ...args], { env, encoding: "buffer", timeout: 12e3, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, data) => {
+      if (error && allowNoMatch && error.code === 1) return resolve4("");
+      if (error) return reject(Error(reason + "（请检查 Git 安装、权限和本地对象）"));
+      try {
+        resolve4(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data));
+      } catch {
+        reject(Error("Git 输出不是有效的 UTF-8 文本。"));
+      }
+    });
+  });
+}
+async function githubRemotes(root2) {
+  const remotes = await git(root2, ["remote", "-v"], "无法检查 GitHub 远端");
+  const names = /* @__PURE__ */ new Set();
+  for (const line2 of remotes.split("\n")) {
+    const url = line2.match(/^\S+\s+(\S+) \(fetch\)(?: \[.*\])?$/)?.[1];
+    const name3 = url?.match(/^(?:(?:https?|git):\/\/github\.com\/|git@github\.com:|ssh:\/\/git@(?:github\.com|ssh\.github\.com:443)\/)([\w.-]+\/[\w.-]+?)\/?$/i)?.[1];
+    if (name3) names.add(name3.replace(/\.git$/i, "").toLowerCase());
+  }
+  return names;
+}
+async function verifyRepo(repo, root2) {
+  if (!/^(?:local:)?(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) throw Error("仓库名应为 owner/repo 或 local:团队代号/仓库代号。");
+  if (!require("path").isAbsolute(root2)) throw Error("请填写 Git 工作树根目录的绝对路径。");
+  const fs = require("fs").promises;
+  const top = (await git(root2, ["rev-parse", "--show-toplevel"], "仓库映射失效")).trimEnd();
+  const real = await fs.realpath(root2);
+  if (await fs.realpath(top) !== real) throw Error("映射目录必须是仓库根目录。");
+  if (repo.startsWith("local:")) {
+    const id2 = await git(root2, ["config", "--local", "--get", "codeoutline.id"], "请先设置仓库本机 codeoutline.id");
+    if ("local:" + id2.trim().toLowerCase() !== repo.toLowerCase()) throw Error("内部仓库标识与 codeoutline.id 不符。");
+  } else {
+    if (!(await githubRemotes(root2)).has(repo.toLowerCase())) throw Error("GitHub 远端与 " + repo + " 不匹配。");
+  }
+  return real;
+}
+async function verifiedCommit(ref, map) {
+  const root2 = await verifyRepo(ref.repo, map.root);
+  if (!/^[a-f0-9]{40}$/.test(ref.sha) || ref.path.split("/").some((p) => !p || p === "." || p === ".." || hasControlCharacter(p) || /[\\]/.test(p))) throw Error("提交或源码路径无效。");
+  if ((await git(root2, ["cat-file", "-t", ref.sha], "本地缺少提交 " + ref.sha)).trim() !== "commit") throw Error("指定对象不是提交。");
+  return root2;
+}
+async function gitDefinitionFiles(ref, map, name3, kind = "function") {
+  if (!/^[A-Za-z_]\w*$/.test(name3)) throw Error("函数名无效。");
+  const root2 = await verifiedCommit(ref, map);
+  const rust2 = /\.rs$/i.test(ref.path);
+  const pattern = kind === "type" ? "(^|[^[:alnum:]_])" + name3 + "([^[:alnum:]_]|$)" : rust2 ? "fn[[:space:]]+(r#)?" + name3 + "([^[:alnum:]_]|$)" : "(^|[^[:alnum:]_])" + name3 + "[[:space:]]*(\\(|$)";
+  try {
+    const matches = await git(root2, ["grep", "-I", "-z", "-l", "-E", "-e", pattern, ref.sha, "--", ...rust2 ? ["*.rs"] : ["*.c", "*.h"]], "无法搜索本地提交", true);
+    return matches.split("\0").filter((s) => s.startsWith(ref.sha + ":")).map((s) => s.slice(ref.sha.length + 1));
+  } catch {
+    const tree = await git(root2, ["ls-tree", "-rz", "--name-only", ref.sha], "无法列出本地提交的文件");
+    return tree.split("\0").filter((path) => (rust2 ? /\.rs$/i : /\.[ch]$/i).test(path));
+  }
+}
+async function gitSource(ref, map) {
+  const root2 = await verifiedCommit(ref, map);
+  const data = await git(root2, ["cat-file", "blob", ref.sha + ":" + ref.path], "该提交缺少文件或对象过大：" + ref.path);
+  if (data.includes("\0")) throw Error("不支持二进制源码。");
+  return { root: root2, data };
+}
+function validateRules(rules) {
+  if (!Array.isArray(rules) || !rules.length || rules.length > 128) throw Error("请填写 1 至 128 条 crate 规则。");
+  for (const r of rules) {
+    if (!r || typeof r.source !== "string" || !/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(r.source) || typeof r.crate !== "string" || !/^[\w-]+$/.test(r.crate) || typeof r.dir !== "string" || r.dir !== "" && r.dir.split("/").some((p) => !/^[-\w.]+$/.test(p) || p === "." || p === ".."))
+      throw Error("每行填写来源 owner/repo、crate 名、目标相对目录（根目录填 .）。");
+  }
+}
+function rustRules(repos) {
+  const seen = /* @__PURE__ */ new Set();
+  return Object.entries(repos).flatMap(([repo, map]) => {
+    if (!map.analysis) return [];
+    const { sha, rules } = map.analysis;
+    if (repo.startsWith("local:") || !/^([0-9a-f]{40})$/.test(sha)) throw Error("无效的 Rust 分析版本。");
+    validateRules(rules);
+    return rules.map(({ source, crate, dir }) => {
+      const key4 = source.toLowerCase() + " " + crate;
+      if (seen.has(key4)) throw Error("重复的 Rust 依赖映射：" + key4);
+      seen.add(key4);
+      const sourceRoot = repos[source.toLowerCase()]?.root;
+      return { source, crate, dir, repo, root: map.root, sha, ...sourceRoot ? { sourceRoot } : {} };
+    });
+  });
+}
+async function resolveAnalysis(repo, root2, revision2, text) {
+  if (repo.startsWith("local:") || !/^[\w][\w./-]*$/.test(revision2)) throw Error("请填写 GitHub 仓库的提交、分支或标签。");
+  const rules = text.trim().split(/\r?\n/).filter((s) => s.trim()).map((line2) => {
+    const fields2 = line2.trim().split(/\s+/);
+    if (fields2.length !== 3) throw Error("每条规则需要三个字段，请用空格分隔。");
+    const [source, crate, dir2] = fields2;
+    return { source: source.toLowerCase(), crate, dir: dir2 === "." ? "" : dir2 };
+  });
+  validateRules(rules);
+  const dir = await verifyRepo(repo, root2);
+  const sha = (await git(dir, ["rev-parse", "--verify", "--end-of-options", revision2 + "^{commit}"], "无法解析分析提交")).trim();
+  const analysis = { sha, rules };
+  rustRules({ [repo]: { root: dir, fallback: false, analysis } });
+  for (const rule of rules) {
+    const file2 = (rule.dir ? rule.dir + "/" : "") + "Cargo.toml";
+    const manifest = await git(dir, ["cat-file", "blob", sha + ":" + file2], "未找到 " + file2);
+    const pkg = manifest.split(/^\s*\[package\]\s*(?:#.*)?$/m)[1]?.split(/^\s*\[/m)[0];
+    if (pkg?.match(/^\s*name\s*=\s*["']([\w-]+)["']/m)?.[1] !== rule.crate) throw Error(file2 + " 包名与 " + rule.crate + " 不匹配。");
+  }
+  return analysis;
+}
+var LocalGit = class {
+  constructor(app, changed2) {
+    this.changed = changed2;
+    this.remotes = /* @__PURE__ */ new Map();
+    this.key = "git:" + noteScope(app, "repos");
+  }
+  config() {
+    let storage;
+    try {
+      storage = window.localStorage;
+    } catch {
+      return { session: "", repos: {} };
+    }
+    const config = JSON.parse(readState(storage, this.key) || '{"session":"","repos":{}}');
+    if (typeof config?.session !== "string" || !config.repos || typeof config.repos !== "object" || Array.isArray(config.repos) || Object.values(config.repos).some((map) => typeof map?.root !== "string" || typeof map.fallback !== "boolean"))
+      throw Error("本机 Git 映射格式无效。");
+    return config;
+  }
+  save(config) {
+    rustRules(config.repos);
+    writeState(window.localStorage, this.key, JSON.stringify(config));
+    this.remotes.clear();
+    this.changed?.();
+  }
+  async bind(repo, dir, fallback2, active = () => true) {
+    const name3 = repo.trim().toLowerCase();
+    const root2 = await verifyRepo(name3, dir.trim());
+    if (!active()) return false;
+    const config = this.config();
+    const old = config.repos[name3];
+    if (old?.analysis && old.root !== root2) throw Error("请先清除固定分析版本，再更换本地仓库。");
+    config.repos[name3] = { ...old, root: root2, fallback: fallback2 && !name3.startsWith("local:") };
+    this.save(config);
+    return true;
+  }
+  // Cache-only callers must not start Git. Direct bindings always win.
+  mapping(repo) {
+    const key4 = repo.toLowerCase(), { repos } = this.config();
+    if (repos[key4] || key4.startsWith("local:")) return repos[key4];
+    for (const [name3, map] of Object.entries(repos)) {
+      const names = this.remotes.get(map.root);
+      if (names?.has(name3) && names.has(key4)) return map;
+    }
+  }
+  async resolve(repo) {
+    const direct = this.mapping(repo);
+    if (direct || repo.startsWith("local:")) return direct;
+    const { repos } = this.config();
+    for (const [name3, map] of Object.entries(repos)) {
+      if (name3.startsWith("local:") || this.remotes.has(map.root)) continue;
+      const names = await githubRemotes(map.root).catch(() => void 0);
+      if (names) this.remotes.set(map.root, names);
+    }
+    return this.mapping(repo);
+  }
+  async location(ref) {
+    const map = await this.resolve(ref.repo);
+    if (!map) throw Error("尚未配置本机仓库映射。");
+    const { root: root2, data } = await gitSource(ref, map);
+    const lines = data.replace(/\r?\n$/, "").split(/\r?\n/);
+    if (!data || ref.end > lines.length) throw Error("行号超出提交中的文件范围。");
+    const path = require("path").join(root2, ref.path);
+    let current = false;
+    try {
+      const fs = require("fs").promises;
+      current = await fs.realpath(path) === path && (await git(root2, ["rev-parse", "HEAD"], "无法读取 HEAD")).trim() === ref.sha && new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await fs.readFile(path)) === data;
+    } catch {
+    }
+    return { path, current, lines, start: ref.start, end: ref.end, sha: ref.sha, root: root2, eol: data.endsWith("\n") };
+  }
+};
+var GitSettings = class extends CodeOutlineModal {
+  constructor(app, local) {
+    super(app);
+    this.local = local;
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+  onOpen() {
+    const el = this.contentEl, config = this.local.config();
+    el.empty();
+    el.addClass("co-modal");
+    el.createEl("h2", { text: "本机 Git 仓库与编辑器" });
+    const input = (label2, hint) => el.createEl("label", { cls: "co-form-field", text: label2 }).createEl("input", { type: "text", attr: { placeholder: hint } });
+    const session = input("Vim / Neovim 会话", "默认 default");
+    session.value = config.session;
+    const action3 = (host, text, run) => {
+      const b = host.createEl("button", { type: "button", text });
+      b.onclick = () => void run().catch((e) => new import_obsidian3.Notice(String(e)));
+    };
+    action3(el, "保存会话", async () => {
+      if (!/^[\w-]{0,48}$/.test(session.value)) throw Error("会话名限 48 位英文、数字、下划线和连字符。");
+      this.local.save({ ...this.local.config(), session: session.value });
+      new import_obsidian3.Notice("已保存本机编辑器会话。");
+    });
+    const repo = input("仓库", "torvalds/linux 或 local:team/project");
+    const dir = input("工作树根目录", "绝对路径");
+    const fallback2 = el.createEl("label", { text: "仅公开仓库允许回退到 GitHub（可能上传路径和提交号）" }).createEl("input", { type: "checkbox" });
+    action3(el, "验证并绑定", async () => {
+      await this.local.bind(repo.value, dir.value, fallback2.checked);
+      this.onOpen();
+    });
+    for (const [name3, map] of Object.entries(config.repos)) {
+      const row = el.createDiv("co-git-row");
+      row.createDiv({ text: name3 + " · " + (map.fallback ? "允许 GitHub 回退" : "仅本地") + " · " + map.root });
+      if (!name3.startsWith("local:")) {
+        const details = el.createEl("details", { cls: "co-rust-settings" });
+        details.createEl("summary", { text: "Rust 固定分析版本 · " + (map.analysis?.sha.slice(0, 12) ?? "未配置") });
+        details.createDiv({ cls: "co-parent-help", text: "启用本机 Vim 联动后供 Neovim 使用。每行填来源 GitHub 仓库、crate 名、目标目录，根目录填 ." });
+        const rev = details.createEl("input", { type: "text", attr: { placeholder: "提交、分支或标签", "aria-label": "分析版本" } });
+        rev.value = map.analysis?.sha ?? "";
+        const rules = details.createEl("textarea", { attr: { rows: "4", placeholder: "rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls\nrust-vmm/vm-memory vm-memory vm-memory", "aria-label": "crate 映射" } });
+        rules.value = map.analysis?.rules.map((r) => [r.source, r.crate, r.dir || "."].join(" ")).join("\n") ?? "";
+        const info = details.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
+        const persist = (analysis) => {
+          const latest2 = this.local.config(), target = latest2.repos[name3];
+          if (!target || target.root !== map.root || JSON.stringify(target.analysis) !== JSON.stringify(map.analysis))
+            throw Error("绑定已变化，请重新打开设置。");
+          if (analysis) target.analysis = analysis;
+          else delete target.analysis;
+          this.local.save(latest2);
+          this.onOpen();
+        };
+        let checked, token = 0;
+        rev.oninput = rules.oninput = () => {
+          token++;
+          checked = void 0;
+          info.textContent = "";
+        };
+        action3(details, "验证版本", async () => {
+          const id2 = ++token;
+          checked = void 0;
+          info.textContent = "正在验证…";
+          try {
+            const result = await resolveAnalysis(name3, map.root, rev.value.trim(), rules.value);
+            if (id2 !== token) return;
+            checked = result;
+            rev.value = result.sha;
+            info.textContent = "将固定到 " + result.sha + " · " + result.rules.length + " 条映射";
+          } catch (e) {
+            if (id2 === token) info.textContent = String(e);
+          }
+        });
+        action3(details, "保存分析版本", async () => {
+          if (!checked) throw Error("请先验证版本并核对完整提交。");
+          persist(checked);
+        });
+        if (map.analysis) action3(details, "清除分析版本", async () => persist());
+      }
+      action3(row, "检查映射", async () => {
+        await verifyRepo(name3, map.root);
+        new import_obsidian3.Notice(name3 + " 映射有效");
+      });
+      action3(row, "编辑", async () => {
+        repo.value = name3;
+        dir.value = map.root;
+        fallback2.checked = map.fallback;
+      });
+      action3(row, "解除绑定", async () => {
+        const latest2 = this.local.config();
+        delete latest2.repos[name3];
+        this.local.save(latest2);
+        this.onOpen();
+      });
+    }
+  }
+};
+
+// src/source.ts
+var import_obsidian4 = require("obsidian");
+function parseRef(url) {
+  const match = /^(?:https:\/\/github\.com\/|co-git:\/\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([a-fA-F0-9]{40})\/([^?#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url);
+  if (!match) return null;
+  const [, owner, name3, hash2, encoded, first, last] = match;
+  if ([owner, name3].some((s) => s === "." || s === "..")) return null;
+  let parts2;
+  try {
+    parts2 = encoded.split("/").map((s) => decodeURIComponent(s));
+  } catch {
+    return null;
+  }
+  if (parts2.some((s) => !s || s === "." || s === ".." || hasControlCharacter(s) || /[/\\\x7f]/.test(s))) return null;
+  const start2 = Number(first), end2 = Number(last || first);
+  if (!Number.isSafeInteger(start2) || !Number.isSafeInteger(end2) || end2 < start2) return null;
+  const internal = url.startsWith("co-git://");
+  const repo = (internal ? "local:" : "") + owner + "/" + name3, sha = hash2.toLowerCase(), path = parts2.join("/");
+  if (parts2.some((s) => /[\ud800-\udfff]/u.test(s))) return null;
+  const canonical = (internal ? "co-git://" : "https://github.com/") + owner + "/" + name3 + "/blob/" + sha + "/" + parts2.map((s) => encodeURIComponent(s).replaceAll("(", "%28").replaceAll(")", "%29")).join("/") + "#L" + start2 + (end2 === start2 ? "" : "-L" + end2);
+  return { repo, sha, path, start: start2, end: end2, url: canonical };
+}
+function snippet(lines, ref) {
+  if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) || ref.start < 1 || ref.end < ref.start || ref.end > lines.length) return [];
+  return ref.ranges?.flatMap((r) => lines.slice(r.start - 1, r.end)) ?? lines.slice(ref.start - 1, ref.end);
+}
+function suggestTitle(lines, ref) {
+  const selected = snippet(lines, ref);
+  for (const raw of selected) {
+    const s = raw.trim();
+    const structure2 = /^(?:typedef\s+|pub\s+)?(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)\s*(?:[<{:]|$)/.exec(s);
+    if (structure2) return structure2[1];
+    const branch2 = /^(if|else\s+if|switch|match|while|for)\s*(\([^\n]*\)|.+?)(?:\s*\{|$)/.exec(s);
+    if (branch2) return (branch2[1] + " " + branch2[2]).trim();
+    const rust2 = /\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(s);
+    if (rust2) return rust2[1] + "()";
+    const c = /\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:\{|$)/.exec(s);
+    if (c && !["return", "sizeof"].includes(c[1])) return c[1] + "()";
+    const call = /\b([a-zA-Z_]\w*)\s*\(/.exec(s);
+    if (call && !s.startsWith("return ") && !s.startsWith("/*") && !s.startsWith("*") && !s.startsWith("//")) return call[1] + "()";
+    const ret = /^return\b.*?;?$/.exec(s);
+    if (ret) return ret[0];
+    const arm = /^(case\s+[^:]+|default)\s*:|^(.+?)\s*=>/.exec(s);
+    if (arm) return arm[1] || arm[2];
+  }
+  return ref.path.split("/").pop() + ":" + ref.start;
+}
+var MAX_ENTRIES = 32;
+var MAX_CHARS = 24 * 1024 * 1024;
+var encodedPath = (ref) => ref.path.split("/").map(encodeURIComponent).join("/");
+var rawUrl = (ref) => "https://raw.githubusercontent.com/" + ref.repo + "/" + ref.sha + "/" + encodedPath(ref);
+async function downloadSource(ref) {
+  const raw = await (0, import_obsidian4.requestUrl)({ url: rawUrl(ref), throw: false }).catch(() => null);
+  if (raw?.status === 200) return raw.text;
+  const reason = (status) => status ? "HTTP " + status : "网络连接失败";
+  const failure = "源码下载失败（GitHub Raw " + reason(raw?.status);
+  if (raw && raw.status !== 408 && raw.status < 500) throw new Error(failure + "）");
+  const api = await (0, import_obsidian4.requestUrl)({
+    url: "https://api.github.com/repos/" + ref.repo + "/contents/" + encodedPath(ref) + "?ref=" + ref.sha,
+    headers: { Accept: "application/vnd.github.raw+json" },
+    throw: false
+  }).catch(() => null);
+  if (api?.status === 200) return api.text;
+  throw new Error(failure + "，GitHub API " + reason(api?.status) + "）");
+}
+function splitSource(text) {
+  if (!text) return [];
+  return text.replace(/\r?\n$/, "").split(/\r?\n/);
+}
+var SOURCE_DB_VERSION = 1;
+var message = (error) => error instanceof Error ? error.message : String(error);
+var SourceStore = class {
+  constructor(loader) {
+    this.loader = loader;
+    this.memory = /* @__PURE__ */ new Map();
+    this.pending = /* @__PURE__ */ new Map();
+    this.db = null;
+    this.generation = 0;
+    // Navigation can inspect already-read files, without invoking Git or HTTP.
+    this.localCache = /* @__PURE__ */ new Map();
+  }
+  open() {
+    if (!this.db) this.db = new Promise((resolve4) => {
+      try {
+        if (typeof indexedDB === "undefined") {
+          resolve4(null);
+          return;
+        }
+        const req = indexedDB.open("code-outline-sources", SOURCE_DB_VERSION);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains("files")) req.result.createObjectStore("files", { keyPath: "key" });
+        };
+        req.onsuccess = () => {
+          req.result.onversionchange = () => {
+            req.result.close();
+            this.db = null;
+          };
+          resolve4(req.result);
+        };
+        req.onerror = () => resolve4(null);
+        req.onblocked = () => resolve4(null);
+      } catch {
+        resolve4(null);
+      }
+    });
+    return this.db;
+  }
+  async read(key4) {
+    const db = await this.open();
+    if (!db) return void 0;
+    return new Promise((resolve4) => {
+      try {
+        const req = db.transaction("files", "readonly").objectStore("files").get(key4);
+        req.onsuccess = () => resolve4(req.result?.content);
+        req.onerror = () => resolve4(void 0);
+      } catch {
+        resolve4(void 0);
+      }
+    });
+  }
+  async save(key4, content2) {
+    const db = await this.open();
+    if (!db || content2.length > MAX_CHARS) return;
+    await new Promise((resolve4) => {
+      try {
+        const tx = db.transaction("files", "readwrite"), store = tx.objectStore("files");
+        store.put({ key: key4, content: content2, used: Date.now() });
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const entries = req.result.sort((a4, b) => b.used - a4.used);
+          let chars = 0;
+          entries.forEach((entry, i) => {
+            chars += entry.content.length;
+            if (i >= MAX_ENTRIES || chars > MAX_CHARS) store.delete(entry.key);
+          });
+        };
+        tx.oncomplete = tx.onerror = tx.onabort = () => resolve4();
+      } catch {
+        resolve4();
+      }
+    });
+  }
+  cacheKey(ref) {
+    return ref.repo.toLowerCase() + "/" + ref.sha + "/" + ref.path;
+  }
+  // One key scan bounds IndexedDB reads by cache size even in a large vault.
+  async cachedKeys() {
+    const db = await this.open();
+    const keys = new Set(this.memory.keys());
+    if (db) await new Promise((resolve4) => {
+      try {
+        const req = db.transaction("files", "readonly").objectStore("files").getAllKeys();
+        req.onsuccess = () => {
+          for (const k of req.result) keys.add(String(k));
+          resolve4();
+        };
+        req.onerror = () => resolve4();
+      } catch {
+        resolve4();
+      }
+    });
+    return (ref) => {
+      const key4 = this.cacheKey(ref);
+      if (!this.localCache.has(key4) && !keys.has(key4)) return false;
+      const map = this.local?.mapping(ref.repo);
+      return map ? this.localCache.get(key4)?.root === map.root : !ref.repo.startsWith("local:") && keys.has(key4);
+    };
+  }
+  async cached(ref) {
+    const key4 = this.cacheKey(ref);
+    const map = this.local?.mapping(ref.repo), local = this.localCache.get(key4);
+    if (map) return local?.root === map.root ? local.lines : void 0;
+    if (ref.repo.startsWith("local:")) return;
+    const text = this.memory.get(key4) ?? await this.read(key4);
+    return text === void 0 ? void 0 : splitSource(text);
+  }
+  // File contents and repository searches share the same boundary. An empty
+  // local result is definitive. Only a failed operation can trigger fallback.
+  async fromSource(ref, local, github2) {
+    const generation = this.generation;
+    const internal = ref.repo.startsWith("local:") || ref.url.startsWith("co-git://");
+    const map = await this.local?.resolve(ref.repo);
+    if (generation !== this.generation) throw Error("源码读取已取消。");
+    if (internal && !map) throw Error("内部仓库未绑定，请配置本机 Git 仓库。");
+    let warning = "";
+    if (map) {
+      try {
+        return { value: await local(map), source: "本地 Git", warning, mapped: true };
+      } catch (error) {
+        if (internal || !map.fallback || generation !== this.generation) throw error;
+        warning = "本地 Git 读取失败（" + message(error) + "），已回退 GitHub。";
+      }
+    }
+    try {
+      return { value: await github2(), source: "GitHub", warning, mapped: !!map };
+    } catch (error) {
+      if (warning) throw Error(warning + message(error));
+      throw error;
+    }
+  }
+  async get(ref, checkRange = true, origin2) {
+    const generation = this.generation;
+    const { value: lines, ...info } = await this.fromSource(ref, async (map) => {
+      const { data } = await gitSource(ref, map);
+      const lines2 = splitSource(data), key4 = this.cacheKey(ref);
+      if (generation !== this.generation) return lines2;
+      this.localCache.delete(key4);
+      this.localCache.set(key4, { root: map.root, lines: lines2, size: data.length });
+      let size2 = 0, count = 0;
+      for (const [id2, file2] of [...this.localCache].reverse()) {
+        size2 += file2.size;
+        if (size2 > MAX_CHARS || ++count > MAX_ENTRIES) this.localCache.delete(id2);
+      }
+      return lines2;
+    }, () => this.remote(ref));
+    if (info.source === "本地 Git" && checkRange && !snippet(lines, ref).length) throw Error("链接行号超出本地提交中的文件范围。");
+    origin2?.(info);
+    return lines;
+  }
+  async remote(ref) {
+    const key4 = this.cacheKey(ref);
+    const cached = this.memory.get(key4);
+    if (cached !== void 0) return splitSource(cached);
+    let job = this.pending.get(key4);
+    if (!job) {
+      const generation = this.generation;
+      job = (async () => {
+        let content2 = await this.read(key4);
+        if (content2 === void 0) {
+          if (generation !== this.generation) throw Error("源码读取已取消。");
+          content2 = await (this.loader ? this.loader(rawUrl(ref)) : downloadSource(ref));
+          if (generation === this.generation) await this.save(key4, content2);
+        }
+        if (generation === this.generation && content2.length <= MAX_CHARS) {
+          this.memory.delete(key4);
+          this.memory.set(key4, content2);
+          let total = Array.from(this.memory.values()).reduce((n, v) => n + v.length, 0);
+          while (this.memory.size > MAX_ENTRIES || total > MAX_CHARS) {
+            const oldest = this.memory.keys().next().value;
+            total -= this.memory.get(oldest).length;
+            this.memory.delete(oldest);
+          }
+        }
+        return splitSource(content2);
+      })();
+      this.pending.set(key4, job);
+      const current = job;
+      void job.then(() => {
+        if (this.pending.get(key4) === current) this.pending.delete(key4);
+      }, () => {
+        if (this.pending.get(key4) === current) this.pending.delete(key4);
+      });
+    }
+    return job;
+  }
+  close() {
+    this.generation++;
+    this.localCache.clear();
+    this.memory.clear();
+    this.pending.clear();
+    void this.db?.then((db) => db?.close());
+    this.db = null;
+  }
+  async clear() {
+    this.generation++;
+    this.localCache.clear();
+    this.memory.clear();
+    this.pending.clear();
+    const db = await this.open();
+    if (!db) return;
+    await new Promise((resolve4, reject) => {
+      try {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").clear();
+        tx.oncomplete = () => resolve4();
+        tx.onerror = tx.onabort = () => reject(new Error("缓存清除失败"));
+      } catch (error) {
+        reject(error instanceof Error ? error : Error(String(error)));
+      }
+    });
+  }
+};
+
+// src/rust-class.ts
+var import_state = require("@codemirror/state");
+
 // src/rust-imports.ts
 function rustReceiver(items2, scope, text) {
   const current = scope.split("::").filter(Boolean);
@@ -6261,6 +5269,7 @@ function rustReceiver(items2, scope, text) {
     }
     return [...base, ...path.slice(i)].join("::");
   };
+  const imports = /* @__PURE__ */ new Set();
   const bindings2 = /* @__PURE__ */ new Map();
   const bind = (name3, target) => {
     bindings2.set(name3, bindings2.has(name3) && bindings2.get(name3) !== target ? void 0 : target);
@@ -6288,7 +5297,10 @@ function rustReceiver(items2, scope, text) {
     } else return;
     if (path.length > 1 && path.at(-1) === "self") path.pop();
     const name3 = alias ?? path.at(-1);
-    if (name3 && name3 !== "_") bind(name3, local(path));
+    if (name3 && name3 !== "_") {
+      imports.add(name3);
+      bind(name3, local(path));
+    }
   }
   for (const item of items2) {
     if (item.name === "UseDeclaration" && item.getChild(";")) {
@@ -6303,10 +5315,140 @@ function rustReceiver(items2, scope, text) {
       if (id2) bind(raw(id2));
     }
   }
-  return (name3) => {
+  const defined = new Set(items2.flatMap((item) => {
+    const id2 = item.name === "TraitItem" ? item.getChild("TypeIdentifier") : null;
+    return id2 ? [raw(id2)] : [];
+  }));
+  const resolve4 = (name3) => {
+    if (!current.length) return;
+    const parts2 = name3.split("::"), bound = bindings2.get(parts2[0]);
+    return local(parts2) ?? (bound ? [bound, ...parts2.slice(1)].join("::") : parts2.length === 1 && defined.has(name3) && !imports.has(name3) ? scope + name3 : void 0);
+  };
+  return Object.assign((name3) => {
     const parts2 = name3.split("::"), bound = bindings2.get(parts2[0]);
     return local(parts2) ?? (bound ? [bound, ...parts2.slice(1)].join("::") : parts2.length === 1 ? scope + name3 : name3);
+  }, { resolve: resolve4 });
+}
+
+// src/rust-structure.ts
+var closes = { ")": "(", "]": "[", "}": "{" };
+function scanRust(lines) {
+  const clean = [], pairs = [];
+  const stack = [];
+  let comment2 = 0, quote = "", rawEnd = "", epoch = 0;
+  for (const raw of lines) {
+    let text = "";
+    const line2 = clean.length + 1;
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i], next = raw[i + 1];
+      if (rawEnd) {
+        if (raw.startsWith(rawEnd, i)) {
+          text += " ".repeat(rawEnd.length);
+          i += rawEnd.length - 1;
+          rawEnd = "";
+        } else text += " ";
+      } else if (comment2) {
+        if (c === "/" && next === "*") {
+          comment2++;
+          text += "  ";
+          i++;
+        } else if (c === "*" && next === "/") {
+          comment2--;
+          text += "  ";
+          i++;
+        } else text += " ";
+      } else if (quote) {
+        text += " ";
+        if (c === "\\" && next) {
+          text += " ";
+          i++;
+        } else if (c === quote) quote = "";
+      } else if (c === "/" && next === "/") {
+        text += " ".repeat(raw.length - i);
+        break;
+      } else if (c === "/" && next === "*") {
+        comment2++;
+        text += "  ";
+        i++;
+      } else {
+        const rawStart = /^(?:br|cr|r)(#*)"/.exec(raw.slice(i));
+        if (rawStart && (i === 0 || !/\w/.test(raw[i - 1]))) {
+          rawEnd = '"' + rawStart[1];
+          text += " ".repeat(rawStart[0].length);
+          i += rawStart[0].length - 1;
+        } else if (c === '"') {
+          quote = c;
+          text += " ";
+        } else if (c === "'") {
+          const literal2 = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'/u.exec(raw.slice(i));
+          if (literal2) {
+            text += " ".repeat(literal2[0].length);
+            i += literal2[0].length - 1;
+          } else text += c;
+        } else text += c;
+      }
+    }
+    clean.push(text);
+    for (let column = 0; column < text.length; column++) {
+      const c = text[column];
+      if ("([{".includes(c)) {
+        stack.push({ token: c, at: { line: line2, column }, epoch, opaque: !!stack.at(-1)?.opaque || /(?:\b\w+!|macro_rules!\s+\w+)\s*$/.test(text.slice(0, column)) });
+        continue;
+      }
+      if (!closes[c]) continue;
+      const top = stack.pop();
+      if (!top || top.token !== closes[c]) {
+        stack.length = 0;
+        epoch++;
+        continue;
+      }
+      const open = top.at;
+      let start2 = open.line, name3, flow2;
+      let uncertain2 = top.epoch !== epoch || top.opaque;
+      if (top.token === "{") {
+        let first = open.line, head = clean[first - 1].slice(0, open.column);
+        while (first > 1 && open.line - first < 40 && !/[;{}]/.test(head) && clean[first - 2].trim() && !/[;{}]/.test(clean[first - 2])) {
+          first--;
+          head = clean[first - 1] + "\n" + head;
+        }
+        const boundary = Math.max(head.lastIndexOf(";"), head.lastIndexOf("{"), head.lastIndexOf("}"));
+        const lead = head.slice(boundary + 1);
+        const prefix3 = lead.trim();
+        const fn2 = /(?:^|\n)\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern)\s+)*fn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*?>\s*)?\(/.exec(lead);
+        const closedParams = fn2 && prefix3.includes(")") && !/=>|!\s*\(|=\s*$/.test(prefix3);
+        if (fn2 && closedParams) {
+          name3 = fn2[1];
+          start2 = first + head.slice(0, boundary + 1 + fn2.index).split("\n").length - 1 + (fn2[0].startsWith("\n") ? 1 : 0);
+        } else {
+          const branch2 = /^(?:\s*}\s*)?(else\s+if|if|else|match|while|for|loop)\b/.exec(prefix3);
+          const arm = /^([^{};]+?)\s*=>\s*$/.exec(prefix3);
+          if (branch2 || arm) {
+            flow2 = (arm ? arm[1] + " =>" : prefix3).trim().replace(/\s+/g, " ").slice(0, 150);
+            start2 = first + head.slice(0, boundary + 1).split("\n").length - 1;
+          } else if (/^(?:pub\s+)?(?:impl|trait)\b/.test(prefix3)) {
+            start2 = first + head.slice(0, boundary + 1).split("\n").length - 1;
+          }
+        }
+        if (stack.some((p) => p.token !== "{") || /\b\w+!\s*$/.test(prefix3)) uncertain2 = true;
+      }
+      pairs.push({ open, close: { line: line2, column }, start: start2, functionBody: !!name3, uncertain: uncertain2, name: name3, flow: flow2 });
+    }
+  }
+  return {
+    clean,
+    pairs,
+    functionAt: (line2) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line2 && p.close.line >= line2),
+    blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && clean[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || p.start !== first || p.close.line !== last)),
+    pairAt: (line2, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line2 && pt2.column === col))
   };
+}
+function rustFlowAt(lines, line2) {
+  const scan = scanRust(lines);
+  const matches = scan.pairs.filter((p2) => !p2.uncertain && p2.flow && p2.start === line2 && scan.clean[p2.open.line - 1][p2.open.column] === "{");
+  if (matches.length !== 1) return;
+  const p = matches[0];
+  if (!/^[,;]?\s*$/.test(scan.clean[p.close.line - 1].slice(p.close.column + 1).trim())) return;
+  return { end: p.close.line, title: p.flow };
 }
 
 // src/rust-class.ts
@@ -6395,7 +5537,28 @@ function readRust(lines, selection2, aliasesIn, standalone, parsed, visibility) 
       const traitName = separator ? raw(types[0]).replace(/\s+/g, " ") : void 0;
       const label2 = impl ? "impl " + (traitName ? traitName + " for " : "") + name3 : (trait ? "trait " : item.name === "StructItem" ? "struct " : "enum ") + name3;
       const unresolved = impl && qualified === scope + name3 && !defined.has(name3);
-      group2.parts.push({ ref, label: label2, members: members3, trait: traitName, unresolved, role: impl ? "impl" : trait ? "trait" : item.name === "StructItem" ? "struct" : "enum" });
+      const bounds = [];
+      const bound = (n) => {
+        const name4 = path(n);
+        if (name4) bounds.push({ text: raw(n).replace(/\s+/g, " "), line: line2(n.from), qualified: receiver.resolve(name4) });
+      };
+      if (trait) {
+        const direct = item.getChild("TraitBounds");
+        if (direct) for (const n of items(direct)) bound(n);
+        for (const clause of item.getChild("WhereClause")?.getChildren("TypeBoundClause") ?? []) {
+          const list2 = clause.getChild("TraitBounds");
+          if (list2 && raw(clause.firstChild) === "Self") for (const n of items(list2)) bound(n);
+        }
+      } else if (separator) bound(types[0]);
+      const info = (trait || impl) && body ? {
+        url: ref.url,
+        role: trait ? "trait" : "impl",
+        owner: qualified,
+        header: text.slice(item.from, body.from).trim().replace(/\s+/g, " "),
+        bounds,
+        excluded: []
+      } : void 0;
+      group2.parts.push({ ref, label: label2, members: members3, info, trait: traitName, unresolved, role: impl ? "impl" : trait ? "trait" : item.name === "StructItem" ? "struct" : "enum" });
       if (item.name === "StructItem") {
         const identifier = name3.replace(/^r#/, "");
         const declaration2 = /^[A-Za-z_]\w*$/.test(identifier) ? { name: identifier, root: ref, ref } : void 0;
@@ -6465,7 +5628,7 @@ function readRust(lines, selection2, aliasesIn, standalone, parsed, visibility) 
     }
     group2.members.push(...used);
   }
-  return [...groups.values()].filter((group2) => group2.members.length);
+  return [...groups.values()];
 }
 function rustFunctionNodes(lines, ref, root2) {
   const functions = /* @__PURE__ */ new Map();
@@ -6488,6 +5651,11 @@ function rustSymbols(lines, ref, visibility) {
   }
   return symbols;
 }
+function rustPart(symbols, ref, kind) {
+  if (ref.ranges) return;
+  const parts2 = symbols.flatMap((s) => s.parts ?? []).filter((p) => contains(ref, p.ref));
+  if (parts2.length === 1 && parts2[0].role === kind && parts2[0].ref.url === ref.url) return parts2[0];
+}
 function rustDefinition(symbols, ref, kind) {
   const matches = symbols.filter((s) => s.kind === kind && s.ref.start === ref.start && (s.ref.end === ref.end || ref.start === ref.end));
   if (matches.length === 1) return matches[0].title;
@@ -6495,6 +5663,7 @@ function rustDefinition(symbols, ref, kind) {
 function rustSuggestion(lines, ref, kind) {
   if (!/\.rs$/i.test(ref.path) || kind === "block" || kind === "flow" || kind === "class") return;
   const symbols = rustSymbols(lines, ref);
+  if (kind === "trait" || kind === "impl") return rustPart(symbols, ref, kind)?.info?.header;
   if (kind !== "call") return rustDefinition(symbols, ref, kind || "function");
   const text = scanRust(lines).clean.slice(ref.start - 1, ref.end).join(" ");
   const methods = symbols.filter((s) => s.kind === "function" && contains(s.ref, ref));
@@ -6509,8 +5678,1252 @@ function rustSuggestion(lines, ref, kind) {
   return name3 + "()";
 }
 
+// src/formats/detect.ts
+function literalLines(text) {
+  const skip = /* @__PURE__ */ new Set();
+  let fence;
+  let yaml = false;
+  const lines = text.split("\n");
+  for (const [i, line2] of lines.entries()) {
+    if (skip.has(i)) continue;
+    if (i === 0 && line2.trim() === "---") yaml = true;
+    if (yaml) {
+      skip.add(i);
+      if (i > 0 && /^(---|\.\.\.)\s*$/.test(line2)) yaml = false;
+      continue;
+    }
+    if (!fence && /^\s+<!-- co-detail -->\s*$/.test(line2)) {
+      const indent = line2.slice(0, line2.indexOf("<"));
+      const end2 = indent + "<!-- /co-detail -->";
+      for (let j2 = i + 1; j2 < lines.length; j2++) {
+        if (lines[j2].trimEnd() === end2) {
+          for (let k = i; k <= j2; k++) skip.add(k);
+          break;
+        }
+        if (lines[j2].trim() && !lines[j2].startsWith(indent)) break;
+      }
+      continue;
+    }
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line2);
+    if (fence) {
+      skip.add(i);
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = void 0;
+    } else if (marker) {
+      fence = marker[1];
+      skip.add(i);
+    }
+  }
+  return skip;
+}
+var FORMAT_VERSION = 1;
+var FORMAT_MARKER = "<!-- code-outline format=" + FORMAT_VERSION + " -->";
+var prefix2 = /^\s*<!--\s*code-outline\b/i;
+var valid = /^\s*<!--\s*code-outline\s+format\s*=\s*([1-9]\d*)\s*-->\s*$/;
+var bullet = /^\s*[-*+]\s+/;
+function scanNote(text) {
+  let pos = 0;
+  const lines = text.split("\n").map((raw) => {
+    const text2 = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const line2 = { text: text2, from: pos, to: pos + text2.length };
+    pos += raw.length + 1;
+    return line2;
+  });
+  const skip = literalLines(text);
+  const markers = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line2 = lines[i];
+    if (skip.has(i) || !prefix2.test(line2.text)) continue;
+    const version2 = valid.exec(line2.text)?.[1];
+    const marker = { line: i + 1, from: line2.from, headerEnd: line2.to, to: line2.to, version: version2, supported: version2 === String(FORMAT_VERSION) };
+    const previous = markers.at(-1);
+    if (previous && previous.first === void 0 && !text.slice(previous.to, line2.from).trim()) {
+      marker.supported = previous.supported = false;
+      marker.version = previous.version = void 0;
+    }
+    markers.push(marker);
+    let j2 = i + 1;
+    while (j2 < lines.length && !lines[j2].text.trim()) j2++;
+    const title = /^##[ \t]+(.+?)\s*$/.exec(lines[j2]?.text || "")?.[1]?.trim();
+    if (title) {
+      marker.heading = { from: lines[j2].from, to: lines[j2].to, title };
+      marker.to = lines[j2++].to;
+      while (j2 < lines.length && !lines[j2].text.trim()) j2++;
+    }
+    if (j2 === lines.length || !bullet.test(lines[j2].text)) continue;
+    marker.first = lines[j2].from;
+    if (marker.supported) continue;
+    for (let k = j2; k < lines.length; k++) {
+      const raw = lines[k].text;
+      if (!raw.trim()) continue;
+      if (!skip.has(k) && prefix2.test(raw)) break;
+      if (k > j2 && !/^\s/.test(raw) && (!bullet.test(raw) || !lines[k - 1].text.trim())) break;
+      marker.to = lines[k].to;
+    }
+    while (i + 1 < lines.length && lines[i + 1].from <= marker.to) skip.add(++i);
+  }
+  return { lines, skip, markers };
+}
+function blockedAt(markers, pos) {
+  return markers.find((m) => pos >= m.from && (pos <= m.to || m.first !== void 0 && pos < m.first));
+}
+function blockIdLines(text) {
+  const result = /* @__PURE__ */ new Map();
+  if (!text.includes("^co-")) return result;
+  const lines = text.split("\n"), skip = literalLines(text);
+  for (const [i, line2] of lines.entries()) {
+    if (skip.has(i)) continue;
+    const id2 = /(?:^|[ \t])\^(co-[a-zA-Z0-9-]+)[ \t]*\r?$/.exec(line2)?.[1];
+    if (!id2) continue;
+    const rows = result.get(id2) ?? [];
+    rows.push(i + 1);
+    result.set(id2, rows);
+  }
+  return result;
+}
+function duplicateMessage(path, id2, rows) {
+  return "块 ID 重复 · " + path + "#^" + id2 + (rows ? " · 第 " + rows.join("、") + " 行" : "");
+}
+function checkBlockId(text, path, id2) {
+  const rows = blockIdLines(text).get(id2);
+  if (rows && rows.length > 1) throw Error(duplicateMessage(path, id2, rows));
+}
+
+// src/analysis-state.ts
+var analysisStatuses = {
+  draft: { label: "待整理", icon: "inbox", hint: "临时笔记，稍后整理", pending: true },
+  supplement: { label: "待补充", icon: "file-plus", hint: "还缺示例或细节", pending: true },
+  verify: { label: "待验证", icon: "flask-conical", hint: "已有猜测，需要验证", pending: true },
+  review: { label: "待复审", icon: "git-compare", hint: "重新核对已有结论", pending: true },
+  todo: { label: "待分析", icon: "circle", hint: "留待之后阅读", pending: true },
+  doing: { label: "分析中", icon: "clock", hint: "正在梳理代码逻辑", pending: true },
+  question: { label: "有疑问", icon: "circle-help", hint: "还有问题没想明白", pending: true },
+  done: { label: "已理解", icon: "check-circle", hint: "已弄清代码逻辑", pending: false },
+  organized: { label: "已整理", icon: "folder-check", hint: "笔记已整理完毕", pending: false }
+};
+function isAnalysisStatus(value) {
+  return Object.hasOwn(analysisStatuses, value);
+}
+function statusMarker(status) {
+  if (status === void 0) return "";
+  if (!isAnalysisStatus(status)) throw Error("分析状态无效。");
+  return " <!-- co-status " + status + " -->";
+}
+function statusLabel(status) {
+  return status ? analysisStatuses[status].label : "未标记";
+}
+function matchesWork(node, filter, error) {
+  if (filter === "broken") return !!error;
+  if (filter === "all") return true;
+  const unlinked = node.kind === "call" && !node.target && !node.implementations;
+  if (filter === "unlinked") return unlinked;
+  if (filter === "unset") return !node.status;
+  if (filter === "pending") return !!error || unlinked || !!node.status && analysisStatuses[node.status].pending;
+  return node.status === filter;
+}
+function fillStatusSelect(select, status) {
+  select.createEl("option", { text: "未标记" }).value = "";
+  for (const [id2, item] of Object.entries(analysisStatuses)) select.createEl("option", { text: item.label, attr: { title: item.hint } }).value = id2;
+  select.value = status || "";
+}
+function styleStatus(el, status) {
+  el.classList.add("co-analysis-status");
+  el.dataset.status = status;
+  el.textContent = statusLabel(status);
+}
+
+// src/style.ts
+var colors = {
+  default: "默认",
+  purple: "紫色",
+  blue: "蓝色",
+  green: "绿色",
+  orange: "橙色",
+  red: "红色",
+  pink: "玫红",
+  cyan: "青色"
+};
+var icons = {
+  network: "Trait 图标",
+  braces: "Impl 图标",
+  box: "Rust class 图标",
+  hash: "宏符号",
+  variable: "变量符号",
+  boxes: "数据结构图标",
+  "square-function": "函数符号",
+  layers: "层叠",
+  "arrow-up-right": "调用箭头",
+  none: "无图标",
+  star: "重点",
+  "git-branch": "分支",
+  "circle-help": "疑问",
+  "triangle-alert": "注意",
+  lightbulb: "想法",
+  bookmark: "书签",
+  "check-circle": "已确认"
+};
+var plain = { color: "default", icon: "none" };
+function styleMarker({ color, icon } = plain, force = false) {
+  return !force && color === "default" && icon === "none" ? "" : " <!-- co-style " + color + " " + icon + " -->";
+}
+function parseStyle(body) {
+  const match = /(?:^| )<!-- co-style ([a-z]+) ([a-z-]+) -->$/.exec(body);
+  if (!match || !Object.hasOwn(colors, match[1]) || !Object.hasOwn(icons, match[2]))
+    return { style: plain, note: body };
+  return { style: { color: match[1], icon: match[2] }, note: body.slice(0, match.index) };
+}
+
+// src/kinds.ts
+var kinds = {
+  function: { label: "函数定义", color: "purple", icon: "square-function" },
+  class: { label: "Rust class", color: "cyan", icon: "box" },
+  trait: { label: "Rust Trait 定义", color: "purple", icon: "network" },
+  impl: { label: "Rust Impl 实现", color: "cyan", icon: "braces" },
+  struct: { label: "数据结构", color: "blue", icon: "boxes" },
+  macro: { label: "宏定义", color: "pink", icon: "hash" },
+  global: { label: "全局变量", color: "cyan", icon: "variable" },
+  block: { label: "逻辑块", color: "blue", icon: "layers" },
+  flow: { label: "控制流", color: "orange", icon: "git-branch" },
+  call: { label: "函数调用", color: "green", icon: "arrow-up-right" }
+};
+function kindStyle(kind) {
+  if (!kind) return { ...plain };
+  const { color, icon } = kinds[kind];
+  return { color, icon };
+}
+function kindSelector(parent, kind, cls) {
+  const select = parent.createEl("select", { cls, attr: { "aria-label": "节点类型" } });
+  select.createEl("option", { text: "普通节点" }).value = "";
+  for (const [id2, item] of Object.entries(kinds)) select.createEl("option", { text: item.label }).value = id2;
+  select.value = kind || "";
+  return select;
+}
+var qualifier = /^(?:(?:struct |trait |enum |type )?(?:[A-Za-z_]\w*::)+|<\w+(?:::\w+)* as \w+(?:::\w+)*>::)/;
+function qualifiedLink(title, target) {
+  const prefix3 = qualifier.exec(title)?.[0] ?? "";
+  const name3 = title.slice(prefix3.length);
+  if (prefix3 && /^\w+(?:\.\w+)*(?:\(\))?$/.test(name3)) return prefix3 + "[[" + target + "|" + name3 + "]]";
+  return "[[" + target + "|" + title + "]]";
+}
+function pastedBlockLink(raw) {
+  const link = raw.replace(qualifier, "");
+  return link.startsWith("[[") ? link : raw;
+}
+function targetParts(link) {
+  const match = /^([^#|[\]\r\n]*)#\^(co-[a-zA-Z0-9-]+)$/.exec(link);
+  if (match) return { file: match[1], id: match[2] };
+}
+function typeMarker({ kind, target }) {
+  if (!kind) return "";
+  if (target && (kind !== "call" || !targetParts(target))) throw Error("函数定义引用无效");
+  return " <!-- co-type " + kind + " -->" + (target ? " [[" + target + "|函数定义]]" : "");
+}
+
+// src/trait-record.ts
+var encode = (text) => encodeURIComponent(text).replaceAll("-", "%2D");
+var unnamed = "未命名 Trait";
+function traitText(id2, data) {
+  const { title, note: note2, detail, status, links } = data;
+  if (/[\r\n\0]|<!--/.test(title + note2) || detail.includes("\0") || status && !isAnalysisStatus(status))
+    throw Error("请核对标题、简注和分析状态。");
+  const meta2 = encode(JSON.stringify({ title, note: note2, detail, status, refs: links.map((t2) => [t2.role, t2.url]) }));
+  const refs = links.map(({ link, role: role2 }) => " [[" + link + "|" + (role2 === "定义" ? role2 : "待核对" + role2) + "]]").join("");
+  return "- " + (title || unnamed).replace(/[[\]\\]/g, "\\$&") + " · " + (links.some((t2) => t2.role === "定义") ? "已关联定义" : "待关联定义") + " <!-- co-trait " + meta2 + " -->" + refs + " ^" + id2;
+}
+function traitRecords(path, text) {
+  const result = [];
+  if (!text.includes("<!-- co-trait ")) return result;
+  const ids2 = blockIdLines(text), { lines, skip } = scanNote(text);
+  for (const [i, line2] of lines.entries()) {
+    if (skip.has(i)) continue;
+    const match = /^- .+ <!-- co-trait (\S+) -->((?: \[\[[^[\]]+\]\])*) \^(co-[\w-]+)$/.exec(line2.text);
+    if (!match) continue;
+    try {
+      const [, meta2, body, id2] = match, { title, note: note2, detail, status, refs } = JSON.parse(decodeURIComponent(meta2));
+      if (![title, note2, detail].every((v) => typeof v === "string") || !Array.isArray(refs)) continue;
+      const links = [...body.matchAll(/ \[\[([^|]+)\|([^\]]+)\]\]/g)].map(([, link], j2) => {
+        const [role2, url] = refs[j2];
+        if (!["定义", "父项", "实现", "子项"].includes(role2) || !targetParts(link) || !parseRef(url)) throw Error();
+        return { role: role2, link, url };
+      });
+      const data = { title, note: note2, detail, status, links };
+      if (links.length !== refs.length || traitText(id2, data) !== line2.text) continue;
+      result.push({ ...data, id: id2, path, raw: line2.text, from: line2.from, to: line2.to, duplicate: ids2.get(id2)?.length !== 1 });
+    } catch {
+    }
+  }
+  return result;
+}
+function pendingTrait(title, id2, url, role2) {
+  return traitText("co-" + crypto.randomUUID(), {
+    title,
+    note: "",
+    detail: "",
+    links: [{ role: role2 === "trait" ? "子项" : "实现", link: "#^" + id2, url }]
+  });
+}
+
+// src/symbols.ts
+var symbolRelations = {
+  宏引用: "macro",
+  变量读取: "global",
+  变量写入: "global",
+  变量读写: "global",
+  变量初始化: "global"
+};
+function symbolTarget(kind) {
+  return Object.hasOwn(symbolRelations, kind) ? symbolRelations[kind] : void 0;
+}
+function definitionName(kind, lines) {
+  const first = lines[0]?.trim() || "";
+  if (kind === "macro") return /^(?:#\s*define\s+|macro_rules!\s*)([A-Za-z_]\w*)\b/.exec(first)?.[1];
+  if (kind !== "global") return;
+  const rust2 = /^(?:pub(?:\([^)]*\))?\s+)?(?:static\s+(?:mut\s+)?|const\s+)([A-Za-z_]\w*)\s*:/.exec(first);
+  if (rust2) return rust2[1];
+  const text = lines.slice(0, 12).map((s) => s.replace(/\/\/.*/, "")).join(" ").replace(/\/\*.*?\*\//g, " ").trim();
+  if (/^(?:typedef|return|if|else|for|while|switch|extern)\b/.test(text)) return;
+  const head = text.split(/[=;{]/, 1)[0].trim();
+  if (!head || /[,()]/.test(head) || /;\s*\S/.test(text.split("=")[0])) return;
+  if (/^[^=;{}]*=[^;{}]*,\s*[A-Za-z_]\w*\s*(?:[=;]|$)/.test(text)) return;
+  const match = /^([A-Za-z_][\w:\s*]*[\s*])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*$/.exec(head);
+  if (!match || /^(?:struct|enum|union|class|static|const|volatile)$/.test(match[1].trim())) return;
+  return match[2];
+}
+function symbolName(expression, line2) {
+  if (expression && /^[A-Za-z_]\w*$/.test(expression)) return expression;
+  const plain3 = line2.replace(/\/\/.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
+  const names = Array.from(new Set(plain3.match(/\b[A-Za-z_]\w*/g))).filter((n) => !/^(?:return|if|else|while|for|sizeof|case|switch|static|const|int|void|NULL|true|false)$/.test(n));
+  return names.length === 1 ? names[0] : "";
+}
+
+// src/structure.ts
+function scanC(lines) {
+  const clean = [], pairs = [];
+  const stack = [];
+  const closing = { ")": "(", "]": "[", "}": "{" };
+  let comment2 = false, quote = "", continuation2 = false, epoch = 0;
+  for (const raw of lines) {
+    const line2 = clean.length + 1;
+    let text = "";
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i], next = raw[i + 1];
+      if (comment2) {
+        if (c === "*" && next === "/") {
+          comment2 = false;
+          text += "  ";
+          i++;
+        } else text += " ";
+      } else if (quote) {
+        text += " ";
+        if (c === "\\" && next) {
+          text += " ";
+          i++;
+        } else if (c === quote) quote = "";
+      } else if (c === "/" && next === "/") {
+        break;
+      } else if (c === "/" && next === "*") {
+        comment2 = true;
+        text += "  ";
+        i++;
+      } else if (c === "'" || c === '"') {
+        quote = c;
+        text += " ";
+      } else text += c;
+    }
+    if (quote && !raw.endsWith("\\")) {
+      quote = "";
+      epoch++;
+    }
+    if (continuation2 || /^\s*#/.test(text) || raw.endsWith("\\")) {
+      continuation2 = raw.endsWith("\\");
+      epoch++;
+      clean.push("");
+      continue;
+    }
+    clean.push(text);
+    for (let column = 0; column < text.length; column++) {
+      const c = text[column];
+      if ("([{".includes(c)) {
+        stack.push({ token: c, at: { line: line2, column }, epoch });
+        continue;
+      }
+      if (!closing[c]) continue;
+      const top = stack.pop();
+      if (!top || top.token !== closing[c]) {
+        epoch++;
+        stack.length = 0;
+        continue;
+      }
+      const open = top.at;
+      let start2 = open.line, functionBody = false;
+      if (top.token === "{") {
+        let prefix3 = clean[start2 - 1].slice(0, open.column);
+        while (start2 > 1 && open.line - start2 < 24 && !/[;{}]/.test(prefix3) && clean[start2 - 2].trim() && !/[;{}]/.test(clean[start2 - 2])) {
+          start2--;
+          prefix3 = clean[start2 - 1] + " " + prefix3;
+        }
+        const tail = prefix3.slice(Math.max(prefix3.lastIndexOf(";"), prefix3.lastIndexOf("{"), prefix3.lastIndexOf("}")) + 1).trim();
+        functionBody = !stack.length && /^[\w\s*]+\b[a-zA-Z_]\w*\s*\([^;{}]*\)\s*$/.test(tail) && !/^(?:(?:for|while|switch|if|else|do)\b|[A-Z0-9_]+\s*\()/.test(tail);
+      }
+      pairs.push({ open, close: { line: line2, column }, start: start2, functionBody, uncertain: top.epoch !== epoch });
+    }
+  }
+  return {
+    pairs,
+    clean,
+    functionAt: (line2) => pairs.find((p) => p.functionBody && !p.uncertain && p.start <= line2 && p.close.line >= line2),
+    blockAt: (first, last, expand = false) => pairs.find((p) => !p.uncertain && lines[p.open.line - 1][p.open.column] === "{" && p.start <= first && p.close.line >= last && (!expand || first !== p.start || last !== p.close.line)),
+    pairAt: (line2, col) => pairs.find((p) => !p.uncertain && [p.open, p.close].some((pt2) => pt2.line === line2 && pt2.column === col))
+  };
+}
+function flowAt(lines, line2, path = "") {
+  if (/\.rs$/i.test(path)) return rustFlowAt(lines, line2);
+  const { clean, pairs } = scanC(lines);
+  const text = clean[line2 - 1] || "";
+  const start2 = /^\s*(?:}\s*)?(else\s+if|if|else|switch|while|for|case|default)\b/.exec(text);
+  if (!start2) return;
+  const keyword2 = start2[1];
+  const directive = (n2) => /^\s*#/.test(lines[n2 - 1]) || /\\$/.test(lines[n2 - 1]);
+  const finish = (end2, title2) => {
+    for (let n2 = line2; n2 <= end2; n2++) if (directive(n2)) return;
+    return { end: end2, title: title2.trim().replace(/\s+/g, " ").slice(0, 150) };
+  };
+  if (keyword2 === "case" || keyword2 === "default") {
+    const outer = pairs.find((p) => !p.uncertain && p.open.line < line2 && p.close.line > line2 && clean[p.open.line - 1][p.open.column] === "{");
+    if (!outer || !text.includes(":")) return;
+    let last = line2;
+    for (let n2 = line2 + 1; n2 < outer.close.line; n2++) {
+      if (directive(n2)) return;
+      const s = clean[n2 - 1].trim();
+      if (/^(?:case\b|default\s*:)/.test(s)) break;
+      if (/[{}]/.test(s)) return;
+      if (s) last = n2;
+    }
+    if (!/^(?:break|return|goto|continue)\b.*;\s*$/.test(clean[last - 1].trim())) return;
+    return finish(last, text.split(":")[0]);
+  }
+  let n = line2, col = start2[0].length;
+  if (keyword2 !== "else") {
+    const open = text.indexOf("(", col);
+    if (open < 0 || text.slice(col, open).trim()) return;
+    const condition = pairs.find((p) => !p.uncertain && p.open.line === line2 && p.open.column === open);
+    if (!condition) return;
+    n = condition.close.line;
+    col = condition.close.column + 1;
+  }
+  const title = lines.slice(line2 - 1, n - 1).concat(lines[n - 1].slice(0, col)).join(" ").replace(/^\s*}\s*/, "");
+  while (n <= lines.length && !clean[n - 1].slice(col).trim()) {
+    if (directive(n)) return;
+    n++;
+    col = 0;
+  }
+  if (n > lines.length || directive(n)) return;
+  const body = clean[n - 1].slice(col);
+  if (body.trimStart().startsWith("{")) {
+    const block = pairs.find((p) => !p.uncertain && p.open.line === n && p.open.column === col + body.indexOf("{"));
+    if (!block) return;
+    const tail = clean[block.close.line - 1].slice(block.close.column + 1).trim();
+    if (tail && !/^else\b/.test(tail)) return;
+    return finish(block.close.line, title);
+  }
+  if (/^\s*(?:if|else|for|while|do|switch)\b/.test(body)) return;
+  for (let i = n; i <= Math.min(lines.length, n + 12); i++) {
+    const s = i === n ? body : clean[i - 1];
+    if (directive(i) || /[{}]/.test(s)) return;
+    if (s.includes(";")) return /^[^;]*;\s*$/.test(s) ? finish(i, title) : void 0;
+  }
+}
+function callName(lines, first, last, path = "") {
+  const text = scanSource(lines, path).clean.slice(first - 1, last).join(" ");
+  if (/\.rs$/i.test(path)) return rustCallName(text, path);
+  const match = Array.from(text.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)).find((m) => !/^(?:if|for|while|switch|return|sizeof|typeof|likely|unlikely)$/.test(m[1]));
+  return match?.[1];
+}
+function localFunctions(lines, name3, path = "") {
+  if (/\.rs$/i.test(path)) return scanRust(lines).pairs.filter((p) => p.functionBody && !p.uncertain && p.name === name3).map((p) => ({ start: p.start, end: p.close.line }));
+  if (!/^[a-zA-Z_]\w*$/.test(name3)) return [];
+  const { clean, pairs } = scanC(lines);
+  return pairs.filter((p) => {
+    if (!p.functionBody || p.uncertain) return false;
+    const header2 = clean.slice(p.start - 1, p.open.line - 1).concat(clean[p.open.line - 1].slice(0, p.open.column)).join(" ");
+    return /\b([a-zA-Z_]\w*)\s*\(/.exec(header2)?.[1] === name3;
+  }).map((p) => ({ start: p.start, end: p.close.line }));
+}
+function supportsStructure(path) {
+  return /\.(?:c|h|rs)$/i.test(path);
+}
+function scanSource(lines, path) {
+  return /\.rs$/i.test(path) ? scanRust(lines) : scanC(lines);
+}
+
+// src/declarations.ts
+var tag = /^[A-Za-z_]\w*$/;
+var member = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+function validateDeclaration(d, selection2, limit) {
+  if (!tag.test(d.name) || d.field !== void 0 && !member.test(d.field))
+    throw Error("请填写结构体名和有效的字段路径，例如 d_u.d_alias。");
+  if (!contains(d.root, d.ref) || !contains(d.ref, selection2) || !d.field && d.ref.url !== d.root.url || limit !== void 0 && d.root.end > limit)
+    throw Error("请检查范围。结构体须覆盖声明，声明须覆盖原选区。");
+}
+function declarationMarker(d, selection2) {
+  validateDeclaration(d, selection2);
+  const identity5 = d.field ? "field " + d.name + "." + d.field : "decl struct " + d.name;
+  return " <!-- co-" + identity5 + " " + d.ref.start + " " + d.ref.end + " -->" + (selection2.url === d.ref.url ? "" : " <!-- co-selected " + selection2.start + " " + selection2.end + " -->");
+}
+function declaration(e) {
+  const tokens = e.unknownMetadata.filter((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
+  if (tokens.length !== 1) return;
+  const m = /^<!-- co-(decl struct|field) ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*) (\d+) (\d+) -->$/.exec(tokens[0]);
+  if (!m || Number(m[3]) !== e.ref.start || Number(m[4]) !== e.ref.end) return;
+  const [name3, ...path] = m[2].split(".");
+  if (m[1] === "field" !== !!path.length) return;
+  return { name: name3, field: path.join("."), qualified: m[2] };
+}
+function hasDeclaration(e) {
+  return e.unknownMetadata.some((t2) => /^<!--\s*co-(decl|field)\b/.test(t2));
+}
+function correctedMarker(entry, ref, token) {
+  const d = declaration(entry);
+  if (!d || !sameFile(entry.ref, ref)) throw Error("声明范围只能在同一文件、同一提交内调整。");
+  if (/^<!-- co-(decl struct|field) /.test(token))
+    return token.replace(/ \d+ \d+ -->$/, " " + ref.start + " " + ref.end + " -->");
+  const selected = /^<!-- co-selected (\d+) (\d+) -->$/.exec(token);
+  if (selected && (Number(selected[1]) < ref.start || Number(selected[2]) > ref.end)) return "";
+  return token;
+}
+function members(statement) {
+  if (/[(){}:=#\\]/.test(statement)) return [];
+  const parts2 = statement.trim().split(",");
+  const names = [];
+  for (const [i, part] of parts2.entries()) {
+    const m = /\b([a-zA-Z_]\w*)\s*(?:\[[\w\s]*\]\s*)*$/.exec(part);
+    if (!m) return [];
+    const prefix3 = part.slice(0, m.index).trim();
+    if (i === 0) {
+      const type = prefix3.replace(/(?:\s*\*\s*(?:const|volatile|restrict|__\w+)?\s*)+$/, "").trim();
+      if (!/^(?:(?:const|volatile|restrict|__\w+)\s+)*(?:(?:struct|union|enum)\s+[a-zA-Z_]\w*|(?:(?:signed|unsigned|long|short)\s+)*[a-zA-Z_]\w*)$/.test(type) || /^(?:struct|union|enum|const|volatile)$/.test(type)) return [];
+    } else if (!/^(?:\*\s*(?:const|volatile|restrict|__\w+)?\s*)*$/.test(prefix3)) return [];
+    names.push(m[1]);
+  }
+  return names;
+}
+function scanDeclarations(lines, ref, scan = scanC(lines)) {
+  const empty2 = { declarations: [] };
+  const { clean, pairs } = scan;
+  const enclosing2 = pairs.filter((p) => p.start <= ref.start && p.close.line >= ref.end && clean[p.open.line - 1][p.open.column] === "{");
+  const pair2 = enclosing2.at(-1);
+  if (pair2 && enclosing2.some((p) => p.open.line === pair2.open.line && p.open.column < pair2.open.column)) return empty2;
+  if (!pair2 || pair2.functionBody) return empty2;
+  const { open, close } = pair2;
+  const prefix3 = clean.slice(pair2.start - 1, open.line - 1).concat(clean[open.line - 1].slice(0, open.column)).join("\n");
+  const header2 = /(?:^|[;}])\s*((?:typedef\s+)?struct\s+([a-zA-Z_]\w*)\s*)$/.exec(prefix3);
+  if (!header2) return empty2;
+  const name3 = header2[2], first = open.line - header2[1].split("\n").length + 1;
+  const root2 = fileRange(ref, first, close.line), structure2 = { name: name3, root: root2 };
+  if (!contains(root2, ref)) return empty2;
+  const declarations = [];
+  if (ref.start === first && ref.end === close.line || ref.end <= open.line)
+    declarations.push({ name: name3, root: root2, ref: root2 });
+  if (ref.start < open.line || ref.end > close.line) return { structure: structure2, declarations };
+  const anonymous = /* @__PURE__ */ new Map();
+  for (const p of enclosing2) {
+    if (p === pair2 || p.uncertain || p.open.line >= p.close.line) continue;
+    if (/^\s*union\s*\{\s*$/.test(clean[p.open.line - 1]) && /^\s*};\s*$/.test(clean[p.close.line - 1]))
+      anonymous.set(p.open.line, p.close.line);
+  }
+  let unionEnd = 0;
+  let depth = 0, conditional = 0, start2 = 0, statement = "", uncertain2 = false;
+  for (let line2 = open.line; line2 <= close.line; line2++) {
+    if (line2 === unionEnd) {
+      unionEnd = 0;
+      continue;
+    }
+    if (!start2 && !depth && !conditional && !unionEnd && anonymous.has(line2)) {
+      unionEnd = anonymous.get(line2);
+      continue;
+    }
+    const raw = lines[line2 - 1];
+    const directive = /^\s*#\s*(\w*)/.exec(raw);
+    if (directive) {
+      if (/^(if|ifdef|ifndef)$/.test(directive[1])) conditional++;
+      if (directive[1] === "endif") conditional = Math.max(0, conditional - 1);
+      if (start2) uncertain2 = true;
+      continue;
+    }
+    const code2 = clean[line2 - 1].slice(line2 === open.line ? open.column + 1 : 0, line2 === close.line ? close.column : void 0);
+    for (const c of code2) {
+      if (!start2 && /\s/.test(c)) continue;
+      start2 || (start2 = line2);
+      if (conditional) uncertain2 = true;
+      if (c === "{") depth++;
+      if (c === "}") depth--;
+      if (c !== ";" || depth !== 0) {
+        statement += c;
+        continue;
+      }
+      if (!uncertain2 && start2 <= ref.start && line2 >= ref.end) {
+        for (const field of members(statement)) declarations.push({ name: name3, root: root2, field, ref: fileRange(ref, start2, line2) });
+      }
+      start2 = 0;
+      statement = "";
+      uncertain2 = false;
+    }
+    if (start2) statement += " ";
+    if (line2 >= ref.end && (!start2 || start2 > ref.start)) break;
+  }
+  return { structure: structure2, declarations };
+}
+
+// src/ownership.ts
+var sameFileIdentity = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.path === b.path;
+function groupId(e) {
+  return e.unknownMetadata.map((s) => /^<!-- co-group ([\w-]+) -->$/.exec(s)?.[1]).find(Boolean);
+}
+var pending = (e) => !["class", "trait", "impl", "struct", "function"].includes(e.kind ?? "") && e.unknownMetadata.includes("<!-- co-inbox pending -->");
+var managed = (e) => !e.indent && ["class", "trait", "impl", "function", "struct", "macro", "global"].includes(e.kind || "") || !!groupId(e) || pending(e) || hasDeclaration(e) || e.unknownMetadata.includes("<!-- co-archive symbol -->");
+var sourceName = (r) => r.repo + "/" + r.path;
+var definitionReference = (e) => e.kind === "block" && e.unknownMetadata.includes("<!-- co-definition-ref -->") && /^\[\[[^\[\]|]+#?\^co-[\w-]+\|函数定义\]\]/.test(e.note);
+var conflictsWith = (e, ref) => !definitionReference(e) && !sameFileIdentity(e.ref, ref);
+function verifyIdentity(entries, ref, path = "") {
+  const conflict2 = entries.find((e) => conflictsWith(e, ref));
+  if (conflict2) {
+    const reason = conflict2.ref.repo.toLowerCase() === ref.repo.toLowerCase() ? "跨越源码文件" : "属于另一个仓库";
+    throw Error((path ? path + " · " : "") + "目标已被其他源码占用，" + reason + "：" + sourceName(conflict2.ref) + " 与 " + sourceName(ref) + " 冲突，请更换归档目录。");
+  }
+}
+function definitionKey({ entry: e, parent }) {
+  const d = declaration(e), r = e.ref;
+  if (!d && !["function", "class", "trait", "impl", "struct", "macro", "global"].includes(e.kind || "")) return;
+  return JSON.stringify([r.repo.toLowerCase(), r.path, r.sha, r.start, r.end, rangeText(r), e.kind, d?.qualified, d?.field ? parent?.entry.id : void 0]);
+}
+var fragmentKind = (kind) => !kind || kind === "block" || kind === "flow" || kind === "call";
+var analysisNode = (e) => fragmentKind(e.kind) && !hasDeclaration(e) && !pending(e) && !definitionReference(e);
+function functionOwner(parent) {
+  for (let n = parent; n; n = n.parent) {
+    if (n.entry.kind === "function") return n.entry;
+    if (hasDeclaration(n.entry) || definitionReference(n.entry) || pending(n.entry) || n.entry.kind && !["call", "flow", "block"].includes(n.entry.kind)) return;
+  }
+}
+function verifyPlacement(entry, parent, { original, verifiedMembers, transfer }) {
+  if (definitionReference(entry)) return;
+  const p = parent?.entry;
+  if (p && !contains(p.ref, entry.ref)) throw Error("选区跨越所属范围、文件或版本，请独立归档或重新选择。");
+  const d = declaration(entry);
+  if (d?.field) {
+    if (!p || declaration(p)?.qualified !== d.name || original?.parent && original.parent.entry.ref.url !== p.ref.url && (transfer || original.parent.entry.id !== p.id))
+      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+    return;
+  }
+  if (original && (original.parent?.entry.kind === "trait" || original.parent?.entry.kind === "impl") && (original.entry.kind === "function" || original.entry.kind === "global") && (p?.id !== original.parent.entry.id || entry.kind !== original.entry.kind || entry.ref.url !== original.entry.ref.url) && !verifiedMembers)
+    throw Error("请保留已核对成员的原始范围与所属声明或实现。");
+  if (analysisNode(entry)) {
+    const prior = functionOwner(original?.parent), owner = functionOwner(parent);
+    const changedFunction = prior && (!owner || (transfer || owner.id !== prior.id) && (owner.ref.url !== prior.ref.url || owner.rustMethod !== prior.rustMethod));
+    if (!p && entry.kind || !verifiedMembers && changedFunction)
+      throw Error("片段须保留在所属节点内，不能更换所属函数。专题请使用普通引用、卡片或流程步骤。");
+    return;
+  }
+  if (p?.kind === "class" || p?.kind === "trait" || p?.kind === "impl") {
+    if (p.kind !== "class" && entry.kind === "struct") throw Error("结构体不能归入 Trait 或 Impl。");
+    if (original?.parent?.entry.id === p.id && original.entry.kind === "function" && entry.ref.url !== original.entry.ref.url && !verifiedMembers)
+      throw Error("更换方法范围前请重新核对 Rust 成员归属。");
+    if (!/\.rs$/i.test(entry.ref.path) || entry.kind && !["function", "struct", "global", "block"].includes(entry.kind) || !verifiedMembers && (transfer || original?.parent?.entry.id !== p.id))
+      throw Error("请使用按所属 Class 整理，核对实际成员。");
+    return;
+  }
+  if (p && ["function", "class", "trait", "impl", "macro", "global"].includes(entry.kind || ""))
+    throw Error("完整定义请独立归档，通过调用点关联。");
+  if (p?.kind === "struct") throw Error("结构体下只允许所属字段和分析节点。");
+}
+function verifyOwnership(before, next, { verifiedMembers, path = "", transferred, rustMethods }) {
+  const changed2 = /* @__PURE__ */ new Set();
+  for (const node of next.nodes) {
+    const { entry, parent } = node, old = before.byId.get(entry.id);
+    if (old && old.entry.rustMethod !== entry.rustMethod && entry.kind === "function")
+      throw Error("Rust 方法来源已变化，请从 Class 重新选择。");
+    if (!old || old.parent?.entry.id !== parent?.entry.id || rangeKey(old.entry.ref) !== rangeKey(entry.ref) || old.entry.kind !== entry.kind || old.parent?.entry.kind !== parent?.entry.kind || parent && changed2.has(parent) && functionOwner(old.parent)?.id !== functionOwner(parent)?.id || old.parent && (!parent || rangeKey(old.parent.entry.ref) !== rangeKey(parent.entry.ref)) && contains(old.parent.entry.ref, old.entry.ref) || definitionReference(old.entry) !== definitionReference(entry))
+      changed2.add(node);
+  }
+  if (changed2.size) {
+    const original = before.nodes.find((n) => managed(n.entry))?.entry;
+    const owner = original ?? next.nodes.find((n) => managed(n.entry))?.entry;
+    if (owner) {
+      if (original) verifyIdentity(before.nodes.map((n) => n.entry), owner.ref, path);
+      verifyIdentity(next.nodes.map((n) => n.entry), owner.ref, path);
+    }
+    const siblings = /* @__PURE__ */ new Map();
+    for (const n of next.nodes) {
+      if (!n.parent || pending(n.entry) || definitionReference(n.entry)) continue;
+      const peers = siblings.get(n.parent) ?? [];
+      peers.push(n);
+      siblings.set(n.parent, peers);
+    }
+    for (const n of changed2) {
+      if (!n.parent || pending(n.entry) || definitionReference(n.entry)) continue;
+      const old = before.byId.get(n.entry.id);
+      if (old?.parent?.entry.id === n.parent.entry.id && rangeKey(old.entry.ref) === rangeKey(n.entry.ref)) continue;
+      for (const other of siblings.get(n.parent) ?? []) {
+        const a4 = n.entry.ref, b = other.entry.ref;
+        if (n !== other && intersects(a4, b) && !contains(a4, b) && !contains(b, a4))
+          throw Error("选区与「" + other.entry.title + "」" + label(b) + " 部分交叉，请调整范围。");
+      }
+    }
+    const seen = /* @__PURE__ */ new Map();
+    const distinct = (left, right) => {
+      const a4 = left.entry, b = right.entry;
+      if (a4.kind !== "function" || !a4.rustMethod || !b.rustMethod || a4.rustMethod === b.rustMethod || a4.ref.url !== b.ref.url || !/\.rs$/i.test(a4.ref.path)) return false;
+      const peers = rustMethods?.get(a4.ref.url);
+      if (peers?.has(a4.rustMethod) && peers.has(b.rustMethod)) return true;
+      const x = transferred?.get(a4.id), y = transferred?.get(b.id);
+      return !!x?.parent && ["class", "trait", "impl"].includes(x.parent.entry.kind ?? "") && x.parent === y?.parent && x.entry.rustMethod === a4.rustMethod && y.entry.rustMethod === b.rustMethod;
+    };
+    for (const n of next.nodes) {
+      const old = before.byId.get(n.entry.id);
+      if (old && old.entry.ref.sha !== n.entry.ref.sha)
+        throw Error("请通过版本复制或迁移切换提交。");
+      if (old && rangeKey(old.entry.ref) !== rangeKey(n.entry.ref)) {
+        for (const [line2, note2] of old.entry.lineNotes) {
+          if (includesLine(n.entry.ref, line2)) continue;
+          if (!next.nodes.some((s) => !before.byId.has(s.entry.id) && s.parent === n.parent && contains(old.entry.ref, s.entry.ref) && s.entry.lineNotes.get(line2) === note2))
+            throw Error("新范围不包含「" + old.entry.title + "」的行批注 L" + line2 + "。");
+        }
+      }
+      const key4 = definitionKey(n);
+      if (!key4) continue;
+      const others = seen.get(key4) ?? [];
+      for (const other of others) {
+        const moved = (node) => {
+          const prior = before.byId.get(node.entry.id);
+          return !prior || definitionKey(prior) !== key4;
+        };
+        if ((moved(n) || moved(other)) && !distinct(n, other)) {
+          const existing = moved(n) ? other.entry : n.entry;
+          throw Error("已有相同定义：" + path + "#^" + existing.id + " · " + existing.title + " " + label(existing.ref));
+        }
+      }
+      others.push(n);
+      seen.set(key4, others);
+    }
+  }
+  for (const node of next.nodes) {
+    const { entry, parent } = node;
+    const old = before.byId.get(entry.id);
+    if (changed2.has(node)) {
+      const origin2 = transferred?.get(entry.id);
+      const carried = origin2?.parent && parent && transferred?.get(parent.entry.id) === origin2.parent;
+      verifyPlacement(entry, parent, {
+        original: origin2 ?? old,
+        transfer: !!origin2,
+        verifiedMembers: verifiedMembers || !!carried && ["class", "trait", "impl"].includes(parent?.entry.kind ?? "")
+      });
+    }
+    if (!hasDeclaration(entry)) continue;
+    if (old && old.parent?.entry.id === parent?.entry.id && rangeKey(old.entry.ref) === rangeKey(entry.ref) && old.parent?.entry.ref.url === parent?.entry.ref.url && before.text.slice(old.entry.from, old.entry.to) === next.text.slice(entry.from, entry.to)) continue;
+    const d = declaration(entry);
+    if (!d) throw Error("声明标记与源码范围不符，请检查 " + entry.title + " 的永久链接。");
+    if (d.field && !changed2.has(node)) verifyPlacement(entry, parent, { original: old });
+    if (!d.field && parent && entry.kind !== "struct")
+      throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
+  }
+}
+
+// src/annotations.ts
+function canAttach(ref, line2, url) {
+  return ref.url.split("#")[0] === url.split("#")[0] && includesLine(ref, line2);
+}
+function readAnnotation(body, ref) {
+  const match = /^\[L(\d+)\]\(((?:https|co-git):\/\/[^\s)]+)\)\s+💬\s+(.+)$/u.exec(body);
+  if (!match) return null;
+  const anchor = parseRef(match[2]);
+  if (!anchor || anchor.start !== Number(match[1]) || anchor.start !== anchor.end || !canAttach(ref, anchor.start, anchor.url)) return null;
+  return [anchor.start, match[3]];
+}
+function encodeAnnotation(ref, line2, text) {
+  if (!Number.isSafeInteger(line2) || !canAttach(ref, line2, ref.url) || !text.trim() || /[\r\n]/.test(text) || /\^[\w-]+\s*$/.test(text)) throw Error("行批注应为单行，末尾不能包含块 ID。");
+  return "[L" + line2 + "](" + ref.url.split("#")[0] + "#L" + line2 + ") 💬 " + text.trim();
+}
+function sameNotes(a4, b) {
+  if (a4.size !== b.size) return false;
+  for (const [line2, text] of a4) if (b.get(line2) !== text) return false;
+  return true;
+}
+
+// src/formats/model.ts
+var width = (s) => {
+  let n = 0;
+  for (const ch of s) n += ch === "	" ? 4 - n % 4 : 1;
+  return n;
+};
+
+// src/formats/v1/header.ts
+var heading2 = /^(?<start>(?<indent>\s*)[-*+]\s+\[)(?<title>(?:\\.|[^\]\\\n])+)\]\((?<url>(?:https|co-git):\/\/[^\s)]+)\)(?<body>(?:[ \t].*?)?)(?<end>[ \t]+\^(?<id>co-[A-Za-z0-9-]+)\s*)$/;
+var metadata = /[ \t]+<!--\s*co-([\w.-]+)\b((?:(?!-->).)*)-->(?:[ \t]+\[\[([^[\]|]+)\|函数定义\]\])?/g;
+function parts(body) {
+  const tokens = Array.from(body.matchAll(metadata));
+  let start2 = body.length, first = tokens.length;
+  while (first > 0) {
+    const t2 = tokens[first - 1];
+    if (t2.index + t2[0].length !== start2) break;
+    start2 = t2.index;
+    first--;
+  }
+  return { rawNote: body.slice(0, start2), tokens: tokens.slice(first) };
+}
+function canSegment(kind, ref) {
+  return kind === "class" ? /\.rs$/i.test(ref.path) : !kind || kind === "block";
+}
+function parseMetadata(body, ref) {
+  const { rawNote, tokens } = parts(body);
+  let rustInfo;
+  let rustMethod, fieldGroup, fieldType;
+  let kind, target, style, status;
+  const unknownMetadata = [];
+  let unsafeMetadata = /<!--\s*co-/.test(rawNote);
+  for (const [raw, key4, payload, link] of tokens) {
+    const value = payload.trim();
+    if (key4 === "type") {
+      if (kind || !Object.hasOwn(kinds, value) || link && (value !== "call" || !targetParts(link))) unsafeMetadata = true;
+      else {
+        kind = value;
+        target = link;
+      }
+    } else if (key4 === "ranges") {
+      try {
+        if (!ref || link || ref.ranges) throw Error();
+        const parsed = segmentedRange(ref, value.split(",").map((s) => {
+          const [start2, end2] = s.split("-").map(Number);
+          return { start: start2, end: end2 };
+        }));
+        if (!parsed.ranges || parsed.url !== ref.url || rangeText(parsed) !== value) throw Error();
+        ref.ranges = parsed.ranges;
+      } catch {
+        unsafeMetadata = true;
+      }
+    } else if (key4 === "rust-part") {
+      try {
+        const data = JSON.parse(decodeURIComponent(value));
+        if (rustInfo || link || !ref || data.url !== ref.url || !["impl", "trait"].includes(data.role) || ![data.owner, data.header].every((v) => typeof v === "string" && v && !/[\r\n]/.test(v)) || !Array.isArray(data.excluded) || data.excluded.some((x) => typeof x !== "string") || !Array.isArray(data.bounds) || data.bounds.some((b) => typeof b.text !== "string" || !Number.isInteger(b.line) || b.line < ref.start || b.line > ref.end || b.qualified !== void 0 && typeof b.qualified !== "string")) throw Error();
+        rustInfo = data;
+      } catch {
+        unsafeMetadata = true;
+      }
+    } else if (key4 === "rust-method") {
+      try {
+        const name3 = decodeURIComponent(value);
+        if (rustMethod || link || !name3.endsWith("()") || !name3.includes("::") || /[\r\n\0]/.test(name3)) unsafeMetadata = true;
+        else rustMethod = name3;
+      } catch {
+        unsafeMetadata = true;
+      }
+    } else if (key4 === "fieldset" || key4 === "datatype") {
+      try {
+        const name3 = decodeURIComponent(value);
+        if ((key4 === "fieldset" ? fieldGroup : fieldType) || link || !name3.trim() || /[\r\n]/.test(name3) || name3.includes("\0")) unsafeMetadata = true;
+        else if (key4 === "fieldset") fieldGroup = name3;
+        else fieldType = name3;
+      } catch {
+        unsafeMetadata = true;
+      }
+    } else if (key4 === "status") {
+      if (status || link || !isAnalysisStatus(value)) unsafeMetadata = true;
+      else status = value;
+    } else if (key4 === "style") {
+      const parsed = parseStyle(raw.trim());
+      if (style || parsed.note || link) unsafeMetadata = true;
+      else style = parsed.style;
+    } else {
+      if (link) unsafeMetadata = true;
+      unknownMetadata.push(raw.trimStart());
+    }
+  }
+  if (ref?.ranges && !canSegment(kind, ref)) unsafeMetadata = true;
+  if (rustInfo && rustInfo.role !== kind || (kind === "trait" || kind === "impl") && ref && !/\.rs$/i.test(ref.path)) unsafeMetadata = true;
+  return { kind, target, status, rustInfo, rustMethod, fieldGroup, fieldType, style: style || kindStyle(kind), note: rawNote.trim(), unknownMetadata, unsafeMetadata };
+}
+function writeHeader(value, id2, indent, original, current) {
+  if (current?.unsafeMetadata || /<!--\s*co-/.test(value.note))
+    throw Error("节点元数据无法安全写回，请在 Markdown 源码模式检查格式。");
+  const title = value.title.replace(/[\\[\]]/g, "\\$&");
+  const style = value.style || kindStyle(value.kind);
+  const custom = styleMarker(style) !== styleMarker(kindStyle(value.kind)) ? styleMarker(style, true) : "";
+  const type = typeMarker(value);
+  const part = value.rustInfo;
+  const scoped2 = value.kind === "trait" || value.kind === "impl";
+  if (scoped2 && (!/\.rs$/i.test(value.ref.path) || part && (part.url !== value.ref.url || part.role !== value.kind)))
+    throw Error("请重新核对 Rust 声明或实现的完整范围。");
+  const rust2 = scoped2 && part ? " <!-- co-rust-part " + encodeURIComponent(JSON.stringify(part)).replaceAll("-", "%2D") + " -->" : "";
+  const ranges = value.ref.ranges;
+  if (ranges) {
+    const normalized = segmentedRange(value.ref, ranges);
+    if (!canSegment(value.kind, value.ref) || !normalized.ranges || normalized.url !== value.ref.url || rangeText(normalized) !== rangeText(value.ref))
+      throw Error("分段范围仅支持普通节点、逻辑块和 Rust class。");
+  }
+  const segments = ranges ? " <!-- co-ranges " + rangeText(value.ref) + " -->" : "";
+  const status = statusMarker(value.status);
+  const note2 = value.note ? " " + value.note : "";
+  const fieldType = value.fieldType?.trim();
+  const changeType = fieldType !== void 0 && fieldType !== (current?.fieldType || "");
+  if (changeType && (!(current ? declaration(current)?.field : value.declaration?.field) || /[\r\n\0]/.test(fieldType)))
+    throw Error("字段类型无效。");
+  const datatype = changeType && fieldType ? " <!-- co-datatype " + encodeURIComponent(fieldType).replaceAll("-", "%2D") + " -->" : "";
+  if (!current || !original) {
+    const decl = value.declaration ? declarationMarker(value.declaration, value.selection || value.ref) : "";
+    const method = value.method;
+    if (method && (value.kind !== "function" || method.url !== value.ref.url || !method.peers.has(method.qualified)))
+      throw Error("Rust 方法与拆分预览不符，请从 Class 重新选择。");
+    const marker2 = method ? " <!-- co-rust-method " + encodeURIComponent(method.qualified).replaceAll("-", "%2D") + " -->" : "";
+    return indent + "- [" + title + "](" + value.ref.url + ")" + note2 + custom + type + status + decl + datatype + marker2 + segments + rust2 + " ^" + id2;
+  }
+  if (current.rustMethod && current.ref.url !== value.ref.url)
+    throw Error("请从 Class 重新选择 Rust 方法，不能直接改绑同行方法。");
+  const resize = hasDeclaration(current) && current.ref.url !== value.ref.url;
+  if (resize || hasDeclaration(current) && current.kind !== value.kind) {
+    const prior = declaration(current), next = value.declaration;
+    if (!prior || !next || next.ref.url !== value.ref.url || prior.name !== next.name || prior.field !== (next.field || "") || current.kind !== value.kind && (prior.field || value.kind !== "struct"))
+      throw Error("请在编辑窗口调整声明范围，结构名和字段路径不能修改。");
+    validateDeclaration(next, value.ref);
+    for (const line2 of value.lineNotes.keys()) if (line2 < value.ref.start || line2 > value.ref.end)
+      throw Error("新范围不包含「" + current.title + "」的行批注 L" + line2 + "。");
+  }
+  const old = heading2.exec(original)?.groups;
+  if (!old || old.id !== id2) throw Error("节点格式已变化，无法安全写回。");
+  const { rawNote, tokens } = parts(old.body);
+  const group2 = value.fieldGroup?.trim();
+  const changeGroup = group2 !== void 0 && group2 !== (current.fieldGroup || "");
+  if (changeGroup && (!declaration(current)?.field || /[\r\n]/.test(group2) || group2.includes("\0"))) throw Error("字段分组无效。");
+  const marker = changeGroup && group2 ? " <!-- co-fieldset " + encodeURIComponent(group2).replaceAll("-", "%2D") + " -->" : "";
+  const keepType = value.kind === current.kind && value.target === current.target;
+  const keepStatus = value.status === current.status;
+  const keepStyle = value.kind === current.kind && styleMarker(style) === styleMarker(current.style);
+  let body = value.note === current.note ? rawNote : value.note ? (rawNote.match(/^\s+/)?.[0] || " ") + value.note : "";
+  if (!keepStyle && !tokens.some((t2) => t2[1] === "style")) body += custom;
+  for (const [raw, key4] of tokens) {
+    if (key4 === "rust-part") {
+      if (scoped2) body += part ? rust2 : value.ref.url === current.ref.url && value.kind === current.kind ? raw : "";
+      continue;
+    }
+    if (key4 === "rust-method" && value.kind !== "function") continue;
+    if (key4 === "ranges" && rangeText(current.ref) !== rangeText(value.ref)) body += segments;
+    else if (key4 === "type" && !keepType) body += type;
+    else if (key4 === "style" && !keepStyle) body += custom;
+    else if (key4 === "datatype" && changeType) body += datatype;
+    else if (key4 === "fieldset" && changeGroup) body += marker;
+    else if (key4 === "status" && !keepStatus) body += status;
+    else if (resize && ["decl", "field", "selected"].includes(key4)) {
+      const token = correctedMarker(current, value.ref, raw.trimStart());
+      if (token) body += raw.slice(0, raw.indexOf("<")) + token;
+    } else body += raw;
+  }
+  if (!current.rustInfo) body += rust2;
+  if (!current.ref.ranges) body += segments;
+  if (changeType && !current.fieldType) body += datatype;
+  if (changeGroup && !current.fieldGroup) body += marker;
+  if (!keepType && !tokens.some((t2) => t2[1] === "type")) body += type;
+  if (!keepStatus && !tokens.some((t2) => t2[1] === "status")) body += status;
+  if (value.kind === "struct" && value.declaration && !hasDeclaration(current))
+    body += declarationMarker(value.declaration, value.ref);
+  const url = current.ref.url === value.ref.url ? old.url : value.ref.url;
+  return old.start + (value.title === current.title ? old.title : title) + "](" + url + ")" + body + old.end;
+}
+
+// src/formats/v1/parser.ts
+function parseV1({ lines, skip }) {
+  const entries = [];
+  const ids2 = /* @__PURE__ */ new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (skip.has(i)) continue;
+    const line2 = lines[i];
+    if (!line2.text.includes("^co-")) continue;
+    const m = heading2.exec(line2.text);
+    if (!m || ids2.has(m.groups.id)) continue;
+    const { id: id2, title, url, body, indent } = m.groups;
+    const ref = parseRef(url);
+    if (!ref) continue;
+    ids2.add(id2);
+    const entry = {
+      id: id2,
+      title: title.replace(/\\([[\]\\])/g, "$1"),
+      ...parseMetadata(body, ref),
+      detail: "",
+      ref,
+      lineNotes: /* @__PURE__ */ new Map(),
+      indent,
+      from: line2.from,
+      to: line2.to
+    };
+    if (entry.rustMethod && (entry.kind !== "function" || !/\.rs$/i.test(ref.path))) entry.unsafeMetadata = true;
+    const details = [];
+    let detailIndent;
+    let j2 = i + 1;
+    const begin = /^(\s+)<!-- co-detail -->\s*$/.exec(lines[j2]?.text || "");
+    if (begin && width(begin[1]) > width(entry.indent)) {
+      const end2 = begin[1] + "<!-- /co-detail -->";
+      let k = j2 + 1;
+      for (; k < lines.length && lines[k].text.trimEnd() !== end2; k++) {
+        if (lines[k].text && !lines[k].text.startsWith(begin[1])) break;
+      }
+      if (lines[k]?.text.trimEnd() === end2) {
+        detailIndent = begin[1];
+        for (let n = j2 + 1; n < k; n++) details.push(lines[n].text.slice(begin[1].length));
+        entry.to = lines[k].to;
+        j2 = k + 1;
+      } else entry.unsafeMetadata = true;
+    }
+    for (; j2 < lines.length; j2++) {
+      const child = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(lines[j2].text);
+      if (!child || skip.has(j2) || width(child[1]) <= width(entry.indent) || detailIndent !== void 0 && detailIndent !== child[1] || /^\[[ xX-]\]\s/.test(child[2]) || /\^[\w-]+\s*$/.test(child[2])) break;
+      detailIndent = child[1];
+      const annotation = readAnnotation(child[2], ref);
+      if (!annotation && ref.ranges && readAnnotation(child[2], { ...ref, ranges: void 0 })) entry.unsafeMetadata = true;
+      if (begin && !annotation) break;
+      if (annotation) {
+        if (entry.lineNotes.has(annotation[0])) entry.unsafeMetadata = true;
+        else entry.lineNotes.set(...annotation);
+      } else details.push(child[2]);
+      entry.to = lines[j2].to;
+    }
+    entry.detail = details.join("\n");
+    entries.push(entry);
+    i = j2 - 1;
+  }
+  return entries;
+}
+
+// src/formats/v1/serializer.ts
+function nodeText(value, id2, indent, original, current, fieldIndent) {
+  const text = singleNode(value, id2, indent, original, current);
+  if (!value.classMembers?.length && !value.fields?.length) return text;
+  const nested = fieldIndent ?? indent + (indent.includes("	") ? "	" : "  ");
+  if (value.classMembers?.length) {
+    if (!["class", "trait", "impl"].includes(value.kind ?? "") || value.fields?.length) throw Error("请将成员添加到 Rust class 节点。");
+    const children2 = value.classMembers.map((member2) => nodeText({
+      ...member2,
+      note: "",
+      detail: "",
+      lineNotes: /* @__PURE__ */ new Map(),
+      parentId: id2
+    }, member2.id, nested));
+    return [text, ...children2].join("\n");
+  }
+  if (!value.fields?.length) return text;
+  const owner = current && declaration(current) || value.declaration;
+  if (!owner || owner.field) throw Error("请选择数据结构作为字段的父节点。");
+  const type = value.title.replace(/^struct /, "");
+  const prefix3 = modulePath(value.ref.path);
+  const rustOwner = /^(?:\w+::)+\w+$/.test(type) && type.endsWith("::" + owner.name) ? type : prefix3 ? prefix3 + "::" + owner.name : owner.name;
+  const children = value.fields.map(({ id: childId, field, fieldType, note: note2, ref }) => singleNode({
+    title: /\.rs$/i.test(ref.path) ? rustOwner + "." + field : field,
+    kind: "block",
+    fieldType,
+    note: note2,
+    ref,
+    detail: "",
+    lineNotes: /* @__PURE__ */ new Map(),
+    parentId: id2,
+    declaration: { name: owner.name, root: value.ref, field, ref }
+  }, childId, nested));
+  return [text, ...children].join("\n");
+}
+function singleNode(value, id2, indent, original, current) {
+  const [oldHeader, ...oldDetails] = original?.split("\n") || [];
+  const header2 = writeHeader(value, id2, indent, oldHeader, current);
+  const notes2 = value.lineNotes;
+  if (current && current.detail === value.detail && sameNotes(notes2, current.lineNotes))
+    return [header2, ...oldDetails].join("\n");
+  const childIndent = oldDetails[0]?.match(/^\s*/)?.[0] ?? indent + (indent.includes("	") ? "	" : "  ");
+  const prefix3 = childIndent + "- ";
+  const remaining = new Map(notes2);
+  const keepDetails = value.detail === current?.detail;
+  const details = [];
+  const annotations = [];
+  let insideDetail = false;
+  for (const raw of oldDetails) {
+    if (raw.trim() === "<!-- co-detail -->") insideDetail = true;
+    const annotation = !insideDetail && current && readAnnotation(raw.replace(/^\s*[-*+]\s+/, "").trimEnd(), current.ref);
+    if (annotation) {
+      const [line2, old] = annotation;
+      const next = remaining.get(line2);
+      if (next !== void 0) {
+        const unchanged = next === old && current.ref.url.split("#")[0] === value.ref.url.split("#")[0];
+        const updated = unchanged ? raw : prefix3 + encodeAnnotation(value.ref, line2, next);
+        (keepDetails ? details : annotations).push(updated);
+        remaining.delete(line2);
+      }
+    } else if (keepDetails) details.push(raw);
+    if (raw.trim() === "<!-- /co-detail -->") insideDetail = false;
+  }
+  if (!keepDetails && value.detail) {
+    for (const line2 of ["<!-- co-detail -->", ...value.detail.split("\n"), "<!-- /co-detail -->"])
+      details.push(line2 ? childIndent + line2 : "");
+  }
+  for (const [line2, text] of [...remaining].sort(([a4], [b]) => a4 - b))
+    annotations.push(prefix3 + encodeAnnotation(value.ref, line2, text));
+  return [header2, ...details, ...annotations].join("\n");
+}
+
+// src/formats/index.ts
+function parseScanned(note2) {
+  return parseV1(note2);
+}
+function parseEntries(text) {
+  return parseScanned(scanNote(text));
+}
+
 // src/excerpt-basket.ts
 var import_obsidian5 = require("obsidian");
+
+// src/field-access.ts
+var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
+var key = (path, id2) => JSON.stringify([path, id2]);
+var sameRevision = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha;
+var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
+function expressions(text) {
+  const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
+  return matches.map((m) => ({ object: m[1], field: m[2] }));
+}
+function accesses(detail) {
+  if (!detail.includes("<!-- co-access ")) return [];
+  const scan = detail.replace(/^<!-- co-access [^\n]*? -->/gm, (m) => "[[co-access]]".padEnd(m.length));
+  const links = new Map(wikiLinks(scan).map((l) => [l.from, l.link]));
+  const found = [];
+  let offset = 0;
+  for (const [row, raw] of detail.split("\n").entries()) {
+    const start2 = offset;
+    offset += raw.length + 1;
+    if (links.get(start2) !== "co-access") continue;
+    const m = /^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
+    if (!m) continue;
+    const link = links.get(start2 + raw.length - m[6].length - (m[7] === void 0 ? 0 : m[7].length + 3)) || "";
+    found.push({
+      row,
+      raw,
+      origin: m[1],
+      qualified: m[2],
+      line: Number(m[3]),
+      operation: m[4],
+      object: m[5] || "",
+      link,
+      note: m[7] || ""
+    });
+  }
+  return found;
+}
+function lineAccesses(root2, children) {
+  const lines = /* @__PURE__ */ new Map();
+  const file2 = origin(root2.ref);
+  for (const entry of [root2, ...children]) {
+    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
+    for (const access of accesses(entry.detail)) {
+      if (access.origin !== file2 || access.line < entry.ref.start || access.line > entry.ref.end) continue;
+      const records = lines.get(access.line) ?? [];
+      records.push({ entry, access });
+      lines.set(access.line, records);
+    }
+  }
+  return lines;
+}
+function accessDetail(detail) {
+  if (!detail.includes("<!-- co-")) return detail;
+  const lines = detail.split("\n");
+  for (const a4 of [...accesses(detail), ...relations(detail)]) lines[a4.row] = a4.raw.slice(a4.raw.indexOf("--> ") + 4);
+  return lines.join("\n");
+}
+function proseEditor(detail) {
+  const records = [...accesses(detail), ...relations(detail)].sort((a4, b) => a4.row - b.row);
+  const rows = new Set(records.map((r) => r.row));
+  const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
+  return { prose, merge: (value) => {
+    if (value === prose) return detail;
+    const next = [...value ? [value] : [], ...records.map((r) => r.raw)].join("\n");
+    if (records.length && accesses(next).length + relations(next).length !== records.length)
+      throw Error("请检查详情中的代码围栏或注释，确保已有源码关联仍可解析。");
+    return next;
+  } };
+}
+var fieldKey = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
+function fieldChoices(nodes, source, query, resolve4, recent = []) {
+  const text = query.trim(), ref = parseRef(text);
+  const part = targetParts(pastedBlockLink(text).replace(/^\[\[|\]\]$/g, "").split("|")[0]);
+  const path = part && (part.file ? resolve4(part.file, source.path) : source.path);
+  const results = nodes.filter((n) => {
+    const d = declaration(n.entry);
+    if (n.shared || !d?.field || n.entry.unsafeMetadata || !sameRevision(n.entry.ref, source.entry.ref)) return false;
+    if (part) return n.path === path && n.entry.id === part.id;
+    if (ref) return contains(n.entry.ref, ref);
+    const haystack = ["struct", d.qualified, n.entry.fieldType, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
+    return text.toLowerCase().split(/\s+/).every((term) => haystack.includes(term));
+  });
+  const rank2 = (n) => {
+    const d = declaration(n.entry);
+    if (text === d.qualified) return 0;
+    if (text === d.field || text === d.field.split(".").at(-1)) return 1;
+    return 2;
+  };
+  const order2 = new Map(recent.map((key4, i) => [key4, i]));
+  const recency = (n) => order2.get(fieldKey(n)) ?? recent.length;
+  return results.sort((a4, b) => rank2(a4) - rank2(b) || recency(a4) - recency(b));
+}
+function accessIndex(nodes, resolve4) {
+  const actual = nodes.filter((n) => !n.shared);
+  const targets = new Map(actual.map((n) => [key(n.path, n.entry.id), n]));
+  const incoming = /* @__PURE__ */ new Map(), outgoing = /* @__PURE__ */ new Map();
+  const stack = [];
+  let previous;
+  for (const source of actual) {
+    const { entry: e, path } = source;
+    if (!previous || previous.path !== path || previous.entry.to + 1 < e.from) stack.length = 0;
+    while (stack.length && width(stack.at(-1).entry.indent) >= width(e.indent)) stack.pop();
+    stack.push(source);
+    previous = source;
+    for (const access of accesses(e.detail)) {
+      const part = targetParts(access.link);
+      const file2 = part && (part.file ? resolve4(part.file, path) : path);
+      const target = file2 && part ? targets.get(key(file2, part.id)) : void 0;
+      const decl = target && declaration(target.entry);
+      const error = access.origin !== origin(e.ref) ? "来源版本或文件已变化" : access.line < e.ref.start || access.line > e.ref.end ? "访问行已超出节点范围" : !target ? "找不到目标块" : !decl?.field || decl.qualified !== access.qualified || target.entry.unsafeMetadata ? "目标字段不匹配" : !sameRevision(e.ref, target.entry.ref) ? "仓库或提交不匹配" : void 0;
+      const owner = [...stack].reverse().find((n) => n.entry.kind === "function" && contains(n.entry.ref, e.ref)) || source;
+      const row = { source, owner, access, target, error };
+      const id2 = key(path, e.id);
+      if (!outgoing.has(id2)) outgoing.set(id2, []);
+      outgoing.get(id2).push(row);
+      if (!error && target) {
+        const to = key(target.path, target.entry.id);
+        if (!incoming.has(to)) incoming.set(to, []);
+        incoming.get(to).push(row);
+      }
+    }
+  }
+  return {
+    from: (n) => outgoing.get(key(n.path, n.entry.id)) || [],
+    to: (n) => incoming.get(key(n.path, n.entry.id)) || []
+  };
+}
+function editAccess(source, rows, prior, next) {
+  const e = source.entry;
+  const lines = e.detail ? e.detail.split("\n") : [];
+  if (prior && lines[prior.row] !== prior.raw) throw Error("记录已变化，请重新打开。");
+  if (!next) {
+    if (!prior) throw Error("请选择要解除的关联。");
+    lines.splice(prior.row, 1);
+    return lines.join("\n");
+  }
+  const { target, link, input } = next;
+  const d = declaration(target.entry);
+  if (!d?.field || target.entry.unsafeMetadata || target.shared || source.shared || !sameRevision(target.entry.ref, e.ref) || targetParts(link)?.id !== target.entry.id)
+    throw Error("请选择同一仓库、同一提交的字段。");
+  const { line: line2, operation } = input, object = input.object.trim(), note2 = input.note.trim();
+  if (!Number.isSafeInteger(line2) || line2 < e.ref.start || line2 > e.ref.end) throw Error("访问行超出来源范围。");
+  if (!operations.includes(operation) || /[\r\n\x60]/.test(object) || /[\r\n]|<!--\s*\/?co-/.test(note2))
+    throw Error("请检查操作、单行对象表达式及说明。");
+  const duplicate = rows.find((r) => !r.error && r.target?.path === target.path && r.target.entry.id === target.entry.id && r.access.line === line2 && r.access.object === object && r.access.operation === operation);
+  if (duplicate && prior && duplicate.access.row !== prior.row) throw Error("已存在相同的访问记录。");
+  if (duplicate && !prior && (!note2 || duplicate.access.note === note2)) return e.detail;
+  const raw = "<!-- co-access " + origin(e.ref) + " " + d.qualified + " --> L" + line2 + " " + operation + " " + (object ? "`" + object + "` " : "") + "[[" + link + "|" + d.qualified + "]]" + (note2 ? " · " + note2 : "");
+  const row = prior?.row ?? duplicate?.access.row ?? lines.length;
+  lines[row] = raw;
+  const result = lines.join("\n");
+  if (!accesses(result).some((a4) => a4.row === row && a4.raw === raw && a4.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
+  return result;
+}
 
 // src/excerpt.ts
 var pin = ({ path, entry: e }) => ({
@@ -6526,10 +6939,10 @@ var choice = (node, via) => ({
   via: via && { call: pin(via.call), definition: pin(via.definition) },
   lastTitle: node.entry.title
 });
-var key = (p) => p.path + "#^" + p.id;
-var choiceKey = ({ node, via }) => JSON.stringify([key(node), via && key(via.call)]);
+var key2 = (p) => p.path + "#^" + p.id;
+var choiceKey = ({ node, via }) => JSON.stringify([key2(node), via && key2(via.call)]);
 function verify(p, current) {
-  if (key(current) !== key(p) || current.url !== p.url) throw Error("节点已更换源码");
+  if (key2(current) !== key2(p) || current.url !== p.url) throw Error("节点已更换源码");
   if (current.kind !== p.kind || current.target !== p.target) throw Error("节点类型或调用关系已变化");
   if (current.qualified !== p.qualified) throw Error("字段或结构体已变化");
 }
@@ -6588,7 +7001,7 @@ var Excerpt = class {
     this.counts.clear();
     this.items.forEach((item, i) => {
       this.positions.set(choiceKey(item), i);
-      const id2 = key(item.node);
+      const id2 = key2(item.node);
       this.counts.set(id2, (this.counts.get(id2) ?? 0) + 1);
     });
   }
@@ -6601,7 +7014,7 @@ var Excerpt = class {
   }
   status(node, via) {
     const next = choice(node, via);
-    const count = this.counts.get(key(next.node)) ?? 0;
+    const count = this.counts.get(key2(next.node)) ?? 0;
     const i = this.positions.get(choiceKey(next));
     if (i === void 0) return { checked: false, count, stale: false };
     const old = this.items[i];
@@ -6865,389 +7278,6 @@ function basketCheck(parent, { basket, open }, node, via) {
   return update;
 }
 
-// src/reference-catalog.ts
-var nodeKey = (n) => n.path + "#^" + n.entry.id;
-var ReferenceCatalog = class {
-  constructor(app, nodes, failed = [], conflicts = []) {
-    this.app = app;
-    this.nodes = nodes;
-    this.failed = failed;
-    this.conflicts = conflicts;
-    this.byId = /* @__PURE__ */ new Map();
-    this.parent = /* @__PURE__ */ new Map();
-    this.paths = /* @__PURE__ */ new Map();
-    this.resolve = (file2, from) => {
-      const full = file2.endsWith(".md") ? file2 : file2 + ".md";
-      const path = this.paths.get(full);
-      const host = this.app.metadataCache?.getFirstLinkpathDest(file2, from)?.path;
-      if (this.paths.has(full)) {
-        if (host) return host === path ? path : void 0;
-        return path === full ? path : void 0;
-      }
-      if (file2.startsWith("./") || file2.startsWith("../")) return host;
-    };
-    const paths = new Set(nodes.filter((n) => !n.shared).map((n) => n.path));
-    for (const path of paths) {
-      this.paths.set(path, path);
-      const parts2 = path.split("/");
-      for (let i = 1; i < parts2.length; i++) {
-        const suffix = parts2.slice(i).join("/");
-        if (!paths.has(suffix)) this.paths.set(suffix, this.paths.has(suffix) ? void 0 : path);
-      }
-    }
-    let last;
-    const stack = [];
-    for (const n of nodes) {
-      if (n.shared) continue;
-      const key4 = nodeKey(n);
-      this.byId.set(key4, n.duplicateId || this.byId.has(key4) ? void 0 : n);
-      if (last?.path !== n.path || last.entry.to + 1 < n.entry.from) stack.length = 0;
-      while (stack.length && width(stack.at(-1).entry.indent) >= width(n.entry.indent)) stack.pop();
-      if (stack.length) this.parent.set(n, stack.at(-1));
-      stack.push(n);
-      last = n;
-    }
-  }
-  lookup(link, from) {
-    const part = targetParts(link);
-    if (!part) return;
-    const path = part.file ? this.resolve(part.file, from) : from;
-    return path ? this.byId.get(path + "#^" + part.id) : void 0;
-  }
-  get warning() {
-    const io = this.failed.filter((p) => !this.conflicts.includes(p));
-    return [
-      this.failed.length ? "索引不完整" : "",
-      io.length ? "读取失败 · " + io.slice(0, 3).join("、") : "",
-      this.conflicts.length ? "窗口内容不一致 · " + this.conflicts.slice(0, 3).join("、") : ""
-    ].filter(Boolean).join(" · ");
-  }
-  missing(link, from) {
-    const part = targetParts(link);
-    if (!part) return "块引用格式无效，请重新选择";
-    const file2 = part.file, full = file2.endsWith(".md") ? file2 : file2 + ".md";
-    if (file2 && this.paths.has(full) && !this.paths.get(full)) return "笔记路径匹配不唯一，请填写完整路径 · " + file2;
-    const path = file2 ? this.resolve(file2, from) ?? this.app.metadataCache?.getFirstLinkpathDest(file2, from)?.path ?? full : from;
-    try {
-      this.locate(path, part.id);
-    } catch (e) {
-      return e.message;
-    }
-    return "笔记路径无法唯一确认，请重新定位 · " + link;
-  }
-  locate(path, id2) {
-    if (this.conflicts.includes(path)) throw Error("窗口内容不一致，请先核对 · " + path);
-    if (this.failed.includes(path)) throw Error("笔记读取失败，请重试 · " + path);
-    const key4 = path + "#^" + id2;
-    if (!this.byId.has(key4)) {
-      const similar = this.nodes.filter((n) => !n.shared && n.entry.id === id2);
-      const reason = similar.length > 1 ? "同 ID 匹配不唯一" : similar.length ? "同 ID 节点可能已移动到 " + similar[0].path : this.failed.length ? "索引不完整，无法确认是否移动" : "节点已删除、改 ID 或移动，无法判定";
-      throw Error("原位置不存在 · " + key4 + " · " + reason + "，请重新定位");
-    }
-    const found = this.byId.get(key4);
-    if (!found) throw Error(duplicateMessage(path, id2, this.nodes.find((n) => nodeKey(n) === key4)?.duplicateLines));
-    return found;
-  }
-  current(node) {
-    const found = this.locate(node.path, node.entry.id);
-    if (found.entry.ref.url !== node.entry.ref.url) {
-      const ref = found.entry.ref, old = node.entry.ref;
-      const why = ref.repo !== old.repo ? "仓库已改绑" : ref.sha !== old.sha ? "提交已变化 " + old.sha.slice(0, 8) + " → " + ref.sha.slice(0, 8) : "文件或范围已改绑";
-      throw Error("节点更换源码 · " + why + " · " + nodeKey(node) + "，请重新选择。");
-    }
-    return found;
-  }
-  ancestors(node) {
-    const chain = [];
-    for (let n = this.parent.get(node); n; n = this.parent.get(n)) chain.push(n);
-    return chain;
-  }
-  owner(node) {
-    return this.ancestors(node).find((n) => n.entry.kind === "function");
-  }
-  definition(node) {
-    const e = node.entry;
-    if (e.kind !== "call" || !e.target) return;
-    const dest = this.lookup(e.target, node.path);
-    return dest && definitionNode(dest.entry) ? dest : void 0;
-  }
-  accesses(node) {
-    if (!node.entry.detail) return [];
-    this.fields ?? (this.fields = accessIndex(this.nodes, this.resolve));
-    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a4, b) => a4.access.line - b.access.line);
-  }
-};
-
-// src/vault-links.ts
-function scanLinks(text, source, entries) {
-  if (!text.includes("#^co-")) return [];
-  let offset = 0, start2 = 0, line2 = 1, current = 0;
-  const header2 = /^[ \t]*---[ \t]*\r?\n/.exec(text);
-  let body = 0;
-  if (header2) {
-    const end2 = /^(?:---|\.\.\.)[ \t]*\r?$/m.exec(text.slice(header2[0].length));
-    body = end2 ? header2[0].length + end2.index + end2[0].length : text.length;
-  }
-  const steps2 = /* @__PURE__ */ new Map();
-  for (const b of parseReferences(text)) {
-    if (!b.id || b.from < body) continue;
-    const flow2 = { id: b.id, title: b.title, from: b.from, to: b.to, line: b.lineStart + 1, intro: b.context?.markdown || "", conflict: b.conflict };
-    b.links.forEach((l, i) => steps2.set(l.from, { flow: flow2, to: l.to, id: l.id, ordinal: i + 1, depth: l.depth, note: l.context?.markdown || "" }));
-  }
-  return wikiLinks(text).flatMap((l) => {
-    const part = targetParts(l.link);
-    if (!part || l.from < body) return [];
-    while (offset < l.from) if (text[offset++] === "\n") {
-      line2++;
-      start2 = offset;
-    }
-    while (current < entries.length && entries[current].to <= l.from) current++;
-    const owner = entries[current]?.from <= l.from ? entries[current] : void 0;
-    const prefix3 = text.slice(start2, l.from);
-    const step = steps2.get(l.from)?.to === l.to ? steps2.get(l.from) : void 0;
-    const kind = step ? "流程步骤" : prefix3.endsWith("!") ? "嵌入" : owner?.kind === "call" && owner.target === l.link && /<!--\s*co-type\s+call\s*-->\s*$/.test(prefix3) ? "调用点" : /^\s*<!-- co-access /.test(prefix3) ? "字段" : "链接";
-    return [{ ...l, ...part, kind, source, line: line2, owner: owner?.id, step }];
-  });
-}
-
-// src/vault-index.ts
-var import_obsidian6 = require("obsidian");
-function indexedEntries(path, text) {
-  const note2 = scanNote(text);
-  const entries = parseScanned(note2);
-  if (!entries.length) return [];
-  const ids2 = blockIdLines(text);
-  const titles = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
-  let prior, version2;
-  return entries.map((entry) => {
-    if (!prior || entry.from > prior.to + 1 || !entry.indent || prior.ref.sha !== entry.ref.sha) {
-      const alias = titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
-      version2 = alias && alias !== entry.ref.sha.slice(0, 8) ? alias : void 0;
-    }
-    prior = entry;
-    const node = { path, entry };
-    if (version2) node.version = version2;
-    const rows = ids2.get(entry.id);
-    if (rows && rows.length > 1) {
-      node.duplicateId = true;
-      node.duplicateLines = rows;
-    }
-    return node;
-  });
-}
-var norm = (s) => s.toLowerCase();
-function definitionNode(entry) {
-  return (!entry.kind || entry.kind === "function") && !hasDeclaration(entry);
-}
-function identicalRange(a4, b) {
-  return norm(a4.repo) === norm(b.repo) && a4.sha === b.sha && a4.path === b.path && a4.start === b.start && a4.end === b.end && rangeText(a4) === rangeText(b);
-}
-function sameIndexedTarget(a4, b) {
-  return !a4.duplicateId && !b.duplicateId && !b.entry.unsafeMetadata && a4.path === b.path && a4.entry.id === b.entry.id && a4.entry.kind === b.entry.kind && identicalRange(a4.entry.ref, b.entry.ref) && a4.entry.rustMethod === b.entry.rustMethod && a4.shared?.root === b.shared?.root && a4.shared?.origin.url === b.shared?.origin.url;
-}
-function definitionTitle(e) {
-  return e.rustMethod && e.rustMethod !== e.title ? e.rustMethod + "（显示名 " + e.title + "）" : e.title;
-}
-function searchFields({ path, entry, version: version2 }) {
-  const decl = declaration(entry);
-  return [path, version2, decl && "struct " + decl.qualified, entry.fieldGroup, entry.fieldType, entry.title, entry.rustMethod, entry.note, entry.detail, entry.ref.repo, entry.ref.path, entry.ref.sha, entry.ref.url, entry.id, entry.kind || "", ...entry.lineNotes.values()];
-}
-function searchNodes(nodes, query, definitions3 = false) {
-  const terms = norm(query.trim()).split(/\s+/).filter(Boolean);
-  return nodes.filter((node) => {
-    if (definitions3 && !definitionNode(node.entry)) return false;
-    const corpus = norm(searchFields(node).join("\n"));
-    return terms.every((term) => corpus.includes(term));
-  });
-}
-function incomingNodes(nodes, path, id2, resolve4) {
-  return nodes.filter((node) => {
-    const parts2 = node.entry.kind === "call" && node.entry.target && targetParts(node.entry.target);
-    return !!parts2 && parts2.id === id2 && (parts2.file ? resolve4(parts2.file, node.path) : node.path) === path;
-  });
-}
-var VaultIndex = class {
-  constructor(app) {
-    this.app = app;
-    this.cache = /* @__PURE__ */ new Map();
-    // CodeMirror documents are immutable. A rename still requires new source paths.
-    this.editors = /* @__PURE__ */ new WeakMap();
-    this.generation = 0;
-    this.tail = Promise.resolve();
-  }
-  invalidate(path) {
-    this.cache.delete(path);
-    this.generation++;
-  }
-  clear() {
-    this.cache.clear();
-    this.editors = /* @__PURE__ */ new WeakMap();
-    this.generation++;
-  }
-  refresh(current, requestedPath) {
-    const task = this.tail.then(() => this.read(current, requestedPath));
-    this.tail = task.catch(() => {
-    });
-    return task;
-  }
-  // Reading remaining files may yield after we captured the live editors.
-  // Recheck both ends synchronously before accepting the refreshed snapshot.
-  async refreshForLink(current, target) {
-    const generation = this.generation;
-    const snapshot = await this.refresh(current, target);
-    const origin2 = current?.state.field(import_obsidian6.editorInfoField, false)?.file?.path;
-    if (generation !== this.generation || origin2 && snapshot.failed.includes(origin2))
-      throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const view = leaf.view;
-      const cm = view.editor?.cm;
-      if (view.getMode?.() === "preview" || !cm?.dom.isConnected) continue;
-      const path = cm.state.field(import_obsidian6.editorInfoField, false)?.file?.path;
-      if (target && path === target && cm.state.doc.toString() !== snapshot.requestedText || current && path === origin2 && !cm.state.doc.eq(current.state.doc))
-        throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
-    }
-    return snapshot;
-  }
-  async read(current, requestedPath) {
-    const links = [];
-    const flows = [];
-    const result = { nodes: [], failed: [], links, flows };
-    const scan = (path, text, stamp = "") => {
-      if (path === requestedPath) result.requestedText = text;
-      const entries = indexedEntries(path, text);
-      return { stamp, entries, links: scanLinks(text, path, entries.map((n) => n.entry)) };
-    };
-    const append = (note2) => {
-      for (const n of note2.entries) result.nodes.push(n.entry.kind === "call" ? { ...n } : n);
-      let current2;
-      for (const l of note2.links) {
-        const record2 = { ...l, path: l.file ? this.app.metadataCache?.getFirstLinkpathDest(l.file, l.source)?.path : l.source };
-        links.push(record2);
-        if (!l.step) continue;
-        const { flow: flow2 } = l.step;
-        if (current2?.from !== flow2.from) {
-          current2 = { ...flow2, path: l.source, steps: [] };
-          flows.push(current2);
-        }
-        current2.steps.push(record2);
-      }
-    };
-    const live = /* @__PURE__ */ new Map();
-    const appendEditor = (path, doc) => {
-      const cached = this.editors.get(doc);
-      if (cached?.path === path) {
-        if (path === requestedPath) result.requestedText = doc.toString();
-        append(cached.note);
-      } else {
-        const note2 = scan(path, doc.toString());
-        this.editors.set(doc, { path, note: note2 });
-        append(note2);
-      }
-    };
-    const conflicts = /* @__PURE__ */ new Set();
-    const capture = (cm) => {
-      const path = cm?.state.field(import_obsidian6.editorInfoField, false)?.file?.path;
-      if (!path || !cm?.dom.isConnected || conflicts.has(path)) return;
-      const doc = cm.state.doc, prior = live.get(path);
-      if (prior && prior !== doc && !prior.eq(doc)) {
-        conflicts.add(path);
-        (result.conflicts ?? (result.conflicts = [])).push(path);
-        live.delete(path);
-        result.failed.push(path);
-      } else live.set(path, doc);
-    };
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const view = leaf.view;
-      if (view.getMode?.() !== "preview") capture(view.editor?.cm);
-    }
-    capture(current);
-    const files = this.app.vault?.getMarkdownFiles() || [];
-    const present = new Set(files.map((f) => f.path));
-    for (const path of this.cache.keys()) if (!present.has(path)) this.cache.delete(path);
-    for (const file2 of files) {
-      const path = file2.path;
-      if (conflicts.has(path)) continue;
-      if (live.has(path)) {
-        appendEditor(path, live.get(path));
-        live.delete(path);
-        continue;
-      }
-      const stamp = `${file2.stat.mtime}:${file2.stat.size}`;
-      const cached = this.cache.get(path);
-      if (path !== requestedPath && cached?.stamp === stamp) {
-        append(cached);
-        continue;
-      }
-      const generation = this.generation;
-      try {
-        const entries = scan(path, await this.app.vault.cachedRead(file2), stamp);
-        if (generation === this.generation) {
-          this.cache.set(path, entries);
-        }
-        append(entries);
-      } catch {
-        result.failed.push(path);
-        this.cache.delete(path);
-      }
-    }
-    for (const [path, doc] of live) appendEditor(path, doc);
-    const byKey = new Map(result.nodes.map((n) => [n.path + "#^" + n.entry.id, n]));
-    const failed = new Set(result.failed);
-    for (const l of links) {
-      const target = l.path ? byKey.get(l.path + "#^" + l.id) : void 0;
-      if (l.step?.flow.conflict) l.error = l.step.flow.conflict;
-      else if (l.path && failed.has(l.path)) l.error = "读取失败";
-      else if (!target) l.error = "目标缺失";
-      else if (target.duplicateId) l.error = "块 ID 重复";
-      else if (l.kind === "调用点" && !definitionNode(target.entry)) l.error = "目标不是函数定义";
-      else l.node = target;
-      if (l.kind === "调用点" && l.error && l.owner) {
-        const call = byKey.get(l.source + "#^" + l.owner);
-        if (call) call.linkError = l.error;
-      }
-    }
-    if (result.nodes.some((n) => n.entry.kind === "call" && n.entry.detail.includes("<!-- co-relation "))) {
-      const catalog = new ReferenceCatalog(this.app, result.nodes, result.failed, result.conflicts);
-      for (const { source, record: record2, error } of relationIndex(result.nodes, catalog)) {
-        if (!error && record2.kind === "条件实现") {
-          source.entry = { ...source.entry, implementations: (source.entry.implementations ?? 0) + 1 };
-        }
-      }
-    }
-    return result;
-  }
-  incoming(snapshot, path, id2) {
-    return incomingNodes(snapshot.nodes, path, id2, (link, from) => this.app.metadataCache?.getFirstLinkpathDest(link, from)?.path);
-  }
-  /** Use an unambiguous full native link path, verifying it with the host. */
-  target(node, from) {
-    if (node.duplicateId) return;
-    if (node.path === from) return "#^" + node.entry.id;
-    const file2 = this.app.vault?.getFileByPath(node.path);
-    if (!file2) return;
-    const full = node.path.replace(/\.md$/i, "");
-    for (const candidate of [full, node.path]) {
-      if (!targetParts(candidate + "#^" + node.entry.id)) continue;
-      if (this.app.metadataCache?.getFirstLinkpathDest(candidate, from)?.path === node.path) return candidate + "#^" + node.entry.id;
-    }
-  }
-};
-function sourceMatches(nodes, ref, mode, symbol) {
-  const samePath = nodes.filter((n) => n.entry.ref.repo.toLowerCase() === ref.repo.toLowerCase() && n.entry.ref.path === ref.path);
-  const matches = samePath.filter(({ entry: e }) => e.ref.sha === ref.sha && (mode === "file" || e.ref.start <= ref.start && e.ref.end >= ref.end && (mode !== "function" || e.kind === "function")));
-  const structures = new Set(matches.filter(({ entry }) => declaration(entry)?.field === "").map((n) => n.entry.ref.url));
-  const rank2 = (e) => {
-    if (e.lineNotes.has(ref.start)) return 0;
-    const decl = declaration(e);
-    if (decl?.field && e.ref.start !== e.ref.end && structures.has(e.ref.url)) return 3;
-    return e.kind === "function" || decl?.field === "" ? 2 : 1;
-  };
-  if (mode !== "file") matches.sort(({ entry: a4 }, { entry: b }) => rank2(a4) - rank2(b) || a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
-  const name3 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
-  const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name3 === e.title));
-  return { matches, historical };
-}
-
 // src/compact-rows.ts
 function rowAppearance({ entry, site }) {
   const kind = entry.kind ?? site?.kind;
@@ -7349,12 +7379,12 @@ function mergeRows(scope, getIds, keep) {
 }
 
 // src/inline-definition.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/note-renderer.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 function noteRenderer(app, view, newTab = false) {
-  const sourcePath = typeof view === "string" ? view : view.state.field(import_obsidian7.editorInfoField, false)?.file?.path || "";
+  const sourcePath = typeof view === "string" ? view : view.state.field(import_obsidian6.editorInfoField, false)?.file?.path || "";
   const openLink = (href, e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -7367,11 +7397,11 @@ function noteRenderer(app, view, newTab = false) {
       return;
     }
     if (!component) {
-      component = new import_obsidian7.Component();
+      component = new import_obsidian6.Component();
       component.load();
     }
     el.addClass("markdown-rendered");
-    const rendered = import_obsidian7.MarkdownRenderer.render(app, text, el, sourcePath, component).catch(() => {
+    const rendered = import_obsidian6.MarkdownRenderer.render(app, text, el, sourcePath, component).catch(() => {
       el.textContent = text;
     });
     el.addEventListener("click", (e) => {
@@ -7389,7 +7419,7 @@ function noteRenderer(app, view, newTab = false) {
 }
 
 // src/annotation-window.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 var ANNOTATION_VIEW = "code-outline-annotation";
 var opening = /* @__PURE__ */ new WeakMap();
 function annotationContent(panel, entry, render, line2) {
@@ -7416,7 +7446,7 @@ function annotationContent(panel, entry, render, line2) {
 function annotationButton(host, app, path, entry, line2, close) {
   const title = "在独立窗口打开注释";
   const button6 = host.createEl("button", { type: "button", cls: "co-annotation-popout", attr: { title, "aria-label": title + " · " + entry.title } });
-  (0, import_obsidian8.setIcon)(button6, "external-link");
+  (0, import_obsidian7.setIcon)(button6, "external-link");
   button6.onclick = async (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -7430,7 +7460,7 @@ function annotationButton(host, app, path, entry, line2, close) {
       close?.();
     } catch (error) {
       leaf?.detach();
-      new import_obsidian8.Notice("无法打开注释窗口：" + String(error));
+      new import_obsidian7.Notice("无法打开注释窗口：" + String(error));
     } finally {
       if (leaf) opening.delete(leaf);
       button6.disabled = false;
@@ -7439,7 +7469,7 @@ function annotationButton(host, app, path, entry, line2, close) {
   return button6;
 }
 function annotationView(leaf) {
-  return new class extends import_obsidian8.ItemView {
+  return new class extends import_obsidian7.ItemView {
     constructor() {
       super(...arguments);
       this.caption = "注释";
@@ -7708,7 +7738,7 @@ function annotationHover(root2, code2, tools, rows, tree, renderer) {
     window.clearTimeout(timer);
     timer = window.setTimeout(close, 180);
   };
-  const show = (target, entry, action2) => {
+  const show = (target, entry, action3) => {
     if (!target.isConnected || target.closest("[hidden]")) return close();
     const panel = card = root2.createDiv({ cls: "co-annotation-card", attr: { role: "group", "aria-description": "注释详情" } });
     panel.dataset.color = entry.style.color;
@@ -7722,7 +7752,7 @@ function annotationHover(root2, code2, tools, rows, tree, renderer) {
       const meta2 = part.createDiv({ cls: "co-annotation-meta" });
       meta2.createSpan({ text: item !== entry ? "函数定义" : item.kind ? kinds[item.kind].label : "普通节点" });
       meta2.createSpan({ text: label(item.ref) });
-      if (item === entry && action2) meta2.createSpan({ text: action2 });
+      if (item === entry && action3) meta2.createSpan({ text: action3 });
       if (item.status) styleStatus(meta2.createSpan(), item.status);
       if (item === entry && tree && linked) {
         meta2.createSpan({ text: "第 " + linked.ancestors.length + " 层" });
@@ -7823,10 +7853,10 @@ function annotationHover(root2, code2, tools, rows, tree, renderer) {
     const entry = id2 === tools.entry.id ? tools.entry : entries.get(id2);
     if (!entry) return;
     anchor = target;
-    const action2 = previewFold(target, entry);
+    const action3 = previewFold(target, entry);
     doc.addEventListener("keydown", escape, true);
-    if (event.type === "focusin") show(target, entry, action2);
-    else timer = window.setTimeout(() => show(target, entry, action2), 240);
+    if (event.type === "focusin") show(target, entry, action3);
+    else timer = window.setTimeout(() => show(target, entry, action3), 240);
   };
   const exit = (event) => {
     const target = trigger(event.target);
@@ -7855,7 +7885,7 @@ function annotationHover(root2, code2, tools, rows, tree, renderer) {
 }
 
 // src/navigation.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 function navigation({ rows, ref, lines, code: code2, actions, folded, refresh, select, selected, onJump }) {
   const doc = code2.ownerDocument;
   let focus = ref.start, hits = [], current = -1, revealed = false;
@@ -7868,7 +7898,7 @@ function navigation({ rows, ref, lines, code: code2, actions, folded, refresh, s
   code2.before(tools);
   const icon = (parent, name3, title, act) => {
     const button6 = parent.createEl("button", { type: "button", cls: "co-preview-icon", attr: { title, "aria-label": title } });
-    (0, import_obsidian9.setIcon)(button6, name3);
+    (0, import_obsidian8.setIcon)(button6, name3);
     button6.onclick = act;
     return button6;
   };
@@ -7933,7 +7963,7 @@ function navigation({ rows, ref, lines, code: code2, actions, folded, refresh, s
   function jump(line2, end2 = line2, record2 = true) {
     const row = rows.get(line2);
     if (!row) {
-      new import_obsidian9.Notice("行号超出当前函数范围");
+      new import_obsidian8.Notice("行号超出当前函数范围");
       return;
     }
     if (record2) onJump?.(line2);
@@ -8068,7 +8098,7 @@ function navigation({ rows, ref, lines, code: code2, actions, folded, refresh, s
     const range = selected(), first = range?.start ?? focus, last = range?.end ?? focus;
     const block = scan().blockAt(first, last, !!range);
     if (!block || block.start < ref.start || block.close.line > ref.end) {
-      new import_obsidian9.Notice("没有可确认的更大代码块，请手动选行。");
+      new import_obsidian8.Notice("没有可确认的更大代码块，请手动选行。");
       return;
     }
     select(block.start, block.close.line);
@@ -8220,10 +8250,10 @@ function choices(parent, name3, options2, value, choose) {
   list.onchange = () => choose(list.value);
   return list;
 }
-function ask(parent, message5, confirm, run) {
+function ask(parent, message6, confirm, run) {
   parent.querySelector(".co-round-ask")?.remove();
   const box = parent.createDiv("co-round-bar co-round-ask");
-  box.createSpan({ text: message5, cls: "co-round-grow" });
+  box.createSpan({ text: message6, cls: "co-round-grow" });
   action(box, confirm, () => {
     box.remove();
     run();
@@ -8841,7 +8871,7 @@ function Fe(a4, e) {
   if (n.length === t2.length) return [n, t2];
 }
 var fr = /* @__PURE__ */ new Set(["code", "heading", "hr", "html", "table"]);
-var w = class a {
+var w = class a2 {
   constructor(e) {
     __publicField(this, "options");
     __publicField(this, "rules");
@@ -8966,7 +8996,7 @@ var w = class a {
     if (s) {
       let { state: r, inlineQueue: i } = this.lexer, { pedantic: o, gfm: u2 } = this.options, c = u2 && !o;
       if (!o && r.lastToken?.type === "text" && !t2.listInterruptsParagraph.test(e)) return;
-      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t2.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L2 = [], $ = false, k = !this.options.pedantic && this.fences === a.prototype.fences && !this.options.extensions?.block?.length, E = [];
+      let l = e, h = s[1].trim(), p = h.length > 1, f = { type: "list", raw: "", ordered: p, start: p ? +h.slice(0, -1) : "", loose: false, items: [] }, d = t2.listItemRegex(p ? "\\d{1,9}\\" + h.slice(-1) : o ? "[*+-]" : "\\" + h), { lineColumn: P, top: x } = r, L2 = [], $ = false, k = !this.options.pedantic && this.fences === a2.prototype.fences && !this.options.extensions?.block?.length, E = [];
       for (; e && (s = d.exec(e)) && !n.hr.test(e); ) {
         let b = "", R2, S = P?.(e.length) ?? 0, M = e;
         e = e.slice(s[0].length);
@@ -9858,7 +9888,7 @@ var Y = class {
     return e;
   }
 };
-var H = class a2 {
+var H = class a3 {
   constructor(e) {
     __publicField(this, "options");
     __publicField(this, "renderer");
@@ -9866,10 +9896,10 @@ var H = class a2 {
     this.options = e || j, this.options.renderer = this.options.renderer || new K(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new Y(), this.textRenderer.parser = this;
   }
   static parse(e, n) {
-    return new a2(n).parse(e);
+    return new a3(n).parse(e);
   }
   static parseInline(e, n) {
-    return new a2(n).parseInline(e);
+    return new a3(n).parseInline(e);
   }
   parse(e) {
     this.renderer.parser = this;
@@ -10011,7 +10041,7 @@ var H = class a2 {
   }
 };
 var _a2;
-var Z = (_a2 = class {
+var Z2 = (_a2 = class {
   constructor(e) {
     __publicField(this, "options");
     __publicField(this, "block");
@@ -10057,7 +10087,7 @@ var Pe = (_a3 = class {
     __publicField(this, "TextRenderer", Y);
     __publicField(this, "Lexer", q);
     __publicField(this, "Tokenizer", w);
-    __publicField(this, "Hooks", Z);
+    __publicField(this, "Hooks", Z2);
     this.use(...e);
   }
   walkTokens(e, n) {
@@ -10139,15 +10169,15 @@ var Pe = (_a3 = class {
         s.tokenizer = r;
       }
       if (t2.hooks) {
-        let r = this.defaults.hooks || new Z();
+        let r = this.defaults.hooks || new Z2();
         for (let i in t2.hooks) {
           if (!(i in r) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
           if (mr.has(i)) continue;
           let o = i, u2 = t2.hooks[o];
           if (u2 === void 0) continue;
           let c = r[o];
-          if (Z.passThroughHooks.has(i)) {
-            let l = Z.passThroughHooksRespectAsync.has(i);
+          if (Z2.passThroughHooks.has(i)) {
+            let l = Z2.passThroughHooksRespectAsync.has(i);
             r[o] = function(h) {
               let p = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? r;
               if (l && p.options.async) return (async () => {
@@ -10194,7 +10224,7 @@ var Pe = (_a3 = class {
     if (this.defaults.async === true && r.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
     if (typeof t2 > "u" || t2 === null) return o(new Error("marked(): input parameter is undefined or null"));
     if (typeof t2 != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(t2) + ", string expected"));
-    if (i.hooks && ((i.async || __privateGet(this, _e4) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z.prototype && (i.hooks = Object.assign(Object.create(Z.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
+    if (i.hooks && ((i.async || __privateGet(this, _e4) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === Z2.prototype && (i.hooks = Object.assign(Object.create(Z2.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
       let c = i.hooks ? await i.hooks.preprocess(t2) : t2, h = await (i.hooks ? await i.hooks.provideLexer(e) : e ? q.lex : q.lexInline)(c, i), p = i.hooks ? await i.hooks.processAllTokens(h) : h;
       i.walkTokens && await Promise.all(this.walkTokensWithExtensions(p, i.walkTokens, i.extensions));
       let d = await (i.hooks ? await i.hooks.provideParser(e) : e ? H.parse : H.parseInline)(p, i);
@@ -10256,7 +10286,7 @@ _.TextRenderer = Y;
 _.Lexer = q;
 _.lexer = q.lex;
 _.Tokenizer = w;
-_.Hooks = Z;
+_.Hooks = Z2;
 _.parse = _;
 var cs = _.options;
 var ps = _.setOptions;
@@ -10339,7 +10369,7 @@ function inlineNote(el, text, openLink) {
 }
 
 // src/selection.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 function button(el, text, run, cls = "") {
   const b = el.createEl("button", { cls, text, type: "button" });
   b.onclick = (event) => {
@@ -10410,7 +10440,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     if (selection2.ranges && kind !== "block") return;
     const area = relation(source.ref, selection2);
     if (area === "overlap") {
-      new import_obsidian10.Notice("请先选择归属，再选择节点类型。");
+      new import_obsidian9.Notice("请先选择归属，再选择节点类型。");
       return;
     }
     const mode = area === "inside" ? "child" : "sibling";
@@ -10429,7 +10459,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
         startQuick(mode, kind, flow2.title, flow2.end !== start2);
         return;
       }
-      new import_obsidian10.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
+      new import_obsidian9.Notice("分支边界不确定，已保留原选区。可取消后手动选行。");
     }
     startQuick(mode, kind);
   }
@@ -10439,7 +10469,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     const inside = relation(source.ref, ref) === "inside";
     if (!inside && (mode === "child" || mode === "split")) return;
     if (mode === "split" && (ref.ranges || source.ref.ranges)) {
-      new import_obsidian10.Notice("拆分只适用于连续范围。");
+      new import_obsidian9.Notice("拆分只适用于连续范围。");
       return;
     }
     if (mode === "choose") {
@@ -10450,7 +10480,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
       const same = tools.children.filter((c) => contains(c.ref, ref) && contains(ref, c.ref));
       if (same.length || contains(ref, source.ref)) {
         if (same.length > 1) {
-          new import_obsidian10.Notice("多个节点使用此范围，请先定位已有节点。");
+          new import_obsidian9.Notice("多个节点使用此范围，请先定位已有节点。");
           return;
         }
         tools.edit(same[0] ?? source);
@@ -10459,7 +10489,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     }
     const split = mode === "split";
     if (split && ref.url === source.ref.url) {
-      new import_obsidian10.Notice("请选择原区间的一部分再拆分。");
+      new import_obsidian9.Notice("请选择原区间的一部分再拆分。");
       return;
     }
     editing = true;
@@ -10488,7 +10518,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     if (type && ref.ranges) for (const option2 of [...type.options]) {
       if (!["", "block", "class"].includes(option2.value)) option2.remove();
     }
-    if (type && !/\.rs$/i.test(ref.path)) type.querySelector('option[value="class"]')?.remove();
+    if (type && !/\.rs$/i.test(ref.path)) type.querySelectorAll('option[value="class"],option[value="trait"],option[value="impl"]').forEach((el) => el.remove());
     const title = panel.createEl("input", { type: "text", cls: "co-quick-title", attr: { "aria-label": "节点标题" } });
     title.placeholder = "标题（默认 " + label(ref) + "）";
     const updateTitle = () => {
@@ -10546,7 +10576,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     }, "co-adjust-flow").title = "回到起始行，点击新的结束行";
     const save = (more) => {
       if (parent && !parent.value) {
-        new import_obsidian10.Notice("请选择父节点");
+        new import_obsidian9.Notice("请选择父节点");
         parent.focus();
         return;
       }
@@ -10560,7 +10590,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
         const covered = tools.children.filter((c) => c.ancestors.at(-1) === parent.value && contains(ref, c.ref));
         if (covered.length) {
           if (covered.some((c) => !analysisNode(c))) {
-            new import_obsidian10.Notice("选区包含定义或字段，请保留其原有归属。");
+            new import_obsidian9.Notice("选区包含定义或字段，请保留其原有归属。");
             return;
           }
           ask(
@@ -10601,13 +10631,13 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
   }
   function select(a4, b, expression, append = false, extend = false) {
     if (editing) {
-      new import_obsidian10.Notice("请先保存或取消正在编辑的节点。");
+      new import_obsidian9.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
     if (!rows.has(a4) || !rows.has(b)) return;
     if (source.ref.ranges && source.ref.ranges.some((r, i, parts2) => i && parts2[i - 1].end + 1 < r.start && Math.min(a4, b) < r.start && Math.max(a4, b) >= r.start)) {
       highlight2(selection2);
-      new import_obsidian10.Notice("请在同一段内拖选，再追加其他段。");
+      new import_obsidian9.Notice("请在同一段内拖选，再追加其他段。");
       return;
     }
     anchor = a4;
@@ -10651,7 +10681,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
         }
         const selectedOwner = () => {
           const entry = owner ? [...matches, source].find((e) => e.id === owner.value) : target;
-          if (!entry) new import_obsidian10.Notice("选区对应多个节点，请先选择访问归属。");
+          if (!entry) new import_obsidian9.Notice("选区对应多个节点，请先选择访问归属。");
           return entry;
         };
         if (tools.access && !hasDeclaration(source)) {
@@ -10677,8 +10707,8 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
       if (!ref.ranges) button(panel, "控制流", () => typed("flow"), "co-flow").title = "F · 识别分支范围";
       if (!ref.ranges) button(panel, "函数调用", () => typed("call"), "co-call").title = "C · 记录调用点，定义可稍后关联";
       const definitions3 = ref.ranges ? void 0 : group2("定义", "co-define");
-      for (const id2 of ["function", "class", "struct", "macro", "global"]) {
-        if (!definitions3 || id2 === "class" && !/\.rs$/i.test(ref.path)) continue;
+      for (const id2 of ["function", "class", "trait", "impl", "struct", "macro", "global"]) {
+        if (!definitions3 || ["class", "trait", "impl"].includes(id2) && !/\.rs$/i.test(ref.path)) continue;
         button(definitions3, kinds[id2].label, () => typed(id2), "co-" + id2).dataset.color = kinds[id2].color;
       }
     } else {
@@ -10696,7 +10726,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
       split.disabled = !!ref.ranges || !!source.ref.ranges || ref.url === source.ref.url;
       split.title = "S · 将原区间分成连续的同级节点";
     }
-    button(more, ref.ranges ? "复制连续范围链接" : "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian10.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian10.Notice("无法访问剪贴板")), "co-copy-link");
+    button(more, ref.ranges ? "复制连续范围链接" : "复制链接", () => void navigator.clipboard.writeText(ref.url).then(() => new import_obsidian9.Notice("已复制 " + label(ref) + " 的永久链接"), () => new import_obsidian9.Notice("无法访问剪贴板")), "co-copy-link");
     button(panel, "取消", reset).title = "Esc";
     const end2 = rows.get(endLine);
     if (end2) {
@@ -10712,10 +10742,10 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
     if (!link) return;
     e.preventDefault();
     e.stopPropagation();
-    const menu = new import_obsidian10.Menu();
+    const menu = new import_obsidian9.Menu();
     menu.addItem((i) => i.setTitle("关联字段…").onClick(() => link.click()));
     const text = code2.ownerDocument.getSelection()?.toString();
-    if (text) menu.addItem((i) => i.setTitle("复制选中文本").onClick(() => void navigator.clipboard.writeText(text).catch(() => new import_obsidian10.Notice("无法访问剪贴板"))));
+    if (text) menu.addItem((i) => i.setTitle("复制选中文本").onClick(() => void navigator.clipboard.writeText(text).catch(() => new import_obsidian9.Notice("无法访问剪贴板"))));
     menu.addItem((i) => i.setTitle("复制永久链接").onClick(() => panel.querySelector(".co-copy-link")?.click()));
     menu.showAtMouseEvent(e);
   };
@@ -10744,7 +10774,7 @@ function selectionPanel(root2, code2, lines, tools, beginNote, rows) {
         const kind = relation(source.ref, selection2);
         if (e.shiftKey || kind === "outside") startQuick("sibling");
         else if (kind === "inside") startQuick("child");
-        else new import_obsidian10.Notice("选区跨越边界，请先选择添加方式。");
+        else new import_obsidian9.Notice("选区跨越边界，请先选择添加方式。");
       }
     } else if (!editing && /^[bfc]$/i.test(e.key)) {
       e.preventDefault();
@@ -10807,7 +10837,7 @@ function embedChildren(code2, actions, tools, folded, busy, rows, render) {
   const closedByTree = (id2) => !!tools.tree?.closed.has(id2);
   const fold = (change2, expand = []) => {
     if (busy()) {
-      new import_obsidian10.Notice("请先完成正在编辑的内容。");
+      new import_obsidian9.Notice("请先完成正在编辑的内容。");
       return;
     }
     change2();
@@ -10820,7 +10850,7 @@ function embedChildren(code2, actions, tools, folded, busy, rows, render) {
   }, closedByTree(id2) ? [id2] : []);
   const layout = button(actions, tools.inlineOnly ? "同时显示大纲" : "仅嵌入", () => {
     if (busy()) {
-      new import_obsidian10.Notice("请先完成正在编辑的内容。");
+      new import_obsidian9.Notice("请先完成正在编辑的内容。");
       return;
     }
     tools.toggleLayout();
@@ -10909,7 +10939,7 @@ function embedChildren(code2, actions, tools, folded, busy, rows, render) {
         chip.addClass("co-custom-icon");
         code2.addClass("co-custom-icons");
       }
-      (0, import_obsidian10.setIcon)(icon, style.icon);
+      (0, import_obsidian9.setIcon)(icon, style.icon);
     }
     const toggle2 = button(chip, "", () => toggleRange(child.id), "co-embedded-title");
     if (labels.has(child)) toggle2.title = child.title;
@@ -10943,11 +10973,11 @@ function embedChildren(code2, actions, tools, folded, busy, rows, render) {
       badge.setAttribute("aria-label", badge.title + " " + label(ref));
       badge.ondblclick = (e) => e.stopPropagation();
       if (child.status) styleStatus(badge, child.status);
-      else (0, import_obsidian10.setIcon)(badge, "list-checks");
+      else (0, import_obsidian9.setIcon)(badge, "list-checks");
     } else if (child.status) styleStatus(chip.createSpan({ cls: "co-embedded-status" }), child.status);
     if (prose) {
       const indicator = chip.createSpan({ cls: "co-embedded-info" });
-      (0, import_obsidian10.setIcon)(indicator, "text");
+      (0, import_obsidian9.setIcon)(indicator, "text");
     }
     let follow;
     if (child.kind === "call" && tools.follow) {
@@ -10957,10 +10987,10 @@ function embedChildren(code2, actions, tools, folded, busy, rows, render) {
     }
     const actions2 = chip.createSpan({ cls: "co-embedded-actions" });
     const locate = button(actions2, "", () => tools.locate(child));
-    (0, import_obsidian10.setIcon)(locate, "list-tree");
+    (0, import_obsidian9.setIcon)(locate, "list-tree");
     locate.setAttribute("aria-label", "定位子节点 " + label(ref));
     const edit = button(actions2, "", () => tools.edit(child));
-    (0, import_obsidian10.setIcon)(edit, "pencil");
+    (0, import_obsidian9.setIcon)(edit, "pencil");
     edit.setAttribute("aria-label", "编辑子节点 " + label(ref));
     chip.ondblclick = () => tools.edit(child);
     const stop = tools.mountDefinition?.(child, chip);
@@ -11078,7 +11108,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       banner.remove();
     });
   }
-  let picker;
+  let picker2;
   let showGaps = false, adding = false;
   let prior;
   let anchor = ref.start;
@@ -11102,14 +11132,14 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   }
   const noteAt = (line2, owner) => (owner?.lineNotes || notes2).get(line2);
   let editing = annotations?.pending ? { ...annotations.pending, confirm: false } : null;
-  const button6 = (parent, label2, action2) => {
+  const button6 = (parent, label2, action3) => {
     const el = createEl("button");
     el.type = "button";
     el.className = "co-preview-button";
     el.textContent = label2;
     el.addEventListener("click", (e) => {
       e.stopPropagation();
-      action2();
+      action3();
     });
     el.addEventListener("keydown", (e) => e.stopPropagation());
     parent.appendChild(el);
@@ -11123,11 +11153,11 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   }
   function beginNote(line2, owner, chooseOwner = false) {
     if (!alive || !annotations || annotations.readOnly) return;
-    if (picker?.busy()) {
+    if (picker2?.busy()) {
       new obsidian.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
-    picker?.reset();
+    picker2?.reset();
     if (editing && editing.draft !== (noteAt(editing.line, editing.owner) || "")) {
       new obsidian.Notice("请先保存或取消正在编辑的行批注。");
       root2.querySelector(".co-line-input")?.focus();
@@ -11223,8 +11253,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const controls = createDiv();
     controls.className = "co-line-controls";
     panel.appendChild(controls);
-    const control2 = (label2, action2) => {
-      const el = button6(controls, label2, action2);
+    const control2 = (label2, action3) => {
+      const el = button6(controls, label2, action3);
       el.className = "co-line-control";
       return el;
     };
@@ -11339,11 +11369,11 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   }
   function render() {
     if (!alive) return;
-    if (picker?.busy()) {
+    if (picker2?.busy()) {
       new obsidian.Notice("请先保存或取消正在编辑的节点。");
       return;
     }
-    const savedSelection = picker?.snapshot();
+    const savedSelection = picker2?.snapshot();
     const previous = root2.querySelector(".co-preview-code");
     const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
@@ -11395,8 +11425,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const status = createSpan();
     status.className = "co-preview-status";
     status.setAttribute("aria-live", "polite");
-    const iconButton2 = (icon, label2, action2) => {
-      const el = button6(actions, label2, action2);
+    const iconButton2 = (icon, label2, action3) => {
+      const el = button6(actions, label2, action3);
       el.className = "co-preview-icon";
       el.textContent = "";
       el.title = label2;
@@ -11451,14 +11481,14 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     });
     if (store.openEditor) button6(context2, "在编辑器中打开", () => store.openEditor(ref));
     if (choose) {
-      const picker2 = root2.createDiv({ cls: "co-picker" });
-      const range = picker2.createSpan({ cls: "co-selected-range" });
+      const picker3 = root2.createDiv({ cls: "co-picker" });
+      const range = picker3.createSpan({ cls: "co-selected-range" });
       range.setAttribute("aria-live", "polite");
       range.textContent = ref.ranges && ref.ranges.length > 3 ? ref.ranges.length + " 段" : label(ref);
       if (ref.ranges) range.title = label(ref);
-      picker2.createSpan({ text: ref.ranges && !annotations?.draftRange ? "Ctrl/⌘ 拖选追加范围" : annotations?.draftRange ? "拖动行号或 Shift 扩选" : "点击结束行 · 拖动行号或 Shift 扩选" });
+      picker3.createSpan({ text: ref.ranges && !annotations?.draftRange ? "Ctrl/⌘ 拖选追加范围" : annotations?.draftRange ? "拖动行号或 Shift 扩选" : "点击结束行 · 拖动行号或 Shift 扩选" });
       if (annotations?.multiple) {
-        const add2 = button6(picker2, adding ? "请拖选下一段" : "追加选区", () => {
+        const add2 = button6(picker3, adding ? "请拖选下一段" : "追加选区", () => {
           if (annotations.pickingPart?.()) {
             new obsidian.Notice("请先应用或取消正在编辑的范围。");
             return;
@@ -11471,12 +11501,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         add2.title = "保留已选范围。也可按住 Ctrl/⌘ 拖选更多行。";
       }
       if (ref.ranges && annotations?.selectRange) {
-        button6(picker2, showGaps ? "隐藏段间源码" : "展开段间源码", () => {
+        button6(picker3, showGaps ? "隐藏段间源码" : "展开段间源码", () => {
           showGaps = !showGaps;
           render();
         }).classList.add("co-class-gaps");
       } else if (supportsStructure(ref.path)) {
-        button6(picker2, "选择当前函数", () => {
+        button6(picker3, "选择当前函数", () => {
           const fn2 = scanSource(lines, ref.path).functionAt(ref.start);
           if (!fn2) {
             new obsidian.Notice("无法可靠识别当前函数，请用行号手动选择。");
@@ -11485,11 +11515,11 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           select(fn2.start, fn2.close.line, true);
         }).classList.add("co-select-function");
       }
-      button6(picker2, "上方 +30", () => {
+      button6(picker3, "上方 +30", () => {
         before += 30;
         render();
       }).disabled = ref.start - before <= 1;
-      button6(picker2, "下方 +30", () => {
+      button6(picker3, "下方 +30", () => {
         after += 30;
         render();
       }).disabled = ref.end + after >= lines.length;
@@ -11502,7 +11532,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     const tools = ranges && {
       ...ranges,
       apply: (draft, more2) => submit(() => ranges.apply(draft, more2, {
-        top: picker?.scrollTop() ?? code2.scrollTop,
+        top: picker2?.scrollTop() ?? code2.scrollTop,
         left: code2.scrollLeft,
         before,
         after,
@@ -11533,8 +11563,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       update();
     }
     const visible = before || after ? /* @__PURE__ */ new Map() : rows;
-    picker = tools ? selectionPanel(root2, code2, lines, tools, addNote, visible) : void 0;
-    if (picker) {
+    picker2 = tools ? selectionPanel(root2, code2, lines, tools, addNote, visible) : void 0;
+    if (picker2) {
       const tip = createSpan();
       tip.className = "co-pick-tip";
       tip.textContent = "拖选行号创建节点 · Ctrl/⌘ 拖选追加";
@@ -11604,10 +11634,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
     }
     let drag;
     let dragged = false;
-    if (choose || picker) {
+    if (choose || picker2) {
       const paint = (a4, b) => {
-        if (picker) {
-          picker.paint(a4, b, drag?.append);
+        if (picker2) {
+          picker2.paint(a4, b, drag?.append);
           return;
         }
         code2.querySelectorAll(".co-preview-row").forEach((row) => {
@@ -11626,26 +11656,26 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       const restore = () => code2.querySelectorAll(".co-preview-row").forEach((row) => row.classList.toggle("co-preview-selected", rows.has(Number(row.dataset.line))));
       code2.onpointercancel = () => {
         drag = void 0;
-        if (picker) picker.restore();
+        if (picker2) picker2.restore();
         else restore();
       };
       code2.onpointerup = (event) => {
         const span = drag;
         drag = void 0;
-        if (!span && picker && (tools?.access || tools?.symbol) && !editing && !picker.busy()) {
+        if (!span && picker2 && (tools?.access || tools?.symbol) && !editing && !picker2.busy()) {
           const sel = code2.ownerDocument.getSelection();
           const node = sel?.anchorNode;
           const cell = node?.parentElement?.closest(".co-preview-text");
           const word = sel?.toString().trim();
           if (cell && cell.contains(event.target) && sel?.focusNode && cell.contains(sel.focusNode) && code2.contains(cell) && word && (/(?:->|\.)\s*\w/.test(word) || tools.symbol && /^[A-Za-z_]\w*$/.test(word))) {
             const line2 = Number(cell.closest(".co-preview-row")?.dataset.line);
-            picker.select(line2, line2, word);
+            picker2.select(line2, line2, word);
           }
         }
         if (span && span.start !== span.end) {
-          if (picker) {
+          if (picker2) {
             dragged = true;
-            picker.select(span.start, span.end, void 0, span.append);
+            picker2.select(span.start, span.end, void 0, span.append);
           } else {
             dragged = true;
             restore();
@@ -11686,7 +11716,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         number2.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (!dragged && (!choose && !picker || e.metaKey || e.ctrlKey)) {
+          if (!dragged && (!choose && !picker2 || e.metaKey || e.ctrlKey)) {
             e.stopImmediatePropagation();
             store.openEditor?.(fileRange(ref, n, n));
           }
@@ -11703,26 +11733,26 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         number2.target = "_blank";
         number2.rel = "noopener noreferrer";
       }
-      if (choose || picker) {
+      if (choose || picker2) {
         const pick = (shift) => {
           if (editing) {
             new obsidian.Notice("请先保存或取消行批注。");
             return;
           }
-          if (picker) picker.click(n, shift);
+          if (picker2) picker2.click(n, shift);
           else {
             const extend = !adding && (shift || !annotations?.draftRange && !annotations?.pickingPart?.() && ref.start === ref.end);
             select(extend ? anchor : n, n, false, false, extend);
           }
         };
         number2.draggable = false;
-        number2.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
+        number2.title = (picker2 && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker2 ? " · Shift 扩选 · Ctrl/⌘ 打开" + (ref.repo.startsWith("local:") ? "编辑器" : " GitHub") : "");
         number2.setAttribute("role", "button");
-        number2.setAttribute("aria-pressed", String(!picker && selected));
+        number2.setAttribute("aria-pressed", String(!picker2 && selected));
         number2.onpointerdown = (e) => {
           dragged = false;
           const append2 = e.metaKey || e.ctrlKey;
-          if (e.button !== 0 || append2 && !picker && !annotations?.multiple || editing || picker?.busy()) return;
+          if (e.button !== 0 || append2 && !picker2 && !annotations?.multiple || editing || picker2?.busy()) return;
           e.preventDefault();
           drag = { start: n, end: n, append: append2 };
           number2.setPointerCapture?.(e.pointerId);
@@ -11733,7 +11763,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
             e.preventDefault();
             return;
           }
-          if (picker && (e.ctrlKey || e.metaKey)) return;
+          if (picker2 && (e.ctrlKey || e.metaKey)) return;
           e.preventDefault();
           e.stopPropagation();
           if (root2.contains(number2)) pick(e.shiftKey);
@@ -11743,7 +11773,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
             e.preventDefault();
             e.stopPropagation();
             pick(e.shiftKey);
-            if (picker) return;
+            if (picker2) return;
             root2.querySelector('[data-line="' + n + '"] .co-preview-number')?.focus();
           }
         };
@@ -11759,7 +11789,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
         cell = row.createSpan({ cls: "co-field-source" });
         cell.appendChild(text);
         const add2 = button6(cell, hasNote ? "转为字段" : "＋ 字段", () => {
-          if (!alive || editing || picker?.busy()) {
+          if (!alive || editing || picker2?.busy()) {
             new obsidian.Notice("请先完成当前编辑。");
             return;
           }
@@ -11786,7 +11816,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           tag2.disabled = !tools?.access && !annotations?.openField;
           tag2.onclick = (event) => {
             event.stopPropagation();
-            if (!alive || editing || picker?.busy()) {
+            if (!alive || editing || picker2?.busy()) {
               new obsidian.Notice("请先完成当前编辑。");
               return;
             }
@@ -11802,7 +11832,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
           tag2.createSpan({ text: title });
           tag2.onclick = (event) => {
             event.stopPropagation();
-            if (editing || picker?.busy()) {
+            if (editing || picker2?.busy()) {
               new obsidian.Notice("请先完成当前编辑。");
               return;
             }
@@ -11819,8 +11849,8 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       }
     }
     let ready;
-    if (tools && picker) {
-      const active = picker;
+    if (tools && picker2) {
+      const active = picker2;
       if (savedSelection) active.resume(savedSelection);
       const embedded = embedChildren(code2, actions, tools, folded, () => !!editing || active.active(), rows, annotations?.annotationRenderer?.());
       if (embedded) rangeSwitch(actions, code2, tools.children, rows, embedded.marked, showRanges, (next) => {
@@ -11858,10 +11888,10 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   async function load() {
     const current = ++revision2;
     root2.replaceChildren();
-    const message5 = createDiv();
-    message5.className = "co-preview-message";
-    message5.textContent = "正在加载源码…";
-    root2.appendChild(message5);
+    const message6 = createDiv();
+    message6.className = "co-preview-message";
+    message6.textContent = "正在加载源码…";
+    root2.appendChild(message6);
     try {
       const loadPrism2 = obsidian.loadPrism;
       const highlighting = (async () => {
@@ -11887,12 +11917,12 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
       const plain3 = !prism;
       render();
       if (annotations?.pending && editing) root2.querySelector(".co-line-input")?.scrollIntoView?.({ block: "nearest" });
-      if (plain3 && await highlighting && alive && revision2 === current && !editing && !picker?.active() && !root2.querySelector(".co-search:not([hidden])")) render();
+      if (plain3 && await highlighting && alive && revision2 === current && !editing && !picker2?.active() && !root2.querySelector(".co-search:not([hidden])")) render();
     } catch (error) {
       if (!alive || revision2 !== current) return;
       root2.replaceChildren();
-      message5.textContent = error instanceof Error ? error.message : "源码加载失败";
-      root2.appendChild(message5);
+      message6.textContent = error instanceof Error ? error.message : "源码加载失败";
+      root2.appendChild(message6);
       button6(root2, "重试", () => {
         void load();
       });
@@ -11910,7 +11940,7 @@ function renderPreview(host, ref, store, onTitle, onEdit, annotations) {
   void load();
   return () => {
     if (alive && !submitting && editor2 && ranges) {
-      const text = editing && editing.draft && editing.draft !== noteAt(editing.line, editing.owner) ? (editing.owner || ranges.entry).title + " · L" + editing.line + "\n" + editing.draft : picker?.draft();
+      const text = editing && editing.draft && editing.draft !== noteAt(editing.line, editing.owner) ? (editing.owner || ranges.entry).title + " · L" + editing.line + "\n" + editing.draft : picker2?.draft();
       if (text) {
         const pending2 = drafts.get(editor2) || /* @__PURE__ */ new Map();
         pending2.set(draftKey, [pending2.get(draftKey), text].filter(Boolean).join("\n\n"));
@@ -11938,7 +11968,7 @@ async function resolve2(app, view, from, target) {
   const path = part.file ? file2?.path : from;
   if (!path || file2 && file2.extension !== "md") throw Error("找不到定义笔记");
   const live = /* @__PURE__ */ new Set();
-  if (view.state.field(import_obsidian11.editorInfoField, false)?.file?.path === path) live.add(view.state.doc.toString());
+  if (view.state.field(import_obsidian10.editorInfoField, false)?.file?.path === path) live.add(view.state.doc.toString());
   for (const leaf of app.workspace.getLeavesOfType?.("markdown") ?? []) {
     const md = leaf.view;
     if (md.file?.path !== path || md.getMode() !== "source") continue;
@@ -11985,7 +12015,7 @@ function annotationDefinitions(app, view, store, actions) {
 }
 var expandable = (e) => !!inlineTarget(e) || e.kind === "call" && relations(e.detail).some((r) => r.kind === "条件实现");
 var identity = (path, id2) => JSON.stringify([path, id2]);
-function inlineDefinition(options2, host, controls, entry, level2, from = options2.view.state.field(import_obsidian11.editorInfoField, false)?.file?.path || "", ancestors = /* @__PURE__ */ new Set(), branch2 = "", expected = "") {
+function inlineDefinition(options2, host, controls, entry, level2, from = options2.view.state.field(import_obsidian10.editorInfoField, false)?.file?.path || "", ancestors = /* @__PURE__ */ new Set(), branch2 = "", expected = "") {
   const target = inlineTarget(entry);
   if (!target) {
     const stops = [];
@@ -12024,7 +12054,7 @@ function inlineDefinition(options2, host, controls, entry, level2, from = option
     toggle2.title = caption;
     toggle2.setAttribute("aria-label", caption);
     toggle2.setAttribute("aria-expanded", String(expanded3));
-    (0, import_obsidian11.setIcon)(toggle2, expanded3 ? "chevron-down" : "chevron-right");
+    (0, import_obsidian10.setIcon)(toggle2, expanded3 ? "chevron-down" : "chevron-right");
     panel.hidden = !expanded3;
     if (!expanded3) return;
     panel.textContent = "正在读取定义…";
@@ -12090,13 +12120,13 @@ function inlineDefinition(options2, host, controls, entry, level2, from = option
             arrow.title = closed ? "展开子树" : "折叠子树";
             arrow.setAttribute("aria-label", arrow.title);
             arrow.setAttribute("aria-expanded", String(!closed));
-            (0, import_obsidian11.setIcon)(arrow, closed ? "chevron-right" : "chevron-down");
+            (0, import_obsidian10.setIcon)(arrow, closed ? "chevron-right" : "chevron-down");
           };
           fold(false);
           arrow.onclick = () => fold(!children.hidden);
         } else if (!shared && !inlineTarget(e)) heading5.createSpan("co-inline-dot");
         const slot = expandable(e) ? heading5.createSpan("co-inline-slot") : void 0;
-        if (!shared && icon !== "none") (0, import_obsidian11.setIcon)(heading5.createSpan("co-node-icon"), icon);
+        if (!shared && icon !== "none") (0, import_obsidian10.setIcon)(heading5.createSpan("co-node-icon"), icon);
         const caption2 = shared ? local ? "定义" : "→ " + locationName(e.ref, entry.ref) : labels.get(e) ?? e.title;
         const name3 = heading5.createEl("button", { type: "button", cls: shared ? "co-inline-preview" : "co-inline-name" });
         if (shared) name3.textContent = caption2;
@@ -12155,7 +12185,7 @@ function inlineDefinition(options2, host, controls, entry, level2, from = option
         const tools = actions.createSpan("co-inline-tools");
         const tool = (icon2, title, run, parent = tools) => {
           const button6 = parent.createEl("button", { type: "button", attr: { title, "aria-label": title } });
-          (0, import_obsidian11.setIcon)(button6, icon2);
+          (0, import_obsidian10.setIcon)(button6, icon2);
           button6.onclick = run;
           return button6;
         };
@@ -12175,15 +12205,15 @@ function inlineDefinition(options2, host, controls, entry, level2, from = option
         if ((local || shared) && n === node) tool("corner-up-left", "返回现场", back);
         if (options2.actions) {
           const current = { path, entry: e };
-          const action2 = options2.actions.original;
-          if (action2) {
-            if (shared) tool("arrow-up-right", "进入定义", () => action2(current, "read"));
+          const action3 = options2.actions.original;
+          if (action3) {
+            if (shared) tool("arrow-up-right", "进入定义", () => action3(current, "read"));
             else {
-              const book = tool("book-open", n === node ? "进入定义" : "进入函数阅读", () => action2(current, "source"), actions);
+              const book = tool("book-open", n === node ? "进入定义" : "进入函数阅读", () => action3(current, "source"), actions);
               book.addClass("co-inline-read");
               book.title = "进入函数阅读 · " + e.ref.path + " " + label(e.ref);
             }
-            tool("pencil", "编辑原分析", () => action2(current, "edit"));
+            tool("pencil", "编辑原分析", () => action3(current, "edit"));
           }
           const via = entry.kind === "call" && !expected ? { call: { path: from, entry }, definition: { path, entry: node.entry } } : void 0;
           const pick = tools.createSpan("co-inline-pick");
@@ -12218,7 +12248,7 @@ function inlineDefinition(options2, host, controls, entry, level2, from = option
 }
 
 // src/field-groups.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 function fieldLayout(scope) {
   const sections2 = [];
   for (const row of scope.slice(1)) {
@@ -12261,19 +12291,19 @@ function renderFieldType(host, entry, jump, description, associate) {
     attr: { "aria-label": label2, title: label2 + (description?.raw ? "\n" + description.raw : "") }
   });
   if (caption) button6.createEl("code", { text: caption });
-  (0, import_obsidian12.setIcon)(button6.createSpan(), "arrow-up-right");
+  (0, import_obsidian11.setIcon)(button6.createSpan(), "arrow-up-right");
   button6.onclick = (event) => {
     event.stopPropagation();
     jump(entry, description?.type);
   };
   if (associate) {
     const linked = relations(entry.detail).some((r) => r.kind === "内嵌" || r.kind === "指针");
-    const action2 = linked ? "类型关系" : "关联类型";
+    const action3 = linked ? "类型关系" : "关联类型";
     const link = host.createEl("button", {
       type: "button",
       cls: "co-link-type",
-      text: action2,
-      attr: { title: action2 + " · " + declaration(entry)?.qualified }
+      text: action3,
+      attr: { title: action3 + " · " + declaration(entry)?.qualified }
     });
     link.onclick = (event) => {
       event.stopPropagation();
@@ -12317,7 +12347,7 @@ var FieldGroupModal = class extends CodeOutlineModal {
       e.preventDefault();
       const next = input.value.trim();
       if (this.rename && (!next || names.has(next) && next !== previous)) {
-        new import_obsidian12.Notice("请使用非空且未占用的分组名。");
+        new import_obsidian11.Notice("请使用非空且未占用的分组名。");
         return;
       }
       if (next === previous || this.save(next)) this.close();
@@ -12330,9 +12360,9 @@ var FieldGroupModal = class extends CodeOutlineModal {
 };
 
 // src/reuse.ts
-var encode = (s) => encodeURIComponent(s).replaceAll("-", "%2D");
+var encode2 = (s) => encodeURIComponent(s).replaceAll("-", "%2D");
 function reuseMarker(source, target, alias) {
-  return "<!-- co-reuse " + encode(source.url) + " " + target.sha + " " + target.start + (alias ? " " + encode(alias) : "") + " -->";
+  return "<!-- co-reuse " + encode2(source.url) + " " + target.sha + " " + target.start + (alias ? " " + encode2(alias) : "") + " -->";
 }
 var isReuse = (token) => /^<!--\s*co-reuse\s/.test(token);
 function bindings(e) {
@@ -12340,7 +12370,7 @@ function bindings(e) {
   const result = [];
   for (const token of e.unknownMetadata) {
     const m = /^<!-- co-reuse (\S+) ([0-9a-f]{40}) ([1-9]\d*)(?: (\S+))? -->$/.exec(token);
-    if (!m || m[1] !== encode(e.ref.url) || m[2] === e.ref.sha) continue;
+    if (!m || m[1] !== encode2(e.ref.url) || m[2] === e.ref.sha) continue;
     try {
       const target = parseRef(e.ref.url.replace("/blob/" + e.ref.sha + "/", "/blob/" + m[2] + "/"));
       const start2 = Number(m[3]);
@@ -12475,7 +12505,7 @@ function inspectArchive(text, ref, lines, manual, ownerId, parsed) {
   const macro = selected && definitionName("macro", selected);
   const globalName = !fn2 && !result.structure && selected && /[;]\s*$/.test(selected.at(-1)) && !scan?.pairs.some((pair2) => pair2.open.line < ref.start && pair2.close.line >= ref.start) ? definitionName("global", selected) : void 0;
   const symbol = ref.ranges ? void 0 : macro ? "macro" : globalName ? "global" : void 0;
-  const classOwners = fn2 && !functions.length ? rustFunctions.filter((m) => m.owner && identicalRange(m.ref, fn2.ref)).flatMap((m) => roots.filter((e) => e.kind === "class" && contains(e.ref, fn2.ref) && e.title === m.owner)) : [];
+  const classOwners = fn2 && !functions.length ? rustFunctions.filter((m) => m.owner && identicalRange(m.ref, fn2.ref)).flatMap((m) => roots.filter((e) => e.kind === "class" && contains(e.ref, fn2.ref) && e.title === m.owner || (e.kind === "trait" || e.kind === "impl") && e.kind === m.part?.role && m.part.ref.url === e.ref.url)) : [];
   const sameRange = tree.nodes.filter((n) => identicalRange(n.entry.ref, ref) && !hasDeclaration(n.entry) && (!fn2 || n.entry.kind === "function" || functions.includes(owner(n)))).map((n) => n.entry);
   const candidates = roots.filter((e) => e.kind === "function" && e.ref.repo === ref.repo && e.ref.path === ref.path && e.ref.sha !== ref.sha && !!groupId(e));
   const groups = Array.from(new Map(candidates.map((e) => [groupId(e), e])).values());
@@ -12505,8 +12535,15 @@ function matchDeclaration(a4, d) {
 }
 function archiveEdit(a4, value, choice2) {
   const { tree, parents, inbox, declarations } = a4;
-  if (a4.rustAmbiguous && value.kind !== "class") throw Error("该范围无法唯一确定 Rust 方法，请从 Class 选择成员。");
-  if (!choice2.inbox && a4.rustConflict) throw Error("同一范围有不同限定名，请核对方法归属。");
+  const container = value.kind === "class" || value.kind === "trait" || value.kind === "impl";
+  if (value.kind === "trait" || value.kind === "impl") {
+    const part = a4.lines && rustPart(rustSymbols(a4.lines, value.ref), value.ref, value.kind);
+    if (!part?.info || choice2.inbox || value.classMembers?.some((m) => !part.members.some((c) => c.ref.url === m.ref.url && c.title === m.title && c.kind === m.kind)))
+      throw Error("请选择唯一且完整的 Rust Trait 声明或 Impl 实现。");
+    value = { ...value, rustInfo: { ...part.info, excluded: value.rustInfo?.excluded ?? [] }, title: value.title || part.info.header };
+  }
+  if (a4.rustAmbiguous && !container) throw Error("该范围无法唯一确定 Rust 方法，请从 Class 选择成员。");
+  if (!container && !choice2.inbox && a4.rustConflict) throw Error("同一范围有不同限定名，请核对方法归属。");
   for (const member2 of value.classMembers || []) {
     const peers = a4.rustMethods.get(member2.ref.url);
     if (member2.kind === "function" && (peers || member2.method) && (!member2.method || !peers?.has(member2.method.qualified)))
@@ -12514,7 +12551,7 @@ function archiveEdit(a4, value, choice2) {
     if (tree.nodes.some((n) => n.entry.kind === member2.kind && identicalRange(n.entry.ref, member2.ref) && (member2.kind === "function" ? !member2.method || !n.entry.rustMethod || n.entry.rustMethod === member2.method.qualified : n.entry.title === member2.title)))
       throw Error("成员已有分析，请取消勾选或按所属 Class 整理：" + member2.title);
   }
-  const fn2 = choice2.inbox || value.kind === "class" ? void 0 : a4.fn;
+  const fn2 = choice2.inbox || container ? void 0 : a4.fn;
   if (a4.symbol && !value.kind && !choice2.inbox) value = { ...value, kind: a4.symbol, title: value.title || a4.title, style: kindStyle(a4.symbol) };
   const kind = choice2.inbox ? "block" : fn2 && identicalRange(fn2.ref, a4.ref) ? "function" : value.kind || a4.kind;
   const exact = a4.sameRange.filter((e) => e.kind === kind);
@@ -12537,7 +12574,7 @@ function archiveEdit(a4, value, choice2) {
   if (!choice2.inbox && choice2.parent && !parents.some((p) => p.id === choice2.parent))
     throw Error("父节点已变化，请重新选择。");
   const parent = choice2.inbox ? void 0 : parents.find((p) => p.id === choice2.parent) || (!a4.ambiguous ? parents[0] : void 0);
-  if (!d && !existing && !choice2.inbox && value.kind !== "class" && a4.ambiguous && !parent) throw Error("归属不明确，请选择父节点。");
+  if (!d && !existing && !choice2.inbox && !container && a4.ambiguous && !parent) throw Error("归属不明确，请选择父节点。");
   let expected = d ? "" : parent?.id || "";
   if (value.fields?.length) {
     if (!d || d.field) throw Error("请先选择数据结构。");
@@ -12547,7 +12584,7 @@ function archiveEdit(a4, value, choice2) {
       names.add(field.field);
     }
   }
-  if (existing && value.kind === "class" && (value.classMembers?.length || existing.kind !== "class"))
+  if (existing && container && (value.classMembers?.length || existing.kind !== "class"))
     throw Error("该范围已有记录。请在原节点中编辑拆分。");
   if (existing) {
     if (value.note || value.detail || value.lineNotes.size || value.status || value.fields?.length) {
@@ -12606,10 +12643,12 @@ function archiveEdit(a4, value, choice2) {
       if (!tree.text) change2.insert = archiveHeading(ref) + "\n\n" + change2.insert;
       changes = [change2];
     }
-  } else if (!choice2.inbox && (value.kind === "class" || !fn2 && (value.kind === "macro" || value.kind === "global"))) {
+  } else if (!choice2.inbox && (container || !fn2 && (value.kind === "macro" || value.kind === "global"))) {
     expected = "";
     const title = value.title || a4.title;
-    const content2 = nodeText({ ...value, title }, id2, "").replace(" ^" + id2, " <!-- co-archive symbol --> ^" + id2);
+    let content2 = nodeText({ ...value, title }, id2, "").replace(" ^" + id2, " <!-- co-archive symbol --> ^" + id2);
+    if (value.kind === "trait" || value.kind === "impl") for (const name3 of value.newTraits ?? [])
+      content2 += "\n\n" + pendingTrait(name3, id2, ref.url, value.kind);
     const { change: change2 } = tree.insertSubtree(content2, "", title + " · " + (choice2.alias?.trim() || ref.sha.slice(0, 8)));
     if (!tree.text) change2.insert = archiveHeading(ref) + "\n\n" + change2.insert;
     changes = [change2];
@@ -12672,7 +12711,7 @@ function archiveEdit(a4, value, choice2) {
 }
 
 // src/excalidraw-card.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/excalidraw-elements.ts
 var themes = {
@@ -12826,7 +12865,7 @@ function blockCheck(text, path) {
   };
 }
 function warn(e) {
-  new import_obsidian13.Notice(e instanceof Error ? e.message : String(e));
+  new import_obsidian12.Notice(e instanceof Error ? e.message : String(e));
 }
 var MemberPicker = class extends CodeOutlineModal {
   constructor(app, root2, items2, apply, append = false) {
@@ -12840,7 +12879,7 @@ var MemberPicker = class extends CodeOutlineModal {
     const box = this.contentEl;
     box.addClass("co-modal", "co-card-picker");
     box.createEl("h3", { text: this.root.title });
-    const search = box.createEl("input", { type: "search", attr: { placeholder: "搜索成员、类型或分组", "aria-label": "搜索成员" } });
+    const search2 = box.createEl("input", { type: "search", attr: { placeholder: "搜索成员、类型或分组", "aria-label": "搜索成员" } });
     const groups = new Set(this.items.map((e) => e.fieldGroup).filter(Boolean));
     const presets = box.createDiv();
     if (groups.size) presets.addClass("co-group-options");
@@ -12867,13 +12906,13 @@ var MemberPicker = class extends CodeOutlineModal {
       check2.onchange = update;
       return { row, check: check2, item, name: [item.title, name3, item.fieldType, item.fieldGroup].join(" ").toLowerCase() };
     });
-    search.oninput = () => {
-      const filter = search.value.trim().toLowerCase();
+    search2.oninput = () => {
+      const filter = search2.value.trim().toLowerCase();
       for (const { row, name: name3 } of choices2) row.hidden = !name3.includes(filter);
     };
     for (const group2 of groups) if (group2) {
       presets.createEl("button", { text: group2, attr: { title: "仅勾选此组" } }).onclick = () => {
-        search.value = "";
+        search2.value = "";
         for (const { row, check: check2, item } of choices2) {
           row.hidden = false;
           check2.checked = item.fieldGroup === group2;
@@ -12916,7 +12955,7 @@ function copyExcalidraw(app, tree, path, entry, current) {
     for (const e of selected) check2(e.id);
     const elements = cardElements(path, entry, kind, selected, section);
     return navigator.clipboard.writeText(JSON.stringify({ type: "excalidraw/clipboard", elements, files: {} })).then(() => {
-      new import_obsidian13.Notice("已复制，粘贴到 Excalidraw 画布。选中后可运行「查看 Excalidraw 卡片详情」。");
+      new import_obsidian12.Notice("已复制，粘贴到 Excalidraw 画布。选中后可运行「查看 Excalidraw 卡片详情」。");
     });
   };
   const items2 = kind === "struct" || kind === "class" ? members2(tree, root2, kind) : [];
@@ -12939,7 +12978,7 @@ var CardDetails = class extends CodeOutlineModal {
     if (entry.fieldType || declaration(entry)?.field) this.fieldInfo(box.createDiv("co-flex"), entry);
     box.createDiv("co-flex").createEl("button", { text: "打开源码阅读器" }).onclick = () => {
       this.close();
-      void this.read(this.node).catch((e) => new import_obsidian13.Notice(String(e)));
+      void this.read(this.node).catch((e) => new import_obsidian12.Notice(String(e)));
     };
     annotationContent(box, entry, render);
     if (!this.rows.length) return;
@@ -13073,7 +13112,7 @@ async function showCardDetails(app, index, store, read2) {
 
 // src/order.ts
 var import_state2 = require("@codemirror/state");
-var import_obsidian14 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 
 // src/class-conversion.ts
 function canConvertClass(entry) {
@@ -13203,9 +13242,122 @@ function prepareClass(tree, id2, lines) {
   return { name: group2.name, struct, ref, renames, methods: methods.map((n) => n.entry), missing: missing2, missingFields, build, separated };
 }
 
+// src/reference-catalog.ts
+var nodeKey = (n) => n.path + "#^" + n.entry.id;
+var ReferenceCatalog = class {
+  constructor(app, nodes, failed = [], conflicts = []) {
+    this.app = app;
+    this.nodes = nodes;
+    this.failed = failed;
+    this.conflicts = conflicts;
+    this.byId = /* @__PURE__ */ new Map();
+    this.parent = /* @__PURE__ */ new Map();
+    this.paths = /* @__PURE__ */ new Map();
+    this.resolve = (file2, from) => {
+      const full = file2.endsWith(".md") ? file2 : file2 + ".md";
+      const path = this.paths.get(full);
+      const host = this.app.metadataCache?.getFirstLinkpathDest(file2, from)?.path;
+      if (this.paths.has(full)) {
+        if (host) return host === path ? path : void 0;
+        return path === full ? path : void 0;
+      }
+      if (file2.startsWith("./") || file2.startsWith("../")) return host;
+    };
+    const paths = new Set(nodes.filter((n) => !n.shared).map((n) => n.path));
+    for (const path of paths) {
+      this.paths.set(path, path);
+      const parts2 = path.split("/");
+      for (let i = 1; i < parts2.length; i++) {
+        const suffix = parts2.slice(i).join("/");
+        if (!paths.has(suffix)) this.paths.set(suffix, this.paths.has(suffix) ? void 0 : path);
+      }
+    }
+    let last;
+    const stack = [];
+    for (const n of nodes) {
+      if (n.shared) continue;
+      const key4 = nodeKey(n);
+      this.byId.set(key4, n.duplicateId || this.byId.has(key4) ? void 0 : n);
+      if (last?.path !== n.path || last.entry.to + 1 < n.entry.from) stack.length = 0;
+      while (stack.length && width(stack.at(-1).entry.indent) >= width(n.entry.indent)) stack.pop();
+      if (stack.length) this.parent.set(n, stack.at(-1));
+      stack.push(n);
+      last = n;
+    }
+  }
+  lookup(link, from) {
+    const part = targetParts(link);
+    if (!part) return;
+    const path = part.file ? this.resolve(part.file, from) : from;
+    return path ? this.byId.get(path + "#^" + part.id) : void 0;
+  }
+  get warning() {
+    const io = this.failed.filter((p) => !this.conflicts.includes(p));
+    return [
+      this.failed.length ? "索引不完整" : "",
+      io.length ? "读取失败 · " + io.slice(0, 3).join("、") : "",
+      this.conflicts.length ? "窗口内容不一致 · " + this.conflicts.slice(0, 3).join("、") : ""
+    ].filter(Boolean).join(" · ");
+  }
+  missing(link, from) {
+    const part = targetParts(link);
+    if (!part) return "块引用格式无效，请重新选择";
+    const file2 = part.file, full = file2.endsWith(".md") ? file2 : file2 + ".md";
+    if (file2 && this.paths.has(full) && !this.paths.get(full)) return "笔记路径匹配不唯一，请填写完整路径 · " + file2;
+    const path = file2 ? this.resolve(file2, from) ?? this.app.metadataCache?.getFirstLinkpathDest(file2, from)?.path ?? full : from;
+    try {
+      this.locate(path, part.id);
+    } catch (e) {
+      return e.message;
+    }
+    return "笔记路径无法唯一确认，请重新定位 · " + link;
+  }
+  locate(path, id2) {
+    if (this.conflicts.includes(path)) throw Error("窗口内容不一致，请先核对 · " + path);
+    if (this.failed.includes(path)) throw Error("笔记读取失败，请重试 · " + path);
+    const key4 = path + "#^" + id2;
+    if (!this.byId.has(key4)) {
+      const similar = this.nodes.filter((n) => !n.shared && n.entry.id === id2);
+      const reason = similar.length > 1 ? "同 ID 匹配不唯一" : similar.length ? "同 ID 节点可能已移动到 " + similar[0].path : this.failed.length ? "索引不完整，无法确认是否移动" : "节点已删除、改 ID 或移动，无法判定";
+      throw Error("原位置不存在 · " + key4 + " · " + reason + "，请重新定位");
+    }
+    const found = this.byId.get(key4);
+    if (!found) throw Error(duplicateMessage(path, id2, this.nodes.find((n) => nodeKey(n) === key4)?.duplicateLines));
+    return found;
+  }
+  current(node) {
+    const found = this.locate(node.path, node.entry.id);
+    if (found.entry.ref.url !== node.entry.ref.url) {
+      const ref = found.entry.ref, old = node.entry.ref;
+      const why = ref.repo !== old.repo ? "仓库已改绑" : ref.sha !== old.sha ? "提交已变化 " + old.sha.slice(0, 8) + " → " + ref.sha.slice(0, 8) : "文件或范围已改绑";
+      throw Error("节点更换源码 · " + why + " · " + nodeKey(node) + "，请重新选择。");
+    }
+    return found;
+  }
+  ancestors(node) {
+    const chain = [];
+    for (let n = this.parent.get(node); n; n = this.parent.get(n)) chain.push(n);
+    return chain;
+  }
+  owner(node) {
+    return this.ancestors(node).find((n) => n.entry.kind === "function");
+  }
+  definition(node) {
+    const e = node.entry;
+    if (e.kind !== "call" || !e.target) return;
+    const dest = this.lookup(e.target, node.path);
+    return dest && definitionNode(dest.entry) ? dest : void 0;
+  }
+  accesses(node) {
+    if (!node.entry.detail) return [];
+    this.fields ?? (this.fields = accessIndex(this.nodes, this.resolve));
+    return this.fields.from(node).map((row) => !row.target || !this.byId.get(nodeKey(row.target)) ? { ...row, error: "字段声明 · " + this.missing(row.access.link, node.path) } : row).sort((a4, b) => a4.access.line - b.access.line);
+  }
+};
+
 // src/rust-members.ts
 var rustType = (e) => e.kind === "class" || e.kind === "struct";
-var rustNode = (e) => /\.rs$/i.test(e.ref.path) && (rustType(e) || e.kind === "function");
+var rustNode = (e) => /\.rs$/i.test(e.ref.path) && (rustType(e) || e.kind === "trait" || e.kind === "impl" || e.kind === "function");
 var role = (part) => part.role === "impl" ? part.trait ? "RustTrait实现" : "Rust固有实现" : part.role === "trait" ? "RustTrait声明" : "Rust类型定义";
 var describe = (node) => node.entry.title + " · " + node.entry.ref.path + " " + label(node.entry.ref) + " · " + node.path + "#^" + node.entry.id;
 function rustInspect(store) {
@@ -13262,6 +13414,7 @@ function assessRust(from, to, a4, b, requested) {
   const reject = (reason) => ({ state: "conflict", kind, reason });
   const manual = (reason) => ({ state: "manual", kind, reason });
   const ok = (reason) => ({ state: "verified", kind, reason });
+  if (["trait", "impl"].includes(from.kind ?? "") || ["trait", "impl"].includes(to.kind ?? "") || kind === "Rust父Trait" || kind === "Rust实现所属类型") return reject("请从具体 Trait 或 Impl 节点编辑归属。");
   if (!rustNode(type) || !rustNode(member2) || !rustType(type)) return reject("请先转换为 Rust 类型、实现或方法");
   if (type.ref.repo.toLowerCase() !== member2.ref.repo.toLowerCase() || type.ref.sha !== member2.ref.sha)
     return reject("仓库或提交不同，不能建立归属");
@@ -13298,7 +13451,8 @@ function checkedLinks(source, picks, nodes, catalog, linkFor) {
   const edges = rustEdges(nodes, catalog).filter((e) => !e.error && e.target && !picks.some((p) => p.prior?.raw === e.record.raw && nodeKey(e.source) === nodeKey(source)));
   const owners = /* @__PURE__ */ new Map(), pairs = /* @__PURE__ */ new Set();
   const add2 = (s, t2, kind, validate4) => {
-    const [owner, member2] = kind === "Rust所属类型" ? [t2, s] : [s, t2];
+    if (kind === "Rust父Trait") return;
+    const [owner, member2] = kind === "Rust所属类型" || kind === "Rust实现所属类型" ? [t2, s] : [s, t2];
     const key4 = nodeKey(member2), id2 = nodeKey(owner), pair2 = JSON.stringify([id2, key4]);
     if (validate4 && pairs.has(pair2)) throw Error("已有关联，请复用原节点或解除后重试。");
     pairs.add(pair2);
@@ -13343,7 +13497,7 @@ var OrderControls = class {
     this.run(view, entry, { type: "field", line: line2 });
   }
   scope(view) {
-    return noteScope(this.app, view.state.field(import_obsidian14.editorInfoField, false)?.file?.path);
+    return noteScope(this.app, view.state.field(import_obsidian13.editorInfoField, false)?.file?.path);
   }
   settings(scope) {
     let prefs = this.cache.get(scope);
@@ -13399,7 +13553,7 @@ var OrderControls = class {
     handle.dataset.orderId = entry.id;
     handle.title = projected ? "节点操作" : fixed ? "子节点排序" : "拖动排序 · Shift 跨层级 · 右键更多操作";
     handle.setAttribute("aria-label", (projected ? "节点操作 " : "调整顺序 ") + entry.title);
-    (0, import_obsidian14.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
+    (0, import_obsidian13.setIcon)(handle, projected ? "ellipsis" : fixed ? "list-ordered" : "grip-vertical");
     let number2;
     const showNumber = (on2) => {
       if (!on2) {
@@ -13418,8 +13572,8 @@ var OrderControls = class {
     const menu = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const popup = new import_obsidian14.Menu();
-      const item = (label2, action2) => popup.addItem((i) => i.setTitle(label2).onClick(action2));
+      const popup = new import_obsidian13.Menu();
+      const item = (label2, action3) => popup.addItem((i) => i.setTitle(label2).onClick(action3));
       if (!fixed) {
         for (const [type, label2] of [
           ["up", "上移"],
@@ -13434,7 +13588,7 @@ var OrderControls = class {
         popup.addSeparator();
       }
       item("复制…", () => {
-        const copy = new import_obsidian14.Menu();
+        const copy = new import_obsidian13.Menu();
         copy.addItem((i) => i.setTitle("普通双链").onClick(() => run({ type: "copyLink" })));
         copy.addItem((i) => i.setTitle("可展开卡片").onClick(() => run({ type: "copyCard" })));
         if (cardKind(entry)) copy.addItem((i) => i.setTitle("Excalidraw 卡片").onClick(() => run({ type: "copyExcalidraw" })));
@@ -13454,6 +13608,7 @@ var OrderControls = class {
         item((declaration(entry)?.field === "" ? "提升行批注为字段" : "提升行批注为节点") + " · L" + line3 + " " + note2.slice(0, 20), () => run({ type: "promote", line: line3 }));
       popup.addSeparator();
       if (!projected && canConvertClass(entry)) item("转换为 Rust class…", () => run({ type: "convertClass" }));
+      if (!projected && /\.rs$/i.test(entry.ref.path)) item("新建 Trait", () => run({ type: "newTrait" }));
       if (!projected && rustNode(entry)) item("Rust 成员与归属…", () => run({ type: "rustMembers" }));
       if (!projected && /\.rs$/i.test(entry.ref.path) && !decl && (!entry.kind || entry.kind === "block"))
         item("识别并转换 Rust 节点…", () => run({ type: "rustConvert" }));
@@ -13467,7 +13622,7 @@ var OrderControls = class {
       const manual = this.settings(this.scope(view)).manual.has(entry.id);
       item(manual ? "新子节点改为按源码行号插入" : "新子节点改为手动排序", () => {
         this.manual(view, entry.id, !manual);
-        new import_obsidian14.Notice(manual ? "新子节点将按源码行号插入。" : "新子节点将追加到末尾。");
+        new import_obsidian13.Notice(manual ? "新子节点将按源码行号插入。" : "新子节点将追加到末尾。");
       });
       popup.showAtMouseEvent(event);
     };
@@ -13584,7 +13739,7 @@ var import_state3 = require("@codemirror/state");
 var import_view = require("@codemirror/view");
 
 // src/flow.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 function level({ rows, state }) {
   const index = /* @__PURE__ */ new Map();
   const children = /* @__PURE__ */ new Map();
@@ -13642,7 +13797,7 @@ function renderFlow(body, view, actions) {
   const crumb = (id2, text, title) => {
     const back = control2(trail, "co-flow-crumb", text, "返回 " + title, () => go(id2));
     back.dataset.crumb = id2;
-    (0, import_obsidian15.setIcon)(trail.createSpan({ attr: { "aria-hidden": "true" } }), "chevron-right");
+    (0, import_obsidian14.setIcon)(trail.createSpan({ attr: { "aria-hidden": "true" } }), "chevron-right");
   };
   if (focus && (selecting || children.get("").length > 1)) crumb("", "顶层", "顶层");
   for (const [i, e] of path.slice(0, -1).entries()) {
@@ -13663,7 +13818,7 @@ function renderFlow(body, view, actions) {
       byLine ? "恢复笔记顺序" : "临时按源码行号排列",
       () => actions.navigate({ ...view.state, focus: focus?.id ?? "", byLine: !byLine })
     );
-    (0, import_obsidian15.setIcon)(order2.createSpan(), "arrow-up-down");
+    (0, import_obsidian14.setIcon)(order2.createSpan(), "arrow-up-down");
   } else meta2.createSpan({ text: "笔记顺序" });
   if (actions.excerpt) {
     const toggle2 = control2(
@@ -13698,7 +13853,7 @@ function renderFlow(body, view, actions) {
     const count = children.get(entry.id)?.length;
     if (count) {
       const next = control2(row, "co-flow-next", count + " 项", "查看子层级 · " + entry.title, () => go(entry.id));
-      (0, import_obsidian15.setIcon)(next.createSpan(), "chevron-right");
+      (0, import_obsidian14.setIcon)(next.createSpan(), "chevron-right");
     }
     const ref = row.createEl("a", { cls: "co-flow-ref", text: label(entry.ref), attr: {
       href: entry.ref.url,
@@ -13719,7 +13874,7 @@ function renderFlow(body, view, actions) {
 }
 
 // src/outline.ts
-var import_obsidian16 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 
 // src/method-filter.ts
 function linkedBlocks(text, app, path) {
@@ -13859,13 +14014,13 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const body = host.createDiv({ cls: "co-body" });
       const row = body.createDiv({ cls: this.sourceOpen ? "co-row co-open" : "co-row" });
       const left = row.createDiv({ cls: depth ? "co-left co-child" : "co-left" });
-      const button6 = (parent, cls, text, title2, action2) => {
+      const button6 = (parent, cls, text, title2, action3) => {
         const b = parent.createEl("button", { cls, text, attr: { type: "button", title: title2, "aria-label": title2 } });
         b.addEventListener("mousedown", (e) => e.preventDefault());
         b.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          action2();
+          action3();
         });
         return b;
       };
@@ -13897,14 +14052,14 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         host.prepend(toolbar);
         const heading5 = toolbar.createDiv({ cls: "co-outline-heading" });
         const fold = button6(heading5, "co-group-toggle", "", this.groupClosed ? "展开大纲" : "收起大纲", () => change2("group"));
-        (0, import_obsidian16.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
+        (0, import_obsidian15.setIcon)(fold, this.groupClosed ? "chevron-right" : "chevron-down");
         fold.setAttribute("aria-expanded", String(!this.groupClosed));
         const name3 = heading5.createSpan({ cls: "co-outline-title", text: this.groupTitle === entry.title ? shortRustTitle(entry) || this.groupTitle : this.groupTitle });
         name3.title = this.groupTitle;
         if (rename) {
           const editName = () => rename(entry, view, this.groupTitle);
           name3.ondblclick = editName;
-          (0, import_obsidian16.setIcon)(button6(heading5, "co-rename-outline", "", "重命名大纲", editName), "pencil");
+          (0, import_obsidian15.setIcon)(button6(heading5, "co-rename-outline", "", "重命名大纲", editName), "pencil");
         }
         if (this.tabs) {
           const tabs = heading5.createDiv({ cls: "co-snapshots" });
@@ -13938,13 +14093,13 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         }
         const [hasSource, folded, canRestore, layout] = this.toolbarState.split(",");
         const raw = this.markdown !== null;
-        const tool = (label2, icon2, action2, cls = "") => {
-          const b = button6(toolbar, "co-tool " + cls, "", label2, action2);
-          (0, import_obsidian16.setIcon)(b.createSpan(), icon2);
+        const tool = (label2, icon2, action3, cls = "") => {
+          const b = button6(toolbar, "co-tool " + cls, "", label2, action3);
+          (0, import_obsidian15.setIcon)(b.createSpan(), icon2);
           b.createSpan({ cls: "co-tool-label", text: label2 });
           return b;
         };
-        const select = (action2) => () => view.dispatch({ effects: blockAction.of({ block: this.row.block, action: action2 }) });
+        const select = (action3) => () => view.dispatch({ effects: blockAction.of({ block: this.row.block, action: action3 }) });
         tool("大纲", "list", select("outline"), "co-tab").setAttribute("aria-pressed", String(!raw && !this.flow));
         tool("逻辑浏览", "list-tree", () => navigate({ ...this.flow?.state, focus: void 0, byLine: false }), "co-tab").setAttribute("aria-pressed", String(!!this.flow));
         tool("Markdown", "file-code-2", select("raw"), "co-tab").setAttribute("aria-pressed", String(raw));
@@ -13978,7 +14133,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       if (this.flow) {
         body.replaceChildren();
         const renderer = noteRenderer(app, view);
-        const path = view.state.field(import_obsidian16.editorInfoField, false)?.file?.path;
+        const path = view.state.field(import_obsidian15.editorInfoField, false)?.file?.path;
         const excerpt = path && excerpts ? { path, ...excerpts } : void 0;
         const unsubscribe = renderFlow(body, this.flow, { navigate, excerpt, openEditor: store.openEditor, markdown: renderer.markdown, read: read2 ? (item) => read2(item, view) : void 0 });
         cleanup2.set(host, () => {
@@ -14001,7 +14156,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const showNumber = orders?.bind(view, this.row, row, left, this.numbered, void 0, !!site || !!snippet3);
       if (hasChildren || this.treeClosed) {
         const arrow = button6(left, "co-arrow", this.treeClosed ? "›" : "⌄", this.treeClosed ? "展开子树" : "折叠子树", () => change2("tree"));
-        (0, import_obsidian16.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
+        (0, import_obsidian15.setIcon)(arrow, this.treeClosed ? "chevron-right" : "chevron-down");
         arrow.setAttribute("aria-expanded", String(!this.treeClosed));
       } else if (!app || !expandable(entry)) left.createSpan({ cls: "co-dot" });
       const inlineSlot = app && expandable(entry) ? left.createSpan("co-inline-slot") : void 0;
@@ -14016,7 +14171,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         left.title = kinds[kind].label;
       }
       left.dataset.color = color;
-      if (icon !== "none") (0, import_obsidian16.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
+      if (icon !== "none") (0, import_obsidian15.setIcon)(left.createSpan({ cls: "co-node-icon" }), icon);
       const title = button6(left, "co-title", this.row.displayTitle ?? entry.title, "切换源码预览", () => change2("source"));
       if (decl?.field) renderFieldType(
         left,
@@ -14063,12 +14218,12 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       } else row.addClass("co-row-empty-note");
       const actions = row.createDiv({ cls: "co-actions" });
       const detailButton = entry.detail ? button6(actions, "co-action co-detail-toggle", "", "显示详情", () => change2("detail")) : void 0;
-      if (detailButton) (0, import_obsidian16.setIcon)(detailButton, "message-square-text");
+      if (detailButton) (0, import_obsidian15.setIcon)(detailButton, "message-square-text");
       const extras = actions.createDiv({ cls: "co-extras" });
-      if (status && !entry.status) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
-      if (favorite) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-favorite", "", "收藏或取消收藏", () => favorite(entry, view)), "bookmark");
-      if (relations2) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-relations-open", "", "源码关系", () => relations2(entry, view)), "network");
-      if (store.openEditor) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-open-editor", "", "在编辑器中打开", () => store.openEditor(editorRange(entry))), "terminal");
+      if (status && !entry.status) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-set-status", "", "设置分析状态", () => status(entry, view)), "list-checks");
+      if (favorite) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-favorite", "", "收藏或取消收藏", () => favorite(entry, view)), "bookmark");
+      if (relations2) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-relations-open", "", "源码关系", () => relations2(entry, view)), "network");
+      if (store.openEditor) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-open-editor", "", "在编辑器中打开", () => store.openEditor(editorRange(entry))), "terminal");
       const sourceButton = button6(
         actions,
         "co-source-toggle",
@@ -14076,14 +14231,14 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         this.sourceOpen ? "收起本节点源码" : "展开本节点源码",
         () => change2("source")
       );
-      (0, import_obsidian16.setIcon)(sourceButton, "code-xml");
+      (0, import_obsidian15.setIcon)(sourceButton, "code-xml");
       sourceButton.setAttribute("aria-expanded", String(this.sourceOpen));
       const link = actions.createEl("a", {
         cls: "co-ref",
         text: entry.ref.ranges ? entry.ref.ranges.length + " 段" : label(entry.ref),
         attr: { href: entry.ref.url, target: "_blank", rel: "noopener noreferrer", title: "在 GitHub 打开" }
       });
-      (0, import_obsidian16.setIcon)(link.createSpan(), "arrow-up-right");
+      (0, import_obsidian15.setIcon)(link.createSpan(), "arrow-up-right");
       if (entry.ref.repo.startsWith("local:")) {
         link.title = "在编辑器中打开";
         link.onclick = (e) => {
@@ -14096,29 +14251,29 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const call = site ?? (entry.kind === "call" ? entry : void 0);
       if (call && definition2) {
         const dispatch = !call.target && relations2 && hasDispatch(call.detail);
-        const action2 = call.target ? "进入定义" : dispatch ? "源码关系" : "关联定义";
-        const go = button6(left, "co-call-target", "", action2, () => dispatch ? relations2(call, view) : definition2(call, view, call, false));
-        (0, import_obsidian16.setIcon)(go, call.target ? "arrow-up-right" : dispatch ? "network" : "link");
+        const action3 = call.target ? "进入定义" : dispatch ? "源码关系" : "关联定义";
+        const go = button6(left, "co-call-target", "", action3, () => dispatch ? relations2(call, view) : definition2(call, view, call, false));
+        (0, import_obsidian15.setIcon)(go, call.target ? "arrow-up-right" : dispatch ? "network" : "link");
         go.title = call.target ? "进入定义 · " + call.target : dispatch ? "查看条件实现与候选" : "关联已有节点或粘贴函数定义";
-        if (call.target || dispatch) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-relink", "", "更改定义关联", () => definition2(call, view, call, true)), "link");
+        if (call.target || dispatch) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-relink", "", "更改定义关联", () => definition2(call, view, call, true)), "link");
       }
       if (site) {
         title.title += "\n调用点 · " + site.ref.path + " " + label(site.ref);
         if (read2) button6(left, "co-site-location", label(site.ref), "查看调用点 " + label(site.ref), () => read2(site, view));
-        (0, import_obsidian16.setIcon)(button6(extras, "co-action", "", "编辑调用点", () => edit(site, view)), "pencil-line");
+        (0, import_obsidian15.setIcon)(button6(extras, "co-action", "", "编辑调用点", () => edit(site, view)), "pencil-line");
       }
-      if (snippet3 && read2) (0, import_obsidian16.setIcon)(button6(extras, "co-action", "", "查看逻辑块 " + label(snippet3.ref), () => read2(snippet3, view)), "locate");
-      if (references) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
-      (0, import_obsidian16.setIcon)(button6(extras, "co-action", "+", "添加源码", () => add2(view, entry)), "plus");
-      (0, import_obsidian16.setIcon)(button6(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
+      if (snippet3 && read2) (0, import_obsidian15.setIcon)(button6(extras, "co-action", "", "查看逻辑块 " + label(snippet3.ref), () => read2(snippet3, view)), "locate");
+      if (references) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-references", "", "查看反向引用", () => references(entry, view)), "git-merge");
+      (0, import_obsidian15.setIcon)(button6(extras, "co-action", "+", "添加源码", () => add2(view, entry)), "plus");
+      (0, import_obsidian15.setIcon)(button6(extras, "co-action", "", "编辑节点", () => edit(entry, view)), "pencil");
       if (access && (!decl || decl.field)) {
         const incoming2 = !!decl?.field;
-        (0, import_obsidian16.setIcon)(button6(extras, "co-action co-fields", "", incoming2 ? "已记录访问" : "关联字段", () => access(entry, view)), incoming2 ? "list-tree" : "list-plus");
+        (0, import_obsidian15.setIcon)(button6(extras, "co-action co-fields", "", incoming2 ? "已记录访问" : "关联字段", () => access(entry, view)), incoming2 ? "list-tree" : "list-plus");
       }
-      if (version2) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-version", "", "对比源码版本", () => version2(entry, view)), "git-compare");
-      if (hasChildren) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-show-flow", "", "查看逻辑层级", () => navigate({ focus: entry.id })), "list-tree");
-      if (read2) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
-      if (remove) (0, import_obsidian16.setIcon)(button6(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
+      if (version2) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-version", "", "对比源码版本", () => version2(entry, view)), "git-compare");
+      if (hasChildren) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-show-flow", "", "查看逻辑层级", () => navigate({ focus: entry.id })), "list-tree");
+      if (read2) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-read", "", "进入函数阅读", () => read2(entry, view)), "book-open");
+      if (remove) (0, import_obsidian15.setIcon)(button6(extras, "co-action co-delete", "", "删除节点", () => remove(entry, view)), "trash-2");
       let dispose;
       if (this.sourceOpen) {
         const saved = positions.get(view) || /* @__PURE__ */ new Map();
@@ -14158,7 +14313,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
           save: (line2, text, scroll, owner) => preserve(scroll, () => annotate?.(owner || entry, view, line2, text) ?? false),
           ranges: extract ? {
             mountDefinition: annotationDefinitions(app, view, store, excerpts),
-            externalDefinition: externalDefinitions(app, view.state.field(import_obsidian16.editorInfoField, false)?.file?.path || ""),
+            externalDefinition: externalDefinitions(app, view.state.field(import_obsidian15.editorInfoField, false)?.file?.path || ""),
             entry,
             children: this.children,
             onFold: sections2.save,
@@ -14334,12 +14489,12 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
   const entriesFor = (state) => snapshot(state).entries;
   function decorate(state, ui) {
     const numbered = orders?.settings(ui.scope).numbered ?? false;
-    if (!state.field(import_obsidian16.editorLivePreviewField, false)) return import_view.Decoration.none;
+    if (!state.field(import_obsidian15.editorLivePreviewField, false)) return import_view.Decoration.none;
     const note2 = snapshot(state);
     const { entries, markers } = note2;
     const ids2 = () => note2.ids ?? (note2.ids = blockIdLines(state.doc.toString()));
     const rows = rowsFor(entries, ui.tree);
-    const targets = () => note2.targets ?? (note2.targets = linkedBlocks(state.doc.toString(), app, state.field(import_obsidian16.editorInfoField, false)?.file?.path));
+    const targets = () => note2.targets ?? (note2.targets = linkedBlocks(state.doc.toString(), app, state.field(import_obsidian15.editorInfoField, false)?.file?.path));
     const ranges = [];
     const starts = /* @__PURE__ */ new Map();
     for (const m of markers) {
@@ -14460,8 +14615,8 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
     }
     return import_view.Decoration.set(ranges, true);
   }
-  const scopeFor = (state) => noteScope(app, state.field(import_obsidian16.editorInfoField, false)?.file?.path);
-  const incoming = (state) => backlinks(app, state.field(import_obsidian16.editorInfoField, false)?.file?.path);
+  const scopeFor = (state) => noteScope(app, state.field(import_obsidian15.editorInfoField, false)?.file?.path);
+  const incoming = (state) => backlinks(app, state.field(import_obsidian15.editorInfoField, false)?.file?.path);
   function initial(state, scope) {
     const ui = {
       scope,
@@ -14491,7 +14646,7 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
       const loading = value.scope !== scope || tr2.docChanged && !tr2.startState.doc.length;
       const resolved = tr2.effects.some((e) => e.is(linksResolved));
       if (resolved || loading) snapshot(tr2.state).targets = void 0;
-      let changed2 = loading || resolved || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian16.editorLivePreviewField, false) !== tr2.state.field(import_obsidian16.editorLivePreviewField, false);
+      let changed2 = loading || resolved || tr2.docChanged || tr2.effects.some((e) => e.is(orderChanged) || e.is(readingVersionChanged)) || tr2.startState.field(import_obsidian15.editorLivePreviewField, false) !== tr2.state.field(import_obsidian15.editorLivePreviewField, false);
       const focus = tr2.selection && entriesFor(tr2.state).find((e) => e.from <= tr2.selection.main.head && e.to >= tr2.selection.main.head);
       if (focus) changed2 = true;
       if (!changed2 && !tr2.effects.some((e) => e.is(showFlow) || e.is(toggle) || e.is(allRows) || e.is(blockAction) || e.is(revealParents) || e.is(locateRow))) return value;
@@ -14551,14 +14706,14 @@ function outlineExtension(store, edit, add2, remove, annotate, app, extract, rea
         if (effect.is(allRows) || effect.is(blockAction)) {
           changed2 = true;
           const block = effect.is(blockAction) ? effect.value.block : void 0;
-          const action2 = effect.is(blockAction) ? effect.value.action : effect.value;
+          const action3 = effect.is(blockAction) ? effect.value.action : effect.value;
           const rows = rowsFor(entriesFor(tr2.state)).filter((r) => !block || r.block === block);
           const remember = rows.some((r) => ui.source.has(r.entry.id));
           const parents = new Map(rows.map((r) => [r.entry.id, r.parent]));
           const restore = rows.some((r) => ui.lastSource.has(r.entry.id));
           for (const row of rows) {
             const id3 = row.entry.id;
-            switch (action2) {
+            switch (action3) {
               case "raw":
                 ui.flow.delete(row.block);
                 ui.raw.add(row.block);
@@ -14719,7 +14874,7 @@ var OutlineTree = class {
     const added = /* @__PURE__ */ new Map();
     if (!value?.classMembers?.length) return added;
     const root2 = next.byId.get(id2)?.entry;
-    if (!root2 || root2.kind !== "class" || rangeKey(root2.ref) !== rangeKey(value.ref) || root2.unsafeMetadata || !/\.rs$/i.test(root2.ref.path))
+    if (!root2 || root2.kind !== value.kind || !["class", "trait", "impl"].includes(root2.kind ?? "") || rangeKey(root2.ref) !== rangeKey(value.ref) || root2.unsafeMetadata || !/\.rs$/i.test(root2.ref.path))
       throw Error("请重新核对 Rust class 的源码范围。");
     const check2 = (childId, parentId2, ref) => {
       const child = next.byId.get(childId);
@@ -14824,22 +14979,22 @@ var OutlineTree = class {
     if (gap > end2 + 1) return [{ from: start2, to: gap - 1, insert: this.text.slice(end2 + 1, gap - 1) + "\n" + moved }];
     throw Error("不能把节点移入自己的子树。");
   }
-  move(n, action2) {
+  move(n, action3) {
     this.writable(n);
     const siblings = this.siblings(n.block, n.parent);
     const i = siblings.indexOf(n);
     let parent = n.parent, position;
-    switch (action2.type) {
+    switch (action3.type) {
       case "up":
       case "down": {
-        const ref = siblings[i + (action2.type === "up" ? -1 : 1)];
+        const ref = siblings[i + (action3.type === "up" ? -1 : 1)];
         if (!ref) return;
-        position = { at: action2.type === "up" ? "before" : "after", ref: ref.entry.id };
+        position = { at: action3.type === "up" ? "before" : "after", ref: ref.entry.id };
         break;
       }
       case "first":
       case "last":
-        position = { at: action2.type };
+        position = { at: action3.type };
         break;
       case "indent":
         if (!i) return;
@@ -14852,13 +15007,13 @@ var OutlineTree = class {
         parent = parent.parent;
         break;
       default: {
-        const target = this.byId.get(action2.target || "");
+        const target = this.byId.get(action3.target || "");
         if (!target || target.block !== n.block) throw Error("只能在同一大纲内移动节点。");
         if (target.index >= n.index && target.index <= n.index + n.count)
           throw Error("不能移到自身或后代节点。");
-        parent = action2.type === "inside" ? target : target.parent;
-        if (!action2.cross && parent !== n.parent) throw Error("跨层级拖动时请按住 Shift。");
-        position = action2.type === "inside" ? { at: "last" } : { at: action2.type, ref: target.entry.id };
+        parent = action3.type === "inside" ? target : target.parent;
+        if (!action3.cross && parent !== n.parent) throw Error("跨层级拖动时请按住 Shift。");
+        position = action3.type === "inside" ? { at: "last" } : { at: action3.type, ref: target.entry.id };
       }
     }
     const parentId2 = parent?.entry.id || "";
@@ -14986,7 +15141,7 @@ var OutlineTree = class {
     this.writable(n);
     this.checkBoundary(n);
     const e = n.entry;
-    if (e.kind && ["function", "class", "global", "macro", "struct"].includes(e.kind)) throw Error("完整定义不能拆分，请在其内部新建逻辑块。");
+    if (e.kind && ["function", "class", "trait", "impl", "global", "macro", "struct"].includes(e.kind)) throw Error("完整定义不能拆分，请在其内部新建逻辑块。");
     const parts2 = sections(e.ref, draft.ref).map((ref) => ({
       ref,
       id: ref.url === draft.ref.url ? e.id : allocate(),
@@ -15015,6 +15170,13 @@ var OutlineTree = class {
     return { changes: [{ from: e.from, to: n.end, insert: texts.join("\n") }], parents };
   }
   edit(n, value) {
+    const changes = this.editNode(n, value);
+    if (value.kind === "trait" || value.kind === "impl") for (const name3 of value.newTraits ?? []) {
+      changes.push({ from: this.text.length, to: this.text.length, insert: "\n\n" + pendingTrait(name3, n.entry.id, value.ref.url, value.kind) });
+    }
+    return changes;
+  }
+  editNode(n, value) {
     this.writable(n);
     const parent = this.target(value.parentId), e = n.entry;
     if (parent && parent.block !== n.block) throw Error("请选择同一大纲内的父节点。");
@@ -15348,9 +15510,9 @@ async function executeTransfer(plan, io) {
 
 // src/relations.ts
 var relationKinds = ["条件实现", "待确认", "宏定义", "内嵌", "指针", "保护", "依赖", ...Object.keys(symbolRelations)];
-var rustKinds = ["Rust类型定义", "Rust固有实现", "RustTrait实现", "Rust成员方法", "RustTrait声明", "Rust所属类型"];
+var rustKinds = ["Rust类型定义", "Rust固有实现", "RustTrait实现", "Rust成员方法", "RustTrait声明", "Rust所属类型", "Rust父Trait", "Rust实现所属类型"];
 var rustRelation = (kind) => rustKinds.some((k) => k === kind);
-var encode2 = (ref) => encodeURIComponent(ref.url).replaceAll("-", "%2D");
+var encode3 = (ref) => encodeURIComponent(ref.url).replaceAll("-", "%2D");
 function relations(detail) {
   const rows = [];
   if (!detail.includes("<!-- co-relation ")) return rows;
@@ -15383,18 +15545,27 @@ function problem(source, r, target, catalog) {
   const e = source.entry;
   if (source.duplicateId) return "来源块 ID 重复";
   if (source.shared || e.unsafeMetadata) return "来源元数据无效或非原始节点";
-  if (encode2(e.ref) !== r.origin) return "来源" + changed(r.origin, e.ref);
+  if (encode3(e.ref) !== r.origin) return "来源" + changed(r.origin, e.ref);
   if (r.line < e.ref.start || r.line > e.ref.end) return "来源行已超出节点范围";
   if (!target) return "目标 · " + (catalog?.missing(r.link, source.path) ?? "不存在");
   if (target.duplicateId) return "目标块 ID 重复";
   if (target.shared || target.entry.unsafeMetadata) return "目标元数据无效或非原始节点";
-  if (encode2(target.entry.ref) !== r.destination) return "目标" + changed(r.destination, target.entry.ref);
+  if (encode3(target.entry.ref) !== r.destination) return "目标" + changed(r.destination, target.entry.ref);
   if (rustRelation(r.kind)) {
     const dest = target.entry, reverse2 = r.kind === "Rust所属类型";
     if (!/\.rs$/i.test(e.ref.path) || !/\.rs$/i.test(dest.ref.path) || e.ref.repo.toLowerCase() !== dest.ref.repo.toLowerCase() || e.ref.sha !== dest.ref.sha)
       return "Rust 归属需要同仓库、同提交的 Rust 源码";
     if (source.path === target.path && e.id === dest.id) return "不能关联自身";
+    if ((e.kind === "trait" || e.kind === "impl" || dest.kind === "impl" || dest.kind === "trait") && rustSourceRoot(e.ref.path) !== rustSourceRoot(dest.ref.path)) return "Rust 归属跨越了 crate 目录";
     const type = (node) => node.kind === "class" || node.kind === "struct";
+    if (r.kind === "Rust父Trait")
+      return e.kind === "trait" && dest.kind === "trait" ? void 0 : "父 Trait 必须连接两个 Trait 定义";
+    if (r.kind === "Rust实现所属类型")
+      return e.kind === "impl" && type(dest) ? void 0 : "实现需要指向 Class 或结构体";
+    if (r.kind === "RustTrait声明" && e.kind === "impl")
+      return (dest.kind === "trait" || dest.kind === "class") && e.rustInfo?.bounds.length !== 0 ? void 0 : "请选择对应的 Trait 实现和声明";
+    if ((r.kind === "Rust固有实现" || r.kind === "RustTrait实现") && type(e) && dest.kind === "impl") return;
+    if (r.kind === "RustTrait声明" && type(e) && dest.kind === "trait") return;
     if (reverse2 ? e.kind !== "function" || !type(dest) : !type(e) || (r.kind === "Rust成员方法" ? dest.kind !== "function" : r.kind === "Rust类型定义" ? !type(dest) : dest.kind !== "class"))
       return "Rust 节点类型已变化，请重新核对";
   }
@@ -15409,7 +15580,7 @@ function lineSymbols(root2, children) {
     if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
     for (const record2 of relations(entry.detail)) {
       if (!symbolTarget(record2.kind) && record2.kind !== "宏定义") continue;
-      if (record2.origin !== encode2(entry.ref) || record2.line < entry.ref.start || record2.line > entry.ref.end) continue;
+      if (record2.origin !== encode3(entry.ref) || record2.line < entry.ref.start || record2.line > entry.ref.end) continue;
       const list = lines.get(record2.line) ?? [];
       const title = /\[\[[^|\]]+\|([^\]]+)\]\]/.exec(record2.raw)?.[1] || record2.link;
       list.push({ entry, record: record2, title });
@@ -15439,7 +15610,7 @@ function editRelation(source, prior, next) {
   if (!condition || /[\r\n]|<!--|\[\[/.test(condition) || targetParts(link)?.id !== target.entry.id) throw Error("请填写单行条件或说明并选择有效目标。");
   const title = target.entry.title.replace(/[[\]|\r\n]/g, " ");
   const row = prior?.row ?? lines.length;
-  const raw = "<!-- co-relation " + encode2(e.ref) + " " + encode2(target.entry.ref) + " --> L" + line2 + " " + kind + " [[" + link + "|" + title + "]]" + (evidence ? " [依据](" + evidence.url + ")" : "") + " · " + condition;
+  const raw = "<!-- co-relation " + encode3(e.ref) + " " + encode3(target.entry.ref) + " --> L" + line2 + " " + kind + " [[" + link + "|" + title + "]]" + (evidence ? " [依据](" + evidence.url + ")" : "") + " · " + condition;
   lines[row] = raw;
   const result = lines.join("\n"), records = relations(result), r = records.find((x) => x.row === row);
   if (!r || r.raw !== raw || r.link !== link) throw Error("关系格式或详情中的 Markdown 未闭合。");
@@ -15448,160 +15619,6 @@ function editRelation(source, prior, next) {
   if (symbolTarget(kind) && records.some((x) => x.row !== row && x.kind === kind && x.line === line2 && x.link === link))
     throw Error("此行已记录该符号的相同操作，请编辑已有关系。");
   if (records.some((x) => x.row !== row && x.raw === raw)) throw Error("已有相同关系。");
-  return result;
-}
-
-// src/field-access.ts
-var operations = ["读取", "写入", "初始化", "校验", "释放", "其他"];
-var key2 = (path, id2) => JSON.stringify([path, id2]);
-var sameRevision = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha;
-var origin = (ref) => encodeURIComponent(ref.url.split("#")[0]).replaceAll("-", "%2D");
-function expressions(text) {
-  const matches = Array.from(text.matchAll(/\b([A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*)*)\s*(?:->|\.)\s*([A-Za-z_]\w*)/g));
-  return matches.map((m) => ({ object: m[1], field: m[2] }));
-}
-function accesses(detail) {
-  if (!detail.includes("<!-- co-access ")) return [];
-  const scan = detail.replace(/^<!-- co-access [^\n]*? -->/gm, (m) => "[[co-access]]".padEnd(m.length));
-  const links = new Map(wikiLinks(scan).map((l) => [l.from, l.link]));
-  const found = [];
-  let offset = 0;
-  for (const [row, raw] of detail.split("\n").entries()) {
-    const start2 = offset;
-    offset += raw.length + 1;
-    if (links.get(start2) !== "co-access") continue;
-    const m = /^<!-- co-access (\S+) ([\w.]+) --> L(\d+) (读取|写入|初始化|校验|释放|其他) (?:\x60([^\x60]*)\x60 )?(\[\[[^[\]]+\]\]|.*?)(?: · (.*))?$/.exec(raw);
-    if (!m) continue;
-    const link = links.get(start2 + raw.length - m[6].length - (m[7] === void 0 ? 0 : m[7].length + 3)) || "";
-    found.push({
-      row,
-      raw,
-      origin: m[1],
-      qualified: m[2],
-      line: Number(m[3]),
-      operation: m[4],
-      object: m[5] || "",
-      link,
-      note: m[7] || ""
-    });
-  }
-  return found;
-}
-function lineAccesses(root2, children) {
-  const lines = /* @__PURE__ */ new Map();
-  const file2 = origin(root2.ref);
-  for (const entry of [root2, ...children]) {
-    if (entry.unsafeMetadata || !contains(root2.ref, entry.ref)) continue;
-    for (const access of accesses(entry.detail)) {
-      if (access.origin !== file2 || access.line < entry.ref.start || access.line > entry.ref.end) continue;
-      const records = lines.get(access.line) ?? [];
-      records.push({ entry, access });
-      lines.set(access.line, records);
-    }
-  }
-  return lines;
-}
-function accessDetail(detail) {
-  if (!detail.includes("<!-- co-")) return detail;
-  const lines = detail.split("\n");
-  for (const a4 of [...accesses(detail), ...relations(detail)]) lines[a4.row] = a4.raw.slice(a4.raw.indexOf("--> ") + 4);
-  return lines.join("\n");
-}
-function proseEditor(detail) {
-  const records = [...accesses(detail), ...relations(detail)].sort((a4, b) => a4.row - b.row);
-  const rows = new Set(records.map((r) => r.row));
-  const prose = detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
-  return { prose, merge: (value) => {
-    if (value === prose) return detail;
-    const next = [...value ? [value] : [], ...records.map((r) => r.raw)].join("\n");
-    if (records.length && accesses(next).length + relations(next).length !== records.length)
-      throw Error("请检查详情中的代码围栏或注释，确保已有源码关联仍可解析。");
-    return next;
-  } };
-}
-var fieldKey = (n) => JSON.stringify([n.path, n.entry.id, n.entry.ref.url]);
-function fieldChoices(nodes, source, query, resolve4, recent = []) {
-  const text = query.trim(), ref = parseRef(text);
-  const part = targetParts(pastedBlockLink(text).replace(/^\[\[|\]\]$/g, "").split("|")[0]);
-  const path = part && (part.file ? resolve4(part.file, source.path) : source.path);
-  const results = nodes.filter((n) => {
-    const d = declaration(n.entry);
-    if (n.shared || !d?.field || n.entry.unsafeMetadata || !sameRevision(n.entry.ref, source.entry.ref)) return false;
-    if (part) return n.path === path && n.entry.id === part.id;
-    if (ref) return contains(n.entry.ref, ref);
-    const haystack = ["struct", d.qualified, n.entry.fieldType, n.entry.title, n.entry.ref.path, n.entry.note, n.path].join(" ").toLowerCase();
-    return text.toLowerCase().split(/\s+/).every((term) => haystack.includes(term));
-  });
-  const rank2 = (n) => {
-    const d = declaration(n.entry);
-    if (text === d.qualified) return 0;
-    if (text === d.field || text === d.field.split(".").at(-1)) return 1;
-    return 2;
-  };
-  const order2 = new Map(recent.map((key4, i) => [key4, i]));
-  const recency = (n) => order2.get(fieldKey(n)) ?? recent.length;
-  return results.sort((a4, b) => rank2(a4) - rank2(b) || recency(a4) - recency(b));
-}
-function accessIndex(nodes, resolve4) {
-  const actual = nodes.filter((n) => !n.shared);
-  const targets = new Map(actual.map((n) => [key2(n.path, n.entry.id), n]));
-  const incoming = /* @__PURE__ */ new Map(), outgoing = /* @__PURE__ */ new Map();
-  const stack = [];
-  let previous;
-  for (const source of actual) {
-    const { entry: e, path } = source;
-    if (!previous || previous.path !== path || previous.entry.to + 1 < e.from) stack.length = 0;
-    while (stack.length && width(stack.at(-1).entry.indent) >= width(e.indent)) stack.pop();
-    stack.push(source);
-    previous = source;
-    for (const access of accesses(e.detail)) {
-      const part = targetParts(access.link);
-      const file2 = part && (part.file ? resolve4(part.file, path) : path);
-      const target = file2 && part ? targets.get(key2(file2, part.id)) : void 0;
-      const decl = target && declaration(target.entry);
-      const error = access.origin !== origin(e.ref) ? "来源版本或文件已变化" : access.line < e.ref.start || access.line > e.ref.end ? "访问行已超出节点范围" : !target ? "找不到目标块" : !decl?.field || decl.qualified !== access.qualified || target.entry.unsafeMetadata ? "目标字段不匹配" : !sameRevision(e.ref, target.entry.ref) ? "仓库或提交不匹配" : void 0;
-      const owner = [...stack].reverse().find((n) => n.entry.kind === "function" && contains(n.entry.ref, e.ref)) || source;
-      const row = { source, owner, access, target, error };
-      const id2 = key2(path, e.id);
-      if (!outgoing.has(id2)) outgoing.set(id2, []);
-      outgoing.get(id2).push(row);
-      if (!error && target) {
-        const to = key2(target.path, target.entry.id);
-        if (!incoming.has(to)) incoming.set(to, []);
-        incoming.get(to).push(row);
-      }
-    }
-  }
-  return {
-    from: (n) => outgoing.get(key2(n.path, n.entry.id)) || [],
-    to: (n) => incoming.get(key2(n.path, n.entry.id)) || []
-  };
-}
-function editAccess(source, rows, prior, next) {
-  const e = source.entry;
-  const lines = e.detail ? e.detail.split("\n") : [];
-  if (prior && lines[prior.row] !== prior.raw) throw Error("记录已变化，请重新打开。");
-  if (!next) {
-    if (!prior) throw Error("请选择要解除的关联。");
-    lines.splice(prior.row, 1);
-    return lines.join("\n");
-  }
-  const { target, link, input } = next;
-  const d = declaration(target.entry);
-  if (!d?.field || target.entry.unsafeMetadata || target.shared || source.shared || !sameRevision(target.entry.ref, e.ref) || targetParts(link)?.id !== target.entry.id)
-    throw Error("请选择同一仓库、同一提交的字段。");
-  const { line: line2, operation } = input, object = input.object.trim(), note2 = input.note.trim();
-  if (!Number.isSafeInteger(line2) || line2 < e.ref.start || line2 > e.ref.end) throw Error("访问行超出来源范围。");
-  if (!operations.includes(operation) || /[\r\n\x60]/.test(object) || /[\r\n]|<!--\s*\/?co-/.test(note2))
-    throw Error("请检查操作、单行对象表达式及说明。");
-  const duplicate = rows.find((r) => !r.error && r.target?.path === target.path && r.target.entry.id === target.entry.id && r.access.line === line2 && r.access.object === object && r.access.operation === operation);
-  if (duplicate && prior && duplicate.access.row !== prior.row) throw Error("已存在相同的访问记录。");
-  if (duplicate && !prior && (!note2 || duplicate.access.note === note2)) return e.detail;
-  const raw = "<!-- co-access " + origin(e.ref) + " " + d.qualified + " --> L" + line2 + " " + operation + " " + (object ? "`" + object + "` " : "") + "[[" + link + "|" + d.qualified + "]]" + (note2 ? " · " + note2 : "");
-  const row = prior?.row ?? duplicate?.access.row ?? lines.length;
-  lines[row] = raw;
-  const result = lines.join("\n");
-  if (!accesses(result).some((a4) => a4.row === row && a4.raw === raw && a4.link === link)) throw Error("详情中有未闭合的代码或注释，请先检查 Markdown。");
   return result;
 }
 
@@ -15807,179 +15824,280 @@ function parseReferences(text) {
   return result;
 }
 
-// src/reference-boundary.ts
-function inProse(text, pos) {
-  const tree = new OutlineTree(text);
-  return !tree.blocked(pos) && !literalLines(text).has(text.slice(0, pos).split("\n").length - 1) && !tree.nodes.some(({ entry: e }) => e.from <= pos && pos <= e.to) && !parseReferences(text).some((r) => r.kind === "inline" ? r.from < pos && pos < r.to : r.from <= pos && pos <= r.to);
-}
-function verifyOutlines(text, next, from, before = new OutlineTree(text)) {
-  const after = new OutlineTree(next);
-  before.verifyProtected(after);
-  const shifted = (pos) => pos === void 0 || pos < from ? pos : pos + next.length - text.length;
-  if (before.markers.length !== after.markers.length || before.markers.some((m, i) => {
-    const nextMarker = after.markers[i];
-    return shifted(m.from) !== nextMarker.from || shifted(m.heading?.from) !== nextMarker.heading?.from || shifted(m.first) !== nextMarker.first;
-  })) throw Error("此处会影响大纲标题或格式标记，请换一个正文位置。");
-  if (before.nodes.length !== after.nodes.length || before.nodes.some(({ entry: e, parent }, i) => {
-    const n = after.nodes[i];
-    return parent?.entry.id !== n.parent?.entry.id || text.slice(e.from, e.to) !== next.slice(n.entry.from, n.entry.to);
-  })) throw Error("此处会影响大纲，请换一个正文位置。");
-}
-function verifyLinkInsert(text, pos, insert) {
-  if (!inProse(text, pos)) throw Error("请在大纲外的普通正文中插入。");
-  const next = text.slice(0, pos) + insert + text.slice(pos);
-  verifyOutlines(text, next, pos);
-  return next;
-}
-
-// src/archive-service.ts
-var import_obsidian21 = require("obsidian");
-var import_commands = require("@codemirror/commands");
-
-// src/definition-picker.ts
-var import_obsidian18 = require("obsidian");
-
-// node_modules/@lezer/cpp/dist/index.js
-var RawString2 = 1;
-var templateArgsEndFallback = 2;
-var MacroName = 3;
-var R = 82;
-var L = 76;
-var u = 117;
-var U = 85;
-var a3 = 97;
-var z = 122;
-var A = 65;
-var Z2 = 90;
-var Underscore = 95;
-var Zero2 = 48;
-var Quote2 = 34;
-var ParenL = 40;
-var ParenR = 41;
-var Space = 32;
-var GreaterThan2 = 62;
-var rawString = new ExternalTokenizer((input) => {
-  if (input.next == L || input.next == U) {
-    input.advance();
-  } else if (input.next == u) {
-    input.advance();
-    if (input.next == Zero2 + 8) input.advance();
+// src/vault-links.ts
+function scanLinks(text, source, entries) {
+  if (!text.includes("#^co-")) return [];
+  let offset = 0, start2 = 0, line2 = 1, current = 0;
+  const header2 = /^[ \t]*---[ \t]*\r?\n/.exec(text);
+  let body = 0;
+  if (header2) {
+    const end2 = /^(?:---|\.\.\.)[ \t]*\r?$/m.exec(text.slice(header2[0].length));
+    body = end2 ? header2[0].length + end2.index + end2[0].length : text.length;
   }
-  if (input.next != R) return;
-  input.advance();
-  if (input.next != Quote2) return;
-  input.advance();
-  let marker = "";
-  while (input.next != ParenL) {
-    if (input.next == Space || input.next <= 13 || input.next == ParenR) return;
-    marker += String.fromCharCode(input.next);
-    input.advance();
+  const steps2 = /* @__PURE__ */ new Map();
+  for (const b of parseReferences(text)) {
+    if (!b.id || b.from < body) continue;
+    const flow2 = { id: b.id, title: b.title, from: b.from, to: b.to, line: b.lineStart + 1, intro: b.context?.markdown || "", conflict: b.conflict };
+    b.links.forEach((l, i) => steps2.set(l.from, { flow: flow2, to: l.to, id: l.id, ordinal: i + 1, depth: l.depth, note: l.context?.markdown || "" }));
   }
-  input.advance();
-  for (; ; ) {
-    if (input.next < 0)
-      return input.acceptToken(RawString2);
-    if (input.next == ParenR) {
-      let match = true;
-      for (let i = 0; match && i < marker.length; i++)
-        if (input.peek(i + 1) != marker.charCodeAt(i)) match = false;
-      if (match && input.peek(marker.length + 1) == Quote2)
-        return input.acceptToken(RawString2, 2 + marker.length);
+  return wikiLinks(text).flatMap((l) => {
+    const part = targetParts(l.link);
+    if (!part || l.from < body) return [];
+    while (offset < l.from) if (text[offset++] === "\n") {
+      line2++;
+      start2 = offset;
     }
-    input.advance();
-  }
-});
-var fallback = new ExternalTokenizer((input) => {
-  if (input.next == GreaterThan2) {
-    if (input.peek(1) == GreaterThan2)
-      input.acceptToken(templateArgsEndFallback, 1);
-  } else {
-    let sawLetter = false, i = 0;
-    for (; ; i++) {
-      if (input.next >= A && input.next <= Z2) sawLetter = true;
-      else if (input.next >= a3 && input.next <= z) return;
-      else if (input.next != Underscore && !(input.next >= Zero2 && input.next <= Zero2 + 9)) break;
-      input.advance();
+    while (current < entries.length && entries[current].to <= l.from) current++;
+    const owner = entries[current]?.from <= l.from ? entries[current] : void 0;
+    const prefix3 = text.slice(start2, l.from);
+    const step = steps2.get(l.from)?.to === l.to ? steps2.get(l.from) : void 0;
+    const kind = step ? "流程步骤" : prefix3.endsWith("!") ? "嵌入" : owner?.kind === "call" && owner.target === l.link && /<!--\s*co-type\s+call\s*-->\s*$/.test(prefix3) ? "调用点" : /^\s*<!-- co-access /.test(prefix3) ? "字段" : "链接";
+    return [{ ...l, ...part, kind, source, line: line2, owner: owner?.id, step }];
+  });
+}
+
+// src/vault-index.ts
+var import_obsidian16 = require("obsidian");
+function indexedEntries(path, text) {
+  const note2 = scanNote(text);
+  const entries = parseScanned(note2);
+  if (!entries.length) return [];
+  const ids2 = blockIdLines(text);
+  const titles = new Map(note2.markers.map((m) => [m.first, m.heading?.title]));
+  let prior, version2;
+  return entries.map((entry) => {
+    if (!prior || entry.from > prior.to + 1 || !entry.indent || prior.ref.sha !== entry.ref.sha) {
+      const alias = titles.get(entry.from)?.split(" · ").slice(1).join(" · ");
+      version2 = alias && alias !== entry.ref.sha.slice(0, 8) ? alias : void 0;
     }
-    if (sawLetter && i > 1) input.acceptToken(MacroName);
+    prior = entry;
+    const node = { path, entry };
+    if (version2) node.version = version2;
+    const rows = ids2.get(entry.id);
+    if (rows && rows.length > 1) {
+      node.duplicateId = true;
+      node.duplicateLines = rows;
+    }
+    return node;
+  });
+}
+var norm = (s) => s.toLowerCase();
+function definitionNode(entry) {
+  return (!entry.kind || entry.kind === "function") && !hasDeclaration(entry);
+}
+function identicalRange(a4, b) {
+  return norm(a4.repo) === norm(b.repo) && a4.sha === b.sha && a4.path === b.path && a4.start === b.start && a4.end === b.end && rangeText(a4) === rangeText(b);
+}
+function sameIndexedTarget(a4, b) {
+  return !a4.duplicateId && !b.duplicateId && !b.entry.unsafeMetadata && a4.path === b.path && a4.entry.id === b.entry.id && a4.entry.kind === b.entry.kind && identicalRange(a4.entry.ref, b.entry.ref) && a4.entry.rustMethod === b.entry.rustMethod && a4.shared?.root === b.shared?.root && a4.shared?.origin.url === b.shared?.origin.url;
+}
+function definitionTitle(e) {
+  return e.rustMethod && e.rustMethod !== e.title ? e.rustMethod + "（显示名 " + e.title + "）" : e.title;
+}
+function searchFields({ path, entry, version: version2 }) {
+  const decl = declaration(entry);
+  return [path, version2, decl && "struct " + decl.qualified, entry.fieldGroup, entry.fieldType, entry.title, entry.rustInfo?.owner, entry.rustInfo?.header, entry.rustMethod, entry.note, entry.detail, entry.ref.repo, entry.ref.path, entry.ref.sha, entry.ref.url, entry.id, entry.kind || "", ...entry.lineNotes.values()];
+}
+function searchNodes(nodes, query, definitions3 = false) {
+  const terms = norm(query.trim()).split(/\s+/).filter(Boolean);
+  return nodes.filter((node) => {
+    if (definitions3 && !definitionNode(node.entry)) return false;
+    const corpus = norm(searchFields(node).join("\n"));
+    return terms.every((term) => corpus.includes(term));
+  });
+}
+function incomingNodes(nodes, path, id2, resolve4) {
+  return nodes.filter((node) => {
+    const parts2 = node.entry.kind === "call" && node.entry.target && targetParts(node.entry.target);
+    return !!parts2 && parts2.id === id2 && (parts2.file ? resolve4(parts2.file, node.path) : node.path) === path;
+  });
+}
+var VaultIndex = class {
+  constructor(app) {
+    this.app = app;
+    this.cache = /* @__PURE__ */ new Map();
+    // CodeMirror documents are immutable. A rename still requires new source paths.
+    this.editors = /* @__PURE__ */ new WeakMap();
+    this.generation = 0;
+    this.tail = Promise.resolve();
   }
-}, { extend: true });
-var cppHighlighting = styleTags({
-  "typedef struct union enum class typename decltype auto template operator friend noexcept namespace using requires concept import export module __attribute__ __declspec __based": tags.definitionKeyword,
-  "extern MsCallModifier MsPointerModifier extern static register thread_local inline const volatile restrict _Atomic mutable constexpr constinit consteval virtual explicit VirtualSpecifier Access": tags.modifier,
-  "if else switch for while do case default return break continue goto throw try catch": tags.controlKeyword,
-  "co_return co_yield co_await": tags.controlKeyword,
-  "new sizeof delete static_assert": tags.operatorKeyword,
-  "NULL nullptr": tags.null,
-  this: tags.self,
-  "True False": tags.bool,
-  "TypeSize PrimitiveType": tags.standard(tags.typeName),
-  TypeIdentifier: tags.typeName,
-  FieldIdentifier: tags.propertyName,
-  "CallExpression/FieldExpression/FieldIdentifier": tags.function(tags.propertyName),
-  "ModuleName/Identifier": tags.namespace,
-  "PartitionName": tags.labelName,
-  StatementIdentifier: tags.labelName,
-  "Identifier DestructorName": tags.variableName,
-  "CallExpression/Identifier": tags.function(tags.variableName),
-  "CallExpression/ScopedIdentifier/Identifier": tags.function(tags.variableName),
-  "FunctionDeclarator/Identifier FunctionDeclarator/DestructorName": tags.function(tags.definition(tags.variableName)),
-  NamespaceIdentifier: tags.namespace,
-  OperatorName: tags.operator,
-  ArithOp: tags.arithmeticOperator,
-  LogicOp: tags.logicOperator,
-  BitOp: tags.bitwiseOperator,
-  CompareOp: tags.compareOperator,
-  AssignOp: tags.definitionOperator,
-  UpdateOp: tags.updateOperator,
-  LineComment: tags.lineComment,
-  BlockComment: tags.blockComment,
-  Number: tags.number,
-  String: tags.string,
-  "RawString SystemLibString": tags.special(tags.string),
-  CharLiteral: tags.character,
-  EscapeSequence: tags.escape,
-  "UserDefinedLiteral/Identifier": tags.literal,
-  PreprocArg: tags.meta,
-  "PreprocDirectiveName #include #ifdef #ifndef #if #define #else #endif #elif": tags.processingInstruction,
-  MacroName: tags.special(tags.name),
-  "( )": tags.paren,
-  "[ ]": tags.squareBracket,
-  "{ }": tags.brace,
-  "< >": tags.angleBracket,
-  ". ->": tags.derefOperator,
-  ", ;": tags.separator
-});
-var spec_identifier2 = { __proto__: null, bool: 36, char: 36, int: 36, float: 36, double: 36, void: 36, size_t: 36, ssize_t: 36, intptr_t: 36, uintptr_t: 36, charptr_t: 36, int8_t: 36, int16_t: 36, int32_t: 36, int64_t: 36, uint8_t: 36, uint16_t: 36, uint32_t: 36, uint64_t: 36, char8_t: 36, char16_t: 36, char32_t: 36, char64_t: 36, const: 70, volatile: 72, restrict: 74, _Atomic: 76, mutable: 78, constexpr: 80, constinit: 82, consteval: 84, struct: 88, __declspec: 92, final: 148, override: 148, public: 152, private: 152, protected: 152, virtual: 154, extern: 160, static: 162, register: 164, inline: 166, thread_local: 168, __attribute__: 172, __based: 178, __restrict: 180, __uptr: 180, __sptr: 180, _unaligned: 180, __unaligned: 180, noexcept: 194, requires: 198, TRUE: 798, true: 798, FALSE: 800, false: 800, typename: 218, class: 220, template: 234, throw: 248, __cdecl: 256, __clrcall: 256, __stdcall: 256, __fastcall: 256, __thiscall: 256, __vectorcall: 256, try: 260, catch: 264, export: 282, import: 286, case: 296, default: 298, if: 308, else: 314, switch: 318, do: 322, while: 324, for: 330, return: 334, break: 338, continue: 342, goto: 346, co_return: 350, co_yield: 354, using: 362, typedef: 366, namespace: 380, new: 398, delete: 400, co_await: 402, concept: 406, enum: 410, static_assert: 414, friend: 422, union: 424, explicit: 430, operator: 444, module: 456, signed: 518, unsigned: 518, long: 518, short: 518, decltype: 528, auto: 530, sizeof: 566, NULL: 572, nullptr: 586, this: 588 };
-var spec_ = { __proto__: null, "<": 767 };
-var spec_templateArgsEnd = { __proto__: null, ">": 135 };
-var spec_scopedIdentifier = { __proto__: null, operator: 388, new: 576, delete: 582 };
-var parser2 = LRParser.deserialize({
-  version: 14,
-  states: "$<[Q!QQVOOP'gOUOOO([OWO'#CdO,UQUO'#CgO,`QUO'#FjO-vQbO'#CxO.XQUO'#CxO0WQUO'#KaO0_QUO'#CwO0jOpO'#DvO0rQ!dO'#D]OOQR'#JP'#JPO5[QVO'#GUO5iQUO'#JWOOQQ'#JW'#JWO8}QUO'#KtO<hQUO'#KtO?OQVO'#E^O?`QUO'#E^OOQQ'#Ed'#EdOOQQ'#Ee'#EeO?eQVO'#EfO@[QVO'#EiOBXQUO'#FPOByQUO'#FhOOQR'#Fj'#FjOCOQUO'#FjOOQR'#LX'#LXOOQR'#LW'#LWOEWQVO'#KWOF{QUO'#L_OGYQUO'#KxOGnQUO'#L_OH`QUO'#LaOOQR'#HU'#HUOOQR'#HV'#HVOOQR'#HW'#HWOOQR'#LT'#LTOOQR'#J`'#J`Q!QQVOOOHnQVO'#FOOIZQUO'#EhOIbQUOOOK^QVO'#HgOKnQUO'#HgONYQUO'#KxONdQUO'#KxOOQQ'#Kx'#KxO!!bQUO'#KxOOQQ'#Js'#JsO!!oQUO'#HxOOQQ'#Ka'#KaO!&aQUO'#KaO!&}QUO'#KWO!(}QVO'#I]O!(}QVO'#I`OCTQUO'#KWOOQQ'#Ip'#IpOOQQ'#KW'#KWO!-QQUO'#KaOOQR'#K`'#K`O!-XQUO'#DZO!/pQUO'#KuOOQQ'#Ku'#KuO!/wQUO'#KuO!0OQUO'#ETO!0TQUO'#EWO!0YQUO'#FRO8}QUO'#FPO!QQVO'#F^O!0_Q#vO'#F`O!0jQUO'#FkO!0rQUO'#FpO!0wQVO'#FrO!0rQUO'#FuO!3vQUO'#FvO!3{QVO'#FxO!4VQUO'#FzO!4[QUO'#F|O!4aQUO'#GOO!4fQVO'#GQO!(}QVO'#GSO!4mQUO'#GpO!4{QUO'#GYO!(}QVO'#FeO!6YQUO'#FeO!6_QVO'#G`O!6fQUO'#GaO!6qQUO'#GnO!6vQUO'#GrO!6{QUO'#GzO!7mQ&lO'#HiO!:pQUO'#GuO!;QQUO'#HXO!;]QUO'#HZO!;eQUO'#DXO!;eQUO'#HuO!;eQUO'#HvO!;|QUO'#HwO!<_QUO'#H|O!=SQUO'#H}O!>xQVO'#IbO!(}QVO'#IdO!?SQUO'#IgO!?ZQVO'#IjP!AQO!LQO'#CaP!A]{,UO'#CbP!6q{,UO'#CbP!Ah{7[O'#CbP!6q{,UO'#CbP!Am{,UO'#CbP!AxOSO'#IzPOOO)CEp)CEpOOOO'#I}'#I}O!BSOWO,59OOOQR,59O,59OO!(}QVO,59VOOQQ,59X,59XOOQR'#Do'#DoO!(}QVO,5;ROOQR,5<U,5<UO!B_QUO,59ZO!(}QVO,5>qOOQR'#IX'#IXOOQR'#IY'#IYOOQR'#IZ'#IZOOQR'#I['#I[O!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!(}QVO,5>rO!D^QVO,5>zOOQQ,5?W,5?WO!FPQVO'#CjO!IxQUO'#CzOOQQ,59d,59dOOQQ,59c,59cOOQQ,5<},5<}O!JVQ&lO,5=mO!?SQUO,5?RO!LyQVO,5?UO!MQQbO,59dO!M]QVO'#FYOOQQ,5?P,5?PO!MmQVO,59WO!MtO`O,5:bO!MyQbO'#D^O!N[QbO'#KeO!NjQbO,59wO!NrQbO'#CxO# TQUO'#CxO# YQUO'#KaO# dQUO'#CwOOQR-E<}-E<}O# oQUO,5AvO# vQVO'#EfO@[QVO'#EiOBXQUO,5;kOOQR,5<p,5<pO#$oQUO'#KWO#$vQUO'#KWO!(}QVO'#IUO8}QUO,5;kO#%ZQ&lO'#HiO#(bQUO'#CtO#+VQbO'#CxO#+[QUO'#CwO#.xQUO'#KaOOQQ-E=U-E=UO#1]QUO,5A`O#1gQUO'#KaO#1qQUO,5A`OOQR,5Av,5AvOOQQ,5>l,5>lO#3uQUO'#CgO#4kQUO,5>pO#6^QUO'#IeOOQR'#JO'#JOO#6fQUO,5:xO#7SQUO,5:xO#7sQUO,5:xO#8hQUO'#CuO!0TQUO'#CmOOQQ'#JX'#JXO#7SQUO,5:xO#8pQUO,5;QO!4{QUO'#DOO#9yQUO,5;QO#:OQUO,5>QO#;[QUO'#DOO#;rQUO,5>{O#;wQUO'#LOO#=QQUO,5;TO#=YQVO,5;TO#=dQUO,5;TOOQQ,5;T,5;TO#?]QUO'#LdO#?dQUO,5>UO#?iQbO'#CxO#?tQUO'#GcO#?yQUO'#E^O#@jQUO,5;kO#ARQUO'#LUO#AZQUO,5;rOKnQUO'#HfOBXQUO'#HgO#A`QUO'#KxO!6qQUO'#HjO#BWQUO'#CuO!0wQVO,5<SOOQQ'#Cg'#CgOOQR'#Jj'#JjO#B]QVO,5=`OOQQ,5?Z,5?ZO#DfQbO'#CxO#DqQUO'#GcOOQQ'#Jk'#JkOOQQ-E=i-E=iOGYQUO,5AyOGnQUO,5AyO#DvQUO,5A{O#ERQUO'#G|OOQR,5Ay,5AyO#DvQUO,5AyO#E^QUO'#HOO#EfQUO,5A{OOQR,5A{,5A{OOQR,5A|,5A|O#EtQVO,5A|OOQR-E=^-E=^O#GnQVO,5;jOOQR,5;j,5;jO#IoQUO'#EjO#JtQUO'#EwO#KkQVO'#ExO#M}QUO'#EvO#NVQUO'#EyO$ UQUO'#EzOOQQ'#LR'#LRO$ {QUO,5;SO$#RQUO'#EvOOQQ,5;S,5;SO$$OQUO,5;SO$%qQUO,5:yO$([QVO,5>PO$(fQUO'#E[O$(sQUO,5>ROOQQ,5>S,5>SO$,aQVO'#C|OOQQ-E=q-E=qOOQQ,5>d,5>dOOQQ,59a,59aO$,kQUO,5>wO$.kQUO,5>zO!6qQUO,59uO$/OQUO,5;qO$/]QUO,5<{O!0TQUO,5:oOOQQ,5:r,5:rO$/hQUO,5;mO$/mQUO'#KtOBXQUO,5;kOOQR,5;x,5;xO$0^QUO'#FbO$0lQUO'#FbO$0qQUO,5;zO$4[QVO'#FmO!0wQVO,5<VO!0rQUO,5<VO!0YQUO,5<[O$4cQVO'#GUO$7_QUO,5<^O!0wQVO,5<aO$:uQVO,5<bO$;SQUO,5<dOOQR,5<d,5<dO$<]QUO,5<dOOQR,5<f,5<fOOQR,5<h,5<hOOQQ'#Fi'#FiO$<bQUO,5<jO$<gQUO,5<lOOQR,5<l,5<lO$=mQUO,5<nO$>sQUO'#L^O$>{QUO,5<rO$?WQUO,5=[O$?]QUO,5=[O!4{QUO,5<tO$?eQUO,5<tO$?yQUO,5<PO$APQVO,5<PO$CbQUO,5<zOOQR,5<z,5<zOOQR,5<{,5<{O$?]QUO,5<{O$DhQUO,5<{O$DsQUO,5=YO!(}QVO,5=^O!(}QVO,5=fO#NsQUO,5=mOOQQ,5>T,5>TO$FxQUO,5>TO$GSQUO,5>TO$GXQUO,5>TO$G^QUO,5>TO!6qQUO,5>TO$I[QUO'#KaO$IcQUO,5=oO$InQUO,5=aOKnQUO,5=oO$JhQUO,5=sOOQR,5=s,5=sO$JpQUO,5=sO$L{QVO'#H[OOQQ,5=u,5=uO!;`QUO,5=uO%#vQUO'#KqO%#}QUO'#KbO%$cQUO'#KqO%$mQUO'#DyO%%OQUO'#D|O%'{QUO'#KbOOQQ'#Kb'#KbO%)nQUO'#KbO%#}QUO'#KbO%)sQUO'#KbOOQQ,59s,59sOOQQ,5>a,5>aOOQQ,5>b,5>bO%){QUO'#HzO%*TQUO,5>cOOQQ,5>c,5>cO%-oQUO,5>cO%-zQUO,5>hO%1fQVO,5>iO%1mQUO,5>|O# vQVO'#EfO%4sQUO,5>|OOQQ,5>|,5>|O%5dQUO,5?OO%7hQUO,5?RO!<_QUO,5?RO%9dQUO,5?UO%=PQVO,5?UPOOO'#I|'#I|P%=WO!LQO,58{POOO,58{,58{P!Am{,UO,58|P%=c{,UO,58|P%=q{7[O,58|PO{O'#Jw'#JwP%>S{,UO'#LkPOOO'#Lk'#LkP%>Y{,UO'#LkPOOO,58|,58|POOO,5?f,5?fP%>_OSO,5?fOOOO-E<{-E<{OOQR1G.j1G.jO%>fQUO1G.qO%?lQUO1G0mOOQQ1G0m1G0mO%@xQUO'#CpO%CXQbO'#CxO%CdQUO'#CsO%CiQUO'#CsO%CnQUO1G.uO#BWQUO'#CrOOQQ1G.u1G.uO%EqQUO1G4]O%FwQUO1G4^O%HjQUO1G4^O%J]QUO1G4^O%LOQUO1G4^O%MqQUO1G4^O& dQUO1G4^O&#VQUO1G4^O&$xQUO1G4^O&&kQUO1G4^O&(^QUO1G4^O&*PQUO1G4^O&+rQUO'#KVO&,{QUO'#KVO&-TQUO,59UOOQQ,5=P,5=PO&/]QUO,5=PO&/gQUO,5=PO&/lQUO,5=PO&/qQUO,5=PO!6qQUO,5=PO#NsQUO1G3XO&/{QUO1G4mO!<_QUO1G4mO&1wQUO1G4pO&3jQVO1G4pOOQQ1G/O1G/OOOQQ1G.}1G.}OOQQ1G2i1G2iO!JVQ&lO1G3XO&3qQUO'#LVO@[QVO'#EiO&4zQUO'#F]OOQQ'#Jb'#JbO&5PQUO'#FZO&5[QUO'#LVO&5dQUO,5;tO&5iQUO1G.rOOQQ1G.r1G.rOOQR1G/|1G/|O&7[Q!dO'#JQO&7aQbO,59xO&9rQ!eO'#D`O&9yQ!dO'#JSO&:OQbO,5APO&:OQbO,5APOOQR1G/c1G/cO&:ZQbO1G/cO&:`Q&lO'#GeO&;^QbO,59dOOQR1G7b1G7bO#@jQUO1G1VO&;iQUO1G1^OBXQUO1G1VO&=zQUO'#CzO#+VQbO,59dO&AmQUO1G6zOOQR-E<|-E<|O&CPQUO1G0dO#6fQUO1G0dOOQQ-E=V-E=VO#7SQUO1G0dOOQQ1G0l1G0lO&CtQUO,59jOOQQ1G3l1G3lO&D[QUO,59jO&DrQUO,59jO!MmQVO1G4gO!(}QVO'#JZO&E^QUO,5AjOOQQ1G0o1G0oO!(}QVO1G0oO!6qQUO'#JpO&EfQUO,5BOOOQQ1G3p1G3pOOQR1G1V1G1VO&IcQVO'#FOO!MmQVO,5;sOOQQ,5;s,5;sOBXQUO'#JdO&K_QUO,5ApO&KgQVO'#E[OOQR1G1^1G1^O&NUQUO'#LdOOQR1G1n1G1nOOQR-E=h-E=hOOQR1G7e1G7eO#DvQUO1G7eOGYQUO1G7eO#DvQUO1G7gOOQR1G7g1G7gO&N^QUO'#G}O&NfQUO'#L`OOQQ,5=h,5=hO&NtQUO,5=jO&NyQUO,5=kOOQR1G7h1G7hO#EtQVO1G7hO' OQUO1G7hO'!UQVO,5=kOOQR1G1U1G1UO$/UQUO'#E]O'!zQUO'#E]OOQQ'#LQ'#LQO'#eQUO'#LPO'#pQUO,5;UO'#xQUO'#ElO'$]QUO'#ElO'$pQUO'#EtOOQQ'#J]'#J]O'$uQUO,5;cO'%lQUO,5;cO'&gQUO,5;dO''mQVO,5;dOOQQ,5;d,5;dO''wQVO,5;dO''mQVO,5;dO'(OQUO,5;bO'({QUO,5;eO')WQUO'#KwO')`QUO,5:vO')eQUO,5;fOOQQ1G0n1G0nOOQQ'#J^'#J^O'(OQUO,5;bO!4{QUO'#E}OOQQ,5;b,5;bO'*`QUO'#E`O',YQUO'#E{OHuQUO1G0nO',_QUO'#EbOOQQ'#JY'#JYO'-wQUO'#KyOOQQ'#Ky'#KyO'.qQUO1G0eO'/iQUO1G3kO'0oQVO1G3kOOQQ1G3k1G3kO'0yQVO1G3kO'1QQUO'#LgO'2^QUO'#K_O'2lQUO'#K^O'2wQUO,59hO'3PQUO1G/aO'3UQUO'#FPOOQR1G1]1G1]OOQR1G2g1G2gO$?]QUO1G2gO'3`QUO1G2gO'3kQUO1G0ZOOQR'#Ja'#JaO'3pQVO1G1XO'9iQUO'#FTO'9nQUO1G1VO!6qQUO'#JeO'9|QUO,5;|O$0lQUO,5;|OOQQ'#Fc'#FcOOQQ,5;|,5;|O':[QUO1G1fOOQR1G1f1G1fO':dQUO,5<XO$/UQUO'#FWOBXQUO'#FWO':kQUO,5<XO!(}QVO,5<XO':sQUO,5<XO':xQVO1G1qO!0wQVO1G1qOOQR1G1v1G1vO'@hQUO1G1xOOQR1G1{1G1{O'@mQUO1G1|OBXQUO1G2]O'AvQVO1G1|O'D[QUO1G1|O'DaQUO'#GWO8}QUO1G2]OOQR1G2O1G2OOOQR1G2U1G2UOOQR1G2W1G2WOOQR1G2Y1G2YO$?]QUO'#JiO'DfQUO,5AxO'DnQUO1G2^O!4{QUO1G2^OOQR1G2v1G2vO'DvQUO1G2vO$?eQUO1G2`OOQQ'#Cv'#CvO'D{QUO'#G[O'EvQUO'#G[O'E{QUO'#LYO'FZQUO'#G_OOQQ'#LZ'#LZO'FiQUO1G2`O'FnQVO1G1kO'IPQVO'#GUOBXQUO'#FWOOQR'#Jf'#JfO'FnQVO1G1kO'IZQUO'#FvOOQR1G2f1G2fO'I`QUO1G2gO'IeQUO'#JhO'3`QUO1G2gO!(}QVO1G2tO'ImQUO1G2xO'JvQUO1G3QO'K|QUO1G3XOOQQ1G3o1G3oO'LbQUO1G3oOOQR1G3Z1G3ZO'LgQUO'#KaO'3UQUO'#L[OGnQUO'#L_OOQR'#Gy'#GyO#DvQUO'#LaOOQR'#HQ'#HQO'LqQUO'#GvO'$pQUO'#GuOOQR1G2{1G2{O'MnQUO1G2{O'NeQUO1G3ZO'NpQUO1G3_O'NuQUO1G3_OOQR1G3_1G3_O'N}QUO'#H]OOQR'#H]'#H]O(!WQUO'#H]O!(}QVO'#H`O!(}QVO'#H_OOQR'#Lc'#LcO(!]QUO'#LcOOQR'#Jm'#JmO(!bQVO,5=vOOQQ,5=v,5=vO(!iQUO'#H^O(!qQUO'#HZOOQQ1G3a1G3aO(!{QUO,5@|OOQQ,5@|,5@|O%)nQUO,5@|O%)sQUO,5@|O%$mQUO,5:eO(&jQUO'#KrO(&xQUO'#KrOOQQ,5:e,5:eOOQQ'#JT'#JTO('TQUO'#D}O('_QUO'#KxOGnQUO'#L_O((ZQUO'#D}OOQQ'#Hp'#HpOOQQ'#Hr'#HrOOQQ'#Hs'#HsOOQQ'#Ks'#KsOOQQ'#JV'#JVO((eQUO,5:hOOQQ,5:h,5:hO()bQUO'#L_O()oQUO'#HtO(*VQUO,5@|O(*^QUO'#H{O(*iQUO'#LfO(*qQUO,5>fO(*vQUO'#LeOOQQ1G3}1G3}O(.mQUO1G3}O(.tQUO1G3}O(.{QUO1G4TO(0RQUO1G4TO(0WQUO,5BUO!6qQUO1G4hO!(}QVO'#IiOOQQ1G4m1G4mO(0]QUO1G4mO(2`QVO1G4pPOOO-E<z-E<zPOOO1G.g1G.gPOOO1G.h1G.hP!Am{,UO1G.hP(4`QUO'#LmP(4k{7[O1G.hPO{O-E=u-E=uPOOO,5BV,5BVP(4y{,UO,5BVPOOO1G5Q1G5QO!(}QVO7+$]O(5OQUO'#CzOOQQ,59_,59_O(5ZQbO,59dO(5fQbO,59_OOQQ,59^,59^OOQQ7+)w7+)wO!MmQVO'#JvO(5qQUO,5@qOOQQ1G.p1G.pOOQQ1G2k1G2kO(5yQUO1G2kO(6OQUO7+(sOOQQ7+*X7+*XO(8dQUO7+*XO(8kQUO7+*XO(2`QVO7+*[O#NsQUO7+(sO(8xQVO'#JcO(9]QUO,5AqO(9eQUO,5;vOOQQ'#Cp'#CpOOQQ,5;w,5;wO!(}QVO'#F[OOQQ-E=`-E=`O!MmQVO,5;uOOQQ1G1`1G1`OOQQ,5?l,5?lOOQQ-E=O-E=OOOQR'#Dg'#DgOOQR'#Di'#DiOOQR'#Dl'#DlO(:nQ!eO'#KfO(:uQMkO'#KfO(:|Q!eO'#KfOOQR'#Kf'#KfOOQR'#JR'#JRO(;TQ!eO,59zOOQQ,59z,59zO(;[QbO,5?nOOQQ-E=Q-E=QO(;jQbO1G6kOOQR7+$}7+$}OOQR7+&q7+&qOOQR7+&x7+&xO'9nQUO7+&qO(;uQUO7+&OO#6fQUO7+&OO(<jQUO1G/UO(=QQUO1G/UO(=lQUO7+*ROOQQ7+*V7+*VO(?_QUO,5?uOOQQ-E=X-E=XO(@hQUO7+&ZOOQQ,5@[,5@[OOQQ-E=n-E=nO(@mQUO'#LVO@[QVO'#EiO(AyQUO1G1_OOQQ1G1_1G1_O(CSQUO,5@OOOQQ,5@O,5@OOOQQ-E=b-E=bO(ChQUO'#KwOOQR7+-P7+-PO#DvQUO7+-POOQR7+-R7+-RO(CuQUO,5=iO#ERQUO'#JlO(DWQUO,5AzOOQR1G3U1G3UOOQR1G3V1G3VO(DfQUO7+-SOOQR7+-S7+-SO(F^QUO,5:wO(G{QUO'#EwO!(}QVO,5;VO(HnQUO,5:wO(HxQUO'#EpO(IZQUO'#EzOOQQ,5;Z,5;ZO#KkQVO'#ExO(IqQUO,5:wO(IxQUO'#EyO#GuQUO'#J[O(KbQUO,5AkOOQQ1G0p1G0pO(KmQUO,5;WO!<_QUO,5;^O(LWQUO,5;_O(LfQUO,5;WO(NxQUO,5;`OOQQ-E=Z-E=ZO) QQUO1G0}OOQQ1G1O1G1OO) {QUO1G1OO)#RQVO1G1OO)#YQVO1G1OO)#dQUO1G0|OOQQ1G0|1G0|OOQQ1G1P1G1PO)$aQUO'#JqO)$kQUO,5AcOOQQ1G0b1G0bOOQQ-E=[-E=[O)$sQUO,5;iO!<_QUO,5;iO)%pQVO,5:zO)%wQUO,5;gO$ {QUO7+&YOOQQ7+&Y7+&YO!(}QVO'#EfO)&OQUO,5:|OOQQ'#Kz'#KzOOQQ-E=W-E=WOOQQ,5Ae,5AeOOQQ'#Jn'#JnO))sQUO7+&PPOQQ7+&P7+&POOQQ7+)V7+)VO)*kQUO7+)VO)+qQVO7+)VOOQQ,5>m,5>mO$)hQVO'#JuO)+xQUO,5@xOOQQ1G/S1G/SOOQQ7+${7+${O),TQUO7+(RO),YQUO7+(ROOQR7+(R7+(RO$?]QUO7+(ROOQQ7+%u7+%uOOQR-E=_-E=_O!0YQUO,5;oOOQQ,5@P,5@POOQQ-E=c-E=cO$0lQUO1G1hOOQQ1G1h1G1hOOQR7+'Q7+'QOOQR1G1s1G1sOBXQUO,5;rO),vQUO,5<YO),}QUO1G1sO).WQUO1G1sO!0wQVO7+']O).]QVO7+']O)3{QUO7+'dO)4QQVO7+'hO)6fQUO7+'wO)6pQUO7+'hO)7vQVO7+'hOKnQUO7+'wO$?OQUO,5<rOOQQ,5@T,5@TOOQQ-E=g-E=gO!4{QUO7+'xO)7}QUO7+'xOOQR7+(b7+(bO)8SQUO7+'zO)8XQUO,5<vO'D{QUO,5<vO)9PQUO,5<vO'D{QUO,5<vOOQQ,5<w,5<wO)9bQVO,5<xO'FZQUO'#JgO)9lQUO,5AtO)9tQUO,5<yOOQR7+'z7+'zO):PQVO7+'VO)6iQUO'#LUOOQR-E=d-E=dO)<bQVO,5<bOOQQ,5@S,5@SO!6qQUO,5@SOOQQ-E=f-E=fO)>yQUO7+(`O)@PQUO7+(dO)@UQVO7+(dOOQQ7+(l7+(lOOQQ7+)Z7+)ZO)@^QUO'#KqO)@hQUO'#KqOOQR,5=b,5=bO)@uQUO,5=bO!;eQUO,5=bO!;eQUO,5=bO!;eQUO,5=bOOQR7+(g7+(gOOQR7+(u7+(uOOQR7+(y7+(yOOQR,5=w,5=wO)@zQUO,5=zO)BQQUO,5=yOOQR,5A},5A}OOQR-E=k-E=kOOQQ1G3b1G3bO)CWQUO,5=xO)C]QVO'#EfOOQQ1G6h1G6hO%)nQUO1G6hO%)sQUO1G6hOOQQ1G0P1G0POOQQ-E=R-E=RO)EtQUO,5A^O(&jQUO'#JUO)FPQUO,5A^O)FPQUO,5A^O)FXQUO,5:iO8}QUO,5:iOOQQ,5>],5>]O)FcQUO,5AyO)FjQUO'#EVO)GtQUO'#EVO)H_QUO,5:iO)HiQUO'#HlO)HiQUO'#HmOOQQ'#Kv'#KvO)IWQUO'#KvO!(}QVO'#HnOOQQ,5:i,5:iO)IxQUO,5:iO!MmQVO,5:iOOQQ-E=T-E=TOOQQ1G0S1G0SOOQQ,5>`,5>`O)I}QUO1G6hO!(}QVO,5>gO)MlQUO'#JtO)MwQUO,5BQOOQQ1G4Q1G4QO)NPQUO,5BPOOQQ,5BP,5BPOOQQ7+)i7+)iO*#nQUO7+)iOOQQ7+)o7+)oO*(mQVO1G7pO**oQUO7+*SO**tQUO,5?TO*+zQUO7+*[POOO7+$S7+$SP*-mQUO'#LnP*-uQUO,5BXP!Am{,UO7+$SPOOO1G7q1G7qO*-zQUO<<GwOOQQ1G.y1G.yOOQQ'#IT'#ITO*/mQUO,5@bOOQQ,5@b,5@bOOQQ-E=t-E=tOOQQ7+(V7+(VOOQQ<<Ms<<MsO*0vQUO<<MsO*2yQUO<<MvO*4lQUO<<L_O*5QQUO,5?}OOQQ,5?},5?}OOQQ-E=a-E=aOOQQ1G1b1G1bO*6ZQUO,5;vO*7aQUO1G1aOOQQ1G1a1G1aOOQR,5AQ,5AQO*8jQ!eO,5AQO*8qQMkO,5AQO*8xQ!eO,5AQOOQR-E=P-E=POOQQ1G/f1G/fO*9PQ!eO'#DwOOQQ1G5Y1G5YOOQR<<J]<<J]O*9WQUO<<IjO*9{QUO7+$pOOQQ<<Iu<<IuO(8xQVO,5;ROOQR<=!k<=!kOOQQ1G3T1G3TOOQQ,5@W,5@WOOQQ-E=j-E=jOOQR<=!n<=!nO*:xQUO1G0cO*;PQUO'#EzO*;aQUO1G0cO*;hQUO'#JOO*=OQUO1G0qO!(}QVO1G0qOOQQ,5;[,5;[OOQQ,5;],5;]OOQQ,5?v,5?vOOQQ-E=Y-E=YO!<_QUO1G0xO*>_QUO1G0xOOQQ1G0y1G0yO*>pQUO'#ElOOQQ1G0z1G0zOOQQ7+&j7+&jO*?UQUO7+&jO*@[QVO7+&jOOQQ7+&h7+&hOOQQ,5@],5@]OOQQ-E=o-E=oO*AWQUO1G1TO*AbQUO1G1TO*A{QUO1G0fOOQQ1G0f1G0fO*CRQUO'#LSO*CZQUO1G1ROOQQ<<It<<ItOOQQ'#Hb'#HbO',_QUO,5={OOQQ'#Hd'#HdO',_QUO,5=}OOQQ-E=l-E=lPOQQ<<Ik<<IkPOQQ-E=m-E=mOOQQ<<Lq<<LqO*C`QUO'#LiO*DlQUO'#LhOOQQ,5@a,5@aOOQQ-E=s-E=sOOQR<<Km<<KmO$?]QUO<<KmO*DzQUO<<KmOOQR1G1Z1G1ZOOQQ7+'S7+'SO!MmQVO1G1tO*EPQUO1G1tOOQR7+'_7+'_OOQR<<Jw<<JwO!0wQVO<<JwOOQR<<KO<<KOO*E[QUO<<KSO*FbQVO<<KSOKnQUO<<KcO!MmQVO<<KcO*FiQUO<<KSO!0wQVO<<KSO*GrQUO<<KSO*GwQUO<<KcO*HSQUO<<KdOOQR<<Kd<<KdOOQR<<Kf<<KfO*HXQUO1G2bO)8XQUO1G2bO'D{QUO1G2bO*HjQUO1G2dO*IpQVO1G2dOOQQ1G2d1G2dO*IzQVO1G2dO*JRQUO,5@ROOQQ-E=e-E=eOOQQ1G2e1G2eO*JaQUO1G1|O*KjQVO1G1|O*KqQUO1G1|OOQQ1G5n1G5nOOQR<<Kz<<KzOOQR<<LO<<LOO*KvQVO<<LOO*LRQUO<<LOOOQR1G2|1G2|O*LWQUO1G2|O*L_QUO1G3eOOQR1G3d1G3dOOQQ7+,S7+,SO%)nQUO7+,SO*LjQUO1G6xO*LjQUO1G6xO(&jQUO,5?pO*LrQUO,5?pOOQQ-E=S-E=SO*L}QUO1G0TOOQQ1G0T1G0TO*MXQUO1G0TO!MmQVO1G0TO*M^QUO1G0TOOQQ1G3w1G3wO*MhQUO,5:qO)FjQUO,5:qO*NUQUO,5:qO)FjQUO,5:qO$$TQUO,5:uO*NsQVO,5>VO)HiQUO'#JrO*N}QUO1G0TO+ `QVO1G0TOOQQ1G3u1G3uO+ gQUO,5>WO+ rQUO,5>XO+!aQUO,5>YO+#gQUO1G0TO%)sQUO7+,SO+$mQUO1G4ROOQQ,5@`,5@`OOQQ-E=r-E=rOOQQ<<MT<<MTOOQQ<<Mn<<MnO+%vQUO1G4oP+'yQUO'#JxP+(RQUO,5BYPO{O1G7s1G7sPOOO<<Gn<<GnOOQQANC_ANC_OOQR1G6l1G6lO+(ZQ!eO,5:cOOQQ,5:c,5:cO+(bQUO1G0mO+)nQUO7+&]O+*}QUO7+&dO++`QUO,5;WOOQQ<<JU<<JUO++nQUO7+&oOOQQ7+&Q7+&QO!4{QUO'#J_O+,iQUO,5AnOOQQ7+&m7+&mOOQQ1G3g1G3gO+,qQUO1G3iOOQQ,5>n,5>nO+0fQUOANAXOOQRANAXANAXO+0kQUO7+'`OOQRAN@cAN@cO+1wQVOAN@nO+2OQUOAN@nO!0wQVOAN@nO+3XQUOAN@nO+3^QUOAN@}O+3iQUOAN@}O+4oQUOAN@}OOQRAN@nAN@nO!MmQVOAN@}OOQRANAOANAOO+4tQUO7+'|O)8XQUO7+'|OOQQ7+(O7+(OO+5VQUO7+(OO+6]QVO7+(OO+6dQVO7+'hO+6kQUOANAjOOQR7+(h7+(hOOQR7+)P7+)PO+6pQUO7+)PO+6uQUO7+)POOQQ<= n<= nO+6}QUO7+,dO+7VQUO1G5[OOQQ1G5[1G5[O+7bQUO7+%oOOQQ7+%o7+%oO+7sQUO7+%oO+ `QVO7+%oOOQQ7+)a7+)aO+7xQUO7+%oO+9OQUO7+%oO!MmQVO7+%oO+9YQUO1G0]O*MhQUO1G0]O)FjQUO1G0]OOQQ1G0a1G0aO+9wQUO1G3qO+:}QVO1G3qOOQQ1G3q1G3qO+;XQVO1G3qO+;`QUO,5@^OOQQ-E=p-E=pOOQQ1G3r1G3rO%)nQUO<= nOOQQ7+*Z7+*ZPOQQ,5@d,5@dPOQQ-E=v-E=vOOQQ1G/}1G/}OOQQ,5?y,5?yOOQQ-E=]-E=]OOQRG26sG26sO+;wQUOG26YO!0wQVOG26YO+=QQUOG26YOOQRG26YG26YO!MmQVOG26iO!0wQVOG26iO+=VQUOG26iO+>]QUOG26iO+>bQUO<<KhOOQQ<<Kj<<KjOOQRG27UG27UOOQR<<Lk<<LkO+>sQUO<<LkOOQQ7+*v7+*vOOQQ<<IZ<<IZO+>xQUO<<IZO!MmQVO<<IZO+>}QUO<<IZO+@TQUO<<IZO+ `QVO<<IZOOQQ<<L{<<L{O+@fQUO7+%wO*MhQUO7+%wOOQQ7+)]7+)]O+ATQUO7+)]O+BZQVO7+)]OOQQANEYANEYO!0wQVOLD+tOOQRLD+tLD+tO+BbQUOLD,TO+ChQUOLD,TOOQRLD,TLD,TO!0wQVOLD,TOOQRANBVANBVOOQQAN>uAN>uO+CmQUOAN>uO+DsQUOAN>uO!MmQVOAN>uO+DxQUO<<IcOOQQ<<Lw<<LwOOQR!$( `!$( `O!0wQVO!$( oOOQR!$( o!$( oOOQQG24aG24aO+EgQUOG24aO+FmQUOG24aOOQR!)9EZ!)9EZOOQQLD){LD){O+FrQUO'#CgO(gQUO'#CgO+JoQUO'#CzO+M`QUO'#CzO!FZQUO'#CzO+NXQUO'#CzO+NlQUO'#CzO,$_QUO'#CzO,$oQUO'#CzO,$}QUO'#CzO,%[QbO,59dO,%gQbO,59dO,%rQbO,59dO,%}QbO'#CxO,&`QbO'#CxO,&qQbO'#CxO,'SQUO'#CgO,)gQUO'#CgO,)tQUO'#CgO,,lQUO'#CgO,/oQUO'#CgO,0PQUO'#CgO,1uQUO'#CgO,4uQUO'#CgO,5SQUO'#CgO,5^QUO,5:xO#?yQUO,5:xO#?yQUO,5:xO#=iQUO'#LdO,5zQbO'#CxO,6VQbO'#CxO,6bQbO'#CxO,6mQbO'#CxO#7SQUO'#E^O,6xQUO'#E^O,8VQUO'#HgO,8wQbO'#CxO,9SQbO'#CxO,9_QUO'#CwO,9dQUO'#CwO,9iQUO'#CpO,9wQbO,59dO,:SQbO,59dO,:_QbO,59dO,:jQbO,59dO,:uQbO,59dO,;QQbO,59dO,;]QbO,59dO,5^QUO1G0dO,;hQUO1G0dO#?yQUO1G0dO,6xQUO1G0dO,=uQUO'#KaO,>VQUO'#CzO,>eQbO,59dO,5^QUO7+&OO,;hQUO7+&OO,>pQUO'#EwO,?cQUO'#EzO,@SQUO'#E^O,@XQUO'#GcO,@^QUO'#CwO,@cQUO'#CxO,@hQUO'#CxO,@mQUO'#GcO,@rQUO'#CwO,@wQUO'#KaO,AeQUO'#KaO,AoQUO'#CwO,AzQUO'#CwO,BVQUO'#CwO,;hQUO,5:xO,6xQUO,5:xO,6xQUO,5:xO,BbQUO'#KaO,BuQbO'#CxO,CQQUO'#CsO,CVQUO'#E^",
-  stateData: ",C{~O(pOSSOSRPQVPQ'ePQ'gPQ'hPQ'iPQ'jPQ'kPQ'lPQ'mPQ(qPQ~O*cOS~OPmO]eOb!]Oe!POmTOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!VfO!X!XO!Y!WO!i!YO!opO!r!`O!s!aO!t!aO!u!bO!v!aO!x!cO!{!dO#V#QO#a#VO#b#TO#i#OO#p!xO#t!fO#v!eO$R!gO$T!hO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO${!tO$}!uO%U!yO%_#ZO%`#[O%a#YO%c!zO%e#UO%g!{O%l#SO%o!|O%v!}O%|#PO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(xRO)WYO)ZaO)]|O)^{O)`iO)a!ZO)cXO)ocO)pdO~OR#cOV#^O'e#_O'g#`O'h#aO'i#aO'j#bO'k#bO'l#`O'm#`O(q#]O~OX#eO(u#gO(w#eO~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX({ZX(|$]X(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)`ZX)aZX)qZX~O)`jX!UZX~P(gO]$PO!V#nO!X#}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO(}#mO)O#mO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO~Oe$TO%Y$UO'[$VO'_$WO)P$QO~Om$XO~O!T$YO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX~Om$XO~P.^Om$XO!g$[O)q$[O~OX$]O)d$]O~O!R$^O)V)XP)a)XP~OPmO]$gOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!TxO!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~Om$aO#t$nO(xRO~P0}O](_Xb'zXe(_Xm'zXm(_Xs'zXs(_Xt'zXt(_Xu'zXu(_Xv'zXv(_Xw'zXw(_Xx'zXx(_Xy'zXy(_Xz'zXz(_X|'zX!O'zX!V(_X!o(_X!r'zX!r(_X!s'zX!s(_X!t'zX!t(_X!u'zX!u(_X!v'zX!v(_X!x'zX!x(_X!{(_X#a'zX#b'zX%e'zX%l'zX%o(_X%v(_X&m'zX&r'zX&s'zX(x'zX(x(_X)Z(_X)](_X)^(_X~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO&r#WO&s$yO])hXe)hXm)hX!V)hX!{)hX%v)hX(x)hX)Z)hX)])hX)^)hX~O)`$xO~P:qOPmO]eOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO!|%TO(x$zO~P<oO)Z%UO~Ob!]Om$aO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x;XO~P<oOPmO]$gOb%SOm;UO!V$hO!W%aO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x;YO)Z%fO)]%kO)^%kO~O(|%oO~O)`#lO~O(x%pO](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OP%qO(vQO~PCTO]%jOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO%o!|O%v!}O)Z;jO)]|O)^|O~Om%tO!o%yO(x$zO~PEbO!TxO#v!eO(|%{O)q&OO])lX!V)lX~O]%jOe!POm%tO!V%mO!{!dO%v!}O(x$zO)Z;jO)]|O)^|O~O!TxO#v!eO)`&RO)q&SO~O!U&VO~P!QO]&[O!TxO!V&YO)Z&XO)]&]O)^&]O~Oq&WO~PHuO]&eO!V&dO~OPmO]eOe!PO!VfO!X!XO!Y!WO!i!YO!{!dO#V#QO%_#ZO%`#[O%a#YO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)ZaO)]|O)^{O)a!ZO)cXO)ocO)pdO~Ob%SOm;UO%v$oO(x$zO~PIjO]%jOe!POm;fO!V%mO!{!dO%v$oO(x$zO)Z;jO)]|O)^|O~Oq&hO](zX])lX!V(zX!V)lX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX[)lX!U(zX~O!g$[O)q$[O~PL`O!g(zX)q(zX~PL`O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX!g(zX)q(zX[(zX!U(zX~O])lX!V)lX[)lX~PNnOb&jO&m!RO]&lXe&lXm&lXs&lXt&lXu&lXv&lXw&lXx&lXy&lXz&lX!O&lX!V&lX!r&lX!s&lX!t&lX!u&lX!v&lX!x&lX!{&lX%v&lX&r&lX&s&lX(x&lX)Z&lX)]&lX)^&lX)`&lX[&lX!T&lX!X&lX!Y&lX![&lX!^&lX!_&lX!a&lX!b&lX!e&lX!f&lX!h&lX({&lX(}&lX)O&lX)[&lX)_&lX)a&lX!g&lX)q&lX!W&lXQ&lX!d&lX(|&lX!U&lX#v&lX~Oq&hOm)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~P.^O!g$[O)q$[O](zX!V(zX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX!h(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)`(zX)a(zX[(zX!W(zX(|(zX!U(zXQ(zX!d(zX~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O])TXe)TXm)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX[)TXQ)TX!d)TX!h)TX)a)TX)q)TX~O]$PO~P!*tO]&nO~O])iXb)iXe)iXm)iXs)iXt)iXu)iXv)iXw)iXx)iXy)iXz)iX|)iX!O)iX!V)iX!o)iX!r)iX!s)iX!t)iX!u)iX!v)iX!x)iX!{)iX#a)iX#b)iX%e)iX%l)iX%o)iX%v)iX&m)iX&r)iX&s)iX(x)iX)Z)iX)])iX)^)iX~O(vQO~P!-^O%U&pO~P!-^O]&qO~O]$PO~O!TxO~O$W&yO(x%pO(|&xO~O]&zOx&|O~O]&zO~OPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#p!xO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O]'RO~O!T$YO)`'TO~P!(}O)`'VO~O)`'WO~O(x'XO~O)`'[O~P!(}Om;hO%U'aO%e'aO(x;ZO~Ob!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O(|'eO~O)`'gO~P!(}O!TxO(x%pO)q'iO~O(x%pO~O]'lO~O]'mOe%nXm%nX!V%nX!{%nX%v%nX(x%nX)Z%nX)]%nX)^%nX~O]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~P8}O]%jOb!TOe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V%mO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO!{!dO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO)Z;jO)]|O)^|O~Om;iOq&WO%v$oO(x;[O~P!8mO(x%pO(|'yO)`'zO~O]&eO!T'|O~Om$qO!O!_O!T(TO!l(YO(x$pO(|(SO)WYO~Om$qO|(aO!T(^O#b(aO(x$pO~Ob!TOm$qO|#RO#a#VO#b#TO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO~O](cO~OPmOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)cXO)ocO)pdO~O](eO)a(fO~P!=XO]$PO~P!<_OPmO]$gOb%SOm;UO!V(lO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O(r(mO(s(mO(t(oO~OY(pO(vQO(x%pO~O'f(pO~OS(vO(q#]O*`(uO~O]$PO(p(yO~Q'nXX#eO(u({O(w#eO~Oe)VOm)QO&r#WO(x)PO~O!Y'Sa!['Sa!^'Sa!_'Sa!a'Sa!b'Sa!e'Sa!f'Sa!h'Sa({'Sa)Z'Sa)['Sa)]'Sa)^'Sa)_'Sa)`'Sa)a'Sa!g'Sa)q'Sa['Sa!W'Sa(|'Sa!U'SaQ'Sa!d'Sa~OPmOb%SOm;UO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO]'Sa!V'Sa!X'Sa(}'Sa)O'Sa~P!BmO!T$YO[(yP~P!(}O]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!ToX!VoX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX({%WX(}%WX)O%WX)ZoX)Z%WX)[%WX)]oX)]%WX)^oX)^%WX)_%WX)`%WX)a%WX)qnX[%WX~O)`oX[oX!U%WX~P!FZO])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~P8}OPmO]$gOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!V)qO~P!KVOe)tO%Y)uO)P$QO~O!T$YO!V)wO(})xO!U)yP~P!KVO!T$YO~P!(}O)b*PO~Om*QO]!QX!h!QX)V!QX)a!QX~O]*SO!h*TO)V)XX)a)XX~O)V*WO)a*XO~Oe$TO%Y*YO'[$VO'_$WO)P$QO~Om*ZO~Om*ZO[)TX~P.^Om*ZO!g$[O)q$[O~O)`*[O~P:qOPmO]$gOb!]Om$aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~Oq&hO~P!&}Oq&hO!W(zX(|(zXQ(zX!d(zX~PNnO]'qO!V'rO!X'oO!g'oO%Z'oO%['oO%]'oO%^'oO%_'sO%`'sO%a'oO)O'pO)q'oO*P'tO~O]jXejXmhXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX!TjX!hjX)ajX)qjX[jX~O!ljX(|jX)`jX!XjX!YjX![jX!^jX!_jX!ajX!bjX!ejX!fjX({jX(}jX)OjX)[jX)_jX!gjX!WjXQjX!djX!UjX#vjX#TjX#VjX#pjXbjX|jX!ojX#ajX#bjX#ijX#tjX${jX%cjX%ejX%kjX%ljX%ojX&mjX)WjX~P#&XO)P*`O~Om*aO~O])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)`)TX!T)TX!X)TX!Y)TX![)TX!^)TX!_)TX!a)TX!b)TX!e)TX!f)TX!h)TX({)TX(})TX)O)TX)[)TX)_)TX)a)TX!g)TX)q)TX[)TX!W)TXQ)TX!d)TX(|)TX!U)TX#v)TX~Om*aO~P#+aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO])hae)ham)ha!V)ha!{)ha%v)ha(x)ha)Z)ha)])ha)^)haQ)ha!d)ha!h)ha)a)ha)q)ha[)ha!T)ha(|)ha)`)ha~O&r#WO&s$yO~P#/POq&hOm)TX~P#+aO&r)ha~P#/PO]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX[ZX~O!WZX(|ZX!UZXQZX!dZX~P#1xO]$PO!V#nO!X#}O(}#mO)O#mO~O!Y&xa![&xa!^&xa!_&xa!a&xa!b&xa!e&xa!f&xa!g&xa!h&xa({&xa)Z&xa)[&xa)]&xa)^&xa)_&xa)`&xa)a&xa)q&xa[&xa!W&xa(|&xa!U&xaQ&xa!d&xa~P#4YOm;rO!T$YO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PKnOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PKnO]&eO!V&dO[#Qa!T#Qa!h#Qa#v#Qa)`#Qa)q#QaQ#Qa!d#Qa(|#Qa~Oq&hO!T$YO~O[*hO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[*hO~O[*jO]&eO!V&dO~O]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~O[rXQrX!drX!hrX)arX)`rX~P#:ZO[*mO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W)rX~P#4YO!W*pO!h*qO~O!W*pO!h*qO~P!(}O!W*pO~Oq&hO!g$[O!h*rO)q$[O](zX!V(zX!W(zX!W*WX!X(zX!Y(zX![(zX!^(zX!_(zX!a(zX!b(zX!e(zX!f(zX({(zX(}(zX)O(zX)Z(zX)[(zX)](zX)^(zX)_(zX)a(zX~O!h(zX~P#=iO!W*tO~Oe$TO%Y*YO)P:|O~Om;uO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!|%TO~PBXO]*{O!T*vO!V&dO!h*yO#v!eO)q*wO)`)xX~O!h*yO)`)xX~O)`*|O~Oq&hO])lX!T)lX!V)lX!h)lX#v)lX)`)lX)q)lX[)lXQ)lX!d)lX(|)lX~Oq&hO~OP%qO(vQO]%ha!V%ha!X%ha!Y%ha![%ha!^%ha!_%ha!a%ha!b%ha!e%ha!f%ha!h%ha(x%ha({%ha(}%ha)O%ha)Z%ha)[%ha)]%ha)^%ha)_%ha)`%ha)a%ha!g%ha)q%ha[%ha!W%ha(|%ha!U%haQ%ha!d%ha~Oe$TO%Y$UO)P:yO~Om;RO~O!TxO#v!eO)q&OO~Om<fO&r#WO(x;qO~O$Z+YO%`+ZO~O!TxO#v!eO)`+[O)q+]O~OPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO$Z+YO%_#ZO%`+_O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O!U+`O~P!QOb!TOm$qOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#a+fO#b+gO#i+hO%e#UO%l#SO&m!RO&r#WO&s!TO(x$pO)WYO~OQ)sP!d)sP~P#GuO]&[Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V&YO)Z&XO)]&]O)^&]O~O[#kX!T#kX#v#kX)`#kX)q#kXQ#kX!d#kX!h#kX)a#kX!x#kX(|#kX~P#IyOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!W+nO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z+oO)^$mO)a!ZO)cXO)ocO)pdO~O]&eO!V+pO~O]&[O!V&YO)WYO)Z&XO)]&]O)^&]O)a+sO[)kP~P8}O]&[O!V&YO)Z&XO)]&]O)^&]O~O[#nX!T#nX#v#nX)`#nX)q#nXQ#nX!d#nX!h#nX)a#nX!x#nX(|#nX~P#NsO!TxO])uX!V)uX~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O#T+{O#p+|O)O+yO)]+wO)^+wO~O]#jX!T#jX!V#jX[#jX#v#jX)`#jX)q#jXQ#jX!d#jX!h#jX)a#jX!x#jX(|#jX~P$!WO#V,OO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO])mP!T)mP!V)mP#v)mP(|)mP)q)mP[)mP!h)mP)`)mP~O!x)mPQ)mP!d)mP~P$$TOPmO]$gOb%SOm;UOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)^$mO)a!ZO)cXO)ocO)pdO~O!W,VO)Z,WO~P$&OO)WYO)a+sO[)kP~P8}O]&eO!V&dO[&Za!T&Za!h&Za#v&Za)`&Za)q&ZaQ&Za!d&Za(|&Za~OPmO]$gOb!]Om;WOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;]O)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~OQ)QP!d)QP~P$)hO]$PO!V#nO(}#mO)O#mO!X'Pa!Y'Pa!['Pa!^'Pa!_'Pa!a'Pa!b'Pa!e'Pa!f'Pa!h'Pa({'Pa)Z'Pa)['Pa)]'Pa)^'Pa)_'Pa)`'Pa)a'Pa!g'Pa)q'Pa['Pa!W'Pa(|'Pa!U'PaQ'Pa!d'Pa~O]$PO!V#nO!X#}O(}#mO)O#mO~P!BmO!TxO#t!fO)WYO~P8}O!TxO(x%pO)q,aO~O#x,fO~OQ)hX!d)hX!h)hX)a)hX)q)hX[)hX!T)hX(|)hX)`)hX~P:qO(|,jO(},hO)W$UX)`$UX~O(x,kO~O)WYO)`,nO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O(x;^O~P$0yOPmO]$gOb%SOm;UO!TxO!V$hO!X!XO!Y!WO!i!YO#V#QO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x:wO)WYO)Z$mO)^$mO)`iO)a!ZO)cXO)ocO)pdO~O$h,xO~OPmO]$gOb!]Om;VOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!V$hO!X!XO!Y!WO!i!YO!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO#V#QO#a#VO#b#TO$}!uO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)Z$mO)^$mO)a!ZO)cXO)ocO)pdO~O${-OO(x;XO)`,|O~P$7dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-QO)a$OO~P#4YO)`-QO~O)`-RO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-SO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-TO)a$OO~P#4YO!h-UO)`*QX~Oq&hO)WYO)q-XO~O)`-YO~Om;hO(x;ZO~O]-aO!{!dO&r#WO&s$yO(x-]O)Z-^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|-dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xa!o$Xa!{$Xa#i$Xa#p$Xa#t$Xa#v$Xa$R$Xa$T$Xa$Y$Xa$Z$Xa${$Xa%U$Xa%c$Xa%g$Xa%o$Xa%|$Xa(m$Xa)]$Xa!U$Xa$c$Xa~P$0yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`-jO)a$OO~P#4YOm-lO!TxO)q,aO~O)q-nO~O]&]a!X&]a!Y&]a![&]a!^&]a!_&]a!a&]a!b&]a!e&]a!f&]a!h&]a({&]a(}&]a)O&]a)[&]a)]&]a)^&]a)_&]a)`&]a)a&]a!g&]a)q&]a[&]a!W&]a!T&]a#v&]a(|&]a!U&]aQ&]a!d&]a~O)Z-rO!V&]a~P$DxO[-rO~O!W-rO~O!V-sO)Z&]a~P$DxO])TXe)TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!V)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX~Om;xO~P$GhO]&eO!V&dO)`-tO~Om;mO!o-wO#V,OO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO!n.QO(x,kO~O)WYO)`.SO~OPmO]$gOb%SOm;UO!T.XO!V$hO!X!XO!Y!WO!i!YO#V.`O#a._O%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)O.WO)Z$mO)^$mO)`.UO)a!ZO)cXO)ocO)pdO~O!U.^O~P$JxO])eXe)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)`)eX[)eX!h)eX)a)eX!X)eX!Y)eX![)eX!^)eX!_)eX!a)eX!b)eX!e)eX!f)eX({)eX(})eX)O)eX)[)eX)_)eX!g)eX)q)eX!W)eXQ)eX!d)eX#T)eX#V)eX#p)eX#v)eXb)eX|)eX!o)eX#a)eX#b)eX#i)eX#t)eX${)eX%c)eX%e)eX%k)eX%l)eX%o)eX&m)eX)W)eX!U)eX~Om*aO~P$MSOm$qO!T(TO!l.eO(x$pO(|(SO)WYO~Oq&hOm)eX~P$MSOm$qO!n.jO!o.jO(x$pO)WYO~Om;nO!U.uO!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mO!T(TO!l.eO(|(SO])UXe)UXm)UXs)UXt)UXu)UXv)UXw)UXx)UXy)UXz)UX!O)UX!V)UX!r)UX!s)UX!t)UX!u)UX!v)UX!x)UX!{)UX%v)UX&r)UX&s)UX(x)UX)Z)UX)])UX)^)UX~O)`)UX[)UX!X)UX!Y)UX![)UX!^)UX!_)UX!a)UX!b)UX!e)UX!f)UX!h)UX({)UX(})UX)O)UX)[)UX)_)UX)a)UX!g)UX)q)UX!W)UXQ)UX!d)UX!U)UX#v)UX~P%%{O!T(TO~O!T(TO(|(SO~O(x%pO!U*YP~O!T(^O(|.|O]&kae&kam&kas&kat&kau&kav&kaw&kax&kay&kaz&ka!O&ka!V&ka!r&ka!s&ka!t&ka!u&ka!v&ka!x&ka!{&ka%v&ka&r&ka&s&ka(x&ka)Z&ka)]&ka)^&ka)`&ka[&ka!X&ka!Y&ka![&ka!^&ka!_&ka!a&ka!b&ka!e&ka!f&ka!h&ka({&ka(}&ka)O&ka)[&ka)_&ka)a&ka!g&ka)q&ka!W&kaQ&ka!d&ka!U&ka#v&ka~Om$qO!T(^O(x$pO~O&r#WO&s$yO]&pae&pam&pas&pat&pau&pav&paw&pax&pay&paz&pa!O&pa!V&pa!r&pa!s&pa!t&pa!u&pa!v&pa!x&pa!{&pa%v&pa(x&pa)Z&pa)]&pa)^&pa)`&pa[&pa!T&pa!X&pa!Y&pa![&pa!^&pa!_&pa!a&pa!b&pa!e&pa!f&pa!h&pa({&pa(}&pa)O&pa)[&pa)_&pa)a&pa!g&pa)q&pa!W&paQ&pa!d&pa(|&pa!U&pa#v&pa~O&s/RO~P!(}O!Y#sO![#tO!f#|O)Z#oO!^'Ua!_'Ua!a'Ua!b'Ua!e'Ua!h'Ua({'Ua)['Ua)]'Ua)^'Ua)_'Ua)`'Ua)a'Ua!g'Ua)q'Ua['Ua!W'Ua(|'Ua!U'UaQ'Ua!d'Ua~P#4YO!V'dX!X'dX!Y'dX!['dX!^'dX!_'dX!a'dX!b'dX!e'dX!f'dX!h'dX({'dX(}'dX)O'dX)Z'dX)['dX)]'dX)^'dX)_'dX)a'dX['dX~O]/TO)`'dX!g'dX)q'dX!W'dX(|'dX!U'dXQ'dX!d'dX~P%3`O!Y#sO![#tO!f#|O)Z#oO!^'Wa!_'Wa!a'Wa!b'Wa!e'Wa!h'Wa({'Wa)['Wa)]'Wa)^'Wa)_'Wa)`'Wa)a'Wa!g'Wa)q'Wa['Wa!W'Wa(|'Wa!U'WaQ'Wa!d'Wa~P#4YO]$PO!T$YO!V/UO&r#WO&s$yO~O!X'Za!Y'Za!['Za!^'Za!_'Za!a'Za!b'Za!e'Za!f'Za!h'Za({'Za(}'Za)O'Za)Z'Za)['Za)]'Za)^'Za)_'Za)`'Za)a'Za!g'Za)q'Za['Za!W'Za(|'Za!U'ZaQ'Za!d'Za~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^a)`'^a!g'^a)q'^a['^a!W'^a(|'^a!U'^aQ'^a!d'^a~P#4YOPmO]$gOb%SOm;UO!V$hO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)Z$mO)^%_O)a!ZO)cXO)ocO)pdO)q%^O~O!W/XO~P%;VO(r(mO(s(mO(t/ZO~OS(vO]$PO(q#]O*`(uO~OS(vO]/^O'f/]O(q#]O*`(uO~OS/bO(q#]O*`/aO~O]$PO~Q'na!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO(|/dO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`#Zi[#Zi~P#4YO]dXmhXqdXqjX!VdX!XdX!YdX![dX!^dX!_dX!adX!bdX!edX!fdX!gdX!hdX({dX(}dX)OdX)ZdX)[dX)]dX)^dX)_dX)`dX)adX)qdX[dX!WdX(|dX!TdX#vdX!UdXQdX!ddX~Oe/fO%Y*YO)P/eO~Om/gO~Om/hO~Oq&hO]ci!Vci!Xci!Yci![ci!^ci!_ci!aci!bci!eci!fci!gci!hci({ci(}ci)Oci)Zci)[ci)]ci)^ci)_ci)`ci)aci)qci[ci!Wci(|ci!UciQci!dci~O!W/jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO![#tO)Z#oO!Y&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y&zi![&zi!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)Z&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)]#pO)^#rO)_#jO!h&zi({&zi)[&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)^#rO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!a#zO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!b#{O!e#{O!f#|O)Z#oO)_#jO!^&zi!_&zi!a&zi!h&zi({&zi)[&zi)]&zi)^&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!f#|O)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO)Z#oO!^&zi!_&zi!a&zi!b&zi!e&zi!f&zi!h&zi({&zi)[&zi)]&zi)^&zi)_&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO!h&zi({&zi)`&zi)a&zi!g&zi)q&zi[&zi!W&zi(|&zi!U&ziQ&zi!d&zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(yX~P#4YO!h/kO[(yX~O[/mO~O]%Xaq%Xa!X%Xa!Y%Xa![%Xa!^%Xa!_%Xa!a%Xa!b%Xa!e%Xa!f%Xa!h%Xa({%Xa(}%Xa)O%Xa)[%Xa)]%Xa)^%Xa)_%Xa)`%Xa)a%Xa!g%Xa)q%Xa[%Xa!W%Xa!T%Xa#v%Xa(|%Xa!U%XaQ%Xa!d%Xa~O)Z/nO!V%Xa~P&-YO[/nO~O!W/nO~O!V/oO)Z%Xa~P&-YO!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~P%7VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^i)`'^i!g'^i)q'^i['^i!W'^i(|'^i!U'^iQ'^i!d'^i~P#4YO!W/tO~P%;VO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h/vO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U)yX~P#4YO(x/yO~O!V/{O(})xO)q/}O~O!h/vO!U)yX~O!U0OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h`i({`i)``i!g`i)q`i[`i!W`i(|`i!U`iQ`i!d`i~P#4YO!R0PO~Om*QO]!Qa!h!Qa)V!Qa)a!Qa~OP0XO]0WOm0XO!R0XO!T0UO!V0VO!X0XO!Y0XO![0XO!^0XO!_0XO!a0XO!b0XO!e0XO!f0XO!g0XO!h0XO!i0XO(vQO(|0XO(}0XO)O0XO)Z0RO)[0SO)]0SO)^0TO)_#jO)`0XO)a0XO)cXO~O[0[O~P&7rO!R$^O~O!h*TO)V)Xa)a)Xa~O)V0`O~O])iO!V)jO!X)gO!g)gO%Z)gO%[)gO%])gO%^)gO%_)kO%`)kO%a)gO)O)hO)q)gO*P)lO~Oe)tO%Y*YO)P$QO~O)`0bO~O]oXeoXmnXqoXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX!ToX!hoX)aoX[oXQoX!doX~O!loX(|oX)`oX!XoX!YoX![oX!^oX!_oX!aoX!boX!eoX!foX({oX(}oX)OoX)[oX)_oX!goX)qoX!WoX!UoX#voX#ToX#VoX#poXboX|oX!ooX#aoX#boX#ioX#toX${oX%coX%eoX%koX%loX%ooX&moX)WoX~P&;nOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!O!_O!r!aO!s!aO!t!aO!u!aO!v!aO!x!cO~O])hie)him)hi!V)hi!{)hi%v)hi(x)hi)Z)hi)])hi)^)hiQ)hi!d)hi!h)hi)a)hi)q)hi[)hi!T)hi&r)hi(|)hi)`)hi~P&@lO]&eO!V&dO[#Qi!T#Qi!h#Qi#v#Qi)`#Qi)q#QiQ#Qi!d#Qi(|#Qi~O[raQra!dra!hra)ara)`ra~P#:ZO[raQra!dra!hra)ara)`ra~P#IyO]&eO!V+pO[raQra!dra!hra)ara)`ra~O!h*nO!W)ra~O!h*rO!W*Wa~OPmOb!]Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O|#RO!O!_O!X!XO!Y!WO!i!YO!s!aO!t!aO!v!aO!x!cO#V#QO#a#VO#b#TO#v!eO$Y!vO$Z!wO$`!iO$e!jO$g!kO$h!lO$k!mO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO%_#ZO%`#[O%a#YO%e#UO%l#SO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO)WYO)`iO)a!ZO)cXO)ocO)pdO~O]eOe!POmTO!T*vO!U&VO!V0pO!opO!r!`O!u!bO!{!dO#i#OO#p!xO#t!fO$R!gO$T!hO${!tO$}!uO%U!yO%c!zO%g!{O%o!|O%v!}O%|#PO(xRO(})xO)ZaO)]|O)^{O~P&EnO!h*yO)`)xa~OPmO]$gOb!]Om;WO|#RO!T$YO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[(yP[)kP~P&@lO!h*rO!W*WX~O]$PO!T$YO~O!h0{O!T*SX#v*SX)q*SX~O)`0}O~O)`1OO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`1QO)a$OO~P#4YO)`1OO~P!?ZO]1[Oe!POm%dO!V1YO!{!dO%v$oO(x$zO)Z1SO)a1VO~O)]1WO)^1WO)q1TOQ#PX!d#PX!h#PX[#PX~P'!]O!h1]OQ)sX!d)sX~OQ1_O!d1_O~O)a1bO)q1aOQ#`X!d#`X!h#`X~P!<_O)a1bO)q1aOQ#`X!d#`X!h#`X~P!;eOq&WO~O[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~P#IyO]&eO!V+pO[#ka!T#ka#v#ka)`#ka)q#kaQ#ka!d#ka!h#ka)a#ka!x#ka(|#ka~O!W1gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W1gO)Z1iO~P$&OO!W1gO~P!(}O]#ja!T#ja!V#ja[#ja#v#ja)`#ja)q#jaQ#ja!d#ja!h#ja)a#ja!x#ja(|#ja~P$!WO[1mO]&eO!V+pO~O!h1nO[)kX~O[1pO~O]&eO!V+pO[#na!T#na#v#na)`#na)q#naQ#na!d#na!h#na)a#na!x#na(|#na~O]1tOs#SXt#SXu#SXv#SXw#SXx#SXy#SXz#SX!T#SX!V#SX#T#SX#p#SX)O#SX)]#SX)^#SX!l#SX!x#SX#V#SX#v#SX(|#SX)q#SX[#SX!h#SX)`#SXQ#SX!d#SX)a#SX~O]1uO~O]1xOm$qO!V$hO#V#QO(x$pO)ocO)pdO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!l,PO#T+{O#V,OO#p+|O)O+yO)],PO)^,PO~O])mX!T)mX!V)mX!x)mX#v)mX(|)mX)q)mX[)mX!h)mX)`)mXQ)mX!d)mX~P',vO!x!cO]#Ri!T#Ri!V#Ri#v#Ri(|#Ri)q#Ri[#Ri!h#Ri)`#RiQ#Ri!d#Ri~O!W2QO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W2QO)Z2SO~P$&OO!W2QO~P!(}O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*ZX!d*ZX!h*ZX~P#4YO)a2TOQ)RX!d)RX!h)RX~O!h2UOQ)QX!d)QX~OQ2WO!d2WO~O[2XO~O#t$nO)WYO~P8}Om-lO!TxO)q2]O~O[2^O~O#x,fOP#ui]#uib#uie#uim#uis#uit#uiu#uiv#uiw#uix#uiy#uiz#ui|#ui!O#ui!T#ui!V#ui!X#ui!Y#ui!i#ui!o#ui!r#ui!s#ui!t#ui!u#ui!v#ui!x#ui!{#ui#V#ui#a#ui#b#ui#i#ui#p#ui#t#ui#v#ui$R#ui$T#ui$Y#ui$Z#ui$`#ui$e#ui$g#ui$h#ui$k#ui$m#ui$o#ui$q#ui$s#ui$u#ui$w#ui${#ui$}#ui%U#ui%_#ui%`#ui%a#ui%c#ui%e#ui%g#ui%l#ui%o#ui%v#ui%|#ui&m#ui&r#ui&s#ui'Q#ui'R#ui'V#ui'Y#ui'a#ui'b#ui(m#ui(v#ui(x#ui)W#ui)Z#ui)]#ui)^#ui)`#ui)a#ui)c#ui)o#ui)p#ui!U#ui$c#ui!n#ui%k#ui~O]&eO~O]&eO!TxO!V&dO#v!eO~O(|2cO(},hO)W$Ua)`$Ua~O)WYO)`2eO~O[2fO~P,`O[2fO)`#lO~O[2fO~O$c2kOP$_i]$_ib$_ie$_im$_is$_it$_iu$_iv$_iw$_ix$_iy$_iz$_i|$_i!O$_i!T$_i!V$_i!X$_i!Y$_i!i$_i!o$_i!r$_i!s$_i!t$_i!u$_i!v$_i!x$_i!{$_i#V$_i#a$_i#b$_i#i$_i#p$_i#t$_i#v$_i$R$_i$T$_i$Y$_i$Z$_i$`$_i$e$_i$g$_i$h$_i$k$_i$m$_i$o$_i$q$_i$s$_i$u$_i$w$_i${$_i$}$_i%U$_i%_$_i%`$_i%a$_i%c$_i%e$_i%g$_i%l$_i%o$_i%v$_i%|$_i&m$_i&r$_i&s$_i'Q$_i'R$_i'V$_i'Y$_i'a$_i'b$_i(m$_i(v$_i(x$_i)W$_i)Z$_i)]$_i)^$_i)`$_i)a$_i)c$_i)o$_i)p$_i!U$_i~O]1xO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`2nO)a$OO~P#4YOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`2qO)a!ZO)cXO)ocO)pdO~P&@lO)`2nO~O(x-]O~O!h-UO)`*Qa~O)WYO)q2vO~O)`2xO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO(x-]O)Z-^O~O)Z2}O~O]&eO!V3PO!h3QO)`)|X~O]-aO!{!dO(x-]O)Z-^O~O)`3TO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xi!o$Xi!{$Xi#i$Xi#p$Xi#t$Xi#v$Xi$R$Xi$T$Xi$Y$Xi$Z$Xi${$Xi%U$Xi%c$Xi%g$Xi%o$Xi%|$Xi(m$Xi)]$Xi!U$Xi$c$Xi~P$0yOm;VO(x:xO~P0}O]3XO~O)`2[O~O!u3ZO(x%pO~O[3^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h3_O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[3`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO]&eO!V+pO!T%ui#v%ui)`%ui)q%ui~O!W3aO~Om;TO)`)TX~P$GhOb!TOm$qO|3gO#a#VO#b3fO#t!fO%e#UO%l3hO&m!RO&r#WO&s!TO(x$pO)WYO~P&@lOm;mO!o-wO#i-|O#t!fO${-OO%c!zO%k-{O%o!|O%v!}O(x;aO)WYO~P!8mO]&eO!V&dO)`3jO~O)`3kO~O)WYO)`3kO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`3lO)a$OO~P#4YO)`3lO~O)`3oO~O!U3qO~P$JxOm$qO(x$pO~O]3sO!T'|O~P',bO!T(TO!l3vO(|(SO])Uae)Uam)Uas)Uat)Uau)Uav)Uaw)Uax)Uay)Uaz)Ua!O)Ua!V)Ua!r)Ua!s)Ua!t)Ua!u)Ua!v)Ua!x)Ua!{)Ua%v)Ua&r)Ua&s)Ua(x)Ua)Z)Ua)])Ua)^)Ua)`)Ua[)Ua!X)Ua!Y)Ua![)Ua!^)Ua!_)Ua!a)Ua!b)Ua!e)Ua!f)Ua!h)Ua({)Ua(})Ua)O)Ua)[)Ua)_)Ua)a)Ua!g)Ua)q)Ua!W)UaQ)Ua!d)Ua!U)Ua#v)Ua~Om$qO!n.jO!o.jO(x$pO~O!h3zO)a3|O!T)fX~O!o4OO)WYO~P8}O)`4PO~PGYO]4UOm)QO!T$YO!{!dO%v$oO&r#WO(x)PO(|4YO)Z4RO)]4VO)^4VO~O)`4ZO)q4]O~P('fOm;nO!U4_O!n.wO!o.vO#i-|O${!tO$}!uO%g!{O%k-{O%o!|O%v!}O(x;`O)WYO~P!8mOm;nO%v!}O(x;`O~P!8mO(|4`O~Om$qO!T(TO(x$pO(|(SO)WYO~O!l3vO~P()tO)q4bO!U&oX!h&oX~O!h4cO!U*YX~O!U4eO~Ob4gOm$qO&m!RO(x$pO~O!T(^O]&kie&kim&kis&kit&kiu&kiv&kiw&kix&kiy&kiz&ki!O&ki!V&ki!r&ki!s&ki!t&ki!u&ki!v&ki!x&ki!{&ki%v&ki&r&ki&s&ki(x&ki)Z&ki)]&ki)^&ki)`&ki[&ki!X&ki!Y&ki![&ki!^&ki!_&ki!a&ki!b&ki!e&ki!f&ki!h&ki({&ki(}&ki)O&ki)[&ki)_&ki)a&ki!g&ki)q&ki!W&kiQ&ki!d&ki!U&ki#v&ki~O(|&ki~P(+UO(|.|O~P(+UO[4jO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[4jO~O[4kO~O]$PO!T$YO!V'Zi!X'Zi!Y'Zi!['Zi!^'Zi!_'Zi!a'Zi!b'Zi!e'Zi!f'Zi!h'Zi({'Zi(}'Zi)O'Zi)Z'Zi)['Zi)]'Zi)^'Zi)_'Zi)`'Zi)a'Zi!g'Zi)q'Zi['Zi!W'Zi(|'Zi!U'ZiQ'Zi!d'Zi~OPmOb%SOm;UO!X!XO!Y!WO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)a!ZO)cXO)ocO)pdO]#]aq#]a!T#]a!V#]a)Z#]a)]#]a)^#]a~O(x%pO)a4pO[*bP~OS(vO'f4rO(q#]O*`(uO~O*`4sO~OmnXqoXq&wX~Oe4uO%Y*YO)P/eO~Oe4uO%Y*YO)P4vO~O!h/kO[(ya~O!W4zO~O]&eO!V+pO!T%uq#v%uq)`%uq)q%uq~O]$PO!T$YO!X'Zq!Y'Zq!['Zq!^'Zq!_'Zq!a'Zq!b'Zq!e'Zq!f'Zq!h'Zq({'Zq(}'Zq)O'Zq)Z'Zq)['Zq)]'Zq)^'Zq)_'Zq)`'Zq)a'Zq!g'Zq)q'Zq['Zq!W'Zq(|'Zq!U'ZqQ'Zq!d'Zq~O!V'Zq~P(6dO!V/UO&r#WO&s$yO~P(6dO!T$YO!V)wO(})xO!U(VX!h(VX~P!KVO!h/vO!U)ya~O!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h*nO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!U5WO~P&7rO!W5WO~P&7rO[5WO~P&7rO[5]O~P&7rO]5^O!h'va)V'va)a'va~O!h*TO)V)Xi)a)Xi~O]&eO!V&dO[#Qq!T#Qq!h#Qq#v#Qq)`#Qq)q#QqQ#Qq!d#Qq(|#Qq~O[riQri!dri!hri)ari)`ri~P#IyO]&eO!V+pO[riQri!dri!hri)ari)`ri~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'Tq)`'Tq!g'Tq)q'Tq['Tq!W'Tq(|'Tq!U'TqQ'Tq!d'Tq~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!W'}a!h'}a~P#4YO!W5cO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h5dO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`#lO)a$OO!U)yX~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h#{i)`#{i~P#4YO]*{O!T$YO!V&dO)q*wO!h(Wa)`(Wa~O!h1nO[)kX]'dX~P%3`O)a5fO!T%qa!h%qa#v%qa)q%qa~O!h0{O!T*Sa#v*Sa)q*Sa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`5iO)a$OO~P#4YO]1[Oe!POm;fO!V1YO!{!dO%v$oO(x$zO)Z<SO)]5kO)^5kO~OQ#Pa!d#Pa!h#Pa[#Pa~P(ElO]1[Oe!POs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V1YO!{!dO!|%TO%v$oO(x$zOQ#kX!d#kX!h#kX[#kX~Om%dO)Z1SO)]<TO)^<TO~P(FnO]&eOQ#Pa!d#Pa!h#Pa[#Pa~O!V&dO)q5oO~P(H]O(x%pOQ#dX!d#dX!h#dX[#dX~O)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P'!]O!V+pO~P(H]O]1[Ob!TOe!POm;gO|#RO!V1YO!{!dO#a#VO#b#TO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO(x;[O)WYO)Z<SO)]5kO)^5kO)a+sO[)kP~P&@lO!h1]OQ)sa!d)sa~Oq&hO)q5tOQ#`am)TX!d#`a!h#`a)a)TX~P$GhO(x-]OQ#ga!d#ga!h#ga~Oq&hO)q5tOQ#`a])eXe)eXm)eXs)eXt)eXu)eXv)eXw)eXx)eXy)eXz)eX!O)eX!T)eX!V)eX!d#`a!h#`a!l)eX!r)eX!s)eX!t)eX!u)eX!v)eX!x)eX!{)eX%v)eX&r)eX&s)eX(x)eX(|)eX)Z)eX)])eX)^)eX)a)eX~O#a5wO#b5wO~O]&eO!V+pO[#ki!T#ki#v#ki)`#ki)q#kiQ#ki!d#ki!h#ki)a#ki!x#ki(|#ki~O!W5yO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W5yO~P!(}O!W5yO)Z5{O~P$&OO]#ji!T#ji!V#ji[#ji#v#ji)`#ji)q#jiQ#ji!d#ji!h#ji)a#ji!x#ji(|#ji~P$!WO)WYO)a5}O~P8}O!h1nO[)ka~O&r#WO&s$yO!T#qa!x#qa#v#qa(|#qa)q#qa[#qa!h#qa)`#qaQ#qa!d#qa)a#qa~P#NsO[6SO~P!(}O[)vP~P!4{O)[6YO)]6WO]#Ua!T#Ua!V#Ua)Z#Ua)^#Uas#Uat#Uau#Uav#Uaw#Uax#Uay#Uaz#Ua!l#Ua!x#Ua#T#Ua#V#Ua#p#Ua#v#Ua(|#Ua)O#Ua)q#Uab#Uae#Uam#Ua|#Ua!O#Ua!o#Ua!r#Ua!s#Ua!t#Ua!u#Ua!v#Ua!{#Ua#a#Ua#b#Ua#i#Ua#t#Ua${#Ua%c#Ua%e#Ua%k#Ua%l#Ua%o#Ua%v#Ua&m#Ua&r#Ua&s#Ua(x#Ua)W#Ua)`#Ua[#Ua!h#UaQ#Ua!d#Ua~O!x!cO]#Rq!T#Rq!V#Rq#v#Rq(|#Rq)q#Rq[#Rq!h#Rq)`#RqQ#Rq!d#Rq~O!W6_O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W6_O~P!(}O!h2UOQ)Qa!d)Qa~O)`6dO~Om-lO!TxO)q6eO~O]*{O!T$YO!V&dO!h*yO)`)xX~O)q6iO~P),eO[6kO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[6kO~O$c6mOP$_q]$_qb$_qe$_qm$_qs$_qt$_qu$_qv$_qw$_qx$_qy$_qz$_q|$_q!O$_q!T$_q!V$_q!X$_q!Y$_q!i$_q!o$_q!r$_q!s$_q!t$_q!u$_q!v$_q!x$_q!{$_q#V$_q#a$_q#b$_q#i$_q#p$_q#t$_q#v$_q$R$_q$T$_q$Y$_q$Z$_q$`$_q$e$_q$g$_q$h$_q$k$_q$m$_q$o$_q$q$_q$s$_q$u$_q$w$_q${$_q$}$_q%U$_q%_$_q%`$_q%a$_q%c$_q%e$_q%g$_q%l$_q%o$_q%v$_q%|$_q&m$_q&r$_q&s$_q'Q$_q'R$_q'V$_q'Y$_q'a$_q'b$_q(m$_q(v$_q(x$_q)W$_q)Z$_q)]$_q)^$_q)`$_q)a$_q)c$_q)o$_q)p$_q!U$_q~O)`6nO~OPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)Z$mO)^$mO)`6pO)a!ZO)cXO)ocO)pdO~P&@lO(|6rO)q*wO~P),eO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`6pO)a$OO~P#4YO[6tO~P!(}O)`6xO~O)`6yO~O]-aOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO(x-]O)Z-^O~O]&eO!V3PO!h%Oa)`%Oa[%Oa~O!W7PO)Z7QO~P$&OO!h3QO)`)|a~O[7TO]&eO!V3PO~O!TxO$`!iO$e!jO$g!kO$h!lO$k-iO$m!nO$o!oO$q!pO$s!qO$u!rO$w!sO$}!uO(x:xOe$Xq!o$Xq!{$Xq#i$Xq#p$Xq#t$Xq#v$Xq$R$Xq$T$Xq$Y$Xq$Z$Xq${$Xq%U$Xq%c$Xq%g$Xq%o$Xq%|$Xq(m$Xq)]$Xq!U$Xq$c$Xq~P$0yOPmO]$gOb!]Om;VO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;XO)WYO)Z$mO)^$mO)`7VO)a!ZO)cXO)ocO)pdO~P&@lO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`7YO)a$OO~P#4YO)`7ZO~OP7[O(vQO~Om*aO)`)eX~P$GhOq&hOm)TX)`)eX~P$GhO)`7^O~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&Sa~P#4YO!U7`O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO)`7aO~OPmO]$gOb!]Om;WO|#RO!V$hO!X!XO!Y!WO!i!YO#V#QO#a#VO#b#TO%_#ZO%`#[O%a#YO%e#UO%l#SO%v$oO&m!RO&r#WO&s!TO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x;_O)WYO)Z$mO)^$mO)a0vO)cXO)ocO)pdO[)kP~P&@lO!h3zO)a7eO!T)fa~O!h3zO!T)fa~O)`7jO)q7lO~P('fO)`7nO~PGYO]4UOm)QOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!{!dO!|%TO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~O)Z7rO~O]&eO!T*vO!V7tO!h7uO#v!eO(|4YO~O)`7jO)q7wO~P)GyO]4UOm)QO!{!dO%v$oO&r#WO(x)PO)Z4RO)]4VO)^4VO~Oq&hO])jX!T)jX!V)jX!h)jX#v)jX(|)jX)`)jX)q)jX[)jX~O)`7jO~O!T(TO!l7}O(|(SO])Uie)Uim)Uis)Uit)Uiu)Uiv)Uiw)Uix)Uiy)Uiz)Ui!O)Ui!V)Ui!r)Ui!s)Ui!t)Ui!u)Ui!v)Ui!x)Ui!{)Ui%v)Ui&r)Ui&s)Ui(x)Ui)Z)Ui)])Ui)^)Ui)`)Ui[)Ui!X)Ui!Y)Ui![)Ui!^)Ui!_)Ui!a)Ui!b)Ui!e)Ui!f)Ui!h)Ui({)Ui(})Ui)O)Ui)[)Ui)_)Ui)a)Ui!g)Ui)q)Ui!W)UiQ)Ui!d)Ui!U)Ui#v)Ui~O(x%pO!U(hX!h(hX~O!h4cO!U*Ya~Oq&hO]*Xae*Xam*Xas*Xat*Xau*Xav*Xaw*Xax*Xay*Xaz*Xa!O*Xa!T*Xa!V*Xa!r*Xa!s*Xa!t*Xa!u*Xa!v*Xa!x*Xa!{*Xa%v*Xa&r*Xa&s*Xa(x*Xa)Z*Xa)]*Xa)^*Xa)`*Xa[*Xa!X*Xa!Y*Xa![*Xa!^*Xa!_*Xa!a*Xa!b*Xa!e*Xa!f*Xa!h*Xa({*Xa(}*Xa)O*Xa)[*Xa)_*Xa)a*Xa!g*Xa)q*Xa!W*XaQ*Xa!d*Xa(|*Xa!U*Xa#v*Xa~O!T(^O]&kqe&kqm&kqs&kqt&kqu&kqv&kqw&kqx&kqy&kqz&kq!O&kq!V&kq!r&kq!s&kq!t&kq!u&kq!v&kq!x&kq!{&kq%v&kq&r&kq&s&kq(x&kq)Z&kq)]&kq)^&kq)`&kq[&kq!X&kq!Y&kq![&kq!^&kq!_&kq!a&kq!b&kq!e&kq!f&kq!h&kq({&kq(}&kq)O&kq)[&kq)_&kq)a&kq!g&kq)q&kq!W&kqQ&kq!d&kq(|&kq!U&kq#v&kq~OPmOb%SOm;UO!T$YO!i!YO#V#QO%_#ZO%`#[O%a#YO%v$oO'Q!WO'R!WO'V#XO'Y![O'a![O'b![O(vQO(x$zO)cXO)ocO)pdO~O]*^i!V*^i!X*^i!Y*^i![*^i!^*^i!_*^i!a*^i!b*^i!e*^i!f*^i!h*^i({*^i(}*^i)O*^i)Z*^i)[*^i)]*^i)^*^i)_*^i)`*^i)a*^i!g*^i)q*^i[*^i!W*^i(|*^i!U*^iQ*^i!d*^i~P*'YO[8SO~O!W8TO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^q)`'^q!g'^q)q'^q['^q!W'^q(|'^q!U'^qQ'^q!d'^q~P#4YO!h8UO[*bX~O[8WO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h_y)`_y!g_y)q_y[_y!W_y(|_y!U_yQ_y!d_y~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[(ja!h(ja~P#4YO]$PO!T$YO!V'Zy!X'Zy!Y'Zy!['Zy!^'Zy!_'Zy!a'Zy!b'Zy!e'Zy!f'Zy!h'Zy({'Zy(}'Zy)O'Zy)Z'Zy)['Zy)]'Zy)^'Zy)_'Zy)`'Zy)a'Zy!g'Zy)q'Zy['Zy!W'Zy(|'Zy!U'ZyQ'Zy!d'Zy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!h'^y)`'^y!g'^y)q'^y['^y!W'^y(|'^y!U'^yQ'^y!d'^y~P#4YO]&eO!V+pO!T%uy#v%uy)`%uy)q%uy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va!h(Va~P#4YO!W5SO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U#}i!h#}i~P#4YO!U8ZO~P&7rO!W8ZO~P&7rO[8ZO~P&7rO[8]O~P&7rO]&eO!V&dO[#Qy!T#Qy!h#Qy#v#Qy)`#Qy)q#QyQ#Qy!d#Qy(|#Qy~O]&eO!V+pO[rqQrq!drq!hrq)arq)`rq~O]&eOQ#Pi!d#Pi!h#Pi[#Pi~O!V+pO~P*:gOQ#nX!d#nX!h#nX[#nX~P(ElO!V&dO~P*:gOQ(PX](PXe'rXm'rXs(PXt(PXu(PXv(PXw(PXx(PXy(PXz(PX!V(PX!d(PX!h(PX!{'rX%v'rX(x'rX)Z(PX)](PX)^(PX[(PX~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_i!d#_i!h#_i[#_i~P#4YO&r#WO&s$yOQ#fi!d#fi!h#fi~O(x-]O)a1bO)q1aOQ#`X!d#`X!h#`X~O!W8bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8bO~P!(}O!T#qi!x#qi#v#qi(|#qi)q#qi[#qi!h#qi)`#qiQ#qi!d#qi)a#qi~O]&eO!V+pO~P*@cO]&[O!V&YO&r#WO&s$yO)Z&XO)]&]O)^&]O~P*@cO[8dO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!h8eO[)vX~O[8gO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ*]X!d*]X!h*]X~P#4YO)a8jOQ*[X!d*[X!h*[X~O)`8lO~O[$bi!h#{a)`#{a~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`8oO)a$OO~P#4YO[8qO~P!(}O[8qO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[8qO~O]&eO!V&dO(|8wO~O)`8xO~O]&eO!V3PO!h%Oi)`%Oi[%Oi~O!W8{O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W8{O)Z8}O~P$&OO!W8{O~P!(}O]&eO!V3PO!h(Za)`(Za~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9OO)a$OO~P#4YO)`2qO~P!(}O)`9OO~OP%qO[9PO(vQO~O[9PO~O)`9QO~P%%{O#T9TO)O.WO)`9RO~O!h3zO!T)fi~O)a9XO!T'xa!h'xa~O)`9ZO)q9]O~P)GyO)`9ZO~O)`9ZO)q9aO~P('fOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P)HiO]&eO!V7tO!T!ya!h!ya#v!ya(|!ya)`!ya)q!ya[!ya~O!W9hO)Z9iO~P$&OO!T$YO!h7uO(|4YO)`9ZO)q9aO~O!T$YO~P#EtO[9lO]&eO!V7tO~O]&eO!V7tO!T&aa!h&aa#v&aa(|&aa)`&aa)q&aa[&aa~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO)`&ba~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`9ZO)a$OO~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U&oi!h&oi~P#4YO!V/UO]']i!T']i!X']i!Y']i![']i!^']i!_']i!a']i!b']i!e']i!f']i!h']i({']i(}']i)O']i)Z']i)[']i)]']i)^']i)_']i)`']i)a']i!g']i)q']i[']i!W']i(|']i!U']iQ']i!d']i~O(x%pO)a9oO~O!h8UO[*ba~O[9qO~P&7rO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO!U(Va)`#Zi~P#4YO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OOQ#_q!d#_q!h#_q[#_q~P#4YO&r#WO&s$yOQ#fq!d#fq!h#fq~O)q5tOQ#`a!d#`a!h#`a~O]&eO!V+pO!T#qq!x#qq#v#qq(|#qq)q#qq[#qq!h#qq)`#qqQ#qq!d#qq)a#qq~O!h8eO[)va~O)]6WO]&Vi!T&Vi!V&Vi)Z&Vi)[&Vi)^&Vis&Vit&Viu&Viv&Viw&Vix&Viy&Viz&Vi!l&Vi!x&Vi#T&Vi#V&Vi#p&Vi#v&Vi(|&Vi)O&Vi)q&Vib&Vie&Vim&Vi|&Vi!O&Vi!o&Vi!r&Vi!s&Vi!t&Vi!u&Vi!v&Vi!{&Vi#a&Vi#b&Vi#i&Vi#t&Vi${&Vi%c&Vi%e&Vi%k&Vi%l&Vi%o&Vi%v&Vi&m&Vi&r&Vi&s&Vi(x&Vi)W&Vi)`&Vi[&Vi!h&ViQ&Vi!d&Vi~O)`9tO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO[$bq!h#{i)`#{i~P#4YO[9vO~P!(}O[9vO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9vO~O]&eO!V&dO(|9yO~O[9zO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[9zO~O]&eO!V3PO!h%Oq)`%Oq[%Oq~O!W:OO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:OO~P!(}O)`6pO~P!(}O)`:PO~O)`:QO~O)O.WO)`:QO~O!h3zO!T)fq~O)a:SO!T'xi!h'xi~O!T$YO!h7uO(|4YO)`:TO)q:VO~O)`:TO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:TO)a$OO~P#4YO)`:TO)q:YO~P)GyO]&eO!V7tO!T!yi!h!yi#v!yi(|!yi)`!yi)q!yi[!yi~O!W:^O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:^O)Z:`O~P$&OO!W:^O~P!(}O]&eO!V7tO!T(fa!h(fa(|(fa)`(fa)q(fa~O[:bO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O!h#kO({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:bO~O[:gO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:gO~O]&eO!V3PO!h%Oy)`%Oy[%Oy~O)`:hO~O)`:iO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:iO)a$OO~P#4YO!T$YO!h7uO(|4YO)`:iO)q:lO~O]&eO!V7tO!T!yq!h!yq#v!yq(|!yq)`!yq)q!yq[!yq~O!W:nO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO!W:nO~P!(}O[:pO!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)a$OO~P#4YO[:pO~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:rO)a$OO~P#4YO)`:rO~O]&eO!V7tO!T!yy!h!yy#v!yy(|!yy)`!yy)q!yy[!yy~O!Y#sO![#tO!^#wO!_#xO!a#zO!b#{O!e#{O!f#|O({#hO)Z#oO)[#qO)]#pO)^#rO)_#jO)`:vO)a$OO~P#4YO)`:vO~O]ZXmhXqZXqjX!TjX!VZX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX({ZX(|$]X(}ZX)OZX)ZZX)[ZX)]ZX)^ZX)_ZX)`ZX)aZX)qZX~O]%WXmnXqoXq%WX!ToX!V%WX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX[%WXQ%WX!d%WX~O)`%WX!W%WX(|%WX!U%WX~P+HoO]oX]%WXeoXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!VoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX[oX[%WX!hoX)aoX~O)`oX)qoX~P+KPO]%WXmnXqoXq%WX!V%WX!h%WXQ%WX!d%WX[%WX~O!T%WX#v%WX)`%WX)q%WX(|%WX~P+MjOQoXQ%WX!ToX!X%WX!Y%WX![%WX!^%WX!_%WX!a%WX!b%WX!doX!d%WX!e%WX!f%WX!gnX!h%WX({%WX(}%WX)O%WX)Z%WX)[%WX)]%WX)^%WX)_%WX)a%WX)qnX~P+KPO]oX]%WXmnXqoXq%WXsoXtoXuoXvoXwoXxoXyoXzoX!OoX!V%WX!roX!soX!toX!uoX!voX!xoX!{oX%voX&roX&soX(xoX)ZoX)]oX)^oX~O!ToX(|oX)`oX)qoX~P,!bOmnXqoX!h%WX)`%WX~OeoX!VoX)`%WX~P,!bOe)tO%Y)uO)P:yO~Oe)tO%Y)uO)P;OO~Oe)tO%Y)uO)P:zO~Oe$TO%Y*YO'[$VO'_$WO)P:yO~Oe$TO%Y*YO'[$VO'_$WO)P:{O~Oe$TO%Y*YO'[$VO'_$WO)P:}O~O[jX]jXsjXtjXujXvjXwjXxjXyjXzjX!VjX&rjX&sjX)ZjX)]jX)^jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX~P#1xO]ZXmhXqZXqjX!VZX!hZX)`ZX)qZX~O!TZX#vZX(|ZX~P,({OmhXqjX!hZX)WjX)`ZX)qjX~O]ZX]jXejXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX[ZX[jX!hjX)ajX)qjX~O)`ZX~P,*YO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!TjX!VZX!VjX!XZX!YZX![ZX!^ZX!_ZX!aZX!bZX!eZX!fZX!gZX!hZX!hjX&rjX&sjX({ZX(}ZX)OZX)ZZX)ZjX)[ZX)]ZX)]jX)^ZX)^jX)_ZX)aZX)ajX)qZX~OQZXQjX!dZX!djX~P,,sO]jXejXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX~P#1xO[ZX[jXejX!OjX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX(xjX)qjX~P,,sO]ZX]jXmhXqZXqjXsjXtjXujXvjXwjXxjXyjXzjX!OjX!VZX!rjX!sjX!tjX!ujX!vjX!xjX!{jX%vjX&rjX&sjX(xjX)ZjX)]jX)^jX)`jX~O!TjX(|jX)qjX~P,2uOejX!VjX~P,2uOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~PBXOe$TO%Y*YO)P:yO~Oe$TO%Y*YO)P:zO~Oe$TO%Y*YO)P;PO~Oe$TO%Y*YO)P;QO~O]%jOe!POm%dOs!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O!V%mO!{!dO!|%TO%v$oO(x$zO)Z;kO)];lO)^;lO~O]%jOe!POm%dO!V%mO!{!dO%v$oO(x$zO)Z;kO)];lO)^;lO~Oe$TO%Y$UO)P:zO~Oe$TO%Y$UO)P;OO~Om;TO~Om;SO~O]dXmhXqjX!TdX~Oe)tO%Y*YO)P:yO~Oe)tO%Y*YO)P:zO~Oe)tO%Y*YO)P:{O~Oe)tO%Y*YO)P:|O~Oe)tO%Y*YO)P:}O~Oe)tO%Y*YO)P;PO~Oe)tO%Y*YO)P;QO~Os!^Ot!^Ou!^Ov!^Ow!^Ox!^Oy!^Oz!^O~P,8VO])TXs)TXt)TXu)TXv)TXw)TXx)TXy)TXz)TX!O)TX!r)TX!s)TX!t)TX!u)TX!v)TX!x)TX!{)TX%v)TX&r)TX&s)TX(x)TX)Z)TX)])TX)^)TX)q)TX~Om;SO!T)TX(|)TX)`)TX~P,<UO]&wXmnXqoX!T&wX~Oe4uO%Y*YO)P<OO~Om;fO)Z<SO)]5kO)^5kO~P(FnOe!POm%dO!{!dO%v$oO(x$zO~O]1[O!V1YO)Z1SO)]<TO)^<TOQ#nX!d#nX!h#nX[#nX~P,?QO)Z;dO~Om;rO~Om;sO~Om;tO~Om;vO~Om;wO~Om;xO~Om;vO!T$YOQ)TX!d)TX!h)TX)a)TX[)TX)q)TX~P$GhOm;tO!T$YO~P$GhOm;rO!g$[O)q$[O~Om;tO!g$[O)q$[O~Om;vO!g$[O)q$[O~Om;sO[)TX!h)TX)a)TX)q)TX~P$GhOe/fO%Y*YO)P<OO~Om<PO~O)Z<dO~OV'e'h'i'g(v)c!R(xS(q%Z!Y!['je%[!i'R!f]'f*c'k(}!^!_'l'm'l~",
-  goto: "%8g*cPPPPP*d*qP*tPP.jPP5P8Q8Q;[P;[>fP?P?c?wFpMq!&v!-_P!4Y!4}!5rP!6^PPPPPPPP!6wP!8aP!9r!;[P!;bPPPPPP!;eP!;ePP!;ePP!;qPPPPPP!=s!AZP!A^PP!Az!BoPPPPP!BsP?S!DUPP?S!F]!H^!Hl!JR!KrP!K}P!L^!L^# n#$}#&e#)q#,{!H^#-VPP!H^#-^#-d#-V#-V#-gP#-k#.Y#.Y#.Y#.Y!KrP#.s#/U#1kP#2PP#3lP#3p#3x#4m#4x#7W#7`#7`#3pP#3pP#7g#7mP#7wPP#8d#9R#9s#8dP#:e#:qP#8dP#8dPP#8d#8dP#8dP#8dP#8dP#8dP#8dP#8dP#:t#7w#;bP#;wP#<^#<^#<^#<^#<k#3pP#=R#BO#BmPPPPPPPP#CeP#CsP#CsP#DP#G^#;mPP#Cm#GpP#HT#H`#Hf#Hf#Cm#I[P#3p#3p#3p#3p#3pP!L^#Iv#I}#I}#I}#JR# h#J]# h#Ja!Hl!Hl!Hl#Jd#N|!Hl?S?S?S$%u!Bo!Bo!Bo!Bo!Bo!Bo!6w!6w!6w$&YP$'u$(T!6w$(ZPP!6w$*i$*l#C[$*o;[8Q$-u$/p$1a$3P8QPP8Q$4s8QP8Q8QP8QP$7y8QP8QPP8Q$8VPPPPPPPPP*qP$;_$;e$;k$>S$@Y$@`$@v$AQ$A]$Al$Ar$CQ$DP$DW$D_$De$Dm$Dw$D}$EY$E`$Ei$Eq$E|$FS$F^$Fd$Fn$Ft$F{$G[$Gb$GhP$Gn$Gv$G}$H]$Iy$JP$JV$J^$JjPPPPPPPPPPPP$Jp$JtPPPPP%#v$*i%#y%'R%)ZPP%)h%)kPPPPPPPPPP%)w%*z%+Q%+U%,{%.Y%.{%/S%1c%1iPPP%1s%2O%2R%2X%3`%3c%3m%3w%3{%5P%5r%5x#CeP%6c%6i%6y%6|%7^%7j%7n%7t%7z$*i$*l$*l%7}%8QP%8a%8dQ#dPa(s#b(p(q(r(t/]/_4rR#dP'`mO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pU%qm%r7[Q&o!`Q(p#^d0X*S0U0V0W0Z5X5Y5Z5^8[R7[3_b}Oaewx{!g&U*v&v$k[!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}1T1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pS%bf0p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS%sm!YS&w!h#PS'^!t'aQ'j!yQ'k!zQ(p#aQ(q#^Q(r#_Q*}%mQ,]&nQ,b&pQ-k'iQ-r'tS.y(^4cQ/n)lQ0m*rQ2Y,aQ2a,hQ2t-UQ3Y-lQ4l/TQ4p/^Q5p1VQ6f2]Q7X3ZQ8k6eQ9o8UR;e1Y$|#iS!]${%S%V%]&l&m'S'Z']'d'f(d(h(k(|(})W)X)Y)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:sQ&r!dQ(j#ZQ(x#cQ)o$V[*x%g*]0s2h2o3VQ,c&qQ/V(iQ/](qQ/c(yS/q)n/WQ0z+VS4{/r/sR8Y4|'a![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p'a!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ)T#mS+V%{0{Q/z)xk4X.n3}4R4U4V7m7o7p7r7u9c9d:]Q)V#mk4W.n3}4R4U4V7m7o7p7r7u9c9d:]l)U#m.n3}4R4U4V7m7o7p7r7u9c9d:]T+V%{0{[UOwx!g&U*vW$b[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.v&|<Vaf{|!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%O%P%U%_%j%o&S&Y&d&{'O'Q'l'm'x'|(c(l)q)w*e*g*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0e0p1R1T1Y1i1j1t1x2S2k2q2r3P4Y4]4b4k5d5k5o5{6i6m6p6q6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p;j<SQ<W1[d<X&z'R'e,|-d-e-h2n3U3XW<Y&h*{2U3s^<Z!t'a'i,a-U2]6eQ<[#OT<g%{0{[VOwx!g&U*vW$c[e$g(eQ$r.|!j$s_!f!u!}#V#Z$U$V$n%W&W&[&e&o'b(j)o)u+a+f+y,^,p-P-X-v.k1]1a1n1s1u2v4O5t8e&^$|af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.mQ'u#O|(P#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fl)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S-u'w.OQ3b-{U;}(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<S^<Z!t'a'i,a-U2]6eW<]&h*{2U3sd<^&z'R'e,|-d-e-h2n3U3XQ<e1[T<g%{0{!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!v$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$S%ngnp|#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dQ'_!tz(R#R#S#T#U(Q(S(X(a,O._.`.f.g.x3f3g3h3z6X6Z7ff-b'c-[-^-a2z2{2}3Q6{6|8zQ1`+fQ1c+gQ2s-OQ3c-{Q4f.|Q5v1bR8a5w!Q!UO[ewx!g$g&U&h&z'R'e(e*v*{,|-d-e-h2U2n3U3X3s!x$v_!f!u!}#O#V#Z$U$V$n%W&W&[&e&o'b'w(T(j)o)u+a+f+y,^,p-P-X-v.O.k.t.v1[1]1a1n1s1u2v4O5t8e&^%Raf{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$U%ngnp|!t#m$i%O%P%U%f%j%k%y%{&u'a'i'x*_*e*g*y+b,a,q,{-U-f-w.m.n0e0{1R1S1W2]2g2r3}4R4U4V5k6e6q7m7o7p7r7u9c9d:];b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d|(R#R#S#T#U(Q(S(X(a+g,O._.`.f.g.x3f3g3h3z6X6Z7fQ3c-{R4f.|[WOwx!g&U*vW$d[e$g(e#l$r_!f!u!}#R#S#T#U#V#Z$U$V$n%W&W&[&e&o'b(Q(S(X(a(j)o)u+a+f+g+y,O,^,p-P-X-v-{._.`.f.g.k.x.|1]1a1n1s1u2v3f3g3h3z4O5t6X6Z7f8e![%eg$i%f%k&u*_*y+b,q,{-f1S1W2g;b;c;d;k;l;y;z;{;|<Q<R<T<b<c<dY%unp%y-w.ml)R#m.n3}4R4U4V7m7o7p7r7u9c9d:]S;o'w.OU;p(T.t.vn<V|%O%P%U%j'x*e*g0e1R2r5k6q;j<SQ<W1[^<Z!t'a'i,a-U2]6eQ<[#O&^<_af{!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$h$m%_%o&S&Y&d&{'O'Q'l'm'|(c(l)q)w*m*n*q*w+]+_+m+o+p,U,W,s,v-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2k2q3P4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pd<`&z'R'e,|-d-e-h2n3U3XW<a&h*{2U3sT<g%{0{p$RT$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)r$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<Pp$ST$a$q%d%t)Q;U;V;W;f;g;h;i;m;n<fo)s$X*Z*a/g;R;S;T;r;s;t;u;v;w;x<P^&g}!O$k$l%b%l;ed&k!U$v%R%n'_(R1`1c3c4fV/i)T)U4XS%[e$gQ,Y&hQ/S(eQ2w-XQ6T1uQ6a2UQ6w2vR9r8e#}!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8e#[^O[_`wx!f!g!}#O$U$f$n$u$w&U&W&[&e&o&t&z'R'e'w(T)u*b*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4O_(X#R#S#T+g3f3g3h#}ZO[wx!g!k#R#S#T%o&U&W&[&e&o&y&z&{'O'Q'R'_'e'w'{(Q(S(T(X*v*{+a+g,^,m,p,v-W-d-e-h-v-{.O.R.f.k.t.x1[1]1n2k2s3U3X3f3g3h3s6m6t8q9v9z:b:g:pQ$_YR0]*TR*V$_e0X*S0U0V0W0Z5X5Y5Z5^8[$f#{S%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)_)`)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:se0X*S0U0V0W0Z5X5Y5Z5^8['`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pe0X*S0U0V0W0Z5X5Y5Z5^8[R5_0]^(W#R#S#T+g3f3g3hY.d(Q(U(X(Y7_U3u.b.e.xS7c3v4aR9m7}^(V#R#S#T+g3f3g3h[.c(Q(U(W(X(Y7_W3t.b.d.e.xU7b3u3v4aS9U7c7}R:a9mT.r(T.td]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OQ%vnT1},S2O!jbOaenpwx{|!g#O%O%P%U%j%y&U'w'x(T*e*g*v-w.O.m.t.v0e1R1[2r5k6q;j<Sf-_'c-[-^-a2z2{2}3Q6{6|8zj4S.n3}4R4U4V7m7o7p7r7u9c9d:]r<Ug$i%f%k&u*_*y,q,{-f2g;b;c;d;y;{<Qi<h+b1S1W;k;l;z;|<R<T<b<c<d!O&`y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<Tz&cz%Q%Y%g&f'v*]*d,g.P0c0d0s1U2h2o3V5a5l6v8sS(O#Q.`n+q&Z*l+k+r+u-q/p0g1Z1f5O5b5j6P8cQ2`,f^3O-`2|3S6z7R8y9}e7s4T7i7q7y7z9`9b9j:[:mS+c&W1]Y+s&[&e*{1[3sR5}1n#w!POaegnpwx{|!g#O$i%O%P%U%f%j%k%y&U&u'w'x(T*_*e*g*v*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<d`oOwx!g&U'w*v.O#U!Paeg{|#O$i%O%P%U%f%j%k&u'x*_*e*g*y+b,q,{-f0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dU%xnp-wQ+S%yS.l(T.tT4Q.m.vW+w&`+q+x1kV,P&c,Q7sQ+}&bU,P&c,Q7sQ.O'wT.Z'|.]'`![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'W!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pW1z,O.`6X6ZR2m,x!WjO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pY%Xe$g(e1x3sQ'U!nS)O#k5dQ,r&zQ,}'RS.V'|.]Q2j,sQ6u2qQ7W3XQ8r6pR9w8o'W![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pX1z,O.`6X6Z'ayO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,O,U,W,s,v,|-d-e-h-n.W.X.].`/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6X6Z6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ&byS'w#O-|R1d+hS+c&W1]R5x1dQ1X+bR5q1WR1X+bT+c&W1]z&^%Z&X&[&]'n)m*i*k+b+j/u0f1R1S1W1[1r5k6Q<S<TQ&_yR1v+}!P&^y%Z&X&[&]'n)m*i*k+b+j+}/u0f1R1S1W1[1r5k6Q<S<TQ+z&`S,R&c7sS1l+q+xQ1|,QR5|1k!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pS%|o.lS&Qq-yQ&ayQ&s!eQ'h!yQ*u%gU+Q%x%}4QS+U%z&PQ+v&_Q,_&oS,`&p'jQ,w&}S0a*],gS0w+R+SQ0y+TQ1w+}S2[,b-mQ5`0cQ5e0xQ6V1vQ6d2ZQ6g2`Q7x4TQ9^7iR:Z9`[uOwx!g&U*vQ,_&oQ-}'wQ3d-{R3i.OxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eS%|o.lS&Qq-yQ*u%gU+Q%x%}4QS+U%z&PS0a*],gS0w+R+SQ0y+TQ5`0cQ5e0xQ7x4TQ9^7iR:Z9`T,d&s,e]uOwx!g&U*v[uOwx!g&U*vQ,_&oQ,s&zQ,|'RW-g'e-d-h3UQ-}'wQ3d-{Q3i.OR7V3X[%hg$i,q,{-f2gR0t*y^$ZV!U$c$|%R<]<^Q'U!nS)e$P*{S){$Y*vQ*O$[Y*x%g*]0s2o3VQ/V(iS/q)n/WS0i*m4kS0r*w6iQ0z+VQ4[.nQ4x/kS4{/r/sS5Q/v5dQ5V/}Q6j2hU7k3}4T4]Q8Y4|Q8u6rY9[7i7l7m7v7wQ9|8wW:U9Y9]9`9aQ:e9yU:k:V:X:YR:t:lS){$Y*vT5Q/v5dZ)y$Y)z*v/v5dQ&y!hR'{#PS,l&x'yQ2d,jR6h2cxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pV$j['O-e!XkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:p!WhO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR'Y!q!WkO[wx!g!k%o&U&{'O'Q'e*v,v-d-e-h2k3U6m6t8q9v9z:b:g:pR,s&zQ&{!iQ&}!jQ'Q!lR,v&|R,t&zxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pX-g'e-d-h3U[uOwx!g&U*vQ-P'RQ-}'wS.r(T.tR3i.O[uOwx!g&U*vQ-P'RW-g'e-d-h3UT.r(T.tg-b'c-[-^-a2z2{2}3Q6{6|8zylOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pb!OOaewx{!g&U*v&|$l[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d%lgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<dS'^!t'aQ-k'iQ2Y,aQ2t-UQ6f2]R8k6ej$TT$a%d%t;U;V;W;f;g;h;i;m;ni)t$X*Z;R;S;T;r;s;t;u;v;w;xj$TT$a%d%t;U;V;W;f;g;h;i;m;nh)t$X*Z;R;S;T;r;s;t;u;v;w;xS/f)Q<fV4u/g/h<P[uOwx!g&U*vQ-}'wR3i.O[uOwx!g&U*vT.r(T.t'`!YO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pR7]3_[uOwx!g&U*vQ-}'wS.r(T.tR3i.O[pOwx!g&U*vQ%ynS-w'w.OT.m(T.tS%}o.lS+R%x4QR0x+SQ+W%{R5g0{S%|o.lS&Qq-yU+Q%x%}4QS+U%z&PS0w+R+SQ0y+TQ5e0xQ7x4TQ9^7iR:Z9``qOwx!g&U(T*v.tS%zn-wU&Pp.m.vQ+T%yT-y'w.OS'}#Q.`R.a(OT.Y'|.]S.Z'|.]Q9S7`R:R9TT6X1y8iR6Z1y#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&}![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p#d!Pgnp|#O$i%O%P%U%f%j%k%y&u'w'x(T*_*e*g*y+b,q,{-f-w.O.m.t.v0e1R1S1W1[2g2r5k6q;b;c;d;j;k;l;y;z;{;|<Q<R<S<T<b<c<db!QOaewx{!g&U*v&|![[f!W!X!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|#}$P$W$Y$[$g$h$m%_%o&S&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b4k5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pk4W.n3}4R4U4V7m7o7p7r7u9c9d:]Q4[.nS7k3}4TU9[7i7m7vS:U9Y9`R:k:X#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR4g.|Q(`#US.}(_(aS4h/O/PR8R4iQ.z(^R8P4c#|!TO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v1[1]1a1n1s1u2U2n2v3U3X3s4O5t8ep$y`$f$u%Z&t'c(b(i)n*i-[/s1r5u6Q8`q)S#m%{.n0{3}4R4U4V7m7o7p7r7u9c9d:]R,Z&hR6b2U'X!VO[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:p$q#tS%V%]'S'Z']'d'f(d(h(k(|(})W)X)Z)[)])^)_)`)a)b)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$]#uS%V%]'S'Z']'d'f(k(|(})W)[)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$Z#vS%V%]'S'Z']'d'f(k(|(})W)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s$c#yS%V%]'S'Z']'d'f(k(|(})W)Z)[)])^)c)d)p)v)}+^+l,T,X,o,z-o-p.T/Q/x0h0j0o0q1P1h2R2i2p3]3m3n4m4n4t4w4}5P5T5U5n5z6R6`6o6s6}7U7{7|8O8^8_8m8p8t8|9_9f9u9{:W:_:d:j:s'X![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/d/k/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ/W(iQ/r)nQ4|/sR9n8T']![O[aefwx{!W!X!g!k!n!r!s!v!x#X#Y#[#h#k#n#s#t#u#v#w#x#y#z#{#|$P$W$Y$[$g$h$m%_%o&S&U&Y&d&h&z&{'O'Q'R'e'l'm'|(c(e(l)q)w*m*n*q*v*w*{+]+_+m+o+p,U,W,s,v,|-d-e-h-n.W.X.]/U/X/d/k/t/v/{/}0p1T1Y1i1j1t1x2S2U2k2n2q3P3U3X3s4Y4]4b5d5o5{6i6m6p6r6t7O7Q7V7l7t7w8o8q8w8}9O9]9a9g9i9v9y9z:V:Y:`:b:g:l:pQ(n#]R/Y(nQ#fQR(z#fU%Oa;j<Sb%We$g&h(e-X1u2U2v8eQ'b!u!Q*c%O%W'b*e*k+m,U0e0f1j2z6{7O7o8z9c9g:];b;y;z<Q<R<bS*e%P%UQ*k%ZS+m&Y1YQ,U&dQ0e*gQ0f*iQ1j+pQ2z-^S6{2{2}Q7O3PQ7o4RQ8z6|S9c7p7rQ9g7tQ:]9dQ;b%fS;y;c;dS;z<c<dQ<Q;{Q<R;|T<b1S;k[[Owx!g&U*vl$e['O(Q+a,^,m,p-W-e-v.R.f.k.xl'O!k%o&{'Q,v2k6m6t8q9v9z:b:g:p^(Q#R#S#T+g3f3g3h`+a&W&[&e*{1[1]1n3sS,^&o-{Q,m&yU,p&z'R3XS-W'_2sW-e'e-d-h3US-v'w.OQ.R'{Q.f(SS.k(T.tR.x(XQ*R$^R0Q*RQ0Z*SQ5X0UQ5Y0VQ5Z0WY5[0Z5X5Y5Z8[R8[5^Q*U$_S0^*U0_R0_*VS.g(S.fS3x.g7fR7f3zQ3{.hS7d3y3|U7h3{7d9VR9V7eQ.t(TR4^.t!|_O[wx!f!g!}#O$U$n&U&W&[&e&o&z'R'e'w(T)u*v*{+a,^,p,|-P-d-e-h-v-{.O.k.t.v1[1]1n2n3U3X3s4OU$t_$w*bU$w`$f&tR*b$uU%Pa;j<Sd*f%P*g2{6|7p9d;c;{;|<cQ*g%UQ2{-^Q6|2}Q7p4RQ9d7rQ;c%fQ;{;dQ;|<dT<c1S;kS,Q&c7sR1{,QS*o%]/xR0k*oQ1^+dR5s1^U+j&X1S<SR1e+jQ+x&`Q1k+qT1q+x1kQ8f6TR9s8fQwOS&Tw&UT&Ux*vQ,e&sR2_,eW)z$Y*v/v5dR/|)zU/w)v){0oR5R/w[*z%g%h*]2h2o3VR0u*zQ,i&wR2b,iQ-h'eQ3U-dT3W-h3UQ3R-`R7S3RQ-m'jQ2Z,bT3[-m2ZQ-V'^R2u-VS%rm7[R+P%rdnOwx!g&U'w(T*v.O.tR%wnQ0|+WR5h0|Q.]'|R3p.]Q2O,SR6[2OU*s%b*};eR0n*sS1o+s0vR6O1oQ7v4TQ9Y7iU9k7v9Y:XR:X9`$O!SO[_ewx!f!g!u!}#O#V#Z$U$V$g$n%W&U&W&[&e&h&o&z'R'b'e'w(T(e(j)o)u*v*{+a+f+y,^,p,|-P-X-d-e-h-v-{.O.k.t.v.|1[1]1a1n1s1u2U2n2v3U3X3s4O5t8eR&i!SQ4d.zR8Q4dQ2V,ZR6c2VS/l)d)eR4y/l^(t#b(p(q(r/]/_4rR/`(tQ8V4pR9p8VT)f$P*{!USO[wx!g!k%o&U&{'O'Q'e,v-d-e-h2k3U6m6t8q9v9z:b:g:pj${a{$m%_+o,W1i2S5{7Q8}9i:`Y%Ve$g(e1x3sY%]f$h(l)q*qQ&l!WQ&m!XQ'S!nQ'Z!rQ']!sQ'd!vQ'f!xQ(d#XQ(h#YS(k#[+_Q(|#hQ(}#kQ)W#nQ)X#sQ)Y#tQ)Z#uQ)[#vQ)]#wQ)^#xQ)_#yQ)`#zQ)a#{Q)b#|Q)c#}S)d$P*{Q)p$WQ)v$YQ)}$[Q+^&SS+l&Y1YQ,T&dQ,X&hQ,o&zQ,z'RQ-o'lQ-p'mS.T'|.]Q/Q(cS/x)w0pS0h*m4kQ0j*nQ0o*vQ0q*wQ1P+]S1h+m+pQ2R,UQ2i,sS2p,|7VQ3]-nQ3m.WQ3n.XQ4m/UQ4n/XQ4t/dQ4w/kQ4}/tQ5P/vQ5T/{Q5U/}Q5n1TQ5z1jQ6R1tQ6`2US6o2n9OQ6s2qQ6}3PQ7U3XQ7{4YQ7|4]Q8O4bQ8^5dQ8_5oQ8m6iQ8p6pQ8t6rQ8|7OS9_7l7wQ9f7tQ9u8oQ9{8wS:W9]9aQ:_9gQ:d9yS:j:V:YR:s:lR,[&hd]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4O#r$}ae!u$g%O%P%U%W%Z%f&Y&d&h'b(e*e*g*i*k+m+p,U-X-^0e0f1Y1j1u2U2v2z2{2}3P4R6{6|7O7o7p7r7t8e8z9c9d9g:];b;c;d;j;k;y;z;{;|<Q<R<b<c<dQ%vnS+i&X+jW+w&`+q+x1kU,P&c,Q7sQ1s+yT5m1S<S``Owx!g&U'w*v.OS$f[-vQ$u_b%Ze$g&h(e-X1u2U2v8e!h&t!f!}#O$U$n&W&[&e&o&z'R'e(T)u*{+a,^,p,|-P-d-e-h-{.k.t.v1[1]1n2n3U3X3s4OQ'c!uS(b#V+fQ(i#ZS)n$V(jQ*i%WQ-['bQ/s)oQ1r+yQ5u1aQ6Q1sR8`5tS(Z#R3gS([#S3hV(]#T+g3fR$`Ye0Y*S0U0V0W0Z5X5Y5Z5^8[W(U#R#S#T+gQ(_#US.b(Q(XS.h(S.fQ/P(aW1z,O.`6X6ZQ3e-{Q3r._Q3y.gQ4a.xU7_3f3g3hQ7g3zR9W7fQ.i(SR3w.fT.s(T.tdgOwx!g&U&o'w*v-{.OU$i[,^-vQ&u!fQ'n!}Q'x#OQ)m$UQ*_$n`+b&W&[&e*{1[1]1n3sQ,q&zQ,{'RY-f'e-d-h3U3XS.n(T.tQ/u)uQ1R+aS2g,p-eS2r,|-PS3}.k.vQ6q2nR7m4Od]Owx!g&U'w(T*v.O.t!v^[_`!f!}#O$U$f$n$u$w&W&[&e&o&t&z'R'e)u*b*{+a,^,p,|-P-d-e-h-v-{.k.v1[1]1n2n3U3X3s4OR%vnQ4T.nQ7i3}Q7q4RQ7y4UQ7z4VQ9`7mU9b7o7p7rQ9j7uS:[9c9dR:m:]Z+t&[&e*{1[3spzOnpwx!g%y&U'w(T*v-w.O.m.t.v[%Qa%f1S;j;k<SU%Ye%j1[Q%gg^&f{|%k1W5k;l<TQ'v#OQ*]$ib*d%O%P%U;b;c;d<b<c<dQ,g&uQ.P'xQ0c*_[0d*e*g;y;z;{;|Q0s*yQ1U+bQ2h,qQ2o,{S3V-f2gU5a0e<Q<RQ5l1RQ6v2rR8s6qQ,S&cR9e7sS1y,O.`Q8h6XR8i6Z[%`f$h(l)q)w0pR0l*qR+e&WQ+d&WR5r1]S&Zy+}Q*l%ZU+k&X1S<SS+r&[1[W+u&]1W5k<TQ-q'nQ/p)mS0g*i*kQ1Z+bQ1f+jQ5O/uQ5b0fQ5j1RQ6P1rR8c6QR6U1uYvOwx&U*vR&v!gW%ig,q,{-fT*^$i2gT)|$Y*v[uOwx!g&U*vQ'P!kQ+O%oQ,u&{Q,y'QQ2l,vQ6l2kQ8n6mQ8v6tQ9x8qQ:c9vQ:f9zQ:o:bQ:q:gR:u:pxlOwx!g!k%o&U&{'Q*v,v2k6m6t8q9v9z:b:g:pU$j['O-eX-g'e-d-h3UQ-c'cR2y-[S-`'c-[Q2|-^Q3S-aU6z2z2{2}Q7R3QS8y6{6|R9}8zQ'`!tR-Z'a[rOwx!g&U*vS-x'w.OT.o(T.tR+X%{[sOwx!g&U*vS-z'w.OT.p(T.t[tOwx!g&U*vT.q(T.tT.['|.]X%cf%m0p1YQ/O(_R4i/PR.{(^R(g#XQ(w#bU/[(p(q(rS4o/]/_R8X4rR/_(rR4q/^",
-  nodeNames: "⚠ RawString > MacroName LineComment BlockComment PreprocDirective #include String EscapeSequence SystemLibString Identifier ) ( ArgumentList ConditionalExpression AssignmentExpression CallExpression PrimitiveType FieldExpression FieldIdentifier DestructorName TemplateMethod ScopedFieldIdentifier NamespaceIdentifier TemplateType TypeIdentifier ScopedTypeIdentifier ScopedNamespaceIdentifier :: NamespaceIdentifier TypeIdentifier TemplateArgumentList < TypeDescriptor const volatile restrict _Atomic mutable constexpr constinit consteval StructSpecifier struct MsDeclspecModifier __declspec Attribute AttributeName Identifier AttributeArgs { } [ ] UpdateOp ArithOp ArithOp ArithOp LogicOp BitOp BitOp BitOp CompareOp CompareOp CompareOp > CompareOp BitOp UpdateOp , Number CharLiteral AttributeArgs VirtualSpecifier BaseClassClause Access virtual FieldDeclarationList FieldDeclaration extern static register inline thread_local AttributeSpecifier __attribute__ PointerDeclarator MsBasedModifier __based MsPointerModifier FunctionDeclarator ParameterList ParameterDeclaration PointerDeclarator FunctionDeclarator Noexcept noexcept RequiresClause requires True False ParenthesizedExpression CommaExpression LambdaExpression LambdaCaptureSpecifier TemplateParameterList OptionalParameterDeclaration TypeParameterDeclaration typename class VariadicParameterDeclaration VariadicDeclarator ReferenceDeclarator OptionalTypeParameterDeclaration VariadicTypeParameterDeclaration TemplateTemplateParameterDeclaration template AbstractFunctionDeclarator AbstractPointerDeclarator AbstractArrayDeclarator AbstractParenthesizedDeclarator AbstractReferenceDeclarator ThrowSpecifier throw TrailingReturnType CompoundStatement FunctionDefinition MsCallModifier TryStatement try CatchClause catch LinkageSpecification Declaration InitDeclarator InitializerList InitializerPair SubscriptDesignator FieldDesignator ExportDeclaration export ImportDeclaration import ModuleName PartitionName HeaderName CaseStatement case default LabeledStatement StatementIdentifier ExpressionStatement IfStatement if ConditionClause Declaration else SwitchStatement switch DoStatement do while WhileStatement ForStatement for ReturnStatement return BreakStatement break ContinueStatement continue GotoStatement goto CoReturnStatement co_return CoYieldStatement co_yield AttributeStatement ForRangeLoop AliasDeclaration using TypeDefinition typedef PointerDeclarator FunctionDeclarator ArrayDeclarator ParenthesizedDeclarator ThrowStatement NamespaceDefinition namespace ScopedIdentifier Identifier OperatorName operator ArithOp BitOp CompareOp LogicOp new delete co_await ConceptDefinition concept UsingDeclaration enum StaticAssertDeclaration static_assert ConcatenatedString TemplateDeclaration FriendDeclaration friend union FunctionDefinition ExplicitFunctionSpecifier explicit FieldInitializerList FieldInitializer DefaultMethodClause DeleteMethodClause FunctionDefinition OperatorCast operator TemplateInstantiation FunctionDefinition FunctionDefinition Declaration ModuleDeclaration module RequiresExpression RequirementList SimpleRequirement TypeRequirement CompoundRequirement ReturnTypeRequirement ConstraintConjuction LogicOp ConstraintDisjunction LogicOp ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator TemplateFunction OperatorName StructuredBindingDeclarator ArrayDeclarator ParenthesizedDeclarator ReferenceDeclarator BitfieldClause FunctionDefinition FunctionDefinition Declaration FunctionDefinition Declaration AccessSpecifier UnionSpecifier ClassSpecifier EnumSpecifier SizedTypeSpecifier TypeSize EnumeratorList Enumerator DependentType Decltype decltype auto PlaceholderTypeSpecifier ParameterPackExpansion ParameterPackExpansion FieldIdentifier PointerExpression SubscriptExpression BinaryExpression ArithOp LogicOp LogicOp BitOp UnaryExpression LogicOp BitOp UpdateExpression CastExpression SizeofExpression sizeof CoAwaitExpression CompoundLiteralExpression NULL NewExpression new NewDeclarator DeleteExpression delete ParameterPackExpansion nullptr this UserDefinedLiteral ParamPack #define PreprocArg #if #ifdef #ifndef #else #endif #elif PreprocDirectiveName Macro Program",
-  maxTerm: 433,
-  nodeProps: [
-    ["group", -35, 1, 8, 11, 15, 16, 17, 19, 71, 72, 100, 101, 102, 104, 191, 208, 229, 242, 243, 270, 271, 272, 277, 280, 281, 282, 284, 285, 286, 287, 290, 292, 293, 294, 295, 296, "Expression", -13, 18, 25, 26, 27, 43, 255, 256, 257, 258, 262, 263, 265, 266, "Type", -19, 126, 129, 147, 150, 152, 153, 158, 160, 163, 164, 166, 168, 170, 172, 174, 176, 178, 179, 188, "Statement"],
-    ["isolate", -4, 4, 5, 8, 10, ""],
-    ["openedBy", 12, "(", 52, "{", 54, "["],
-    ["closedBy", 13, ")", 51, "}", 53, "]"]
-  ],
-  propSources: [cppHighlighting],
-  skippedNodes: [0, 3, 4, 5, 6, 7, 10, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 308, 349, 350],
-  repeatNodeCount: 43,
-  tokenData: "&AbMfR!UOX$eXY/]YZ5gZ]$e]^1g^p$epq/]qr5}rs8Zst:Ttu$euv!AWvw!Cbwx!Eqxy!Flyz!Gmz{!Hn{|!Iw|}!LX}!O!MY!O!P# m!P!Q#8a!Q!R#@T!R![$'k![!]$@f!]!^$Bn!^!_$Co!_!`%C`!`!a%Dg!a!b%HP!b!c$e!c!n%IQ!n!o%Jl!o!w%IQ!w!x%Jl!x!}%IQ!}#O%Mx#O#P& }#P#Q&3[#Q#R&5a#R#S%IQ#S#T$e#T#i%IQ#i#j&6j#j#o%IQ#o#p&8[#p#q&9]#q#r&;o#r#s&<p#s;'S$e;'S;=`/V<%lO$e,j$n[)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,f%kY)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d,U&`W'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U&{TOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,U'_P;=`<%l&Z,U'gZ'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,U(_X'f,UOY&ZYZ&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,f)P])d`OY%dYZ&ZZw%dwx&Zxz%dz{)x{!P%d!P!Q)x!Q#O%d#O#P&Z#P;'S%d;'S;=`*g<%lO%d`)}U)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x`*dP;=`<%l)x,f*jP;=`<%l%d,Y*tY(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m,Y+i](wSOY*mYZ&ZZr*mrs&Zsz*mz{,b{!P*m!P!Q,b!Q#O*m#O#P&Z#P;'S*m;'S;=`-P<%lO*mS,gU(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,bS,|P;=`<%l,b,Y-SP;=`<%l*m,j-^_)d`(wSOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{.]{!P$e!P!Q.]!Q#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$ed.dX)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]d/SP;=`<%l.],j/YP;=`<%l$eMf/jb)d`(wS(p<`'f,U*c1pOX$eXY/]YZ0rZ]$e]^1g^p$epq/]qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$e<`0wT(p<`XY0rYZ0r]^0rpq0r#O#P1W<`1ZQYZ0r]^1a<`1dPYZ0rGz1rb)d`(wS(p<`'f,UOX$eXY1gYZ0rZ]$e]^1g^p$epq1gqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P2z#P;'S$e;'S;=`/V<%lO$eGf3PZ'f,UOY&ZYZ3rZ]&Z]^4u^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGf3y^(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGf4zX'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZMQ5nT*`1p(p<`XY0rYZ0r]^0rpq0r#O#P1WF`6[^%^#t'QQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`7e[%]#t!a8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eKz8f[)d`(uS(v=j'f,UOY%dZr%drs9[sw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d/[9eY*P#t)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dGz:^h)d`(wS'f,UOX$eXY:TZp$epq:Tqr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!};x!}#O$e#O#P'b#P#T$e#T#W;x#W#X=`#X#YFz#Y#];x#]#^!)O#^#o;x#o;'S$e;'S;=`/V<%lO$eGz<Tc)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz=ke)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y>|#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz?Xe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z@j#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz@ue)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^BW#^#o;x#o;'S$e;'S;=`/V<%lO$eGzBce)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#b;x#b#cCt#c#o;x#o;'S$e;'S;=`/V<%lO$eGzDPe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#YEb#Y#o;x#o;'S$e;'S;=`/V<%lO$eGzEoc)d`(wS'e<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzGVg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#aHn#a#b;x#b#c!!n#c#o;x#o;'S$e;'S;=`/V<%lO$eGzHyg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^Jb#^#g;x#g#hMh#h#o;x#o;'S$e;'S;=`/V<%lO$eGzJme)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#ZLO#Z#o;x#o;'S$e;'S;=`/V<%lO$eGzL]c)d`(wS'f,U'l<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGzMse)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y! U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz! cc)d`(wS'j<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!!ye)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!$[#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!$ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#];x#]#^!%x#^#o;x#o;'S$e;'S;=`/V<%lO$eGz!&Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!'f#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!'sc)d`(wS'f,U'k<`'m<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!)Zg)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!*r#Z#b;x#b#c!7l#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!+Pg)d`(wS'g<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!,h#X#b;x#b#c!1[#c#o;x#o;'S$e;'S;=`/V<%lO$eGz!,se)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!.U#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!.ae)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!/r#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!0Pc)d`(wS'h<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!1ge)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!2x#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!3Te)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!4f#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!4qe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#Y;x#Y#Z!6S#Z#o;x#o;'S$e;'S;=`/V<%lO$eGz!6ac)d`(wS'i<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eGz!7we)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#V;x#V#W!9Y#W#o;x#o;'S$e;'S;=`/V<%lO$eGz!9ee)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#`;x#`#a!:v#a#o;x#o;'S$e;'S;=`/V<%lO$eGz!;Re)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#i;x#i#j!<d#j#o;x#o;'S$e;'S;=`/V<%lO$eGz!<oe)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#W;x#W#X!>Q#X#o;x#o;'S$e;'S;=`/V<%lO$eGz!>]e)d`(wS'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#X;x#X#Y!?n#Y#o;x#o;'S$e;'S;=`/V<%lO$eGz!?{c)d`(wSV<`'f,U'm<`OY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![;x![!c$e!c!};x!}#O$e#O#P'b#P#R$e#R#S;x#S#T$e#T#o;x#o;'S$e;'S;=`/V<%lO$eF`!Ae^)d`(wS%Z#t![8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Bl[!g:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Co_)^8O)d`(wS%[#t'f,UOY$eZr$ers%dsv$evw!Dnwx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!D{[)]8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCb!E|Y)bW(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mLS!Fw[)d`(wS]Kn'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^!Gx[[r)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!H{^)Z8O)d`(wS%Z#t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!JU`)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|!KW|!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Kc[)d`!X:t(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr!Ld[!h8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Mga)d`(wS%Z#t!Y8O'f,UOY$eZr$ers%dsw$ewx*mx}$e}!O!KW!O!P$e!P!Q-V!Q!_$e!_!`!Ba!`!a!Nl!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`!Nw[)O:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr# x^)d`(wS'f,U(}8OOY$eZr$ers%dsw$ewx*mx!O$e!O!P#!t!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#!}])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P##v!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCr#$R[)a8W)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj#%So)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#'Tx!P$e!P!Q-V!Q![#$w![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY#'[Z(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#'}![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#(Wo(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#'Tx!P*m!P!Q+d!Q![#'}![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#*bm(wS!i8O'f,UOY*mZr*mrs&Zs{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#,d_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#-c![!c*m!c!i#-c!i#O*m#O#P'b#P#T*m#T#Z#-c#Z;'S*m;'S;=`-P<%lO*mCY#-lk(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#,]x!P*m!P!Q+d!Q![#-c![!c*m!c!h#-c!h!i#-c!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#Y#-c#Y#Z#-c#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#/jf(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q!h*m!h!i#/a!i!n*m!n!o#/a!o!w*m!w!x#/a!x#O*m#O#P'b#P#Y*m#Y#Z#/a#Z#`*m#`#a#/a#a#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#1Zo)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#3ea)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#4j![!c$e!c!i#4j!i#O$e#O#P'b#P#T$e#T#Z#4j#Z;'S$e;'S;=`/V<%lO$eCj#4uk)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#,]x!P$e!P!Q-V!Q![#4j![!c$e!c!h#4j!h!i#4j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#Y#4j#Y#Z#4j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj#6uh)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!h$e!h!i#6j!i!n$e!n!o#6j!o!w$e!w!x#6j!x#O$e#O#P'b#P#Y$e#Y#Z#6j#Z#`$e#`#a#6j#a#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eMf#8la)d`(wS%Z#t![8OOY$eYZ&ZZr$ers%dsw$ewx*mxz$ez{#9q{!P$e!P!Q#:g!Q!_$e!_!`!Ba!`#O$e#O#P&Z#P;'S$e;'S;=`/V<%lO$eMf#9zX)d`(wS(qMQOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.]Mf#:pY)d`(wSSMQOY#:gZr#:grs#;`sw#:gwx#?Wx#O#:g#O#P#<h#P;'S#:g;'S;=`#?}<%lO#:gMb#;gW)d`SMQOY#;`Zw#;`wx#<Px#O#;`#O#P#<h#P;'S#;`;'S;=`#?Q<%lO#;`MQ#<UUSMQOY#<PZ#O#<P#O#P#<h#P;'S#<P;'S;=`#>z<%lO#<PMQ#<mUSMQOY#<PZ#O#<P#O#P#=P#P;'S#<P;'S;=`#>z<%lO#<PMQ#=UYSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c#f#<P#f#g#=t#g;'S#<P;'S;=`#>z<%lO#<PMQ#=yUSMQOY#<PZ#O#<P#O#P#>]#P;'S#<P;'S;=`#>z<%lO#<PMQ#>bWSMQOY#<PZ#O#<P#O#P#=P#P#b#<P#b#c#<P#c;'S#<P;'S;=`#>z<%lO#<PMQ#>}P;=`<%l#<PMb#?TP;=`<%l#;`MU#?_W(wSSMQOY#?WZr#?Wrs#<Ps#O#?W#O#P#<h#P;'S#?W;'S;=`#?w<%lO#?WMU#?zP;=`<%l#?WMf#@QP;=`<%l#:gCj#@`t)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$)z#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$<_#m;'S$e;'S;=`/V<%lO$eCY#BwZ(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#Cj![#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mCY#Csp(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Bpx!O*m!O!P#Ew!P!Q+d!Q![#Cj![!g*m!g!h#*X!h!i#/a!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#X*m#X#Y#*X#Y#Z#/a#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#FQo(wS!i8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#H[q(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY#Jj_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![#HR![!c*m!c!i#HR!i#O*m#O#P'b#P#T*m#T#Z#HR#Z;'S*m;'S;=`-P<%lO*mCY#Kru(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx#Jcx{*m{|#,]|}*m}!O#,]!O!P*m!P!Q+d!Q![#HR![!c*m!c!g#HR!g!h#Ki!h!i#HR!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X#HR#X#Y#Ki#Y#Z#HR#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj#Nbq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$!tq)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$%Wu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Jcx{$e{|#3[|}$e}!O#3[!O!P$e!P!Q-V!Q![$!i![!c$e!c!g$!i!g!h$${!h!i$!i!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$!i#X#Y$${#Y#Z$!i#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$'vp)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$*T_)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$,U!R![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$+]])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![#$w![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$,at)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx#Bpx!O$e!O!P#NV!P!Q-V!Q![$'k![!g$e!g!h#1O!h!i#6j!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#U$e#U#V$.q#V#X$e#X#Y#1O#Y#Z#6j#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eCj$.z])d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$'k![#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$/|a)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$1^r)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCY$3o_(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q![$4n![!c*m!c!i$4n!i#O*m#O#P'b#P#T*m#T#Z$4n#Z;'S*m;'S;=`-P<%lO*mCY$4wr(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx!O*m!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCY$7[u(wS!i8O'f,UOY*mZr*mrs&Zsw*mwx$3hx{*m{|#,]|}*m}!O#,]!O!P#Ew!P!Q+d!Q![$4n![!c*m!c!g$4n!g!h$7R!h!i$4n!i!n*m!n!o#/a!o!r*m!r!s#*X!s!w*m!w!x#/a!x#O*m#O#P'b#P#T*m#T#X$4n#X#Y$7R#Y#Z$4n#Z#`*m#`#a#/a#a#d*m#d#e#*X#e#i*m#i#j#/a#j;'S*m;'S;=`-P<%lO*mCj$9zu)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx{$e{|#3[|}$e}!O#3[!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j;'S$e;'S;=`/V<%lO$eCj$<hc)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!O$e!O!P$+S!P!Q-V!Q!R$=s!R![$1R![!c$e!c!i$1R!i#O$e#O#P'b#P#T$e#T#Z$1R#Z;'S$e;'S;=`/V<%lO$eCj$>Ov)d`(wS!i8O'f,UOY$eZr$ers%dsw$ewx$3hx!O$e!O!P#NV!P!Q-V!Q![$1R![!c$e!c!g$1R!g!h$9o!h!i$1R!i!n$e!n!o#6j!o!r$e!r!s#1O!s!w$e!w!x#6j!x#O$e#O#P'b#P#T$e#T#U$1R#U#V$1R#V#X$1R#X#Y$9o#Y#Z$1R#Z#`$e#`#a#6j#a#d$e#d#e#1O#e#i$e#i#j#6j#j#l$e#l#m$/s#m;'S$e;'S;=`/V<%lO$eGz$@q^(|9b)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![$e![!]$Am!]#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eFh$Ax[m:|)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eCj$By[)`8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eM^$C|aq8O%]#t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!^$ER!^!_%=a!_!`%?z!`!a%B_!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER3h$E[_)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ER!b$F^TO!`$FZ!`!a$Fm!a;'S$FZ;'S;=`$Fr<%lO$FZ!b$FrO$W!b!b$FuP;=`<%l$FZ3d$GP])d`'f,UOY$FxYZ$FZZw$Fxwx$Gxx!P$Fx!P!Q%0n!Q!`$Fx!`!a%3]!a#O$Fx#O#P%.w#P;'S$Fx;'S;=`%4W<%lO$Fx3S$G}Z'f,UOY$GxYZ$FZZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S$Hs]OY$GxYZ$IlZz$Gxz{$Mo{!P$Gx!P!Q$Mo!Q!`$Gx!`!a%$S!a#O$Gx#O#P%$u#P;'S$Gx;'S;=`%0h<%lO$Gx-h$IqZ'f,UOY$IlYZ$FZZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$JgXOz$Ilz{$FZ{!P$Il!P!Q$FZ!Q!`$Il!`!a$KS!a;'S$Il;'S;=`$Ks<%lO$Il-h$KZW$W!b'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z-h$KvP;=`<%l$Il-h$LO]'f,UOY$IlYZ$IlZ]$Il]^$Lw^!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il-h$L|Z'f,UOY$IlYZ$IlZ!P$Il!P!Q$Jd!Q!`$Il!`!a$KS!a#O$Il#O#P$Ky#P;'S$Il;'S;=`$Ks<%lO$Il'|$MrXOY$MoYZ$FZZ!`$Mo!`!a$N_!a#O$Mo#O#P$Nf#P;'S$Mo;'S;=`%#|<%lO$Mo'|$NfO$W!bY&j'|$NiUO!`$Mo!`!a$N{!a;'S$Mo;'S;=`%#^;=`<%l% j<%lO$Mo'|% QW$W!bOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j% mWOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W<%lO% j&j%![OY&j&j%!_RO;'S% j;'S;=`%!h;=`O% j&j%!kXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l% j<%lO% j&j%#ZP;=`<%l% j'|%#aXOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Mo<%lO% j'|%$PP;=`<%l$Mo3S%$]W$W!bY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z3S%$z['f,UOY$GxYZ$MoZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%%wY$W!b'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%&lY'f,UOY%&gZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%'_]OY%&gYZ&ZZz%&gz{% j{!P%&g!P!Q% j!Q!`%&g!`!a%(W!a#O%&g#O#P%(w#P;'S%&g;'S;=`%,{<%lO%&g1p%(_WY&j'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z1p%(|Y'f,UOY%&gYZ% jZ!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%)q]'f,UOY%&gYZ&ZZ]%&g]^%*j^!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%*oZ'f,UOY%&gYZ&ZZ!P%&g!P!Q%'[!Q!`%&g!`!a%(W!a#O%&g#O#P%+b#P;'S%&g;'S;=`%,{<%lO%&g1p%+g['f,UOY%&gYZ%&gZ]%&g]^%*j^!P%&g!P!Q%'[!Q#O%&g#O#P%)l#P;'S%&g;'S;=`%,];=`<%l% j<%lO%&g1p%,`XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l%&g<%lO% j1p%-OP;=`<%l%&g3S%-W]'f,UOY$GxYZ$IlZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.UZ'f,UOY$GxYZ$IlZ!P$Gx!P!Q$Hp!Q!`$Gx!`!a%$S!a#O$Gx#O#P%.w#P;'S$Gx;'S;=`%0h<%lO$Gx3S%.|^'f,UOY$GxYZ$GxZ]$Gx]^%.P^!P$Gx!P!Q$Hp!Q!`$Gx!`!a%%p!a#O$Gx#O#P%-R#P;'S$Gx;'S;=`%/x;=`<%l% j<%lO$Gx3S%/{XOY% jZ!`% j!`!a%!V!a#O% j#O#P%![#P;'S% j;'S;=`%#W;=`<%l$Gx<%lO% j3S%0kP;=`<%l$Gx3d%0s_)d`OY$FxYZ$IlZw$Fxwx$Gxxz$Fxz{%1r{!P$Fx!P!Q%1r!Q!`$Fx!`!a%3]!a#O$Fx#O#P%$u#P;'S$Fx;'S;=`%4W<%lO$Fx(^%1wZ)d`OY%1rYZ$FZZw%1rwx$Mox!`%1r!`!a%2j!a#O%1r#O#P$Nf#P;'S%1r;'S;=`%3V<%lO%1r(^%2sU$W!bY&j)d`OY)xZw)xx#O)x#P;'S)x;'S;=`*a<%lO)x(^%3YP;=`<%l%1r3d%3hY$W!bY&j)d`'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%d3d%4ZP;=`<%l$Fx3W%4e](wS'f,UOY%4^YZ$FZZr%4^rs$Gxs!P%4^!P!Q%5^!Q!`%4^!`!a%7{!a#O%4^#O#P%.w#P;'S%4^;'S;=`%8v<%lO%4^3W%5c_(wSOY%4^YZ$IlZr%4^rs$Gxsz%4^z{%6b{!P%4^!P!Q%6b!Q!`%4^!`!a%7{!a#O%4^#O#P%$u#P;'S%4^;'S;=`%8v<%lO%4^(Q%6gZ(wSOY%6bYZ$FZZr%6brs$Mos!`%6b!`!a%7Y!a#O%6b#O#P$Nf#P;'S%6b;'S;=`%7u<%lO%6b(Q%7cU$W!bY&j(wSOY,bZr,bs#O,b#P;'S,b;'S;=`,y<%lO,b(Q%7xP;=`<%l%6b3W%8WY$W!bY&j(wS'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*m3W%8yP;=`<%l%4^3h%9Ta)d`(wSOY$ERYZ$IlZr$ERrs$Fxsw$ERwx%4^xz$ERz{%:Y{!P$ER!P!Q%:Y!Q!`$ER!`!a%<W!a#O$ER#O#P%$u#P;'S$ER;'S;=`%=Z<%lO$ER(b%:a])d`(wSOY%:YYZ$FZZr%:Yrs%1rsw%:Ywx%6bx!`%:Y!`!a%;Y!a#O%:Y#O#P$Nf#P;'S%:Y;'S;=`%<Q<%lO%:Y(b%;eX$W!bY&j)d`(wSOY.]Zr.]rs)xsw.]wx,bx#O.]#P;'S.];'S;=`/P<%lO.](b%<TP;=`<%l%:Y3h%<e[$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e3h%=^P;=`<%l$ERM^%=n`)d`(wS%[#t!f8O'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!_$ER!_!`%>p!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%>{_!g:t)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%<W!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%@X_%]#t!b8O)d`(wS'f,UOY$ERYZ$FZZr$ERrs$Fxsw$ERwx%4^x!P$ER!P!Q%8|!Q!`$ER!`!a%AW!a#O$ER#O#P%.w#P;'S$ER;'S;=`%=Z<%lO$ERM^%Ai[%]#t!b8O$W!bY&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e2U%Bj[Y&j)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Ck^)q#v)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`7W!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%Dt_%]#t)d`(wS!d8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`%Es!`!a%Fv!a#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%FQ[%]#t!b8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`%GT^)d`(wS%[#t!f8O'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e,l%H[[({Q)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf%Iac)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eMf%J{c)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eIQ%LaY)d`(v=j'f,UOY%dZw%dwx&Zx!P%d!P!Q(z!Q#O%d#O#P'b#P;'S%d;'S;=`*g<%lO%dCY%MYY(wS)c8O'f,UOY*mZr*mrs&Zs!P*m!P!Q+d!Q#O*m#O#P'b#P;'S*m;'S;=`-P<%lO*mF`%NT]!V:t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!}$e!}#O%N|#O#P'b#P;'S$e;'S;=`/V<%lO$e,l& X[)WQ)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eGz&!Sb'f,UOY&#[YZ&#{Z]&#[]^&%Q^!P&#[!P!Q&%t!Q![&&Y![!w&#[!w!x&'p!x#O&#[#O#P&/`#P#i&#[#i#j&+h#j#l&#[#l#m&0Y#m;'S&#[;'S;=`&3U<%lO&#[,j&#cWXd'f,UOY&ZZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&ZGz&$U^Xd(p<`'f,UOX&ZXY3rYZ0rZ]&Z]^3r^p&Zpq3rq!P&Z!P!Q&x!Q#O&Z#O#P2z#P;'S&Z;'S;=`'[<%lO&ZGz&%XXXd'f,UOY&ZYZ3rZ!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&%yTXdOz&Z{!P&Z!Q;'S&Z;'S;=`'[<%lO&Z,j&&aXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&&|![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'TXXd'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&'u]'f,UOY&ZZ!P&Z!P!Q&x!Q![&(n![!c&Z!c!i&(n!i#O&Z#O#P'b#P#T&Z#T#Z&(n#Z;'S&Z;'S;=`'[<%lO&Z,j&(s]'f,UOY&ZZ!P&Z!P!Q&x!Q![&)l![!c&Z!c!i&)l!i#O&Z#O#P'b#P#T&Z#T#Z&)l#Z;'S&Z;'S;=`'[<%lO&Z,j&)q]'f,UOY&ZZ!P&Z!P!Q&x!Q![&*j![!c&Z!c!i&*j!i#O&Z#O#P'b#P#T&Z#T#Z&*j#Z;'S&Z;'S;=`'[<%lO&Z,j&*o]'f,UOY&ZZ!P&Z!P!Q&x!Q![&+h![!c&Z!c!i&+h!i#O&Z#O#P'b#P#T&Z#T#Z&+h#Z;'S&Z;'S;=`'[<%lO&Z,j&+m]'f,UOY&ZZ!P&Z!P!Q&x!Q![&,f![!c&Z!c!i&,f!i#O&Z#O#P'b#P#T&Z#T#Z&,f#Z;'S&Z;'S;=`'[<%lO&Z,j&,k]'f,UOY&ZZ!P&Z!P!Q&x!Q![&-d![!c&Z!c!i&-d!i#O&Z#O#P'b#P#T&Z#T#Z&-d#Z;'S&Z;'S;=`'[<%lO&Z,j&-i]'f,UOY&ZZ!P&Z!P!Q&x!Q![&.b![!c&Z!c!i&.b!i#O&Z#O#P'b#P#T&Z#T#Z&.b#Z;'S&Z;'S;=`'[<%lO&Z,j&.g]'f,UOY&ZZ!P&Z!P!Q&x!Q![&#[![!c&Z!c!i&#[!i#O&Z#O#P'b#P#T&Z#T#Z&#[#Z;'S&Z;'S;=`'[<%lO&Z,j&/gZXd'f,UOY&ZYZ&ZZ]&Z]^(Y^!P&Z!P!Q&x!Q#O&Z#O#P'b#P;'S&Z;'S;=`'[<%lO&Z,j&0_]'f,UOY&ZZ!P&Z!P!Q&x!Q![&1W![!c&Z!c!i&1W!i#O&Z#O#P'b#P#T&Z#T#Z&1W#Z;'S&Z;'S;=`'[<%lO&Z,j&1]]'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&2]]Xd'f,UOY&ZZ!P&Z!P!Q&x!Q![&2U![!c&Z!c!i&2U!i#O&Z#O#P'b#P#T&Z#T#Z&2U#Z;'S&Z;'S;=`'[<%lO&Z,j&3XP;=`<%l&#[Cr&3g]!W7^)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P#Q&4`#Q;'S$e;'S;=`/V<%lO$e-d&4k[)Vx)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&5n^)d`(wS%[#t'f,U!_8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eMf&6ye)d`)PW(wS!R7|(x*t'f,UOY$eZr$ers%LWsw$ewx%MPx!P$e!P!Q-V!Q!Y%IQ!Y!Z%Jl!Z![%IQ![!c$e!c!}%IQ!}#O$e#O#P'b#P#R$e#R#S%IQ#S#T$e#T#o%IQ#o;'S$e;'S;=`/V<%lO$eCj&8g[!T8O)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$eF`&9j`)d`(wS%[#t'f,U!^8OOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!_$e!_!`!Ba!`#O$e#O#P'b#P#p$e#p#q&:l#q;'S$e;'S;=`/V<%lO$eF`&:y[)[8O%^#t)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e-^&;z[!Ur)d`(wS'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q#O$e#O#P'b#P;'S$e;'S;=`/V<%lO$e/j&<}e)d`(wS%[#t'RQ'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&>ie)d`(wS'f,UOX$eXY&>`Zp$epq&>`qr$ers%dsw$ewx*mx!P$e!P!Q-V!Q!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e,t&@Vc)d`(wSeY'f,UOY$eZr$ers%dsw$ewx*mx!P$e!P!Q-V!Q![&?z![!c$e!c!}&?z!}#O$e#O#P'b#P#R$e#R#S&?z#S#T$e#T#o&?z#o;'S$e;'S;=`/V<%lO$e",
-  tokenizers: [rawString, fallback, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, new LocalTokenGroup("j~RQYZXz{^~^O(s~~aP!P!Qd~iO(t~~", 25, 356)],
-  topRules: { "Program": [0, 307] },
-  dynamicPrecedences: { "17": 1, "65": 1, "87": 1, "94": 1, "119": 1, "184": 1, "187": -10, "240": -10, "241": 1, "244": -1, "246": -10, "247": 1, "262": -1, "267": 2, "268": 2, "306": -10, "371": 3, "425": 1, "426": 3, "427": 1, "428": 1 },
-  specialized: [{ term: 362, get: (value) => spec_identifier2[value] || -1 }, { term: 33, get: (value) => spec_[value] || -1 }, { term: 66, get: (value) => spec_templateArgsEnd[value] || -1 }, { term: 369, get: (value) => spec_scopedIdentifier[value] || -1 }],
-  tokenPrec: 24852
-});
+  invalidate(path) {
+    this.cache.delete(path);
+    this.generation++;
+  }
+  clear() {
+    this.cache.clear();
+    this.editors = /* @__PURE__ */ new WeakMap();
+    this.generation++;
+  }
+  refresh(current, requestedPath) {
+    const task = this.tail.then(() => this.read(current, requestedPath));
+    this.tail = task.catch(() => {
+    });
+    return task;
+  }
+  // Reading remaining files may yield after we captured the live editors.
+  // Recheck both ends synchronously before accepting the refreshed snapshot.
+  async refreshForLink(current, target) {
+    const generation = this.generation;
+    const snapshot = await this.refresh(current, target);
+    const origin2 = current?.state.field(import_obsidian16.editorInfoField, false)?.file?.path;
+    if (generation !== this.generation || origin2 && snapshot.failed.includes(origin2))
+      throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      const view = leaf.view;
+      const cm = view.editor?.cm;
+      if (view.getMode?.() === "preview" || !cm?.dom.isConnected) continue;
+      const path = cm.state.field(import_obsidian16.editorInfoField, false)?.file?.path;
+      if (target && path === target && cm.state.doc.toString() !== snapshot.requestedText || current && path === origin2 && !cm.state.doc.eq(current.state.doc))
+        throw Error("笔记已变化或多个窗口内容不一致，请重新选择。");
+    }
+    return snapshot;
+  }
+  async read(current, requestedPath) {
+    const links = [];
+    const flows = [];
+    const result = { nodes: [], failed: [], links, flows };
+    const scan = (path, text, stamp = "") => {
+      if (path === requestedPath) result.requestedText = text;
+      const entries = indexedEntries(path, text);
+      return { stamp, entries, traits: traitRecords(path, text), links: scanLinks(text, path, entries.map((n) => n.entry)) };
+    };
+    const append = (note2) => {
+      if (note2.traits.length) (result.traits ?? (result.traits = [])).push(...note2.traits);
+      for (const n of note2.entries) result.nodes.push(n.entry.kind === "call" ? { ...n } : n);
+      let current2;
+      for (const l of note2.links) {
+        const record2 = { ...l, path: l.file ? this.app.metadataCache?.getFirstLinkpathDest(l.file, l.source)?.path : l.source };
+        links.push(record2);
+        if (!l.step) continue;
+        const { flow: flow2 } = l.step;
+        if (current2?.from !== flow2.from) {
+          current2 = { ...flow2, path: l.source, steps: [] };
+          flows.push(current2);
+        }
+        current2.steps.push(record2);
+      }
+    };
+    const live = /* @__PURE__ */ new Map();
+    const appendEditor = (path, doc) => {
+      const cached = this.editors.get(doc);
+      if (cached?.path === path) {
+        if (path === requestedPath) result.requestedText = doc.toString();
+        append(cached.note);
+      } else {
+        const note2 = scan(path, doc.toString());
+        this.editors.set(doc, { path, note: note2 });
+        append(note2);
+      }
+    };
+    const conflicts = /* @__PURE__ */ new Set();
+    const capture = (cm) => {
+      const path = cm?.state.field(import_obsidian16.editorInfoField, false)?.file?.path;
+      if (!path || !cm?.dom.isConnected || conflicts.has(path)) return;
+      const doc = cm.state.doc, prior = live.get(path);
+      if (prior && prior !== doc && !prior.eq(doc)) {
+        conflicts.add(path);
+        (result.conflicts ?? (result.conflicts = [])).push(path);
+        live.delete(path);
+        result.failed.push(path);
+      } else live.set(path, doc);
+    };
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      const view = leaf.view;
+      if (view.getMode?.() !== "preview") capture(view.editor?.cm);
+    }
+    capture(current);
+    const files = this.app.vault?.getMarkdownFiles() || [];
+    const present = new Set(files.map((f) => f.path));
+    for (const path of this.cache.keys()) if (!present.has(path)) this.cache.delete(path);
+    for (const file2 of files) {
+      const path = file2.path;
+      if (conflicts.has(path)) continue;
+      if (live.has(path)) {
+        appendEditor(path, live.get(path));
+        live.delete(path);
+        continue;
+      }
+      const stamp = `${file2.stat.mtime}:${file2.stat.size}`;
+      const cached = this.cache.get(path);
+      if (path !== requestedPath && cached?.stamp === stamp) {
+        append(cached);
+        continue;
+      }
+      const generation = this.generation;
+      try {
+        const entries = scan(path, await this.app.vault.cachedRead(file2), stamp);
+        if (generation === this.generation) {
+          this.cache.set(path, entries);
+        }
+        append(entries);
+      } catch {
+        result.failed.push(path);
+        this.cache.delete(path);
+      }
+    }
+    for (const [path, doc] of live) appendEditor(path, doc);
+    const byKey = new Map(result.nodes.map((n) => [n.path + "#^" + n.entry.id, n]));
+    const aliases = new Set(result.traits?.filter((t2) => !t2.duplicate).map((t2) => t2.path + "#^" + t2.id));
+    const failed = new Set(result.failed);
+    for (const l of links) {
+      const target = l.path ? byKey.get(l.path + "#^" + l.id) : void 0;
+      if (l.step?.flow.conflict) l.error = l.step.flow.conflict;
+      else if (l.path && failed.has(l.path)) l.error = "读取失败";
+      else if (!target && l.kind === "链接" && aliases.has(l.path + "#^" + l.id)) continue;
+      else if (!target) l.error = "目标缺失";
+      else if (target.duplicateId) l.error = "块 ID 重复";
+      else if (l.kind === "调用点" && !definitionNode(target.entry)) l.error = "目标不是函数定义";
+      else l.node = target;
+      if (l.kind === "调用点" && l.error && l.owner) {
+        const call = byKey.get(l.source + "#^" + l.owner);
+        if (call) call.linkError = l.error;
+      }
+    }
+    if (result.nodes.some((n) => n.entry.kind === "call" && n.entry.detail.includes("<!-- co-relation "))) {
+      const catalog = new ReferenceCatalog(this.app, result.nodes, result.failed, result.conflicts);
+      for (const { source, record: record2, error } of relationIndex(result.nodes, catalog)) {
+        if (!error && record2.kind === "条件实现") {
+          source.entry = { ...source.entry, implementations: (source.entry.implementations ?? 0) + 1 };
+        }
+      }
+    }
+    return result;
+  }
+  incoming(snapshot, path, id2) {
+    return incomingNodes(snapshot.nodes, path, id2, (link, from) => this.app.metadataCache?.getFirstLinkpathDest(link, from)?.path);
+  }
+  /** Use an unambiguous full native link path, verifying it with the host. */
+  target(node, from) {
+    if (node.duplicateId) return;
+    if (node.path === from) return "#^" + node.entry.id;
+    const file2 = this.app.vault?.getFileByPath(node.path);
+    if (!file2) return;
+    const full = node.path.replace(/\.md$/i, "");
+    for (const candidate of [full, node.path]) {
+      if (!targetParts(candidate + "#^" + node.entry.id)) continue;
+      if (this.app.metadataCache?.getFirstLinkpathDest(candidate, from)?.path === node.path) return candidate + "#^" + node.entry.id;
+    }
+  }
+};
+function sourceMatches(nodes, ref, mode, symbol) {
+  const samePath = nodes.filter((n) => n.entry.ref.repo.toLowerCase() === ref.repo.toLowerCase() && n.entry.ref.path === ref.path);
+  const matches = samePath.filter(({ entry: e }) => e.ref.sha === ref.sha && (mode === "file" || e.ref.start <= ref.start && e.ref.end >= ref.end && (mode !== "function" || e.kind === "function")));
+  const structures = new Set(matches.filter(({ entry }) => declaration(entry)?.field === "").map((n) => n.entry.ref.url));
+  const rank2 = (e) => {
+    if (e.lineNotes.has(ref.start)) return 0;
+    const decl = declaration(e);
+    if (decl?.field && e.ref.start !== e.ref.end && structures.has(e.ref.url)) return 3;
+    return e.kind === "function" || decl?.field === "" ? 2 : 1;
+  };
+  if (mode !== "file") matches.sort(({ entry: a4 }, { entry: b }) => rank2(a4) - rank2(b) || a4.ref.end - a4.ref.start - (b.ref.end - b.ref.start));
+  const name3 = matches.find((n) => n.entry.kind === "function")?.entry.title || symbol;
+  const historical = samePath.filter(({ entry: e }) => e.ref.sha !== ref.sha && e.kind === "function" && (mode === "file" || name3 === e.title));
+  return { matches, historical };
+}
 
 // src/definition-search.ts
-var import_obsidian17 = require("obsidian");
 var methodHelp = "无法唯一确定 Rust 方法。请选择明确的已有定义，或从 Class 补录对应方法。";
 function matchesDefinition(hit, node) {
   const e = node.entry;
@@ -16670,9 +16788,9 @@ var DefinitionModal = class extends CodeOutlineModal {
         const snapshot = await index.refresh(view);
         return { ...snapshot, nodes: snapshot.nodes.filter(available2) };
       }, async (node, active) => {
-        const latest = await index.refresh(view, node.path);
+        const latest2 = await index.refresh(view, node.path);
         if (!current() || !active()) return;
-        const dest = latest.nodes.find((n) => sameIndexedTarget(node, n) && available2(n));
+        const dest = latest2.nodes.find((n) => sameIndexedTarget(node, n) && available2(n));
         if (!dest) throw Error("定义已变化，请重新搜索");
         choose(dest.entry.ref, dest);
       }, draft?.url || localTitle(call), true).open();
@@ -16691,8 +16809,8 @@ var DefinitionModal = class extends CodeOutlineModal {
       b.onclick = () => void run();
       return b;
     };
-    const submit = (action2) => {
-      if (this.apply(action2)) this.close();
+    const submit = (action3) => {
+      if (this.apply(action3)) this.close();
     };
     if (call.target) button6("解除关联", "co-unlink", () => submit({ type: "clear" }));
     if (supportsStructure(call.ref.path)) {
@@ -16793,242 +16911,6 @@ var DefinitionModal = class extends CodeOutlineModal {
     this.contentEl.empty();
   }
 };
-
-// src/archive-service.ts
-function destinations(nodes, ref, base) {
-  const candidates = /* @__PURE__ */ new Set(), conflicts = /* @__PURE__ */ new Set(), same = [];
-  for (const node of nodes) {
-    const { entry, path } = node;
-    if (conflictsWith(entry, ref)) conflicts.add(path);
-    else if (sameFileIdentity(entry.ref, ref)) {
-      same.push(node);
-      if (managed(entry)) candidates.add(path);
-    }
-  }
-  const paths = [...candidates].filter((path) => !conflicts.has(path));
-  const fallback2 = archivePath(ref, base);
-  const conflict2 = conflicts.has(fallback2);
-  const occupied = nodes.some((n) => managed(n.entry) && !candidates.has(n.path) && n.path.startsWith(base + "/") && n.entry.ref.repo.toLowerCase() !== ref.repo.toLowerCase());
-  const other = same.filter((n) => !candidates.has(n.path) || conflicts.has(n.path));
-  return { paths, fallback: fallback2, conflict: conflict2, occupied, other, candidates };
-}
-var ArchiveService = class {
-  constructor(app, store, index, manual, remember = () => {
-  }) {
-    this.app = app;
-    this.store = store;
-    this.index = index;
-    this.manual = manual;
-    this.remember = remember;
-    this.tail = Promise.resolve();
-  }
-  pref(key4, next) {
-    try {
-      const name3 = "archive:" + noteScope(this.app, key4);
-      if (next !== void 0) writeState(window.localStorage, name3, next);
-      return readState(window.localStorage, name3);
-    } catch {
-      return null;
-    }
-  }
-  folder(ref) {
-    return this.pref(ref.repo.toLowerCase()) || "Code/" + ref.repo.split("/")[1];
-  }
-  open(path) {
-    const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v.file?.path === path && v.getMode() === "source");
-    if (!views.length) return;
-    const view = views[0], editor2 = view.editor?.cm;
-    if (views.length > 1 || !editor2?.dom.isConnected || filePath(editor2) !== path || editor2.state.readOnly)
-      throw Error("请保留一个可编辑的归档窗口后重试。");
-    return { editor: editor2, view };
-  }
-  async folders(path, create = false) {
-    const vault = this.app.vault;
-    const parts2 = path.split("/");
-    const prefixes = new Set(parts2.map((_2, i) => parts2.slice(0, i + 1).join("/")));
-    const key4 = (s) => s.normalize("NFC").toLowerCase();
-    const folded = new Set(Array.from(prefixes, key4));
-    const conflict2 = vault.getAllLoadedFiles?.().find((f) => folded.has(key4(f.path)) && !prefixes.has(f.path));
-    if (conflict2) throw Error("归档路径大小写或字符规范化冲突：" + conflict2.path);
-    let current = "";
-    for (const part of path.split("/").slice(0, -1)) {
-      current = current ? current + "/" + part : part;
-      const item = vault.getAbstractFileByPath(current);
-      if (item && (!("children" in item) || item.path !== current)) throw Error("目录冲突：" + current);
-      if (!item && create) await vault.createFolder(current);
-    }
-    const target = vault.getAbstractFileByPath(path);
-    if (target && (!("extension" in target) || target.path !== path)) throw Error("目标路径冲突：" + path);
-  }
-  prepare(ref, source, folder, selected) {
-    return this.prepareBatch(source)(ref, selected, folder);
-  }
-  // The cache lifetime is one review pass. Confirmation starts a fresh pass.
-  prepareBatch(source, reading = false) {
-    const fetch = async (ref) => {
-      const lines = await this.store.get(ref, false).catch((error) => {
-        if (ref.repo.startsWith("local:") || this.store.local?.mapping(ref.repo)) throw error;
-        return void 0;
-      });
-      return { lines, parsed: lines && archiveSource(lines, ref) };
-    };
-    const read2 = async (path) => {
-      await this.folders(path);
-      const file2 = this.app.vault.getFileByPath(path);
-      const content2 = this.open(path)?.editor.state.doc.toString() ?? (file2 ? await this.app.vault.read(file2) : "");
-      return { exists: !!file2, tree: archiveTree(content2, this.manual(path)) };
-    };
-    const load = async () => {
-      const snapshot = await this.index.refresh(source);
-      return { snapshot, sharedNodes: withReuse(snapshot).nodes.filter((n) => n.shared) };
-    };
-    let loaded;
-    const targets = /* @__PURE__ */ new Map();
-    const sources = /* @__PURE__ */ new Map(), notes2 = /* @__PURE__ */ new Map();
-    return async (ref, selected, folder) => {
-      const key4 = ref.url.split("#")[0];
-      if (!sources.has(key4)) sources.set(key4, fetch(ref));
-      const [{ snapshot, sharedNodes }, { lines, parsed }] = await Promise.all([loaded ?? (loaded = load()), sources.get(key4)]);
-      if (snapshot.failed.length) throw Error("部分笔记读取失败，请重建索引后重试。");
-      const shared = sharedNodes.filter((n) => contains(n.entry.ref, ref));
-      const base = folder || this.folder(ref);
-      const identity5 = JSON.stringify([ref.repo.toLowerCase(), ref.path, base]);
-      if (!targets.has(identity5)) targets.set(identity5, destinations(snapshot.nodes, ref, base));
-      const found = targets.get(identity5), { fallback: fallback2 } = found;
-      const matches = found.other.filter((n) => identicalRange(n.entry.ref, ref));
-      const mixed = reading && !found.paths.length ? matches.filter((n) => found.candidates.has(n.path)) : [];
-      const paths = mixed.length ? [...new Set(mixed.map((n) => n.path))] : found.paths;
-      const chosen = selected && paths.includes(selected) ? selected : void 0;
-      const path = chosen || paths[0] || fallback2;
-      const existingOnly = mixed.filter((n) => n.path === path).map((n) => n.entry.id);
-      if (!existingOnly.length && path === fallback2 && found.conflict) verifyIdentity(snapshot.nodes.filter((n) => n.path === path).map((n) => n.entry), ref, path);
-      if (!existingOnly.length && path === fallback2 && found.occupied) throw Error("目录已用于另一个仓库，可改为 Code/" + ref.repo);
-      if (path.split("/").some((s) => s.startsWith(".") || /[#|[\]]/.test(s))) throw Error("该笔记路径无法安全引用。");
-      let analysis, exists;
-      try {
-        if (!notes2.has(path)) notes2.set(path, read2(path));
-        const note2 = await notes2.get(path);
-        exists = note2.exists;
-        analysis = inspectArchive(note2.tree.text, ref, lines, void 0, existingOnly[0], { tree: note2.tree, source: parsed });
-      } catch (e) {
-        throw Error(path + "\n" + (e instanceof Error ? e.message : String(e)));
-      }
-      const other = [...shared, ...matches.filter((n) => n.path !== path)];
-      const onlyMixed = other.length > 0 && other.every((n) => !n.shared && found.candidates.has(n.path));
-      return { analysis, path, paths, other, onlyMixed, base, folder, exists, ambiguous: !chosen && paths.length > 1, offline: !lines, parsed, existingOnly };
-    };
-  }
-  async reuse(node, source) {
-    const snapshot = withReuse(await this.index.refreshForLink(source, node.path));
-    const current = snapshot.nodes.find((n) => sameIndexedTarget(node, n));
-    if (!current) throw Error("引用目标已变化，请重新选择。");
-    return current;
-  }
-  save(plan, value, choice2) {
-    return this.enqueue(() => this.write(plan, value, choice2));
-  }
-  enqueue(apply) {
-    const result = this.tail.then(apply);
-    this.tail = result.then(() => {
-    }, () => {
-    });
-    return result;
-  }
-  async write(plan, value, choice2) {
-    const { path, analysis } = plan;
-    if (plan.ambiguous) throw Error("请选择归档笔记。");
-    const before = analysis.tree.text;
-    const result = archiveEdit(analysis, value, choice2);
-    await this.commit(path, plan.exists, before, result);
-    if (plan.folder && !plan.paths.length) this.pref(value.ref.repo.toLowerCase(), plan.folder);
-    return { path, entry: result.entry };
-  }
-  async classTree(path) {
-    const file2 = this.app.vault.getFileByPath(path);
-    if (!file2 || file2.path !== path || file2.extension !== "md") throw Error("原笔记已移动，请核对 " + path);
-    const text = this.open(path)?.editor.state.doc.toString() ?? await this.app.vault.read(file2);
-    return archiveTree(text, this.manual(path));
-  }
-  saveClass(plan, root2, result, source) {
-    return this.enqueue(async () => {
-      const { path, analysis } = plan;
-      const fresh = await this.prepare(analysis.ref, source, plan.folder, path);
-      if (fresh.path !== path || fresh.exists !== plan.exists || fresh.analysis.tree.text !== result.before || fresh.paths.length !== plan.paths.length || fresh.paths.some((p) => !plan.paths.includes(p)) || !fresh.analysis.lines || !analysis.lines || fresh.analysis.lines.length !== analysis.lines.length || fresh.analysis.lines.some((l, i) => l !== analysis.lines[i])) throw Error("源码或目标笔记已变化，请返回并刷新预览。");
-      const entry = archiveTree(result.after).byId.get(root2)?.entry;
-      if (!entry || entry.kind !== "class" || !identicalRange(entry.ref, analysis.ref)) throw Error("请重新核对 Class。");
-      await this.commit(path, plan.exists, result.before, { text: result.after, changes: [{ from: 0, to: result.before.length, insert: result.after }] });
-      this.remember(path, result.manual);
-      if (plan.folder && !plan.paths.length) this.pref(analysis.ref.repo.toLowerCase(), plan.folder);
-      return { path, entry };
-    });
-  }
-  saveReading({ path, exists, before, after }, verify2, beforeWrite) {
-    return this.enqueue(async () => {
-      await verify2();
-      const file2 = this.app.vault.getFileByPath(path);
-      if (!!file2 !== exists || file2 && this.open(path) && await this.app.vault.read(file2) !== before)
-        throw Error("请保存归档笔记并重新预览。");
-      await beforeWrite?.();
-      await this.commit(path, exists, before, { text: after, changes: [{ from: 0, to: before.length, insert: after }] }, true);
-    });
-  }
-  async commit(path, exists, before, result, requireSaved = false) {
-    const vault = this.app.vault;
-    if (exists && !vault.getFileByPath(path)) throw Error("笔记已移动，请重新预览。");
-    await this.folders(path, true);
-    const file2 = vault.getFileByPath(path);
-    if (!!file2 !== exists) throw Error("归档文件已变化，请重新预览。");
-    if (!file2) await vault.create(path, result.text);
-    else {
-      if (requireSaved && await vault.read(file2) !== before) throw Error("请保存归档笔记并重新预览。");
-      const open = this.open(path);
-      if (open) {
-        if (open.editor.state.doc.toString() !== before) throw Error("归档笔记已变化，请刷新预览。");
-        if (result.changes.length) open.editor.dispatch({ changes: result.changes, annotations: import_commands.isolateHistory.of("full") });
-        await open.view.save();
-      } else if (result.changes.length) await vault.process(file2, (current) => {
-        if (current !== before || file2.path !== path || this.open(path)) throw Error("归档笔记已变化，请刷新预览。");
-        return result.text;
-      });
-    }
-    this.index.invalidate(path);
-    const saved = vault.getFileByPath(path);
-    if (!saved || await vault.read(saved) !== result.text) throw Error("目标笔记内容有变化，请核对后再操作。");
-  }
-};
-function archiveNotice(node, open, retry, note2 = "") {
-  const message5 = createFragment();
-  message5.append((retry ? "已归档，引用未插入。" : "已归档 · ") + node.path + " ");
-  const action2 = (label2, run) => {
-    const b = createEl("button");
-    b.textContent = label2;
-    b.onclick = run;
-    message5.append(b);
-  };
-  action2("打开归档", open);
-  action2("复制引用", () => void navigator.clipboard.writeText(blockLink(node.path, node.entry) + (note2 ? " " + note2 : "")).catch(() => new import_obsidian21.Notice("复制失败")));
-  if (retry) action2("重试插入", retry);
-  new import_obsidian21.Notice(message5, retry ? 3e4 : 8e3);
-}
-async function retryLink(app, node, note2 = "") {
-  const view = app.workspace.getActiveViewOfType(import_obsidian21.MarkdownView);
-  const file2 = app.vault.getFileByPath(node.path);
-  if (!view || view.getMode() !== "source" || !file2 || view.file === file2) throw Error("请在目标专题笔记的空白行重试。");
-  const cm = view.editor.cm;
-  if (!cm || filePath(cm) === node.path) throw Error("请在目标专题笔记的空白行重试。");
-  const { doc, selection: selection2 } = cm.state, path = filePath(cm), pos = selection2.main.head;
-  if (!path || selection2.ranges.length !== 1 || !selection2.main.empty || doc.lineAt(pos).text.trim())
-    throw Error("请先定位到正文空白行。");
-  const text = await app.vault.read(file2);
-  checkBlockId(text, node.path, node.entry.id);
-  if (!parseEntries(text).some((e) => e.id === node.entry.id && e.ref.url === node.entry.ref.url))
-    throw Error("引用目标已变化，请重新查找。");
-  if (app.workspace.getActiveViewOfType(import_obsidian21.MarkdownView) !== view || view.getMode() !== "source" || !cm.dom.isConnected || filePath(cm) !== path || cm.state.readOnly || cm.state.doc !== doc || !cm.state.selection.eq(selection2) || app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path)?.path !== node.path)
-    throw Error("当前位置不可写或引用目标不明确。");
-  const insert = blockLink(node.path, node.entry) + (note2 ? " " + note2 : "");
-  verifyLinkInsert(doc.toString(), pos, insert);
-  cm.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands.isolateHistory.of("full") });
-}
 
 // src/editor-candidates.ts
 function editorPermalink(ref) {
@@ -17174,6 +17056,973 @@ function candidateProblem(nodes, ref, kind) {
   if (revision2.length) return "未找到覆盖所选行的节点";
   if (samePath.length) return "仅找到其他提交，请核对版本";
   return "索引中不存在匹配节点";
+}
+
+// src/rust-hierarchy.ts
+var scoped = (kind) => kind === "trait" || kind === "impl";
+var sameRevision2 = (a4, b) => a4.repo.toLowerCase() === b.repo.toLowerCase() && a4.sha === b.sha && rustSourceRoot(a4.path) === rustSourceRoot(b.path) && /\.rs$/i.test(b.path);
+var eligible = (n) => !n.shared && !n.duplicateId && !n.entry.unsafeMetadata;
+var reverseOwner = (kind) => kind === "Rust所属类型" || kind === "Rust实现所属类型";
+var declarationEdge = (kind) => kind === "RustTrait声明" || kind === "Rust父Trait";
+var ownershipKind = (kind) => kind === "Rust实现所属类型" || kind === "Rust固有实现" || kind === "RustTrait实现";
+var boundKey = (b) => b.qualified ?? b.text;
+var snapshotKey = (n) => JSON.stringify([
+  nodeKey(n),
+  n.entry.ref.url,
+  n.entry.kind,
+  n.entry.title,
+  n.entry.rustInfo,
+  n.entry.status,
+  n.entry.note,
+  n.entry.detail,
+  [...n.entry.lineNotes],
+  n.entry.unknownMetadata,
+  n.entry.style
+]);
+var addUnique = (map, from, to) => {
+  const list = map.get(from) ?? [];
+  if (!list.includes(to)) list.push(to);
+  map.set(from, list);
+};
+function reaches(map, start2, goal) {
+  const seen = /* @__PURE__ */ new Set(), todo = [start2];
+  while (todo.length) {
+    const n = todo.pop();
+    if (n === goal) return true;
+    if (seen.has(n)) continue;
+    seen.add(n);
+    todo.push(...map.get(n) ?? []);
+  }
+  return false;
+}
+var RustHierarchy = class {
+  constructor(nodes, catalog, info = (n) => n.entry.rustInfo) {
+    this.nodes = nodes;
+    this.catalog = catalog;
+    this.info = info;
+    this.parents = /* @__PURE__ */ new Map();
+    this.impls = /* @__PURE__ */ new Map();
+    this.owners = /* @__PURE__ */ new Map();
+    this.declarations = /* @__PURE__ */ new Map();
+    this.rawParents = /* @__PURE__ */ new Map();
+    this.definitions = /* @__PURE__ */ new Map();
+    for (const node of nodes) {
+      if (node.entry.kind !== "trait" || node.shared) continue;
+      const name3 = info(node)?.owner;
+      if (name3) this.definitions.set(name3, [...this.definitions.get(name3) ?? [], node]);
+    }
+    this.edges = rustEdges(nodes, catalog);
+    const parents = this.rawParents, owners = /* @__PURE__ */ new Map(), traits = /* @__PURE__ */ new Map();
+    for (const edge of this.edges) {
+      const { source: s, target: t2, record: { kind } } = edge;
+      if (edge.error || !t2) continue;
+      if (kind === "Rust父Trait") addUnique(parents, s, t2);
+      if (kind === "RustTrait声明") addUnique(traits, s, t2);
+      if (ownershipKind(kind)) addUnique(owners, reverseOwner(kind) ? s : t2, reverseOwner(kind) ? t2 : s);
+    }
+    for (const edge of this.edges) {
+      const { source: s, target: t2, record: { kind } } = edge;
+      if (edge.error || !t2) continue;
+      if (kind === "Rust父Trait") {
+        if (reaches(parents, t2, s)) edge.error = "父 Trait 循环";
+        else addUnique(this.parents, s, t2);
+      } else if (kind === "RustTrait声明") {
+        if (traits.get(s).length > 1) edge.error = "实现对应多个 Trait 声明";
+        else if ((info(s)?.role === "impl" || s.entry.kind === "impl") && (t2.entry.kind === "trait" || info(t2)?.role === "trait")) {
+          addUnique(this.declarations, s, t2);
+          addUnique(this.impls, t2, s);
+        }
+      } else if (ownershipKind(kind)) {
+        const [impl, owner] = reverseOwner(kind) ? [s, t2] : [t2, s];
+        if (owners.get(impl).length > 1 || reaches(owners, owner, impl)) edge.error = "实现归属冲突或循环";
+        else addUnique(this.owners, impl, owner);
+      }
+    }
+  }
+  cycle(source, target) {
+    return reaches(this.rawParents, target, source);
+  }
+  matches(ref, info, source) {
+    const linked = source ? (info.role === "trait" ? this.parents : this.declarations).get(source) ?? [] : [];
+    return info.bounds.map((bound) => {
+      const hits = (bound.qualified && rustSourceRoot(ref.path) ? this.definitions.get(bound.qualified) ?? [] : []).filter((n) => sameRevision2(ref, n.entry.ref));
+      const target = hits.length === 1 && eligible(hits[0]) ? hits[0] : void 0;
+      const saved = linked.find((n) => bound.qualified && this.info(n)?.owner === bound.qualified);
+      const cycle = target && source && this.cycle(source, target);
+      const conflict2 = source && this.edges.some((e) => e.source === source && e.error && declarationEdge(e.record.kind));
+      const state = saved ? "已关联" : info.excluded.includes(boundKey(bound)) ? "已排除" : conflict2 || cycle || hits.length && !target || info.role === "impl" && linked.length ? "待核对" : target ? "已识别，待保存" : "待关联";
+      return { bound, target: saved ?? target, state };
+    });
+  }
+};
+function applyReview(graph, index, source, review, detail) {
+  const { choices: choices2, remove, info } = review, ref = source.entry.ref;
+  if (!eligible(source) || info.role !== source.entry.kind || info.url !== ref.url) throw Error("来源已变化，请重新核对。");
+  const removed = new Set(remove.map((r) => r.raw));
+  const rows = detail.split("\n"), records = relations(detail);
+  for (const r of remove) {
+    if (!records.some((x) => x.raw === r.raw)) throw Error("原关联已变化，请重新打开。");
+  }
+  detail = rows.filter((_2, i) => !records.some((r) => r.row === i && removed.has(r.raw))).join("\n");
+  const existing = graph.nodes.find((n) => nodeKey(n) === nodeKey(source));
+  const active = graph.edges.filter((e) => !(e.source === existing && removed.has(e.record.raw)));
+  const owners = active.filter((e) => e.record.kind === "Rust实现所属类型" && e.source === existing || ownershipKind(e.record.kind) && !reverseOwner(e.record.kind) && e.target === existing);
+  const traits = active.filter((e) => e.record.kind === "RustTrait声明" && e.source === existing);
+  const seen = /* @__PURE__ */ new Set();
+  for (const pick of choices2) {
+    const node = graph.catalog.current(pick.node), kind = pick.kind;
+    if (!eligible(node) || snapshotKey(node) !== snapshotKey(pick.node) || !sameRevision2(ref, node.entry.ref))
+      throw Error("目标已变化或来源版本不匹配，请重新选择。");
+    if (node === existing || node.entry.ref.url === ref.url || seen.has(nodeKey(node))) throw Error("不能重复关联或关联自身。");
+    seen.add(nodeKey(node));
+    if (kind === "Rust父Trait") {
+      if (existing && graph.cycle(existing, node)) throw Error("父 Trait 关联会形成循环。");
+      if (active.some((e) => e.source === existing && e.target === node && e.record.kind === kind)) throw Error("父 Trait 已关联。");
+    } else if (kind === "Rust实现所属类型") {
+      if (owners.length || choices2.filter((c) => c.kind === kind).length > 1) throw Error("请先解除原所属类型，旧链接须从原 Class 解除。");
+    } else {
+      if (traits.length || choices2.filter((c) => c.kind === kind).length > 1 || !info.bounds.length)
+        throw Error("请先核对实现头并解除原 Trait。");
+      const expected = info.bounds[0].qualified, actual = node.entry.rustInfo?.owner;
+      if (expected && actual && expected !== actual) throw Error("该实现对应 " + expected + "，目标为 " + actual + "，请重新核对。");
+    }
+    if (pick.auto && !graph.matches(ref, info, existing).some((m) => m.target === node && m.state === "已识别，待保存" && boundKey(m.bound) === boundKey(pick.auto))) throw Error("匹配结果已变化，请重新识别。");
+    const link = index.target(node, source.path);
+    if (!link || graph.catalog.lookup(link, source.path) !== node) throw Error("无法唯一定位目标块。");
+    const line2 = pick.auto?.line ?? ref.start;
+    const condition = pick.auto ? "源码确认 · " + pick.auto.qualified : "人工确认 · " + info.header.replace(/[[\]<>]/g, " ");
+    detail = editRelation({ ...source, entry: { ...source.entry, detail } }, void 0, { target: node, link, input: { kind, line: line2, condition } });
+  }
+  return detail;
+}
+async function hierarchy(app, index, refresh = false) {
+  if (refresh) index.clear();
+  const { nodes, failed, conflicts } = await index.refreshForLink();
+  const catalog = new ReferenceCatalog(app, nodes, failed, conflicts);
+  if (refresh && catalog.warning) throw Error(catalog.warning);
+  return new RustHierarchy(nodes, catalog);
+}
+function asSource(path, value, id2 = "co-new") {
+  return { path, entry: { ...value, id: id2, note: "", lineNotes: /* @__PURE__ */ new Map(), unknownMetadata: [], style: { icon: "none", color: "default" }, indent: "", from: 0, to: 0 } };
+}
+async function reviewProof2(index, path, choices2) {
+  return Promise.all(choices2.map(async ({ node, kind, auto }) => ({
+    link: index.target(node, path),
+    digest: await fingerprint(snapshotKey(node)),
+    kind,
+    auto
+  })));
+}
+async function verifyReview(app, index, path, entry, proof) {
+  if (!proof?.length) return;
+  const graph = await hierarchy(app, index, true), source = { path, entry };
+  const prior = graph.nodes.find((n) => nodeKey(n) === nodeKey(source));
+  const info = entry.rustInfo;
+  if (!info || info.role !== entry.kind) throw Error("Rust 归属来源已变化。");
+  const records = relations(entry.detail), choices2 = [];
+  const rows = /* @__PURE__ */ new Set();
+  for (const p of proof) {
+    const node = graph.catalog.lookup(p.link, path);
+    const row = records.find((r) => r.kind === p.kind && r.link === p.link);
+    if (!node || !row || await fingerprint(snapshotKey(node)) !== p.digest) throw Error("关联目标已变化，请保留草稿并重新核对。");
+    choices2.push({ node, kind: p.kind, auto: p.auto });
+    rows.add(row.row);
+  }
+  const remove = prior ? relations(prior.entry.detail).filter((r) => !records.some((next) => next.raw === r.raw)) : [];
+  const base = entry.detail.split("\n").filter((_2, i) => !rows.has(i)).join("\n");
+  const old = [base, ...remove.map((r) => r.raw)].filter(Boolean).join("\n");
+  const checked = relations(applyReview(graph, index, source, { info, remove, choices: choices2 }, old));
+  if (!records.every((r) => checked.some((c) => c.raw === r.raw))) throw Error("关联预览已变化，请重新核对。");
+}
+
+// src/rust-picker.ts
+function action2(el, text, run, cls = "") {
+  const button6 = el.createEl("button", { type: "button", text, cls });
+  button6.onclick = run;
+  return button6;
+}
+function search(host, title, items2, choose) {
+  const field = host.createEl("details", { cls: "co-rust-search" });
+  field.createEl("summary", { text: title });
+  const input = field.createEl("input", { type: "search", attr: { "aria-label": title, placeholder: "限定名、文件名、笔记路径或块引用" } });
+  const list = field.createDiv("co-rust-candidates");
+  const draw = () => {
+    list.empty();
+    const raw = input.value.trim(), ref = parseRef(raw);
+    const query = raw.replace(/^\[\[|\]\]$/g, "").split("|")[0].replace(/\.md#\^/i, "#^").toLowerCase();
+    const matches = items2.filter((n) => ref ? n.entry.ref.url === ref.url : [describe(n), nodeKey(n).replace(/\.md#\^/i, "#^"), n.entry.rustInfo?.owner, n.entry.rustInfo?.header].join(" ").toLowerCase().includes(query));
+    for (const n of matches.slice(0, 40)) action2(list, describe(n), () => choose(n));
+    if (!matches.length) list.createDiv({ text: "暂无匹配的已归档节点" });
+    if (matches.length > 40) list.createDiv({ text: "显示前 40 项，请细化关键词。" });
+  };
+  input.oninput = draw;
+  field.ontoggle = () => {
+    if (field.open) draw();
+  };
+  return { field, input, draw };
+}
+function picker(host, graph, ref, original, source) {
+  const { role: role2 } = original, impl = role2 === "impl", excluded = new Set(original.excluded);
+  const removed = /* @__PURE__ */ new Set(), selected = /* @__PURE__ */ new Map(), newTraits = [];
+  const own = graph.edges.filter((e) => e.source === source && (declarationEdge(e.record.kind) || e.record.kind === "Rust实现所属类型"));
+  const candidates = graph.nodes.filter((n) => n !== source && eligible(n) && sameRevision2(ref, n.entry.ref) && n.entry.ref.url !== ref.url);
+  const auto = () => {
+    for (const m of graph.matches(ref, { ...original, excluded: [...excluded] }, source)) {
+      if (m.state === "已识别，待保存" && m.target && !selected.has(m.target))
+        selected.set(m.target, { node: m.target, kind: impl ? "RustTrait声明" : "Rust父Trait", auto: m.bound });
+    }
+  };
+  auto();
+  const draw = () => {
+    host.empty();
+    const row = (text, remove) => {
+      const line2 = host.createDiv("co-rust-pick");
+      line2.createSpan({ text });
+      action2(line2, "解除", remove, "co-rust-unlink");
+    };
+    const section = (kind, title) => {
+      host.createEl("strong", { text: title });
+      const owner = kind === "Rust实现所属类型";
+      const saved = own.filter((e) => e.record.kind === kind && !removed.has(e.record));
+      const picked = [...selected.values()].filter((p) => p.kind === kind);
+      const old = owner && graph.edges.find((e) => e.target === source && ["Rust固有实现", "RustTrait实现"].includes(e.record.kind));
+      if (old) host.createDiv({ text: "旧归属 · 请从原 Class 解除 · " + describe(old.source) });
+      for (const { record: r, target, error } of saved) {
+        row((error ? "待核对 · " + error + " · " : "") + (target ? describe(target) : r.link), () => {
+          removed.add(r);
+          if (!owner) {
+            for (const b of original.bounds) if (impl || !target || b.qualified && b.qualified === graph.info(target)?.owner)
+              excluded.add(boundKey(b));
+          }
+          draw();
+        });
+      }
+      for (const pick of picked) if (!pick.auto) row("人工指定 · " + describe(pick.node), () => {
+        selected.delete(pick.node);
+        draw();
+      });
+      if (!owner) {
+        for (const { bound, target, state } of graph.matches(ref, { ...original, excluded: [...excluded] }, source)) {
+          if (state === "已关联" && saved.some((s) => s.target === target)) continue;
+          const line2 = host.createEl("label", { cls: "co-rust-match" });
+          const active = target && selected.get(target)?.auto;
+          if (target && (active || state === "已识别，待保存" || state === "已排除") && !saved.some((s) => s.target === target)) {
+            const box = line2.createEl("input", { type: "checkbox" });
+            box.checked = !!active;
+            box.onchange = () => {
+              if (box.checked) {
+                excluded.delete(boundKey(bound));
+                selected.set(target, { node: target, kind, auto: bound });
+              } else {
+                selected.delete(target);
+                excluded.add(boundKey(bound));
+              }
+              draw();
+            };
+          }
+          line2.createSpan({ text: bound.text + " · L" + bound.line + " · " + (excluded.has(boundKey(bound)) ? "已排除" : state) + (target ? " · " + describe(target) : bound.qualified ? " · " + bound.qualified : " · 导入路径未确认") });
+        }
+        if (original.bounds.length) action2(host, impl ? "重新识别 Trait" : "重新识别父 Trait", () => {
+          excluded.clear();
+          removed.forEach((r) => {
+            if (r.kind === kind) removed.delete(r);
+          });
+          auto();
+          draw();
+        });
+      }
+      if (!old && (kind === "Rust父Trait" || !saved.length && !picked.length)) {
+        search(host, "选择" + title, candidates.filter((n) => !selected.has(n) && !saved.some((s) => s.target === n) && (owner ? n.entry.kind === "class" || n.entry.kind === "struct" : n.entry.kind === "trait")), (node) => {
+          if (!owner) {
+            for (const b of original.bounds) if (b.qualified && b.qualified === graph.info(node)?.owner) excluded.delete(boundKey(b));
+          }
+          selected.set(node, { node, kind });
+          draw();
+        });
+      }
+      if (!owner) {
+        newTraits.forEach((name4, i) => row((name4 || unnamed) + " · 待核对", () => {
+          newTraits.splice(i, 1);
+          draw();
+        }));
+        if (impl && newTraits.length) return;
+        const add2 = host.createEl("details");
+        add2.createEl("summary", { text: "新建 Trait" });
+        const name3 = add2.createEl("input", { type: "text", attr: { placeholder: "名称可留空" } });
+        name3.value = original.bounds.find((b) => !b.qualified || !selected.size)?.text ?? "";
+        action2(add2, "保存空节点", () => {
+          newTraits.push(name3.value.trim());
+          draw();
+        });
+        add2.createDiv({ cls: "co-parent-help", text: "随本次保存创建，关联定义前保留为待核对。" });
+      }
+    };
+    if (impl) section("Rust实现所属类型", "所属 Class");
+    if (!impl || original.bounds.length) section(impl ? "RustTrait声明" : "Rust父Trait", impl ? "实现的 Trait" : "父 Trait 定义");
+    if (removed.size) action2(host, "恢复已解除的关联", () => {
+      removed.clear();
+      excluded.clear();
+      for (const key4 of original.excluded) excluded.add(key4);
+      selected.clear();
+      auto();
+      draw();
+    });
+  };
+  draw();
+  return () => ({ info: { ...original, excluded: [...excluded] }, remove: [...removed], choices: [...selected.values()], newTraits });
+}
+function rustPanel(app, host, index, prior) {
+  let key4 = "", read2, error = "", generation = 0;
+  const update = (kind, ref, lines) => {
+    host.hidden = !scoped(kind);
+    const next = scoped(kind) && ref ? kind + ref.url + !!lines : "";
+    if (next === key4) return;
+    key4 = next;
+    read2 = void 0;
+    error = "";
+    host.empty();
+    const token = ++generation;
+    if (!scoped(kind) || !ref) return;
+    const saved = prior?.entry.rustInfo;
+    const info = lines ? rustPart(rustSymbols(lines, ref), ref, kind)?.info : saved?.url === ref.url && saved.role === kind ? saved : void 0;
+    if (!info || !index) {
+      error = "请选择唯一、完整的 " + (kind === "trait" ? "Trait 声明" : "Impl 实现") + "，并等待源码加载。";
+      host.createDiv({ text: error });
+      return;
+    }
+    host.createDiv({ text: "正在核对归属…" });
+    void hierarchy(app, index).then((graph) => {
+      if (token !== generation) return;
+      const source = prior && graph.catalog.current(prior);
+      if (prior && snapshotKey(prior) !== snapshotKey(source)) throw Error("原节点已变化。");
+      read2 = picker(host, graph, ref, { ...info, excluded: saved?.url === info.url ? saved.excluded : [] }, source);
+    }).catch((e) => {
+      if (token === generation) host.textContent = error = String(e);
+    });
+  };
+  const prepare = async (value, path) => {
+    const token = generation;
+    if (!read2 || !index || !path) throw Error(error || "请等待归档与归属预览。");
+    const review = read2(), fresh = await hierarchy(app, index, true);
+    if (token !== generation || value.ref.url !== review.info.url) throw Error("选区已变化。");
+    if (prior && snapshotKey(fresh.catalog.current(prior)) !== snapshotKey(prior)) throw Error("来源已变化。");
+    value.rustInfo = review.info;
+    value.newTraits = review.newTraits;
+    const source = asSource(path, value, prior?.entry.id);
+    if (!prior && fresh.nodes.some((n) => n.entry.kind === value.kind && n.entry.ref.url === value.ref.url && !n.shared))
+      throw Error("该范围已有归档，请从原块编辑或关联。");
+    const detail = value.detail;
+    const full = prior ? proseEditor(prior.entry.detail).merge(detail) : detail;
+    value.rustDetail = applyReview(fresh, index, source, review, full);
+    value.rustProof = await reviewProof2(index, path, review.choices);
+    if (!prior) value.detail = value.rustDetail;
+  };
+  return { update, prepare };
+}
+
+// src/trait-modal.ts
+var message2 = (e) => e instanceof Error ? e.message : String(e);
+function latest(graph, node) {
+  const current = graph.catalog.current(node);
+  if (!eligible(current) || snapshotKey(current) !== snapshotKey(node)) throw Error("笔记已变化，请重新核对 " + describe(node));
+  return current;
+}
+async function writeLinks(ctx, node, review, live) {
+  const { path } = node, tree = await ctx.archives.classTree(path), n = tree.byId.get(node.entry.id);
+  const graph = await hierarchy(ctx.app, ctx.index, true), source = latest(graph, node);
+  if (!n || snapshotKey({ path, entry: n.entry }) !== snapshotKey(source)) throw Error("来源已变化。");
+  const detail = applyReview(graph, ctx.index, source, review, n.entry.detail);
+  const changes = tree.edit(n, {
+    ...n.entry,
+    rustInfo: review.info,
+    detail,
+    parentId: n.parent?.entry.id ?? "",
+    newTraits: review.newTraits
+  });
+  const next = new OutlineTree(applyText(tree.text, changes));
+  tree.verifyProtected(next);
+  const entry = next.byId.get(n.entry.id)?.entry;
+  if (!entry || entry.unsafeMetadata || entry.detail !== detail || tree.nodes.length !== next.nodes.length)
+    throw Error("关联无法安全写入，请核对 Markdown。");
+  await ctx.archives.saveRust(path, tree.text, changes, async () => {
+    const fresh = await hierarchy(ctx.app, ctx.index, true);
+    if (!live() || applyReview(fresh, ctx.index, latest(fresh, node), review, n.entry.detail) !== detail)
+      throw Error("归属已变化，请重新核对。");
+  });
+  ctx.library.changed();
+}
+var ReviewModal = class extends CodeOutlineModal {
+  constructor(ctx) {
+    super(ctx.app);
+    this.ctx = ctx;
+    this.live = false;
+    this.busy = false;
+  }
+  onClose() {
+    this.live = false;
+    this.contentEl.empty();
+  }
+  init(title) {
+    this.live = true;
+    this.contentEl.addClass("co-modal", "co-rust-members");
+    this.contentEl.createEl("h2", { text: title });
+    this.status = this.contentEl.createDiv({ cls: "co-rust-status", attr: { role: "status" } });
+  }
+  async run(fn2) {
+    if (!this.live || this.busy) return;
+    this.contentEl.inert = this.busy = true;
+    try {
+      await fn2();
+    } catch (e) {
+      if (this.live) this.status.textContent = message2(e);
+    } finally {
+      this.contentEl.inert = this.busy = false;
+    }
+  }
+};
+var HierarchyModal = class _HierarchyModal extends ReviewModal {
+  constructor(ctx, node, proposal2, done) {
+    super(ctx);
+    this.node = node;
+    this.proposal = proposal2;
+    this.done = done;
+  }
+  onOpen() {
+    this.init("Rust 成员与归属 · " + this.node.entry.title);
+    void this.run(() => this.draw());
+  }
+  async draw() {
+    const { ctx, node, contentEl: root2 } = this;
+    const graph = await hierarchy(ctx.app, ctx.index), source = latest(graph, node), e = source.entry;
+    const info = e.rustInfo;
+    if (!info) throw Error("请编辑节点并核对完整声明或实现后保存。");
+    root2.createDiv({ text: "将写入 " + describe(node) });
+    root2.createDiv({ cls: "co-parent-help", text: info.header + " · " + info.owner });
+    const panel = root2.createDiv("co-rust-picker");
+    const read2 = picker(panel, graph, e.ref, info, source);
+    if (this.proposal) {
+      const target = latest(graph, this.proposal);
+      root2.createDiv({ text: "确认关联 · " + describe(target) });
+      if (info.role === "impl" && info.bounds[0]?.qualified && info.bounds[0].qualified !== target.entry.rustInfo?.owner)
+        throw Error("Trait 与实现头不符，保留待核对。");
+    }
+    action2(root2, "保存关联", () => this.run(async () => {
+      const review = read2();
+      if (this.proposal && !review.choices.some((c) => nodeKey(c.node) === nodeKey(this.proposal)))
+        review.choices.push({ node: this.proposal, kind: info.role === "impl" ? "RustTrait声明" : "Rust父Trait" });
+      await writeLinks(ctx, node, review, () => this.live);
+      this.close();
+      this.done?.();
+    }), "mod-cta co-rust-save");
+    if (info.role === "trait") {
+      search(root2, "关联已有 Impl", graph.nodes.filter((n) => eligible(n) && sameRevision2(e.ref, n.entry.ref) && n.entry.kind === "impl" && n.entry.rustInfo?.bounds.length && !graph.declarations.has(n)), (n) => {
+        new _HierarchyModal(ctx, n, source, () => this.close()).open();
+      });
+    }
+    for (const edge of graph.edges) {
+      if (edge.target !== source && edge.source !== source) continue;
+      const other = edge.source === source ? edge.target : edge.source;
+      const row = root2.createDiv("co-rust-pick");
+      row.createSpan({ text: edge.record.kind + " · " + (edge.error ?? "已保存") + " · " + (other ? describe(other) : edge.record.link) });
+      if (other) action2(row, "查看", () => this.run(async () => {
+        await ctx.openIndexed(other);
+        this.close();
+      }));
+      if (edge.target === source && other?.entry.rustInfo) action2(row, "编辑归属", () => new _HierarchyModal(ctx, other).open());
+    }
+  }
+};
+var TraitModal = class extends ReviewModal {
+  constructor(ctx, path, view, record2, anchor) {
+    super(ctx);
+    this.path = path;
+    this.view = view;
+    this.record = record2;
+    this.anchor = anchor;
+  }
+  onOpen() {
+    const { ctx, path, record: record2, view } = this, root2 = this.contentEl;
+    this.init(record2 ? "编辑 Trait" : "新建 Trait");
+    root2.addClass("co-trait-modal");
+    const title = root2.createEl("input", { type: "text", attr: { "aria-label": "Trait 名称", placeholder: unnamed } });
+    title.value = record2?.title ?? "";
+    const suggested = this.anchor?.entry.rustInfo?.bounds[0]?.text;
+    if (suggested) action2(root2, "采用源码名称 · " + suggested, () => {
+      title.value = suggested;
+    });
+    const note2 = root2.createEl("input", { type: "text", attr: { "aria-label": "简注", placeholder: "简注" } });
+    note2.value = record2?.note ?? "";
+    const detail = root2.createEl("textarea", { attr: { "aria-label": "详情", placeholder: "详情" } });
+    detail.value = record2?.detail ?? "";
+    const state = root2.createEl("select", { attr: { "aria-label": "分析状态" } });
+    fillStatusSelect(state, record2?.status);
+    const id2 = record2?.id ?? "co-" + crypto.randomUUID();
+    const links = record2?.links.slice() ?? [], targets = /* @__PURE__ */ new Map();
+    const preview = root2.createDiv("co-trait-preview");
+    const tools = root2.createDiv("co-rust-picker");
+    const footer = root2.createDiv("co-trait-actions");
+    const definition2 = () => links.find((l) => l.role === "定义");
+    let catalog;
+    let recognition;
+    const excluded = /* @__PURE__ */ new Set();
+    const draw = () => {
+      preview.empty();
+      preview.createDiv({ text: path + "#^" + id2 + " · " + (definition2() ? "已关联定义" : "待关联定义") });
+      for (const item of links) {
+        const n = targets.get(item);
+        const line2 = preview.createDiv("co-rust-pick");
+        line2.createSpan({ text: (item.role === "定义" ? "定义" : "待核对" + item.role) + " · " + (n ? describe(n) : item.link + " · 失效") });
+        if (n) action2(line2, "查看原节点", () => this.run(async () => {
+          await ctx.openIndexed(n);
+        }));
+        action2(line2, "解除", () => {
+          links.splice(links.indexOf(item), 1);
+          draw();
+        });
+      }
+      recognition = void 0;
+      const binding = definition2(), target = binding && targets.get(binding), info = target?.entry.rustInfo;
+      this.status.textContent = "更新 " + path + " 中的 Trait 记录。手选的关系将在确认定义后逐项核对。";
+      if (target && info && binding && !record2?.links.includes(binding) && catalog.nodes.includes(target)) {
+        const choices2 = [], keys = new Set(info.excluded);
+        const matches = catalog.matches(target.entry.ref, info, target);
+        for (const { state: state2, bound, target: parent } of matches) {
+          if (state2 !== "已识别，待保存" || !parent) continue;
+          const key4 = boundKey(bound), row = preview.createEl("label", { cls: "co-rust-match" });
+          const box = row.createEl("input", { type: "checkbox" });
+          box.checked = !excluded.has(key4);
+          if (!box.checked) keys.add(key4);
+          else if (!choices2.some((c) => c.node === parent)) choices2.push({ kind: "Rust父Trait", node: parent, auto: bound });
+          box.onchange = () => {
+            if (box.checked) excluded.delete(key4);
+            else excluded.add(key4);
+            draw();
+          };
+          row.createSpan({ text: "父 Trait · " + bound.text + " · L" + bound.line + " · " + describe(parent) });
+        }
+        if (choices2.length || keys.size !== info.excluded.length) {
+          recognition = { target, review: { info: { ...info, excluded: [...keys] }, choices: choices2, remove: [] } };
+          this.status.append(" 同时更新 " + target.path + " 中的直接父 Trait。");
+        }
+      }
+    };
+    const pick = (n, role2) => {
+      const link = ctx.index.target(n, path);
+      if (!link || !eligible(n)) throw Error("目标块无法唯一定位。");
+      if (links.some((l) => l.link === link)) throw Error("已选择此节点。");
+      const old = definition2();
+      if (role2 === "定义") {
+        excluded.clear();
+        if (old) links.splice(links.indexOf(old), 1);
+      }
+      const item = { link, role: role2, url: n.entry.ref.url };
+      links.push(item);
+      targets.set(item, n);
+      draw();
+    };
+    const setup = async () => {
+      const graph = catalog = await hierarchy(ctx.app, ctx.index);
+      if (!this.live) return;
+      for (const l of links) {
+        const n = graph.catalog.lookup(l.link, path);
+        if (n && n.entry.ref.url === l.url && eligible(n) && n.entry.kind === (l.role === "实现" ? "impl" : "trait")) targets.set(l, n);
+      }
+      const nodes = graph.nodes.filter(eligible);
+      const traits = nodes.filter((n) => n.entry.kind === "trait");
+      const choose = (n, role2) => this.run(async () => pick(n, role2));
+      const def = search(tools, "关联定义", traits, (n) => void choose(n, "定义"));
+      def.input.placeholder = "限定名、块引用或完整声明的永久链接";
+      action2(def.field, "预览归档声明", () => this.run(async () => {
+        const ref = parseRef(def.input.value.trim());
+        if (!ref || !/\.rs$/i.test(ref.path)) throw Error("请粘贴完整 Trait 声明的固定版本链接。");
+        const hits = nodes.filter((n) => n.entry.ref.url === ref.url && (n.entry.kind === "trait" || n.entry.kind === "class"));
+        if (hits.length === 1 && hits[0].entry.kind === "trait") return pick(hits[0], "定义");
+        if (hits.length) throw Error("已有记录，请选择原块或先将单段 Class 转换为 Trait。");
+        const lines = await ctx.store.get(ref);
+        const info = rustPart(rustSymbols(lines, ref), ref, "trait")?.info;
+        if (!info) throw Error("请选择唯一且完整的 Trait 声明。");
+        if (this.live) ctx.archiveOnly(void 0, { ref, title: info.header, kind: "trait" }, (node) => {
+          if (!this.live) return;
+          if (node.entry.kind !== "trait" || node.entry.ref.url !== ref.url) {
+            this.status.textContent = "已归档，请重新核对声明。";
+            return;
+          }
+          void choose(node, "定义");
+        });
+      }));
+      search(tools, "父 Trait 定义", traits, (n) => void choose(n, "父项"));
+      search(tools, "关联已有 Impl", nodes.filter((n) => n.entry.kind === "impl" && n.entry.rustInfo?.bounds.length), (n) => void choose(n, "实现"));
+      draw();
+    };
+    const save = async () => {
+      const data = { title: title.value.trim(), note: note2.value.trim(), detail: detail.value, status: state.value || void 0, links };
+      const raw = traitText(id2, data);
+      const fresh = await hierarchy(ctx.app, ctx.index, true);
+      for (const item of links) {
+        const n = targets.get(item);
+        if (!n) {
+          if (!record2?.links.includes(item)) throw Error("目标已失效。");
+          continue;
+        }
+        if (latest(fresh, n) !== fresh.catalog.lookup(item.link, path)) throw Error("块引用已变化。");
+      }
+      if (this.anchor) latest(fresh, this.anchor);
+      const text = async () => view ? view.state.doc.toString() : (await ctx.archives.classTree(path)).text;
+      let before = await text();
+      if (view && (filePath(view) !== path || !view.dom.isConnected || view.state.readOnly)) throw Error("原编辑器不可写。");
+      if (recognition) {
+        const current = traitRecords(path, before).find((r) => r.id === id2);
+        if (current?.duplicate || current?.raw !== record2?.raw) throw Error("记录已变化，请重新核对。");
+        await writeLinks(ctx, recognition.target, recognition.review, () => this.live);
+        const n = (await hierarchy(ctx.app, ctx.index)).catalog.current(recognition.target);
+        targets.set(definition2(), n);
+        recognition = void 0;
+        before = await text();
+      }
+      const prior = traitRecords(path, before).find((r) => r.id === id2);
+      if (prior?.duplicate || record2?.duplicate || prior?.raw !== record2?.raw) throw Error("记录已变化或块 ID 重复。");
+      const change2 = prior ? { from: prior.from, to: prior.to, insert: raw } : { from: before.length, to: before.length, insert: "\n\n" + raw };
+      const next = traitRecords(path, applyText(before, [change2])).find((r) => r.id === id2);
+      if (!next || next.duplicate || next.raw !== raw) throw Error("无法安全写入，请先核对笔记末尾的 Markdown 格式。");
+      if (!this.live) return;
+      if (view) {
+        if (filePath(view) !== path || !view.dom.isConnected || view.state.readOnly) throw Error("原编辑器不可写。");
+        view.dispatch({ changes: change2, effects: import_view2.EditorView.scrollIntoView(next.from), annotations: import_commands.isolateHistory.of("full") });
+      } else await ctx.archives.saveRust(path, before, [change2], async () => {
+        if (!this.live) throw Error("已取消");
+      });
+      ctx.index.invalidate(path);
+      ctx.library.changed();
+      this.close();
+      const def = definition2(), target = def && targets.get(def);
+      if (target) new ReconcileModal(ctx, next, target).open();
+    };
+    action2(footer, record2 ? "保存" : "保存空节点", () => this.run(save), "mod-cta co-trait-save");
+    action2(footer, "取消", () => this.close());
+    void this.run(setup);
+  }
+};
+var ReconcileModal = class extends ReviewModal {
+  constructor(ctx, record2, target) {
+    super(ctx);
+    this.record = record2;
+    this.target = target;
+  }
+  onOpen() {
+    this.init("核对 Trait 关联");
+    void this.run(() => this.draw());
+  }
+  async draw() {
+    const { ctx, record: record2, target } = this;
+    const graph = await hierarchy(ctx.app, ctx.index), def = latest(graph, target);
+    while (this.status.nextSibling) this.status.nextSibling.remove();
+    const root2 = this.contentEl;
+    this.status.textContent = "已保留原笔记 · " + describe(def);
+    const info = def.entry.rustInfo;
+    if (info) {
+      const pending2 = graph.matches(def.entry.ref, info, def).filter((m) => m.state === "已识别，待保存");
+      if (pending2.length) action2(root2, "保存已识别的父 Trait · " + pending2.map((m) => m.bound.text).join("、"), () => new HierarchyModal(ctx, def, void 0, () => this.refresh()).open());
+    }
+    for (const l of record2.links) {
+      if (l.role === "定义") continue;
+      const n = graph.catalog.lookup(l.link, record2.path);
+      if (!n || n.entry.ref.url !== l.url || !sameRevision2(def.entry.ref, n.entry.ref)) {
+        root2.createDiv({ text: "待核对 · 来源或版本不匹配 · " + l.link });
+        continue;
+      }
+      const [from, to] = l.role === "父项" ? [def, n] : [n, def];
+      const linked = (l.role === "实现" ? graph.declarations : graph.parents).get(from)?.includes(to);
+      const row = root2.createDiv("co-rust-pick");
+      row.createSpan({ text: (linked ? "已关联" : "待核对 · 将写入 " + from.path) + " · " + describe(n) });
+      if (!linked) action2(row, "核对并关联", () => new HierarchyModal(ctx, from, to, () => this.refresh()).open());
+    }
+    action2(root2, "完成", () => this.close());
+  }
+  refresh() {
+    void this.run(async () => {
+      const graph = await hierarchy(this.ctx.app, this.ctx.index);
+      this.target = graph.catalog.current(this.target);
+      await this.draw();
+    });
+  }
+};
+
+// src/main.ts
+var import_obsidian74 = require("obsidian");
+
+// src/reference-boundary.ts
+function inProse(text, pos) {
+  const tree = new OutlineTree(text);
+  return !tree.blocked(pos) && !literalLines(text).has(text.slice(0, pos).split("\n").length - 1) && !tree.nodes.some(({ entry: e }) => e.from <= pos && pos <= e.to) && !parseReferences(text).some((r) => r.kind === "inline" ? r.from < pos && pos < r.to : r.from <= pos && pos <= r.to);
+}
+function verifyOutlines(text, next, from, before = new OutlineTree(text)) {
+  const after = new OutlineTree(next);
+  before.verifyProtected(after);
+  const shifted = (pos) => pos === void 0 || pos < from ? pos : pos + next.length - text.length;
+  if (before.markers.length !== after.markers.length || before.markers.some((m, i) => {
+    const nextMarker = after.markers[i];
+    return shifted(m.from) !== nextMarker.from || shifted(m.heading?.from) !== nextMarker.heading?.from || shifted(m.first) !== nextMarker.first;
+  })) throw Error("此处会影响大纲标题或格式标记，请换一个正文位置。");
+  if (before.nodes.length !== after.nodes.length || before.nodes.some(({ entry: e, parent }, i) => {
+    const n = after.nodes[i];
+    return parent?.entry.id !== n.parent?.entry.id || text.slice(e.from, e.to) !== next.slice(n.entry.from, n.entry.to);
+  })) throw Error("此处会影响大纲，请换一个正文位置。");
+}
+function verifyLinkInsert(text, pos, insert) {
+  if (!inProse(text, pos)) throw Error("请在大纲外的普通正文中插入。");
+  const next = text.slice(0, pos) + insert + text.slice(pos);
+  verifyOutlines(text, next, pos);
+  return next;
+}
+
+// src/archive-service.ts
+var import_obsidian21 = require("obsidian");
+var import_commands2 = require("@codemirror/commands");
+function destinations(nodes, ref, base) {
+  const candidates = /* @__PURE__ */ new Set(), conflicts = /* @__PURE__ */ new Set(), same = [];
+  for (const node of nodes) {
+    const { entry, path } = node;
+    if (conflictsWith(entry, ref)) conflicts.add(path);
+    else if (sameFileIdentity(entry.ref, ref)) {
+      same.push(node);
+      if (managed(entry)) candidates.add(path);
+    }
+  }
+  const paths = [...candidates].filter((path) => !conflicts.has(path));
+  const fallback2 = archivePath(ref, base);
+  const conflict2 = conflicts.has(fallback2);
+  const occupied = nodes.some((n) => managed(n.entry) && !candidates.has(n.path) && n.path.startsWith(base + "/") && n.entry.ref.repo.toLowerCase() !== ref.repo.toLowerCase());
+  const other = same.filter((n) => !candidates.has(n.path) || conflicts.has(n.path));
+  return { paths, fallback: fallback2, conflict: conflict2, occupied, other, candidates };
+}
+var ArchiveService = class {
+  constructor(app, store, index, manual, remember = () => {
+  }) {
+    this.app = app;
+    this.store = store;
+    this.index = index;
+    this.manual = manual;
+    this.remember = remember;
+    this.tail = Promise.resolve();
+  }
+  pref(key4, next) {
+    try {
+      const name3 = "archive:" + noteScope(this.app, key4);
+      if (next !== void 0) writeState(window.localStorage, name3, next);
+      return readState(window.localStorage, name3);
+    } catch {
+      return null;
+    }
+  }
+  folder(ref) {
+    return this.pref(ref.repo.toLowerCase()) || "Code/" + ref.repo.split("/")[1];
+  }
+  open(path) {
+    const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v.file?.path === path && v.getMode() === "source");
+    if (!views.length) return;
+    const view = views[0], editor2 = view.editor?.cm;
+    if (views.length > 1 || !editor2?.dom.isConnected || filePath(editor2) !== path || editor2.state.readOnly)
+      throw Error("请保留一个可编辑的归档窗口后重试。");
+    return { editor: editor2, view };
+  }
+  async folders(path, create = false) {
+    const vault = this.app.vault;
+    const parts2 = path.split("/");
+    const prefixes = new Set(parts2.map((_2, i) => parts2.slice(0, i + 1).join("/")));
+    const key4 = (s) => s.normalize("NFC").toLowerCase();
+    const folded = new Set(Array.from(prefixes, key4));
+    const conflict2 = vault.getAllLoadedFiles?.().find((f) => folded.has(key4(f.path)) && !prefixes.has(f.path));
+    if (conflict2) throw Error("归档路径大小写或字符规范化冲突：" + conflict2.path);
+    let current = "";
+    for (const part of path.split("/").slice(0, -1)) {
+      current = current ? current + "/" + part : part;
+      const item = vault.getAbstractFileByPath(current);
+      if (item && (!("children" in item) || item.path !== current)) throw Error("目录冲突：" + current);
+      if (!item && create) await vault.createFolder(current);
+    }
+    const target = vault.getAbstractFileByPath(path);
+    if (target && (!("extension" in target) || target.path !== path)) throw Error("目标路径冲突：" + path);
+  }
+  prepare(ref, source, folder, selected) {
+    return this.prepareBatch(source)(ref, selected, folder);
+  }
+  // The cache lifetime is one review pass. Confirmation starts a fresh pass.
+  prepareBatch(source, reading = false) {
+    const fetch = async (ref) => {
+      const lines = await this.store.get(ref, false).catch((error) => {
+        if (ref.repo.startsWith("local:") || this.store.local?.mapping(ref.repo)) throw error;
+        return void 0;
+      });
+      return { lines, parsed: lines && archiveSource(lines, ref) };
+    };
+    const read2 = async (path) => {
+      await this.folders(path);
+      const file2 = this.app.vault.getFileByPath(path);
+      const content2 = this.open(path)?.editor.state.doc.toString() ?? (file2 ? await this.app.vault.read(file2) : "");
+      return { exists: !!file2, tree: archiveTree(content2, this.manual(path)) };
+    };
+    const load = async () => {
+      const snapshot = await this.index.refresh(source);
+      return { snapshot, sharedNodes: withReuse(snapshot).nodes.filter((n) => n.shared) };
+    };
+    let loaded;
+    const targets = /* @__PURE__ */ new Map();
+    const sources = /* @__PURE__ */ new Map(), notes2 = /* @__PURE__ */ new Map();
+    return async (ref, selected, folder) => {
+      const key4 = ref.url.split("#")[0];
+      if (!sources.has(key4)) sources.set(key4, fetch(ref));
+      const [{ snapshot, sharedNodes }, { lines, parsed }] = await Promise.all([loaded ?? (loaded = load()), sources.get(key4)]);
+      if (snapshot.failed.length) throw Error("部分笔记读取失败，请重建索引后重试。");
+      const shared = sharedNodes.filter((n) => contains(n.entry.ref, ref));
+      const base = folder || this.folder(ref);
+      const identity5 = JSON.stringify([ref.repo.toLowerCase(), ref.path, base]);
+      if (!targets.has(identity5)) targets.set(identity5, destinations(snapshot.nodes, ref, base));
+      const found = targets.get(identity5), { fallback: fallback2 } = found;
+      const matches = found.other.filter((n) => identicalRange(n.entry.ref, ref));
+      const mixed = reading && !found.paths.length ? matches.filter((n) => found.candidates.has(n.path)) : [];
+      const paths = mixed.length ? [...new Set(mixed.map((n) => n.path))] : found.paths;
+      const chosen = selected && paths.includes(selected) ? selected : void 0;
+      const path = chosen || paths[0] || fallback2;
+      const existingOnly = mixed.filter((n) => n.path === path).map((n) => n.entry.id);
+      if (!existingOnly.length && path === fallback2 && found.conflict) verifyIdentity(snapshot.nodes.filter((n) => n.path === path).map((n) => n.entry), ref, path);
+      if (!existingOnly.length && path === fallback2 && found.occupied) throw Error("目录已用于另一个仓库，可改为 Code/" + ref.repo);
+      if (path.split("/").some((s) => s.startsWith(".") || /[#|[\]]/.test(s))) throw Error("该笔记路径无法安全引用。");
+      let analysis, exists;
+      try {
+        if (!notes2.has(path)) notes2.set(path, read2(path));
+        const note2 = await notes2.get(path);
+        exists = note2.exists;
+        analysis = inspectArchive(note2.tree.text, ref, lines, void 0, existingOnly[0], { tree: note2.tree, source: parsed });
+      } catch (e) {
+        throw Error(path + "\n" + (e instanceof Error ? e.message : String(e)));
+      }
+      const other = [...shared, ...matches.filter((n) => n.path !== path)];
+      const onlyMixed = other.length > 0 && other.every((n) => !n.shared && found.candidates.has(n.path));
+      return { analysis, path, paths, other, onlyMixed, base, folder, exists, ambiguous: !chosen && paths.length > 1, offline: !lines, parsed, existingOnly };
+    };
+  }
+  async reuse(node, source) {
+    const snapshot = withReuse(await this.index.refreshForLink(source, node.path));
+    const current = snapshot.nodes.find((n) => sameIndexedTarget(node, n));
+    if (!current) throw Error("引用目标已变化，请重新选择。");
+    return current;
+  }
+  save(plan, value, choice2) {
+    return this.enqueue(() => this.write(plan, value, choice2));
+  }
+  enqueue(apply) {
+    const result = this.tail.then(apply);
+    this.tail = result.then(() => {
+    }, () => {
+    });
+    return result;
+  }
+  async write(plan, value, choice2) {
+    const { path, analysis } = plan;
+    if (plan.ambiguous) throw Error("请选择归档笔记。");
+    const before = analysis.tree.text;
+    const result = archiveEdit(analysis, value, choice2);
+    await this.checkRust(path, result.entry, value.rustProof);
+    await this.commit(path, plan.exists, before, result);
+    if (plan.folder && !plan.paths.length) this.pref(value.ref.repo.toLowerCase(), plan.folder);
+    return { path, entry: result.entry };
+  }
+  async classTree(path) {
+    const file2 = this.app.vault.getFileByPath(path);
+    if (!file2 || file2.path !== path || file2.extension !== "md") throw Error("原笔记已移动，请核对 " + path);
+    const text = this.open(path)?.editor.state.doc.toString() ?? await this.app.vault.read(file2);
+    return archiveTree(text, this.manual(path));
+  }
+  checkRust(path, entry, proof) {
+    return verifyReview(this.app, this.index, path, entry, proof);
+  }
+  saveClass(plan, root2, result, source, proof) {
+    return this.enqueue(async () => {
+      const { path, analysis } = plan;
+      const fresh = await this.prepare(analysis.ref, source, plan.folder, path);
+      if (fresh.path !== path || fresh.exists !== plan.exists || fresh.analysis.tree.text !== result.before || fresh.paths.length !== plan.paths.length || fresh.paths.some((p) => !plan.paths.includes(p)) || !fresh.analysis.lines || !analysis.lines || fresh.analysis.lines.length !== analysis.lines.length || fresh.analysis.lines.some((l, i) => l !== analysis.lines[i])) throw Error("源码或目标笔记已变化，请返回并刷新预览。");
+      const entry = archiveTree(result.after).byId.get(root2)?.entry;
+      if (!entry || !["class", "trait", "impl"].includes(entry.kind ?? "") || !identicalRange(entry.ref, analysis.ref)) throw Error("请重新核对 Class。");
+      await this.checkRust(path, entry, proof);
+      await this.commit(path, plan.exists, result.before, { text: result.after, changes: [{ from: 0, to: result.before.length, insert: result.after }] });
+      this.remember(path, result.manual);
+      if (plan.folder && !plan.paths.length) this.pref(analysis.ref.repo.toLowerCase(), plan.folder);
+      return { path, entry };
+    });
+  }
+  saveReading({ path, exists, before, after }, verify2, beforeWrite) {
+    return this.enqueue(async () => {
+      await verify2();
+      const file2 = this.app.vault.getFileByPath(path);
+      if (!!file2 !== exists || file2 && this.open(path) && await this.app.vault.read(file2) !== before)
+        throw Error("请保存归档笔记并重新预览。");
+      await beforeWrite?.();
+      await this.commit(path, exists, before, { text: after, changes: [{ from: 0, to: before.length, insert: after }] }, true);
+    });
+  }
+  saveRust(path, before, changes, verify2) {
+    return this.enqueue(async () => {
+      await verify2();
+      const text = applyText(before, changes);
+      await this.commit(path, true, before, { text, changes });
+    });
+  }
+  async commit(path, exists, before, result, requireSaved = false) {
+    const vault = this.app.vault;
+    if (exists && !vault.getFileByPath(path)) throw Error("笔记已移动，请重新预览。");
+    await this.folders(path, true);
+    const file2 = vault.getFileByPath(path);
+    if (!!file2 !== exists) throw Error("归档文件已变化，请重新预览。");
+    if (!file2) await vault.create(path, result.text);
+    else {
+      if (requireSaved && await vault.read(file2) !== before) throw Error("请保存归档笔记并重新预览。");
+      const open = this.open(path);
+      if (open) {
+        if (open.editor.state.doc.toString() !== before) throw Error("归档笔记已变化，请刷新预览。");
+        if (result.changes.length) open.editor.dispatch({ changes: result.changes, annotations: import_commands2.isolateHistory.of("full") });
+        await open.view.save();
+      } else if (result.changes.length) await vault.process(file2, (current) => {
+        if (current !== before || file2.path !== path || this.open(path)) throw Error("归档笔记已变化，请刷新预览。");
+        return result.text;
+      });
+    }
+    this.index.invalidate(path);
+    const saved = vault.getFileByPath(path);
+    if (!saved || await vault.read(saved) !== result.text) throw Error("目标笔记内容有变化，请核对后再操作。");
+  }
+};
+function archiveNotice(node, open, retry, note2 = "") {
+  const message6 = createFragment();
+  message6.append((retry ? "已归档，引用未插入。" : "已归档 · ") + node.path + " ");
+  const action3 = (label2, run) => {
+    const b = createEl("button");
+    b.textContent = label2;
+    b.onclick = run;
+    message6.append(b);
+  };
+  action3("打开归档", open);
+  action3("复制引用", () => void navigator.clipboard.writeText(blockLink(node.path, node.entry) + (note2 ? " " + note2 : "")).catch(() => new import_obsidian21.Notice("复制失败")));
+  if (retry) action3("重试插入", retry);
+  new import_obsidian21.Notice(message6, retry ? 3e4 : 8e3);
+}
+async function retryLink(app, node, note2 = "") {
+  const view = app.workspace.getActiveViewOfType(import_obsidian21.MarkdownView);
+  const file2 = app.vault.getFileByPath(node.path);
+  if (!view || view.getMode() !== "source" || !file2 || view.file === file2) throw Error("请在目标专题笔记的空白行重试。");
+  const cm = view.editor.cm;
+  if (!cm || filePath(cm) === node.path) throw Error("请在目标专题笔记的空白行重试。");
+  const { doc, selection: selection2 } = cm.state, path = filePath(cm), pos = selection2.main.head;
+  if (!path || selection2.ranges.length !== 1 || !selection2.main.empty || doc.lineAt(pos).text.trim())
+    throw Error("请先定位到正文空白行。");
+  const text = await app.vault.read(file2);
+  checkBlockId(text, node.path, node.entry.id);
+  if (!parseEntries(text).some((e) => e.id === node.entry.id && e.ref.url === node.entry.ref.url))
+    throw Error("引用目标已变化，请重新查找。");
+  if (app.workspace.getActiveViewOfType(import_obsidian21.MarkdownView) !== view || view.getMode() !== "source" || !cm.dom.isConnected || filePath(cm) !== path || cm.state.readOnly || cm.state.doc !== doc || !cm.state.selection.eq(selection2) || app.metadataCache.getFirstLinkpathDest(node.path.replace(/\.md$/, ""), path)?.path !== node.path)
+    throw Error("当前位置不可写或引用目标不明确。");
+  const insert = blockLink(node.path, node.entry) + (note2 ? " " + note2 : "");
+  verifyLinkInsert(doc.toString(), pos, insert);
+  cm.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands2.isolateHistory.of("full") });
 }
 
 // src/editor-bridge.ts
@@ -17537,7 +18386,7 @@ function highlight(el, text, positions) {
 
 // src/focus-index.ts
 var sourceFile2 = (n) => JSON.stringify([revision(n), fileKey(n)]);
-var isType = (n) => ["class", "struct"].includes(nodeKind(n)) || n.entry.kind === "block" && /^(enum|type|trait) /.test(n.entry.title);
+var isType = (n) => ["class", "struct", "trait", "impl"].includes(nodeKind(n)) || n.entry.kind === "block" && /^(enum|type|trait) /.test(n.entry.title);
 var rust = (n) => /\.rs$/i.test(n.entry.ref.path);
 var typeName2 = (n) => n.entry.title.replace(/^(struct|enum) /, "");
 var shortName = (n) => rustCaption(n.entry)?.name ?? n.entry.title;
@@ -17581,7 +18430,7 @@ async function cachedSymbols(nodes, store, valid3) {
     }
     for (const n of group2) {
       const e = n.entry;
-      const matches = e.kind === "class" ? classes.filter((s) => s.parts?.some((part) => contains(e.ref, part.ref) || e.ref.start === e.ref.end && e.ref.start === part.ref.start)) : (byLine.get(nodeKind(n) + ":" + e.ref.start) ?? []).filter((s) => (e.ref.start === e.ref.end || s.ref.end === e.ref.end) && (!e.rustMethod || e.rustMethod === s.title));
+      const matches = e.kind === "class" || scoped(e.kind) ? classes.filter((s) => s.parts?.some((part) => contains(e.ref, part.ref) || e.ref.start === e.ref.end && e.ref.start === part.ref.start)) : (byLine.get(nodeKind(n) + ":" + e.ref.start) ?? []).filter((s) => (e.ref.start === e.ref.end || s.ref.end === e.ref.end) && (!e.rustMethod || e.rustMethod === s.title));
       const symbol = matches.length === 1 ? matches[0] : matches.find((s) => s.title === e.title && matches.filter((m) => m.title === s.title).length === 1);
       if (symbol) result.set(n, { symbol, visibility: visibility.get(symbol.ref.url + " " + symbol.title) });
     }
@@ -17604,6 +18453,11 @@ var FocusIndex = class {
     this.names = /* @__PURE__ */ new Map();
     this.collisions = /* @__PURE__ */ new Map();
     this.byId = /* @__PURE__ */ new Map();
+    this.rust = new RustHierarchy(nodes, graph.catalog, (n) => {
+      if (n.entry.rustInfo) return n.entry.rustInfo;
+      const parts2 = evidence.get(n)?.symbol.parts?.filter((p) => contains(n.entry.ref, p.ref));
+      return parts2?.length === 1 && parts2[0].ref.url === n.entry.ref.url ? parts2[0].info : void 0;
+    });
     const inferred = /* @__PURE__ */ new Map();
     for (const n of nodes) {
       if (!rust(n) || !["function", "struct"].includes(nodeKind(n))) continue;
@@ -17620,14 +18474,14 @@ var FocusIndex = class {
       const verified = evidence.get(n)?.symbol.title.replace(/^(struct|enum) /, "") ?? inferred.get(n);
       const parent = graph.catalog.ancestors(n).find((p) => p.entry.kind === "class" && sourceFile2(p) === sourceFile2(n));
       const member2 = parent && n.entry.kind !== "class" && ["struct", "block"].includes(nodeKind(n)) && typeName2(n).split("::").at(-1) === typeName2(parent).split("::").at(-1);
-      const id2 = member2 ? this.keys.get(parent) : verified ? ownerKey(n, verified) : identity2(n);
+      const id2 = scoped(n.entry.kind) ? identity2(n) : member2 ? this.keys.get(parent) : verified ? ownerKey(n, verified) : identity2(n);
       this.keys.set(n, id2);
-      if (!this.names.has(id2)) this.names.set(id2, verified ?? typeName2(n));
+      if (!this.names.has(id2)) this.names.set(id2, scoped(n.entry.kind) ? n.entry.title : verified ?? typeName2(n));
     }
-    const edges = rustEdges(nodes, graph.catalog), explicit = /* @__PURE__ */ new Map();
+    const edges = this.rust.edges, explicit = /* @__PURE__ */ new Map();
     for (const { source, target, record: record2, error } of edges) {
-      if (error || !target || record2.kind === "RustTrait声明") continue;
-      if (record2.kind === "Rust所属类型") explicit.set(source, target);
+      if (error || !target || declarationEdge(record2.kind)) continue;
+      if (reverseOwner(record2.kind)) explicit.set(source, target);
       else explicit.set(target, source);
       const trait = /^源码确认 · .+ · impl (.+) for [\w:]+$/.exec(record2.condition)?.[1];
       if (trait) this.traits.set(record2.kind === "Rust所属类型" ? source : target, trait);
@@ -17650,8 +18504,11 @@ var FocusIndex = class {
     }
     for (const { source, target, record: record2, error } of edges) {
       if (error || !target) continue;
-      const reverse2 = record2.kind === "Rust所属类型", id2 = this.keys.get(reverse2 ? target : source);
-      if (id2) bucket(this.links, id2, { target: reverse2 ? source : target, kind: reverse2 ? "Rust成员方法" : record2.kind, manual: record2.condition.startsWith("人工确认") });
+      if (record2.kind === "Rust父Trait" || record2.kind === "RustTrait声明" && source.entry.kind === "impl") continue;
+      const reverse2 = reverseOwner(record2.kind), id2 = this.keys.get(reverse2 ? target : source);
+      const destination2 = reverse2 ? source : target;
+      if (id2 && !this.links.get(id2)?.some((l) => l.target === destination2))
+        bucket(this.links, id2, { target: destination2, kind: record2.kind === "Rust所属类型" ? "Rust成员方法" : record2.kind, manual: record2.condition.startsWith("人工确认") });
     }
     for (const n of nodes) {
       const e = n.entry, ancestors = graph.catalog.ancestors(n);
@@ -17663,7 +18520,7 @@ var FocusIndex = class {
       }
       if (e.kind !== "function" || !rust(n)) continue;
       const owner = evidence.get(n)?.symbol.owner;
-      const linked = explicit.has(n) ? linkedKey(n) : parent && explicit.has(parent) ? linkedKey(parent) : void 0;
+      const linked = parent && scoped(parent.entry.kind) ? this.keys.get(parent) : explicit.has(n) ? linkedKey(n) : parent && explicit.has(parent) ? linkedKey(parent) : void 0;
       const id2 = linked ?? (owner ? ownerKey(n, owner) : parent && isType(parent) && !evidence.has(n) ? this.keys.get(parent) : void 0);
       if (!id2) continue;
       if (owner && !linked) this.names.set(id2, owner);
@@ -17832,6 +18689,66 @@ var FocusPages = class {
       this.group(body, "未建立关系", missing2);
     }, false);
   }
+  sourceRow(host, node, caption) {
+    const ref = node.entry.ref, row = this.actions.row(host, node, caption);
+    row.onclick = () => this.actions.open(node);
+    row.querySelector(".co-k-body")?.createSpan({ cls: "co-k-context", text: ref.path + " " + label(ref) });
+  }
+  manage(host, node, label2 = "编辑归属") {
+    if (this.actions.manage && scoped(node.entry.kind) && !node.shared && !node.duplicateId)
+      button2(host, label2, () => this.actions.manage(node));
+  }
+  members(host, node, trait = false) {
+    const members3 = this.index.children.get(node) ?? [];
+    const draw = (body) => {
+      this.actions.batch(body, members3, (m) => {
+        const name3 = shortName(m).split("::").at(-1);
+        const suffix = !trait ? "" : m.entry.kind === "function" ? " · 默认实现" : m.entry.kind === "block" && /\(\)$/.test(m.entry.title) ? " · 声明" : "";
+        this.sourceRow(body, m, name3 + suffix);
+      });
+    };
+    if (trait && members3.length) this.actions.group(host, "声明与默认方法", members3.length, draw, true);
+    else draw(host);
+  }
+  implementation(host, n) {
+    const info = this.index.rust.info(n), e = n.entry;
+    const title = (info?.header ?? e.title) + " · " + e.ref.path + " " + label(e.ref);
+    this.actions.group(host, title, this.index.children.get(n)?.length ?? 0, (body) => {
+      button2(body, "定位实现", () => this.actions.open(n));
+      this.manage(body, n);
+      this.members(body, n);
+      this.notes(body, [n]);
+    }, true, "impl:" + identity2(n));
+  }
+  trait(host, n, path = /* @__PURE__ */ new Set()) {
+    if (path.has(n)) return;
+    const seen = /* @__PURE__ */ new Set([...path, n]), graph = this.index.rust;
+    const info = graph.info(n);
+    const parents = (graph.parents.get(n) ?? []).filter((p) => !seen.has(p));
+    const matches = info ? graph.matches(n.entry.ref, info, n).filter((m) => m.state !== "已关联" && m.state !== "已排除") : [];
+    this.manage(host, n, matches.some((m) => m.state === "已识别，待保存") ? "保存关联" : "编辑归属");
+    if (parents.length || matches.length) this.actions.group(host, "父 Trait", parents.length + matches.length, (body) => {
+      for (const parent of parents) {
+        const e = parent.entry;
+        this.actions.group(body, e.title + " · " + e.ref.path + " " + label(e.ref), graph.parents.get(parent)?.length ?? 0, (child) => {
+          button2(child, "定位定义", () => this.actions.open(parent));
+          this.trait(child, parent, seen);
+        }, false, "parent:" + identity2(parent));
+      }
+      for (const { bound, target, state } of matches) {
+        const text = bound.text + " · " + state;
+        if (target) button2(body, text + " · " + target.entry.ref.path, () => this.actions.open(target));
+        else heading4(body, text);
+      }
+    }, true);
+    this.members(host, n, true);
+    const impls = graph.impls.get(n) ?? [];
+    if (impls.length) this.actions.group(host, "已关联实现", impls.length, (body) => {
+      for (const impl of impls) this.implementation(body, impl);
+    }, true);
+    else heading4(host, "暂无实现");
+    this.notes(host, [n]);
+  }
   detail(host, page) {
     const idx = this.index;
     if ("file" in page) {
@@ -17842,10 +18759,21 @@ var FocusPages = class {
       return;
     }
     if ("type" in page) {
-      const types = idx.types.get(page.type) ?? [], methods = idx.methods.get(page.type) ?? [];
+      const types = idx.types.get(page.type) ?? [];
+      const primary = types[0];
+      const impls = types.filter((n) => n.entry.kind === "impl" || n.entry.kind === "class" && idx.rust.info(n)?.role === "impl" && idx.rust.declarations.has(n));
+      const methods = (idx.methods.get(page.type) ?? []).filter((m) => !impls.includes(idx.graph.catalog.ancestors(m)[0]));
       const name3 = idx.names.get(page.type);
       this.title(host, name3, types[0], methods[0]);
-      const saved = idx.links.get(page.type) ?? [];
+      if (primary && (primary.entry.kind === "trait" || idx.rust.info(primary)?.role === "trait")) {
+        this.trait(host, primary);
+        return;
+      }
+      if (impls.length) {
+        for (const n of types) if (n.entry.kind === "struct") this.sourceRow(host, n);
+        for (const impl of impls) this.implementation(host, impl);
+      }
+      const saved = (idx.links.get(page.type) ?? []).filter((link) => link.target.entry.kind !== "impl");
       if (saved.length) this.actions.group(host, "已保存的 Rust 关联", saved.length, (body) => {
         for (const { target, kind, manual } of saved) {
           const e = target.entry;
@@ -17864,7 +18792,7 @@ var FocusPages = class {
           if (multiple) row.querySelector(".co-k-body")?.createSpan({ cls: "co-k-context", text: location4(n) });
         }), true);
       }
-      const children2 = types.flatMap((n) => idx.children.get(n) ?? []).filter((n) => !idx.parents.has(n));
+      const children2 = types.filter((n) => !impls.includes(n)).flatMap((n) => idx.children.get(n) ?? []).filter((n) => !idx.parents.has(n));
       this.group(host, "字段", children2.filter((n) => nodeKind(n) === "field"), false, (n) => shortName(n).replace(/^.*\./, ""));
       const links = relationIndex([...types, ...children2], idx.graph.catalog);
       const related = /* @__PURE__ */ new Set();
@@ -17873,14 +18801,15 @@ var FocusPages = class {
       }
       this.group(host, "关联类型", [...related]);
       this.group(host, "其他成员", children2.filter((n) => nodeKind(n) !== "field"));
-      if (types.length > 1) this.actions.group(host, "其他定义位置", types.length - 1, (body) => {
-        for (const n of types.slice(1)) {
+      const others = types.slice(1).filter((n) => !impls.includes(n) && (!impls.length || n.entry.kind !== "struct"));
+      if (others.length) this.actions.group(host, "其他定义位置", others.length, (body) => {
+        for (const n of others) {
           const parts2 = idx.evidence.get(n)?.symbol.parts;
           const part = parts2?.find((p) => p.ref.url === n.entry.ref.url);
           button2(body, (part?.label ?? n.entry.title) + " · " + location4(n), () => this.actions.open(n));
         }
       }, false);
-      this.notes(host, types);
+      this.notes(host, types.filter((n) => !impls.includes(n)));
       return;
     }
     const fn2 = idx.byId.get(page.node);
@@ -17907,7 +18836,7 @@ var FocusPages = class {
     heading4(host, ref.path + (n ? " · L" + ref.start : "") + " · " + ref.sha.slice(0, 8));
   }
   notes(host, nodes) {
-    const notes2 = nodes.flatMap(({ entry: e }) => [e.note, accessDetail(e.detail), ...[...e.lineNotes].map(([l, t2]) => "L" + l + "  " + t2)]).filter(Boolean);
+    const notes2 = nodes.flatMap(({ entry: e }) => [e.note, scoped(e.kind) ? proseEditor(e.detail).prose : accessDetail(e.detail), ...[...e.lineNotes].map(([l, t2]) => "L" + l + "  " + t2)]).filter(Boolean);
     if (notes2.length) this.actions.group(host, "分析与批注", notes2.length, (body) => {
       for (const text of notes2) body.createDiv({ cls: "co-k-note", text });
     }, false);
@@ -18497,14 +19426,14 @@ var EntryService = class {
   show(node, trigger, menu = false) {
     new EntryPaths(this, node, trigger, menu).open();
   }
-  async visit(node, route, line2, valid3 = this.guard(), action2, target) {
+  async visit(node, route, line2, valid3 = this.guard(), action3, target) {
     const graph = await this.fresh();
     if (!valid3()) return;
     if (route) graph.verify(route);
     const fresh = graph.catalog.current(node);
     if (fresh.entry.kind !== node.entry.kind || fresh.entry.rustMethod !== node.entry.rustMethod || fresh.entry.unsafeMetadata) throw Error("节点角色或元数据已变化，请刷新。");
     const revision2 = this.revision;
-    await this.navigate({ node: fresh, route, line: line2, action: action2, target, valid: () => {
+    await this.navigate({ node: fresh, route, line: line2, action: action3, target, valid: () => {
       if (!valid3()) return false;
       if (revision2 !== this.revision) throw Error("笔记已变化，请重新选择。");
       return true;
@@ -18571,7 +19500,7 @@ var EntryPaths = class extends CodeOutlineModal {
     this.busy = false;
     this.generation = 0;
     this.active = () => this.live && this.valid();
-    this.go = (n, route, line2, action2, target) => void this.run(() => this.service.visit(n, route, line2, this.active, action2, target));
+    this.go = (n, route, line2, action3, target) => void this.run(() => this.service.visit(n, route, line2, this.active, action3, target));
     this.valid = service.guard();
   }
   onOpen() {
@@ -18716,9 +19645,9 @@ var EntryPaths = class extends CodeOutlineModal {
     });
     if (this.menu) return;
     const through = /* @__PURE__ */ new Set();
-    let search = g2.trace(node, g2.manual, through);
+    let search2 = g2.trace(node, g2.manual, through);
     const draw = () => {
-      const page = search.next();
+      const page = search2.next();
       results.empty();
       results.createDiv({ cls: "co-parent-help", text: "按当前版本已记录的调用关系推测" });
       for (const { root: root2, routes } of page.groups) {
@@ -18736,7 +19665,7 @@ var EntryPaths = class extends CodeOutlineModal {
         ), "mod-cta");
         if (g2.manual.has(root2) && g2.info(root2).up) button3(group2, "继续向上", () => {
           through.add(root2);
-          search = g2.trace(node, g2.manual, through);
+          search2 = g2.trace(node, g2.manual, through);
           draw();
         });
         for (const r of routes) {
@@ -18763,7 +19692,7 @@ var import_obsidian26 = require("obsidian");
 
 // src/flow-navigation.ts
 var import_obsidian24 = require("obsidian");
-var import_view2 = require("@codemirror/view");
+var import_view3 = require("@codemirror/view");
 async function openLocation(app, l) {
   const file2 = app.vault.getFileByPath(l.source);
   if (!file2) throw Error("笔记已移动，请重新检查。");
@@ -18778,7 +19707,7 @@ async function openLocation(app, l) {
   if (block?.conflict) throw Error(block.conflict);
   const link = block?.links.find((x) => x.id === id2);
   if (!block || !link || link.link !== l.link || filePath(view) !== l.source) throw Error("流程步骤已变化，请重新检查。");
-  const select = (anchor) => view.dispatch({ selection: { anchor }, effects: import_view2.EditorView.scrollIntoView(anchor, { y: "center" }) });
+  const select = (anchor) => view.dispatch({ selection: { anchor }, effects: import_view3.EditorView.scrollIntoView(anchor, { y: "center" }) });
   view.focus();
   if (!view.state.field(import_obsidian24.editorLivePreviewField, false)) return select(link.from);
   select(block.from);
@@ -18814,7 +19743,7 @@ function linkLocation(app, root2, l) {
 
 // src/note-links.ts
 var import_obsidian25 = require("obsidian");
-var import_commands2 = require("@codemirror/commands");
+var import_commands3 = require("@codemirror/commands");
 var GroupModal = class extends CodeOutlineModal {
   constructor(app, view, tree, entry) {
     super(app);
@@ -18857,7 +19786,7 @@ var GroupModal = class extends CodeOutlineModal {
         const next = new OutlineTree(view.state.changes(changes).apply(view.state.doc).toString());
         tree.verifyProtected(next);
         if (next.nodes.length !== tree.nodes.length || members3.some((e) => groupId(next.byId.get(e.id).entry) !== group2)) throw Error("分组校验失败");
-        view.dispatch({ changes, selection: { anchor: next.byId.get(entry.id).entry.from }, annotations: import_commands2.isolateHistory.of("full") });
+        view.dispatch({ changes, selection: { anchor: next.byId.get(entry.id).entry.from }, annotations: import_commands3.isolateHistory.of("full") });
         this.close();
       } catch (e) {
         new import_obsidian25.Notice(String(e));
@@ -18992,7 +19921,7 @@ function repairLink(host, index, source, original, l, done, definition2 = false)
     const next = new OutlineTree(original.slice(0, l.from) + insert + original.slice(l.to));
     new OutlineTree(original).verifyProtected(next);
     if (next.nodes.some((n) => n.entry.unsafeMetadata)) throw Error("大纲格式不安全，请手动修复。");
-    source.dispatch({ changes: { from: l.from, to: l.to, insert }, annotations: import_commands2.isolateHistory.of("full") });
+    source.dispatch({ changes: { from: l.from, to: l.to, insert }, annotations: import_commands3.isolateHistory.of("full") });
     done();
   }, "", definition2).open();
 }
@@ -19041,9 +19970,9 @@ var BrokenLinksModal = class extends CodeOutlineModal {
             const view = await editorForFile(this.host, f);
             const original = view.state.doc.toString();
             if (token !== this.token) return;
-            const latest = await this.index.refresh(view);
+            const latest2 = await this.index.refresh(view);
             if (token !== this.token) return;
-            const match = latest.links?.find((n) => n.source === l.source && n.from === l.from && n.link === l.link && n.alias === l.alias && n.kind === l.kind && n.error === l.error);
+            const match = latest2.links?.find((n) => n.source === l.source && n.from === l.from && n.link === l.link && n.alias === l.alias && n.kind === l.kind && n.error === l.error);
             if (!match || original !== view.state.doc.toString()) throw Error("引用已变化，请重新检查。");
             repairLink(this.host, this.index, view, original, match, () => {
               this.refresh();
@@ -19306,10 +20235,10 @@ function outlineOwners(nodes) {
   }
   return owners;
 }
-var iconButton = (host, icon, title, action2) => {
+var iconButton = (host, icon, title, action3) => {
   const b = host.createEl("button", { type: "button", cls: "clickable-icon", attr: { title, "aria-label": title } });
   (0, import_obsidian28.setIcon)(b, icon);
-  b.onclick = action2;
+  b.onclick = action3;
   return b;
 };
 var flowKey = (f) => JSON.stringify([f.path, f.id]);
@@ -19389,9 +20318,9 @@ var _KnowledgePanel = class _KnowledgePanel {
     root2.empty();
     root2.addClass("co-knowledge");
     const head = root2.createDiv({ cls: "co-k-head" });
-    const search = this.search = head.createEl("input", { type: "search", attr: { placeholder: "搜索节点、路径、注释…", "aria-label": "搜索源码知识库" } });
-    search.oninput = () => this.applyQuery();
-    search.onkeydown = (e) => this.keydown(e);
+    const search2 = this.search = head.createEl("input", { type: "search", attr: { placeholder: "搜索节点、路径、注释…", "aria-label": "搜索源码知识库" } });
+    search2.oninput = () => this.applyQuery();
+    search2.onkeydown = (e) => this.keydown(e);
     if (this.floating) iconButton(head, "x", "关闭浮动大纲", () => this.floating?.close());
     else {
       const toggle2 = iconButton(head, "panel-left-open", "浮动大纲", () => this.library.toggleFloating(root2, toggle2, this.library.current));
@@ -19452,7 +20381,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     this.message = root2.createDiv({ cls: "co-k-message", attr: { "aria-live": "polite" } });
     this.result = root2.createDiv({ cls: "co-k-results" });
     this.result.id = this.panelId;
-    search.setAttribute("aria-controls", this.panelId);
+    search2.setAttribute("aria-controls", this.panelId);
     this.library.panels.add(this);
     void this.reload();
   }
@@ -19868,11 +20797,12 @@ var _KnowledgePanel = class _KnowledgePanel {
   drawCompact(host, nodes) {
     const idx = this.focus;
     const browser = new FocusPages(idx, {
+      manage: this.library.manageRust,
       row: (body, n, captionOverride, viaCall) => this.node(body, n, { captionOverride, viaCall }),
       open: (n, edge, line2) => this.open(n, { edge, line: line2 }),
       enter: (page) => this.enter(page),
-      group: (parent, title, count, fill, open) => {
-        const key4 = (parent.dataset.group ?? this.scope) + "/" + JSON.stringify(title);
+      group: (parent, title, count, fill, open, branch2) => {
+        const key4 = (parent.dataset.group ?? this.scope) + "/" + JSON.stringify(branch2 ?? title);
         this.folder(parent, key4, title, "", count, open, (body) => {
           body.dataset.group = key4;
           fill(body);
@@ -20259,8 +21189,8 @@ var _KnowledgePanel = class _KnowledgePanel {
     const records = this.records.filter((r) => (!this.version || r.revision === this.version) && matchesWork(r.node.entry, this.status, r.node.linkError));
     const flows = (this.snapshot.flows || []).filter((f) => matchesFlow(f, terms));
     const base = (terms.length ? records.filter((r) => terms.every((term) => r.fields.some((f) => f.lower.includes(term)))) : records).map((r) => r.node);
-    const scoped = this.kind ? records.filter((r) => this.kindMatches(r.node)) : records;
-    const hits = this.query ? ranked(scoped, terms, this.favorites, this.library.recent, this.compact ? (n) => this.focus.priority(n) : void 0) : void 0;
+    const scoped2 = this.kind ? records.filter((r) => this.kindMatches(r.node)) : records;
+    const hits = this.query ? ranked(scoped2, terms, this.favorites, this.library.recent, this.compact ? (n) => this.focus.priority(n) : void 0) : void 0;
     this.hits = this.searching && hits ? hits : [];
     const searching = !!this.query || this.status !== "all";
     const filtered = searching || !!this.version || this.source && !!this.kind;
@@ -20268,7 +21198,7 @@ var _KnowledgePanel = class _KnowledgePanel {
     const matching = /* @__PURE__ */ new Map();
     const matches = new Set(base);
     const catalogue = /* @__PURE__ */ new Set();
-    if (!hits) for (const { node } of scoped) {
+    if (!hits) for (const { node } of scoped2) {
       catalogue.add(node);
       const owner = this.owners.get(node);
       if (owner && !searching && !this.kind && node !== target) continue;
@@ -20339,6 +21269,20 @@ var _KnowledgePanel = class _KnowledgePanel {
       if (!this.compact && !hits && !this.graph.targets.size && this.graph.functions.length && !this.graph.manual.size)
         this.message.append(" · 暂无已确认调用，点 ↑ 标记阅读入口或关联调用点。");
     }
+    if (this.source && (!this.compact || !this.page) && (!this.kind || this.kind === "trait") && this.library.editTrait) {
+      const traits = this.snapshot.traits?.filter((t2) => !t2.duplicate && matchesWork(t2, this.status) && terms.every((term) => [t2.title || unnamed, t2.note, t2.detail, t2.path, t2.id].join(" ").toLowerCase().includes(term)) && !t2.links.some((l) => {
+        const node = this.graph?.catalog.lookup(l.link, t2.path);
+        return l.role === "定义" && node?.entry.kind === "trait" && node.entry.ref.url === l.url && !node.entry.unsafeMetadata;
+      })) ?? [];
+      if (traits.length) this.folder(result, this.scope + "/traits", "待关联定义", "network", traits.length, true, (body) => {
+        for (const t2 of traits) body.createEl("button", {
+          type: "button",
+          cls: "co-k-node co-k-trait",
+          text: (t2.title || unnamed) + " · " + t2.path,
+          attr: { title: t2.path + "#^" + t2.id }
+        }).onclick = () => this.library.editTrait(t2);
+      });
+    }
     if (this.source && hits) {
       this.selected = anchor ? Math.max(0, hits.findIndex((hit) => hit.record.id === anchor)) : 0;
       this.nextPage = this.batch(result, hits, (hit, i) => {
@@ -20372,7 +21316,7 @@ var _KnowledgePanel = class _KnowledgePanel {
 _KnowledgePanel.count = 0;
 var KnowledgePanel = _KnowledgePanel;
 var KnowledgeLibrary = class {
-  constructor(app, index, open, favorites = new Favorites(app), navigate, compose, store, locateOutline) {
+  constructor(app, index, open, favorites = new Favorites(app), navigate, compose, store, locateOutline, manageRust, editTrait) {
     this.app = app;
     this.index = index;
     this.open = open;
@@ -20380,6 +21324,8 @@ var KnowledgeLibrary = class {
     this.compose = compose;
     this.store = store;
     this.locateOutline = locateOutline;
+    this.manageRust = manageRust;
+    this.editTrait = editTrait;
     // Retain session state per host, but only keep live listeners while visible.
     this.sessions = /* @__PURE__ */ new WeakMap();
     this.overlays = /* @__PURE__ */ new Map();
@@ -20614,7 +21560,7 @@ var KnowledgeLibrary = class {
       }
     }(leaf, this);
   }
-  async show(search = false) {
+  async show(search2 = false) {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(KNOWLEDGE_VIEW)[0];
     if (!leaf) {
@@ -20624,7 +21570,7 @@ var KnowledgeLibrary = class {
       leaf = side;
     }
     await workspace.revealLeaf(leaf);
-    if (search) leaf.view.focusSearch?.();
+    if (search2) leaf.view.focusSearch?.();
   }
 };
 
@@ -20957,7 +21903,7 @@ var LifeView = class extends CodeOutlineModal {
 
 // src/flow-edit.ts
 var import_obsidian31 = require("obsidian");
-var import_commands3 = require("@codemirror/commands");
+var import_commands4 = require("@codemirror/commands");
 var FlowDraft = class {
   constructor(text, block, catalog, path) {
     this.text = text;
@@ -21117,7 +22063,7 @@ var FlowEditModal = class extends CodeOutlineModal {
         throw Error("总结笔记已变化或不可编辑，请重新打开。");
       const changes = draft.change();
       if (doc.sliceString(changes.from, changes.to) !== changes.insert)
-        view.dispatch({ changes, annotations: import_commands3.isolateHistory.of("full") });
+        view.dispatch({ changes, annotations: import_commands4.isolateHistory.of("full") });
       this.close();
     } catch (e) {
       if (this.live) new import_obsidian31.Notice(e instanceof Error ? e.message : String(e));
@@ -21222,7 +22168,7 @@ var FlowEditModal = class extends CodeOutlineModal {
 
 // src/flow-citation-modal.ts
 var import_obsidian32 = require("obsidian");
-var import_commands4 = require("@codemirror/commands");
+var import_commands5 = require("@codemirror/commands");
 
 // src/flow-citation.ts
 function citationPath(app, file2, source) {
@@ -21273,7 +22219,7 @@ function citationSignature(parts2) {
 }
 
 // src/flow-citation-modal.ts
-var message2 = (e) => e instanceof Error ? e.message : String(e);
+var message3 = (e) => e instanceof Error ? e.message : String(e);
 var CitationModal = class extends CodeOutlineModal {
   constructor(app, load, save, original) {
     super(app);
@@ -21299,7 +22245,7 @@ var CitationModal = class extends CodeOutlineModal {
         return;
       }
       status.textContent = [catalog.warning, flows.length !== snapshot.flows?.length ? "已跳过 ID 冲突的流程。" : ""].filter(Boolean).join(" · ");
-      const search = root2.createEl("input", { type: "search", attr: { placeholder: "搜索流程、笔记或步骤", "aria-label": "搜索流程" } });
+      const search2 = root2.createEl("input", { type: "search", attr: { placeholder: "搜索流程、笔记或步骤", "aria-label": "搜索流程" } });
       const field = (host, name3) => {
         const label2 = host.createEl("label", { text: name3 });
         return label2.createEl("select", { attr: { "aria-label": name3 } });
@@ -21336,7 +22282,7 @@ var CitationModal = class extends CodeOutlineModal {
           if (parts2.some((p) => !p.node)) preview.createDiv({ cls: "is-error", text: "部分源码引用失效，请在原流程核对。" });
           choice2 = { flow: flow2, ref, signature: citationSignature(parts2) };
         } catch (e) {
-          preview.textContent = message2(e);
+          preview.textContent = message3(e);
         }
         confirm.disabled = busy || !choice2;
       };
@@ -21357,7 +22303,7 @@ var CitationModal = class extends CodeOutlineModal {
       };
       const corpus = flows.map((f) => [f.title, f.path, f.intro, ...f.steps.map((l) => [l.alias, l.node?.entry.title, l.step?.note].join(" "))].join(" ").toLowerCase());
       const filter = () => {
-        const terms = search.value.trim().toLowerCase().split(/\s+/);
+        const terms = search2.value.trim().toLowerCase().split(/\s+/);
         list.empty();
         flows.forEach((f, i) => {
           if (terms.every((t2) => corpus[i].includes(t2))) list.createEl("option", {
@@ -21367,7 +22313,7 @@ var CitationModal = class extends CodeOutlineModal {
         });
         populate();
       };
-      search.oninput = filter;
+      search2.oninput = filter;
       list.onchange = populate;
       mode.onchange = first.onchange = last.onchange = update;
       filter();
@@ -21389,17 +22335,17 @@ var CitationModal = class extends CodeOutlineModal {
           if (this.live) this.close();
         } catch (e) {
           if (this.live) {
-            status.textContent = message2(e);
-            new import_obsidian32.Notice(message2(e));
+            status.textContent = message3(e);
+            new import_obsidian32.Notice(message3(e));
           }
         } finally {
           busy = false;
           confirm.disabled = !choice2;
         }
       };
-      search.focus();
+      search2.focus();
     } catch (e) {
-      if (this.live) status.textContent = message2(e);
+      if (this.live) status.textContent = message3(e);
     }
   }
   onClose() {
@@ -21438,7 +22384,7 @@ function insertFlowCitation(app, index, view, replace2) {
     view.dispatch({
       changes: { from, to, insert },
       selection: { anchor: from + insert.length },
-      annotations: import_commands4.isolateHistory.of("full"),
+      annotations: import_commands5.isolateHistory.of("full"),
       scrollIntoView: true
     });
   }, original).open();
@@ -21447,10 +22393,10 @@ function insertFlowCitation(app, index, view, replace2) {
 // src/reference-view.ts
 var import_obsidian35 = require("obsidian");
 var import_state4 = require("@codemirror/state");
-var import_view3 = require("@codemirror/view");
+var import_view4 = require("@codemirror/view");
 
 // src/flow-context.ts
-var import_commands5 = require("@codemirror/commands");
+var import_commands6 = require("@codemirror/commands");
 var import_obsidian33 = require("obsidian");
 var FlowContextModal = class extends CodeOutlineModal {
   constructor(host, view, block, index, title, vault, catalog) {
@@ -21526,7 +22472,7 @@ var FlowContextModal = class extends CodeOutlineModal {
               throw Error("来源已变化或访问不唯一，请重新核对。");
           }
           const changes = flowContextChange(doc.toString(), block, index, input.value, changed2 ? records : void 0);
-          view.dispatch({ changes, annotations: import_commands5.isolateHistory.of("full") });
+          view.dispatch({ changes, annotations: import_commands6.isolateHistory.of("full") });
         }
         this.close();
       } catch (e) {
@@ -21554,7 +22500,7 @@ var FlowContextModal = class extends CodeOutlineModal {
 var import_obsidian34 = require("obsidian");
 
 // src/flow-output.ts
-var import_commands6 = require("@codemirror/commands");
+var import_commands7 = require("@codemirror/commands");
 var FlowOutput = class {
   constructor(app, repo) {
     this.app = app;
@@ -21636,7 +22582,7 @@ async function appendToNote(app, index, path, before, id2, steps2, output, live)
     const cm = views[0].editor.cm;
     if (!live() || views.length !== 1 || !cm?.dom.isConnected || cm.state.readOnly || filePath(cm) !== path || cm.state.doc.toString() !== before)
       throw Error("目标窗口有变化或不唯一，请重新预览。");
-    cm.dispatch({ changes: { from, insert }, annotations: import_commands6.isolateHistory.of("full") });
+    cm.dispatch({ changes: { from, insert }, annotations: import_commands7.isolateHistory.of("full") });
   } else await app.vault.process(file2, (raw) => {
     if (!live() || file2.path !== path || raw !== before || editors().length) throw Error("笔记已变化，请重新预览。");
     return next;
@@ -21693,15 +22639,15 @@ var ExcerptModal = class extends CodeOutlineModal {
     this.contentEl.empty();
     this.done();
   }
-  confirm(message5, action2, run) {
+  confirm(message6, action3, run) {
     const root2 = this.contentEl;
     root2.querySelector(".co-basket-confirm")?.remove();
     const panel = root2.createDiv("co-basket-confirm");
-    panel.createDiv({ text: message5 });
+    panel.createDiv({ text: message6 });
     const buttons = panel.createDiv("co-ref-actions");
     const cancel = buttons.createEl("button", { text: "取消" });
     cancel.onclick = () => panel.remove();
-    buttons.createEl("button", { text: action2 }).onclick = run;
+    buttons.createEl("button", { text: action3 }).onclick = run;
     cancel.focus();
     return panel;
   }
@@ -21718,9 +22664,9 @@ var ExcerptModal = class extends CodeOutlineModal {
       const panel = this.confirm("第 " + (i + 1) + " 步，从 " + describe2(original) + " 改为 " + describe2(candidate) + (drop ? "。原调用上下文不再适用，将改为直接选择。" : "。"), "确认替换", () => {
         if (!valid3()) return;
         this.busy = true;
-        void this.load().then((latest) => {
+        void this.load().then((latest2) => {
           if (!this.live || session.revision !== revision2 || !this.contentEl.contains(panel)) return;
-          const checked = session.replacement(i, node, latest);
+          const checked = session.replacement(i, node, latest2);
           if (JSON.stringify(checked) !== JSON.stringify(candidate)) throw Error("来源已变化，请重新选择。");
           session.replace(i, checked);
         }).catch((e) => new import_obsidian34.Notice(String(e))).finally(() => {
@@ -21905,10 +22851,10 @@ var ExcerptModal = class extends CodeOutlineModal {
     list.scrollTop = scroll;
     if (options2) options2.focus = void 0;
     if (this.focusStep) {
-      const { index, action: action2 } = this.focusStep;
+      const { index, action: action3 } = this.focusStep;
       this.focusStep = void 0;
       const selected = list.children[index];
-      const button6 = selected?.querySelector('button[aria-label^="' + action2 + '"]:enabled') ?? selected?.querySelector("button:enabled");
+      const button6 = selected?.querySelector('button[aria-label^="' + action3 + '"]:enabled') ?? selected?.querySelector("button:enabled");
       button6?.focus({ preventScroll: true });
       button6?.scrollIntoView?.({ block: "nearest" });
     }
@@ -22098,11 +23044,11 @@ async function previewReferences(app, path, links, load, notes2 = []) {
 }
 
 // src/reference-view.ts
-function button4(el, text, action2, cls = "") {
+function button4(el, text, action3, cls = "") {
   const b = el.createEl("button", { cls, type: "button", text });
   b.onclick = (event) => {
     event.stopPropagation();
-    action2();
+    action3();
   };
   return b;
 }
@@ -22110,7 +23056,7 @@ function cleanup(m) {
   for (const dispose of m.disposers) dispose();
   m.disposers.clear();
 }
-var ReferenceWidget = class extends import_view3.WidgetType {
+var ReferenceWidget = class extends import_view4.WidgetType {
   constructor(service, path, block, raw) {
     super();
     this.service = service;
@@ -22149,23 +23095,23 @@ var ReferenceView = class {
     const cache = /* @__PURE__ */ new WeakMap();
     const render = (state) => {
       const path = state.field(import_obsidian35.editorInfoField, false)?.file?.path;
-      if (!path || !state.field(import_obsidian35.editorLivePreviewField, false)) return import_view3.Decoration.none;
+      if (!path || !state.field(import_obsidian35.editorLivePreviewField, false)) return import_view4.Decoration.none;
       let blocks = cache.get(state.doc);
       if (!blocks) {
         blocks = parseReferences(state.doc.toString());
         cache.set(state.doc, blocks);
       }
-      return import_view3.Decoration.set(blocks.flatMap((block) => {
+      return import_view4.Decoration.set(blocks.flatMap((block) => {
         const { from, to } = block;
         if (state.selection.ranges.some((r) => r.to > from && r.from < to)) return [];
         const widget = new ReferenceWidget(this, path, block, state.sliceDoc(from, to));
-        return [import_view3.Decoration.replace({ block: block.kind !== "inline", widget }).range(from, to)];
+        return [import_view4.Decoration.replace({ block: block.kind !== "inline", widget }).range(from, to)];
       }));
     };
     return import_state4.StateField.define({
       create: render,
       update: (value, tr2) => tr2.docChanged || tr2.selection || tr2.state.field(import_obsidian35.editorInfoField, false)?.file?.path !== tr2.startState.field(import_obsidian35.editorInfoField, false)?.file?.path || tr2.state.field(import_obsidian35.editorLivePreviewField, false) !== tr2.startState.field(import_obsidian35.editorLivePreviewField, false) ? render(tr2.state) : value,
-      provide: (f) => import_view3.EditorView.decorations.from(f)
+      provide: (f) => import_view4.EditorView.decorations.from(f)
     });
   }
   // Obsidian may split the two HTML comments from the paragraph. Match the link
@@ -23634,7 +24580,7 @@ var ShareModal = class extends CodeOutlineModal {
 
 // src/transfer-service.ts
 var import_state5 = require("@codemirror/state");
-var import_commands7 = require("@codemirror/commands");
+var import_commands8 = require("@codemirror/commands");
 var TransferService = class {
   constructor(app) {
     this.app = app;
@@ -23708,7 +24654,7 @@ var TransferService = class {
         if (editor2.state.readOnly || editor2.state.doc.toString() !== edit.before) throw Error("编辑窗口不可写或已变化：" + edit.path);
         const changes = editor2.state.changes(edit.changes);
         if (changes.apply(editor2.state.doc).toString() !== edit.after) throw Error("无法验证编辑结果：" + edit.path);
-        editor2.dispatch({ changes, annotations: [import_state5.Transaction.userEvent.of("input.outline.transfer"), import_state5.Transaction.addToHistory.of(false), import_commands7.isolateHistory.of("full")] });
+        editor2.dispatch({ changes, annotations: [import_state5.Transaction.userEvent.of("input.outline.transfer"), import_state5.Transaction.addToHistory.of(false), import_commands8.isolateHistory.of("full")] });
         await view.save();
       } else {
         await this.app.vault.process(file2, (text) => {
@@ -23746,8 +24692,8 @@ var TransferService = class {
       const expected = new Map(preview);
       const guarded = { read: io.read, write: async (edit) => {
         if (plan.choice.mode === "move" && edit.path === plan.choice.source && edit.before === plan.sourceGuard.before && edit.after !== edit.before) {
-          const latest = await this.snapshot(source);
-          if (!equal2(latest, expected)) throw Error("写入过程中笔记库发生变化，已阻止删除源子树。");
+          const latest2 = await this.snapshot(source);
+          if (!equal2(latest2, expected)) throw Error("写入过程中笔记库发生变化，已阻止删除源子树。");
         }
         if (guard2.destinations.has(edit.path) && edit.after === preview.get(edit.path))
           await this.checkRecovery(guard2, plan.edits, source);
@@ -23791,9 +24737,9 @@ var TransferService = class {
 };
 
 // src/plugin/outline-writes.ts
-var import_commands8 = require("@codemirror/commands");
+var import_commands9 = require("@codemirror/commands");
 var import_state6 = require("@codemirror/state");
-var import_view4 = require("@codemirror/view");
+var import_view5 = require("@codemirror/view");
 var import_obsidian39 = require("obsidian");
 function freshId(used) {
   let id2;
@@ -23846,8 +24792,8 @@ function createOutlineWrites(ctx) {
       for (let parent = focus?.parent; parent; parent = parent.parent) ancestors.push(parent.entry.id);
       view.dispatch({
         changes: edits,
-        effects: focus && !keepPosition && ctx.reader?.view !== view ? [revealParents.of([id2, ...ancestors]), import_view4.EditorView.scrollIntoView(focus.entry.from, { y: "nearest" })] : [],
-        annotations: [import_state6.Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), import_commands8.isolateHistory.of("full")]
+        effects: focus && !keepPosition && ctx.reader?.view !== view ? [revealParents.of([id2, ...ancestors]), import_view5.EditorView.scrollIntoView(focus.entry.from, { y: "nearest" })] : [],
+        annotations: [import_state6.Transaction.userEvent.of(deleting ? "delete.outline" : "input.outline"), import_commands9.isolateHistory.of("full")]
       });
       return true;
     } catch (err) {
@@ -24091,7 +25037,7 @@ var PromoteFieldModal = class extends CodeOutlineModal {
 };
 
 // src/rust-member-modal.ts
-var message3 = (error) => error instanceof Error ? error.message : String(error);
+var message4 = (error) => error instanceof Error ? error.message : String(error);
 var RustMembersModal = class extends CodeOutlineModal {
   constructor(ctx, view, source, initial) {
     super(ctx.app);
@@ -24108,6 +25054,11 @@ var RustMembersModal = class extends CodeOutlineModal {
     this.contentEl.empty();
   }
   onOpen() {
+    if (this.source.entry.kind === "trait" || this.source.entry.kind === "impl") {
+      this.close();
+      new HierarchyModal(this.ctx, this.source).open();
+      return;
+    }
     this.live = true;
     this.contentEl.addClass("co-modal", "co-rust-members");
     this.contentEl.createEl("h2", { text: "Rust 成员与归属 · " + this.source.entry.title });
@@ -24122,15 +25073,15 @@ var RustMembersModal = class extends CodeOutlineModal {
     try {
       await fn2();
     } catch (err) {
-      if (this.live) this.status.textContent = message3(err);
+      if (this.live) this.status.textContent = message4(err);
     } finally {
       this.busy = false;
       this.contentEl.inert = false;
     }
   }
-  button(el, text, action2, cls = "") {
+  button(el, text, action3, cls = "") {
     const b = el.createEl("button", { type: "button", text, cls });
-    b.onclick = () => this.run(action2);
+    b.onclick = () => this.run(action3);
     return b;
   }
   async snapshot(target) {
@@ -24177,7 +25128,7 @@ var RustMembersModal = class extends CodeOutlineModal {
     const edges = rustEdges(nodes, catalog);
     const own = edges.filter((r) => r.source === source);
     const linked = new Set(edges.flatMap((r) => !r.target || r.error ? [] : r.source === source ? [nodeKey(r.target)] : r.target === source && [r.source.entry.kind, e.kind].includes("function") ? [nodeKey(r.source)] : []));
-    const allowed = (n) => n !== source && !n.shared && !n.duplicateId && !n.entry.unsafeMetadata && rustNode(n.entry) && (!reverse2 || rustType(n.entry)) && n.entry.ref.sha === e.ref.sha && n.entry.ref.repo.toLowerCase() === e.ref.repo.toLowerCase();
+    const allowed = (n) => n !== source && !n.shared && !n.duplicateId && !n.entry.unsafeMetadata && rustNode(n.entry) && n.entry.kind !== "trait" && n.entry.kind !== "impl" && (!reverse2 || rustType(n.entry)) && n.entry.ref.sha === e.ref.sha && n.entry.ref.repo.toLowerCase() === e.ref.repo.toLowerCase();
     const candidates = nodes.filter(allowed);
     const tools = root2.createDiv("co-rust-tools");
     const query = tools.createEl("input", { type: "text", cls: "co-rust-query", attr: {
@@ -24186,7 +25137,7 @@ var RustMembersModal = class extends CodeOutlineModal {
     } });
     const kind = tools.createEl("select", { attr: { "aria-label": "关系类型" } });
     kind.createEl("option", { text: "自动识别关系" }).value = "";
-    for (const k of rustKinds) if (k !== "Rust所属类型") kind.createEl("option", { text: k }).value = k;
+    for (const k of rustKinds) if (k !== "Rust所属类型" && k !== "Rust父Trait" && k !== "Rust实现所属类型") kind.createEl("option", { text: k }).value = k;
     kind.hidden = reverse2;
     const selected = () => kind.value || void 0;
     const list = root2.createDiv("co-rust-candidates"), review = root2.createDiv("co-rust-review");
@@ -24220,7 +25171,7 @@ var RustMembersModal = class extends CodeOutlineModal {
         "co-rust-save mod-cta"
       );
     };
-    const search = () => {
+    const search2 = () => {
       list.empty();
       const term = query.value.trim().toLowerCase(), ref = parseRef(query.value.trim());
       const matches = candidates.filter((n) => ref ? n.entry.ref.url === ref.url : term.startsWith("[[") ? catalog.lookup(query.value.trim().slice(2, -2).split("|")[0], source.path) === n : describe(n).toLowerCase().includes(term));
@@ -24229,7 +25180,7 @@ var RustMembersModal = class extends CodeOutlineModal {
     };
     query.oninput = kind.onchange = () => {
       review.empty();
-      search();
+      search2();
     };
     const range = async (ref) => {
       review.empty();
@@ -24380,7 +25331,7 @@ var RustMembersModal = class extends CodeOutlineModal {
       }, "co-rust-other");
     }
     reset();
-    search();
+    search2();
     if (recheck || own.length || edges.some((r) => r.target === source)) await audit();
     if (recheck) show("已检查保存的链接和直属成员。");
     else if (this.initial) await range(this.initial);
@@ -24674,7 +25625,7 @@ var NodeDraft = class {
   }
   typeChoices(id2) {
     const n = this.node(id2), e = n.entry;
-    if (!this.editable(id2) || this.disabled(n) || this.before.byId.has(id2) || this.seed.restricted || id2 === this.seed.root || n.parent?.entry.kind === "class" || e.rustMethod || declaration(e) || e.target || e.unknownMetadata.some((m) => m !== "<!-- co-group " + groupId(e) + " -->" && m !== "<!-- co-inbox pending -->") || this.state.ops.some((op) => op.type === "kind" && op.wrapper === id2)) return [];
+    if (!this.editable(id2) || this.disabled(n) || this.before.byId.has(id2) || this.seed.restricted || id2 === this.seed.root || ["class", "trait", "impl"].includes(n.parent?.entry.kind ?? "") || e.rustMethod || declaration(e) || e.target || e.unknownMetadata.some((m) => m !== "<!-- co-group " + groupId(e) + " -->" && m !== "<!-- co-inbox pending -->") || this.state.ops.some((op) => op.type === "kind" && op.wrapper === id2)) return [];
     if (pending(e)) return fragments;
     if (n.parent) return this.wrapped(n) ? [...fragments, "function"] : fragments;
     return e.kind === "function" ? ["function", ...fragments] : [];
@@ -24771,7 +25722,7 @@ var NodeDraft = class {
       if (!move.cross && parent !== n.parent) throw Error("跨层级请按住 Shift。");
     }
     if (parent !== n.parent) {
-      if (n.parent?.entry.kind === "class" || declaration(n.entry) || !parent) throw Error("请保留原定义或声明归属。");
+      if (["class", "trait", "impl"].includes(n.parent?.entry.kind ?? "") || declaration(n.entry) || !parent) throw Error("请保留原定义或声明归属。");
       if (this.disabled(parent) && !this.before.byId.has(parent.entry.id)) throw Error("请先启用目标父节点。");
       if (!contains(parent.entry.ref, n.entry.ref)) throw Error("父节点必须包含选区，且文件和提交相同。");
       verifyPlacement(n.entry, parent, { original: n });
@@ -24967,7 +25918,7 @@ var NodeDraft = class {
     if (next.nodes.length !== expected.length) throw Error("写入会改变其他节点，请检查缩进。");
     expected.forEach((e, i) => {
       const n = next.nodes[i], a4 = n.entry;
-      if (a4.id !== e.id || parentId(n) !== parentId(this.node(e.id)) || a4.title !== e.title || rangeKey(a4.ref) !== rangeKey(e.ref) || a4.kind !== e.kind || a4.target !== e.target || a4.status !== e.status || a4.rustMethod !== e.rustMethod || a4.note !== e.note || a4.style.color !== e.style.color || a4.style.icon !== e.style.icon || a4.detail !== e.detail || !sameNotes(a4.lineNotes, e.lineNotes) || a4.fieldType !== e.fieldType || a4.fieldGroup !== e.fieldGroup || a4.unsafeMetadata !== e.unsafeMetadata || JSON.stringify(a4.unknownMetadata) !== JSON.stringify(e.unknownMetadata)) throw Error("无法完整保留节点 · " + e.title + " " + label(e.ref));
+      if (a4.id !== e.id || parentId(n) !== parentId(this.node(e.id)) || a4.title !== e.title || rangeKey(a4.ref) !== rangeKey(e.ref) || a4.kind !== e.kind || a4.target !== e.target || a4.status !== e.status || JSON.stringify(a4.rustInfo) !== JSON.stringify(e.rustInfo) || a4.rustMethod !== e.rustMethod || a4.note !== e.note || a4.style.color !== e.style.color || a4.style.icon !== e.style.icon || a4.detail !== e.detail || !sameNotes(a4.lineNotes, e.lineNotes) || a4.fieldType !== e.fieldType || a4.fieldGroup !== e.fieldGroup || a4.unsafeMetadata !== e.unsafeMetadata || JSON.stringify(a4.unknownMetadata) !== JSON.stringify(e.unknownMetadata)) throw Error("无法完整保留节点 · " + e.title + " " + label(e.ref));
     });
     const manual = [...s.tree.manual].filter((id2) => !this.seed.manual?.has(id2) && next.byId.has(id2));
     const { path, before, exists } = this.seed;
@@ -25616,7 +26567,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
       select.disabled = true;
       hint = kind === "function" && choices2.length ? "切换为片段时，保留此函数作为父节点。" : "当前节点位于顶层。";
     } else {
-      const search = box.createEl("input", { type: "search", cls: "co-parent-search", attr: { "aria-label": "搜索父节点", placeholder: "搜索父节点或行号" } });
+      const search2 = box.createEl("input", { type: "search", cls: "co-parent-search", attr: { "aria-label": "搜索父节点", placeholder: "搜索父节点或行号" } });
       const fill = () => {
         select.empty();
         for (const p of d.rows) {
@@ -25630,15 +26581,15 @@ var DraftWorkbench = class extends CodeOutlineModal {
           const names = [];
           for (let a4 = p; a4; a4 = a4.parent) names.unshift(d.value(a4.entry.id).title);
           const text = names.join(" › ") + " · " + label(p.entry.ref);
-          if (p !== n.parent && !text.toLowerCase().includes(search.value.toLowerCase())) continue;
+          if (p !== n.parent && !text.toLowerCase().includes(search2.value.toLowerCase())) continue;
           select.createEl("option", { text }).value = target;
         }
         select.value = n.parent.entry.id;
         select.disabled = select.options.length <= 1;
       };
-      search.oninput = fill;
+      search2.oninput = fill;
       fill();
-      search.hidden = select.options.length < 3;
+      search2.hidden = select.options.length < 3;
       if (select.disabled) hint = n.parent.entry.kind === "class" ? "Rust 成员须保留所属 Class。" : "当前只有一个符合源码范围和归属的父节点。";
       select.onchange = () => {
         const target = select.value;
@@ -25770,7 +26721,7 @@ function splitForm(root2, { tree, save }, close, fixedId) {
     const source = item.ref.path + " " + label(item.ref) + " · " + item.ref.sha.slice(0, 8);
     return { node, group: group2, source, path: item.path, issue: tree.splitOutlineIssue(node) };
   });
-  const search = fixedId ? void 0 : form.createEl("label", { text: "搜索当前笔记" }).createEl("input", { type: "search", cls: "co-split-search" });
+  const search2 = fixedId ? void 0 : form.createEl("label", { text: "搜索当前笔记" }).createEl("input", { type: "search", cls: "co-split-search" });
   const select = fixedId ? void 0 : form.createEl("label", { text: "选择根节点" }).createEl("select", { cls: "co-split-select" });
   const location4 = form.createDiv({ cls: "co-parent-path" });
   const title = form.createEl("label", { text: "大纲标题" }).createEl("input", { type: "text", cls: "co-outline-input" });
@@ -25792,13 +26743,13 @@ function splitForm(root2, { tree, save }, close, fixedId) {
     const children = node.count ? "及其下的 " + node.count + " 个节点" : "";
     summary.textContent = issue || "将「" + node.entry.title + "」" + children + "移出「" + group2 + "」，在该大纲下方新建独立大纲。原有批注和块引用会保留。";
   };
-  if (search && select) {
-    search.placeholder = "节点标题、大纲标题、源码路径或块 ID";
-    search.onkeydown = (event) => {
+  if (search2 && select) {
+    search2.placeholder = "节点标题、大纲标题、源码路径或块 ID";
+    search2.onkeydown = (event) => {
       if (event.key === "Enter") event.preventDefault();
     };
     const filter = () => {
-      const query = search.value.trim().toLowerCase();
+      const query = search2.value.trim().toLowerCase();
       const matches = choices2.filter((c) => [c.node.entry.title, c.group, c.source, c.node.entry.id].join(" ").toLowerCase().includes(query));
       select.empty();
       select.createEl("option", { text: matches.length ? "请选择现有节点" : "没有匹配的节点" }).value = "";
@@ -25813,7 +26764,7 @@ function splitForm(root2, { tree, save }, close, fixedId) {
       update();
       if (only?.issue) summary.textContent = only.issue;
     };
-    search.oninput = filter;
+    search2.oninput = filter;
     select.onchange = update;
     filter();
   } else update();
@@ -25822,7 +26773,7 @@ function splitForm(root2, { tree, save }, close, fixedId) {
     const choice2 = selected();
     if (choice2 && !choice2.issue && save(choice2.node.entry.id, title.value.trim())) close();
   };
-  return { form, focus: () => (search || title).focus() };
+  return { form, focus: () => (search2 || title).focus() };
 }
 function outlineSourcePicker(root2, create, context2, close) {
   const modes = root2.createDiv({ cls: "co-outline-modes" });
@@ -25874,10 +26825,10 @@ function classRanges(host, apply) {
     bar.createEl("strong", { text: "源码范围 · " + parts2.length + " 段" });
     const rows = panel.createDiv("co-class-range-rows");
     const editor2 = panel.createDiv("co-class-range-edit");
-    const message5 = panel.createDiv({ cls: "co-parent-help", attr: { role: "alert" } });
-    const button6 = (row, text, action2, cls) => {
+    const message6 = panel.createDiv({ cls: "co-parent-help", attr: { role: "alert" } });
+    const button6 = (row, text, action3, cls) => {
       const b = row.createEl("button", { type: "button", text, cls });
-      b.onclick = action2;
+      b.onclick = action3;
       return b;
     };
     const accept = (next) => {
@@ -25889,7 +26840,7 @@ function classRanges(host, apply) {
     };
     const edit = (index) => {
       editor2.empty();
-      message5.textContent = "";
+      message6.textContent = "";
       const part = parts2[index];
       editor2.createSpan({ text: part ? "第 " + (index + 1) + " 段" : "新范围" });
       const input = pending2 = editor2.createEl("input", { type: "text", attr: { "aria-label": part ? "修改第 " + (index + 1) + " 段" : "新范围", placeholder: "如 42-58, 76-92" } });
@@ -25901,14 +26852,14 @@ function classRanges(host, apply) {
           next.splice(index, part ? 1 : 0, ...selected);
           accept(classRange(ref, next));
         } catch (e) {
-          message5.textContent = e instanceof Error ? e.message : String(e);
+          message6.textContent = e instanceof Error ? e.message : String(e);
           input.focus();
         }
       };
       const cancel = () => {
         pending2 = void 0;
         editor2.empty();
-        message5.textContent = "";
+        message6.textContent = "";
       };
       button6(editor2, part ? "应用修改" : "添加", submit, "co-class-range-apply");
       button6(editor2, "取消", cancel, "co-class-range-cancel");
@@ -25976,13 +26927,13 @@ function copyPart(host, ref, text) {
 function otherFiles(host, store, group2, live) {
   const ref = group2.ref, prefix3 = modulePath(ref.path)?.split("::")[0];
   if (!prefix3 || !group2.name.startsWith(prefix3 + "::")) return;
-  const search = host.createEl("button", { type: "button", text: "查找其他文件的实现" });
+  const search2 = host.createEl("button", { type: "button", text: "查找其他文件的实现" });
   const status = host.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
   const results = host.createDiv("co-class-results");
   let plan;
-  search.onclick = async () => {
-    if (search.disabled || !live()) return;
-    search.disabled = true;
+  search2.onclick = async () => {
+    if (search2.disabled || !live()) return;
+    search2.disabled = true;
     status.textContent = "正在查找 " + group2.name + " · " + ref.sha.slice(0, 8);
     try {
       plan ?? (plan = await rustClassPlan(store, ref, group2.name));
@@ -25993,8 +26944,8 @@ function otherFiles(host, store, group2, live) {
       });
       if (!live()) return;
       status.textContent = progress() + " · 找到 " + batch.results.length + " 段" + (batch.failed ? " · " + batch.failed + " 个文件读取失败" : "") + "。" + batch.warning;
-      search.hidden = batch.done >= batch.total;
-      search.textContent = "继续查找";
+      search2.hidden = batch.done >= batch.total;
+      search2.textContent = "继续查找";
       results.empty();
       for (const hit of batch.results.sort((a4, b) => a4.ref.path.localeCompare(b.ref.path) || a4.ref.start - b.ref.start)) {
         const row = results.createDiv();
@@ -26006,7 +26957,7 @@ function otherFiles(host, store, group2, live) {
     } catch (e) {
       if (live()) status.textContent = e instanceof Error ? e.message : String(e);
     } finally {
-      search.disabled = false;
+      search2.disabled = false;
     }
   };
 }
@@ -26022,14 +26973,15 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
   const split = toggle2.createEl("input", { type: "checkbox", cls: "co-class-split" });
   split.checked = existingTitle === void 0;
   toggle2.createSpan({ text: "自动拆分为子节点" });
-  const picker = panel.createEl("select", { cls: "co-class-picker", attr: { "aria-label": "要拆分的 Rust 类型" } });
+  const picker2 = panel.createEl("select", { cls: "co-class-picker", attr: { "aria-label": "要拆分的 Rust 类型" } });
   const hint = panel.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
   const related = panel.createDiv("co-class-related");
   const list = panel.createDiv("co-class-members");
-  const search = panel.createDiv("co-class-related");
+  const search2 = panel.createDiv("co-class-related");
   let groups = [], all = [], selection2 = null, current = "", loaded = false;
   let preferred, locked, conflict2 = "";
-  const selected = () => groups[picker.selectedIndex];
+  let role2;
+  const selected = () => groups[picker2.selectedIndex];
   const saved = /* @__PURE__ */ new Map();
   for (const e of descendants2) {
     const prior = saved.get(e.ref.url) ?? [];
@@ -26040,17 +26992,17 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
   const unchecked = /* @__PURE__ */ new Set();
   const choices2 = /* @__PURE__ */ new Map();
   const show = () => {
-    picker.hidden = groups.length < 2;
+    picker2.hidden = groups.length < 2;
     list.hidden = !split.checked;
     choices2.clear();
     list.empty();
     related.empty();
-    search.empty();
+    search2.empty();
     const group2 = selected();
     const owner = all.find((g2) => g2.name === (group2?.name ?? locked));
-    ranges.render(selection2, owner);
-    if (group2) {
-      const host = search.createDiv();
+    ranges.render(role2 ? null : selection2, owner);
+    if (group2 && !role2) {
+      const host = search2.createDiv();
       otherFiles(host, store, group2, () => host.isConnected && !panel.hidden && selected() === group2);
     }
     if (!split.checked) {
@@ -26078,7 +27030,7 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
       if (related.childElementCount) hint.textContent = "未识别到完整选区。可扩展到下列声明或实现，再勾选需要的成员。";
       return;
     }
-    if (owner && owner.parts.some((p) => !contains(selection2, p.ref))) {
+    if (!role2 && owner && owner.parts.some((p) => !contains(selection2, p.ref))) {
       const rest = owner.parts.filter((p) => !contains(selection2, p.ref));
       if (!selection2?.ranges) offer(owner, owner.ref, "扩展到同文件全部定义和实现");
       const details = related.createEl("details");
@@ -26104,18 +27056,22 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
       if (member2.fields?.length) name3.createEl("small", { text: member2.fields.map((f) => f.field + " " + label(f.ref)).join("、") });
       row.createEl("small", { text: label(member2.ref) });
     }
-    hint.textContent = "按源码顺序添加勾选项。已记录的声明和方法会跳过。";
+    hint.textContent = role2 && !choices2.size ? "此段没有可拆分的成员，可直接保存。" : "按源码顺序添加勾选项。已记录的声明和方法会跳过。";
   };
   split.onchange = show;
-  picker.onchange = () => {
+  picker2.onchange = () => {
     show();
     refresh();
   };
-  const update = (enabled, ref, lines) => {
+  const update = (enabled, ref, lines, nextRole) => {
+    if (role2 !== nextRole) {
+      current = "";
+      role2 = nextRole;
+    }
     panel.hidden = !enabled;
     if (!enabled) return;
     const url = ref ? rangeKey(ref) : "";
-    if (current === url && loaded === !!lines && picker.options.length) return;
+    if (current === url && loaded === !!lines && picker2.options.length) return;
     current = url;
     loaded = !!lines;
     selection2 = ref;
@@ -26124,7 +27080,7 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
     if (ref) for (const owner of all) {
       const parts2 = owner.parts.filter((p) => contains(ref, p.ref));
       const members3 = parts2.flatMap((p) => p.members);
-      if (members3.length) groups.push({ ...owner, parts: parts2, members: members3 });
+      if (role2 ? parts2.length === 1 && parts2[0].role === role2 && parts2[0].ref.url === ref.url : members3.length) groups.push({ ...owner, parts: parts2, members: members3 });
     }
     groups.sort((a4, b) => a4.parts[0].ref.start - b.parts[0].ref.start);
     conflict2 = "";
@@ -26143,12 +27099,12 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
       groups = groups.filter((g2) => g2.name === locked);
       if (!groups.length) conflict2 = "无法核对原 Class 的唯一归属。请保留原范围，在「Rust 成员与归属」中检查。";
     }
-    picker.empty();
+    picker2.empty();
     const target = preferred?.url === url ? preferred.name : existingTitle;
     if (loaded) preferred = void 0;
     const prior = target && groups.filter((g2) => legacyRustName(target, g2.name, g2.ref.path));
     for (const group2 of groups) {
-      const option2 = picker.createEl("option", { text: group2.name + " · " + label(group2.members[0].ref) });
+      const option2 = picker2.createEl("option", { text: group2.name + " · " + label(group2.parts[0].ref) });
       if (group2.name === target || prior && prior.length === 1 && group2 === prior[0]) option2.selected = true;
     }
     show();
@@ -26170,10 +27126,11 @@ function classEditor(form, store, existing, descendants2, refresh, extend) {
     for (const [box, member2] of choices2) {
       if (box.checked) members3.push({ ...member2, id: fresh(), fields: member2.fields?.map((field) => ({ ...field, id: fresh() })) });
     }
+    if (!members3.length && role2 && [...choices2.keys()].every((box) => box.disabled)) return;
     if (!members3.length) throw Error("请勾选要添加的成员，或取消自动拆分。");
     return members3;
   };
-  return { panel, update, read: read2, pending: ranges.pending, title: () => panel.hidden ? void 0 : selected()?.name };
+  return { panel, update, read: read2, pending: ranges.pending, title: () => panel.hidden ? void 0 : role2 ? selected()?.parts[0]?.info?.header : selected()?.name };
 }
 
 // src/class-draft.ts
@@ -26205,7 +27162,7 @@ function classPersistence(app, cache, seed, value, route, record2) {
   group2.set(identity5, token);
   sessions.set(cache, group2);
   const { ref, title, note: note2, detail, style, status, parentId: parentId2, placement } = value;
-  const form = { ref, title, note: note2, detail, style: style && { ...style }, status, parentId: parentId2, placement };
+  const form = { rustDetail: value.rustDetail, rustProof: value.rustProof, newTraits: value.newTraits, kind: value.kind, rustInfo: value.rustInfo, ref, title, note: note2, detail, style: style && { ...style }, status, parentId: parentId2, placement };
   const notes2 = [...value.lineNotes], members3 = value.classMembers.map(memberKey);
   let digest2;
   return {
@@ -26257,6 +27214,11 @@ function editClassSeed(tree, path, id2, value) {
   return { path, before: tree.text, after, exists: true, blocks: {}, root: id2, manual: tree.manual };
 }
 function rebuild(r, lines, ref) {
+  if (r.form.kind === "trait" || r.form.kind === "impl") {
+    const info = rustPart(rustSymbols(lines, ref), ref, r.form.kind)?.info;
+    if (!info || JSON.stringify({ ...info, excluded: r.form.rustInfo?.excluded }) !== JSON.stringify(r.form.rustInfo))
+      throw Error("声明、实现或导入已变化，请保留草稿并重新核对。");
+  }
   const owners = rustClasses(lines, fileRange(ref, 1, lines.length)).map((g2) => g2.parts.filter((p) => contains(ref, p.ref)).flatMap((p) => p.members)).filter((group2) => r.members.every((key4) => group2.filter((m) => memberKey(m) === key4).length === 1));
   if (owners.length !== 1 || !r.members.length || new Set(r.members).size !== r.members.length)
     throw Error("源码成员已变化，请重新核对 Rust Class。");
@@ -26271,7 +27233,7 @@ function rebuild(r, lines, ref) {
     return { ...m, id: fresh(), fields: m.fields?.map((f) => ({ ...f, id: fresh() })) };
   });
   const { title, note: note2, detail, style, status, parentId: parentId2, placement } = r.form;
-  return { title, note: note2, detail, style, status, parentId: parentId2, placement, ref, kind: "class", classMembers, lineNotes: new Map(r.notes) };
+  return { title, note: note2, detail, style, status, parentId: parentId2, placement, ref, rustDetail: r.form.rustDetail, rustProof: r.form.rustProof, newTraits: r.form.newTraits, kind: r.form.kind ?? "class", rustInfo: r.form.rustInfo, classMembers, lineNotes: new Map(r.notes) };
 }
 async function resumeClass(app, store, service, r, open) {
   if (classDrafts(app).find((record2) => record2.id === r.id)?.revision !== r.revision) throw Error("草稿已变化，请刷新草稿箱。");
@@ -26289,7 +27251,7 @@ async function resumeClass(app, store, service, r, open) {
   if (edit) {
     const original = tree.byId.get(route.edit)?.entry;
     if (!original) throw Error("原节点已变化。");
-    seed = editClassSeed(tree, path, route.edit, { ...value, detail: proseEditor(original.detail).merge(value.detail) });
+    seed = editClassSeed(tree, path, route.edit, { ...value, detail: value.rustDetail ?? proseEditor(original.detail).merge(value.detail) });
   } else {
     const result = archiveEdit(plan.analysis, value, { alias: route.alias });
     seed = { path, exists: r.exists, before: tree.text, after: result.text, root: result.entry.id, blocks: {}, manual: tree.manual };
@@ -26303,11 +27265,12 @@ async function resumeClass(app, store, service, r, open) {
     warnings: !edit && route.link ? ["原插入位置需要重新选择。归档成功后可重试插入引用。"] : [],
     write: async ([patch]) => {
       session.check();
-      if (plan) saved = await service.saveClass(plan, seed.root, patch);
+      if (plan) saved = await service.saveClass(plan, seed.root, patch, void 0, value.rustProof);
       else {
         await service.saveReading(patch, async () => {
           const fresh = await store.get(ref, false);
           if (fresh.length !== lines.length || fresh.some((line2, i) => line2 !== lines[i])) throw Error("源码已变化，请重新核对。");
+          await service.checkRust(path, new OutlineTree(patch.after).byId.get(seed.root).entry, value.rustProof);
           session.check();
         });
         service.remember(path, patch.manual);
@@ -26665,7 +27628,7 @@ function archivePanel(form, ctx, ref, local, canLink, close, suggest, review) {
             session.check();
             if (generation !== token || ref()?.url !== value.ref.url) throw Error("归档选区已变化，请重新核对。");
             ctx.check?.(link);
-            saved = await service.saveClass(target, root2, patch, source);
+            saved = await service.saveClass(target, root2, patch, source, value.rustProof);
           },
           done: () => {
             session.clear();
@@ -26712,7 +27675,8 @@ var OutlineModal = class extends CodeOutlineModal {
     this.path = "";
     this.drafts = {};
   }
-  openFor(view, convert, reviewClass) {
+  openFor(view, convert, reviewClass, rustContext) {
+    this.rustContext = rustContext;
     this.reviewClass = reviewClass;
     this.convert = convert;
     this.origin = view;
@@ -26829,7 +27793,9 @@ var OutlineModal = class extends CodeOutlineModal {
       const ref = selection2();
       return ref ? rangeKey(ref) : "";
     };
-    const rust2 = classEditor(fields2, this.store, this.editing && kind === "class" && this.initial.ref ? { title: title.value, ref: this.initial.ref } : void 0, this.descendants, () => refreshTitle(), (from, next) => {
+    const rustHost = fields2.createDiv("co-rust-picker");
+    const hierarchy2 = rustPanel(this.app, rustHost, this.rustContext?.index ?? this.archive?.service.index, this.rustContext?.prior);
+    const rust2 = classEditor(fields2, this.store, this.editing && (kind === "class" || scoped(kind)) && this.initial.ref ? { title: title.value, ref: this.initial.ref } : void 0, this.descendants, () => refreshTitle(), (from, next) => {
       if (currentKey() !== from || this.previewKey !== from) return false;
       if (!sourceLines || next.end > sourceLines.length) {
         new import_obsidian47.Notice(sourceLines ? "行号超出文件范围。" : "请等待源码加载。");
@@ -26857,11 +27823,13 @@ var OutlineModal = class extends CodeOutlineModal {
     const updateClass = () => {
       const ref = selection2();
       for (const option2 of type.options) {
-        option2.disabled = option2.value === "class" ? !!ref && !/\.rs$/i.test(ref.path) : !!ref?.ranges && option2.value !== "" && option2.value !== "block";
+        option2.disabled = scoped(option2.value) ? !!ref && (!!ref.ranges || !/\.rs$/i.test(ref.path)) : option2.value === "class" ? !!ref && !/\.rs$/i.test(ref.path) : !!ref?.ranges && option2.value !== "" && option2.value !== "block";
       }
       url.readOnly = !!bound || !!ref?.ranges;
       type.disabled = !!this.defining || !!this.initial.declaration || !!ref?.ranges && this.initial.kind === "class";
-      rust2.update(kind === "class", ref, ref && rangeKey(ref) === this.previewKey ? sourceLines : void 0);
+      const lines = ref && rangeKey(ref) === this.previewKey ? sourceLines : void 0;
+      rust2.update(kind === "class" || scoped(kind), ref, lines, scoped(kind) ? kind : void 0);
+      hierarchy2.update(kind, ref, lines);
     };
     let archiveDeclaration;
     const updateStructure = () => structure2.update(archiveDeclaration ? !archiveDeclaration.field : kind === "struct" || !!this.initial.declaration, archiveDeclaration);
@@ -26901,11 +27869,11 @@ var OutlineModal = class extends CodeOutlineModal {
     };
     const controls = styleControls(fields2, style);
     updateKind(kind);
-    let search;
+    let search2;
     if (this.parents.length > 12) {
-      search = field("搜索父节点").createEl("input", { type: "search" });
-      search.placeholder = "按标题或路径搜索";
-      search.addEventListener("keydown", (event) => {
+      search2 = field("搜索父节点").createEl("input", { type: "search" });
+      search2.placeholder = "按标题或路径搜索";
+      search2.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !event.isComposing) event.preventDefault();
       });
     }
@@ -26917,7 +27885,7 @@ var OutlineModal = class extends CodeOutlineModal {
       path.textContent = parent ? parent.path + " · " + parent.ref.path + " · " + parent.id : "顶层（无父节点）";
     };
     const fillParents = () => {
-      const query = search?.value.trim().toLowerCase() || "";
+      const query = search2?.value.trim().toLowerCase() || "";
       parentSelect.replaceChildren();
       const rootOption = parentSelect.createEl("option", { text: "顶层（无父节点）" });
       rootOption.value = "";
@@ -26935,7 +27903,7 @@ var OutlineModal = class extends CodeOutlineModal {
       selectedId = parentSelect.value;
       updatePath();
     });
-    search?.addEventListener("input", fillParents);
+    search2?.addEventListener("input", fillParents);
     fillParents();
     let placement = () => void 0;
     if (!this.newBlock && this.parents.length) {
@@ -26972,7 +27940,7 @@ var OutlineModal = class extends CodeOutlineModal {
       updatePlacement();
       placement = () => position.value ? { at: position.value, ref: reference.value } : void 0;
     }
-    fields2.append(typeRow, structure2.panel, rust2.panel, controls);
+    fields2.append(typeRow, structure2.panel, rustHost, rust2.panel, controls);
     const analysis = field("分析状态").createEl("select", { cls: "co-status-select" });
     fillStatusSelect(analysis, this.initial.status);
     if (this.editing) fields2.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
@@ -27014,7 +27982,7 @@ var OutlineModal = class extends CodeOutlineModal {
     };
     if (this.archive) {
       const local = [...form.querySelectorAll(".co-parent-path,.co-duplicate-hint")];
-      for (const input of [outlineTitle, search, parentSelect, ...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
+      for (const input of [outlineTitle, search2, parentSelect, ...form.querySelectorAll(".co-insert-at,.co-insert-ref")]) {
         const row = input?.closest(".co-form-field");
         if (row) local.push(row);
       }
@@ -27173,11 +28141,13 @@ var OutlineModal = class extends CodeOutlineModal {
     }
     const save = actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
     const splitMembers = rust2.panel.querySelector(".co-class-split");
-    const captionSave = () => save.textContent = kind === "class" && splitMembers.checked ? "审核节点" : "保存";
+    const captionSave = () => save.textContent = (kind === "class" || scoped(kind)) && splitMembers.checked ? "审核节点" : "保存";
     splitMembers.addEventListener("change", captionSave);
     type.addEventListener("change", captionSave);
     captionSave();
-    const submit = (again, convert = false) => {
+    let preparing = false;
+    const submit = async (again, convert = false) => {
+      if (preparing) return;
       if (!applyBounds()) return;
       if (root2.classList.contains("co-writing")) writing(false);
       if (!this.routing?.active() && !this.sameNote()) return;
@@ -27252,6 +28222,24 @@ var OutlineModal = class extends CodeOutlineModal {
           submit(again, convert);
         });
         return;
+      }
+      if (scoped(value.kind)) {
+        if (this.editing && this.initial.ref?.url !== ref.url) {
+          new import_obsidian47.Notice("请保留完整的原始源码范围。");
+          return;
+        }
+        preparing = true;
+        form.inert = true;
+        try {
+          await hierarchy2.prepare(value, this.routing?.destination() ?? this.path);
+        } catch (e) {
+          new import_obsidian47.Notice(e instanceof Error ? e.message : String(e));
+          return;
+        } finally {
+          preparing = false;
+          form.inert = false;
+        }
+        if (!this.alive || !this.sameNote()) return;
       }
       if (this.routing?.active()) {
         void this.routing.save(value, again);
@@ -27447,6 +28435,11 @@ var StatusModal = class extends CodeOutlineModal {
 
 // src/plugin/outline-forms.ts
 function createOutlineForms(ctx) {
+  function newTrait(view, entry) {
+    const path = filePath(view);
+    if (!path || !/\.rs$/i.test(entry.ref.path)) throw Error("请先保存当前 Rust 节点。");
+    new TraitModal(ctx, path, view, void 0, { path, entry }).open();
+  }
   function rustMembers(view, entry, ref) {
     const path = filePath(view);
     if (!path || !rustNode(entry)) throw Error("请先保存并选择 Rust 类型或方法。");
@@ -27599,7 +28592,7 @@ function createOutlineForms(ctx) {
       { ref, title, note: note2, detail: editor2.prose, lineNotes, style, kind, target, status, declaration: identity5, existingFields, fieldType: n.entry.fieldType, placement, parentId: n.parent?.entry.id || "" },
       true,
       tree.parents(n),
-      (value) => ctx.writes.placed(view, value, ctx.writes.commit(view, tree, () => tree.edit(n, { ...value, detail: editor2.merge(value.detail) }), id2, value.parentId, void 0, false, void 0, value)),
+      (value) => ctx.writes.placed(view, value, ctx.writes.commit(view, tree, () => tree.edit(n, { ...value, detail: value.rustDetail ?? editor2.merge(value.detail) }), id2, value.parentId, void 0, false, void 0, value)),
       () => {
         if (ctx.writes.unchanged(view, tree.text)) remove(view, entry);
       },
@@ -27608,13 +28601,14 @@ function createOutlineForms(ctx) {
     ).openFor(view, canConvertClass(n.entry) && n.parent?.entry.kind !== "class" ? (done) => {
       if (ctx.writes.unchanged(view, tree.text)) convertClass(view, n.entry, done);
     } : void 0, (form) => {
-      const value = { ...form, detail: editor2.merge(form.detail) };
+      const value = { ...form, detail: form.rustDetail ?? editor2.merge(form.detail) };
       const path = filePath(view);
       return {
         seed: editClassSeed(tree, path, id2, value),
         write: async (result) => {
           const final = new OutlineTree(result.after), parents = /* @__PURE__ */ new Map();
           for (const node of final.nodes) if (!tree.byId.has(node.entry.id)) parents.set(node.entry.id, node.parent?.entry.id || "");
+          await ctx.archives.checkRust(path, final.byId.get(id2).entry, value.rustProof);
           if (filePath(view) !== path || !ctx.writes.commit(
             view,
             tree,
@@ -27632,7 +28626,7 @@ function createOutlineForms(ctx) {
           ctx.archives.remember(path, result.manual);
         }
       };
-    });
+    }, { index: ctx.index, prior: { path: filePath(view), entry: n.entry } });
   }
   function remove(view, entry) {
     const tree = ctx.tree(view);
@@ -27690,12 +28684,12 @@ function createOutlineForms(ctx) {
     const archive = ctx.archive.archiveContext(view, !!after);
     new OutlineModal(ctx.app, ctx.store, { ref: ref || void 0 }, false, [], () => false, void 0, false, [], void 0, void 0, archive).openFor(view);
   }
-  return { add: add2, edit, convertClass, rustConvert, rustMembers, remove, fromSelection, changeStatus, annotate, renameOutline };
+  return { add: add2, edit, newTrait, convertClass, rustConvert, rustMembers, remove, fromSelection, changeStatus, annotate, renameOutline };
 }
 
 // src/plugin/archive-actions.ts
-var import_commands9 = require("@codemirror/commands");
-var import_view5 = require("@codemirror/view");
+var import_commands10 = require("@codemirror/commands");
+var import_view6 = require("@codemirror/view");
 var import_obsidian49 = require("obsidian");
 function createArchiveActions(ctx) {
   function archiveOnly(view, initial = {}, after, sequence) {
@@ -27723,7 +28717,7 @@ function createArchiveActions(ctx) {
         if (n) {
           const ids2 = [n.entry.id];
           for (let parent = n.parent; parent; parent = parent.parent) ids2.push(parent.entry.id);
-          view.dispatch({ effects: [revealParents.of(ids2), import_view5.EditorView.scrollIntoView(n.entry.from, { y: "nearest" })] });
+          view.dispatch({ effects: [revealParents.of(ids2), import_view6.EditorView.scrollIntoView(n.entry.from, { y: "nearest" })] });
         }
       }
       if (link && source && node.path !== path) {
@@ -27733,7 +28727,7 @@ function createArchiveActions(ctx) {
           if (!resolved || resolved.path !== node.path) throw Error("尚无法确认引用目标");
           const insert = blockLink(node.path, node.entry) + (note2 ? " " + note2 : "") + (again ? "\n" : "");
           verifyLinkInsert(doc.toString(), pos, insert);
-          source.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands9.isolateHistory.of("full") });
+          source.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands10.isolateHistory.of("full") });
         } catch {
           failed = true;
         }
@@ -27769,7 +28763,7 @@ function createArchiveActions(ctx) {
 }
 
 // src/plugin/reader-actions.ts
-var import_view6 = require("@codemirror/view");
+var import_view7 = require("@codemirror/view");
 var import_obsidian54 = require("obsidian");
 
 // src/reader-path.ts
@@ -27958,7 +28952,7 @@ function fieldHover(host, list, renderer, edit) {
 
 // src/comparison.ts
 var import_obsidian50 = require("obsidian");
-var import_commands10 = require("@codemirror/commands");
+var import_commands11 = require("@codemirror/commands");
 var ComparisonPane = class {
   constructor(app, host, destination2, store, actions) {
     this.app = app;
@@ -28021,8 +29015,8 @@ var ComparisonPane = class {
     title.title = this.file + " · " + entry.ref.repo + " · " + entry.ref.path + " " + label(entry.ref);
     button6("编辑对照节点", "pencil", () => this.actions.edit(this.view, entry));
     if (this.actions.status) button6("设置对照节点分析状态", "list-checks", () => this.actions.status?.(this.view, entry));
-    button6("撤销对照笔记修改", "undo-2", () => (0, import_commands10.undo)(this.view));
-    button6("重做对照笔记修改", "redo-2", () => (0, import_commands10.redo)(this.view));
+    button6("撤销对照笔记修改", "undo-2", () => (0, import_commands11.undo)(this.view));
+    button6("重做对照笔记修改", "redo-2", () => (0, import_commands11.redo)(this.view));
     const info = host.createDiv({ cls: "co-compare-info" });
     info.createSpan({ text: this.file + " · " + entry.ref.path + " " + label(entry.ref) + " · " + entry.ref.sha.slice(0, 8), attr: { title: entry.ref.repo + " · " + entry.ref.sha } });
     if (entry.status) {
@@ -28096,7 +29090,7 @@ var ComparisonPane = class {
 
 // src/reader.ts
 var import_obsidian51 = require("obsidian");
-var import_commands11 = require("@codemirror/commands");
+var import_commands12 = require("@codemirror/commands");
 function control(host, icon, title, run) {
   const b = host.createEl("button", { type: "button", cls: "co-reader-control", attr: { title, "aria-label": title } });
   (0, import_obsidian51.setIcon)(b, icon);
@@ -28254,8 +29248,8 @@ var FunctionReader = class extends CodeOutlineModal {
       this.compareButton.setAttribute("aria-pressed", "false");
     }
     if (this.actions.version) control(tools, "git-compare", "对比源码版本", () => this.actions.version?.(this.byId.get(this.panel?.id || this.active) || this.root));
-    control(tools, "undo-2", "撤销笔记修改", () => (0, import_commands11.undo)(this.view));
-    control(tools, "redo-2", "重做笔记修改", () => (0, import_commands11.redo)(this.view));
+    control(tools, "undo-2", "撤销笔记修改", () => (0, import_commands12.undo)(this.view));
+    control(tools, "redo-2", "重做笔记修改", () => (0, import_commands12.redo)(this.view));
     const service = this.actions.entries;
     if (service) {
       const trace = this.traceButton = control(bar, "route", "追溯入口", () => service.show(this.currentNode(), trace));
@@ -28325,9 +29319,9 @@ var FunctionReader = class extends CodeOutlineModal {
         e.preventDefault();
         e.stopPropagation();
         const pane = e.target.closest(".co-compare-pane") ? this.compareHost || this.source : this.source;
-        const search = pane.querySelector(".co-find");
-        if (search?.parentElement?.hidden) pane.querySelector('[title="函数内搜索"]')?.click();
-        else search?.focus();
+        const search2 = pane.querySelector(".co-find");
+        if (search2?.parentElement?.hidden) pane.querySelector('[title="函数内搜索"]')?.click();
+        else search2?.focus();
       }
     };
     this.refresh();
@@ -29142,9 +30136,9 @@ var FunctionReader = class extends CodeOutlineModal {
         }
         const buttons = card?.tools ?? (layout ? line2 : tail.createDiv("co-reader-buttons"));
         if (call) {
-          const action2 = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
-          const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action2, "aria-label": action2 } });
-          if (layout) go.textContent = action2;
+          const action3 = call.target ? "进入定义" : hasDispatch(call.detail) ? "源码关系" : "关联定义";
+          const go = (layout ? headline : buttons).createEl("button", { type: "button", cls: "co-call-target", attr: { title: action3, "aria-label": action3 } });
+          if (layout) go.textContent = action3;
           else (0, import_obsidian51.setIcon)(go, call.target ? "arrow-up-right" : hasDispatch(call.detail) ? "network" : "link");
           go.onclick = () => void this.follow(call);
         }
@@ -29384,7 +30378,7 @@ var ReadingMap = class extends CodeOutlineModal {
     const directory2 = tabs.createEl("button", { text: "本篇目录", type: "button" });
     const tree = tabs.createEl("button", { text: "调用树", cls: "co-tree-tab" });
     const calls = tabs.createEl("button", { text: "调用关系", type: "button" });
-    const search = root2.createEl("input", { type: "search", attr: { placeholder: "搜索节点、路径和注释", "aria-label": "筛选分析目录" } });
+    const search2 = root2.createEl("input", { type: "search", attr: { placeholder: "搜索节点、路径和注释", "aria-label": "筛选分析目录" } });
     const status = root2.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
     const result = root2.createDiv("co-map-body");
     const choose = async (n, line2, state2) => {
@@ -29406,12 +30400,12 @@ var ReadingMap = class extends CodeOutlineModal {
       tree.setAttribute("aria-pressed", "false");
       directory2.setAttribute("aria-pressed", String(!graph));
       calls.setAttribute("aria-pressed", String(graph));
-      search.hidden = graph;
+      search2.hidden = graph;
       result.empty();
     };
     const render = () => {
       toggle2(false);
-      const matches = new Set(searchNodes(nodes, search.value));
+      const matches = new Set(searchNodes(nodes, search2.value));
       status.textContent = matches.size + " / " + nodes.length + " 个节点";
       let heading5 = "", lastBlock = "";
       for (const [i, row] of rows.entries()) {
@@ -29431,8 +30425,8 @@ var ReadingMap = class extends CodeOutlineModal {
         if (row.entry.id === this.current?.id) b.setAttribute("aria-current", "location");
       }
     };
-    search.oninput = render;
-    search.onkeydown = (e) => {
+    search2.oninput = render;
+    search2.onkeydown = (e) => {
       if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         result.querySelector(".co-map-item:enabled")?.click();
@@ -29440,7 +30434,7 @@ var ReadingMap = class extends CodeOutlineModal {
     };
     directory2.onclick = () => {
       render();
-      search.focus();
+      search2.focus();
     };
     const state = this.resume ?? new TreeState();
     tree.onclick = async () => {
@@ -29494,12 +30488,12 @@ var ReadingMap = class extends CodeOutlineModal {
           if (history.length) result.createDiv({ cls: "co-parent-help", text: [...history, center].map((n) => n.entry.title).join(" › ") });
           if (history.length) result.createEl("button", { type: "button", text: "← 返回上一级" }).onclick = () => draw(history.pop());
           const graph = result.createDiv("co-map-graph");
-          const card = (box, n, action2) => {
+          const card = (box, n, action3) => {
             const b = box.createEl("button", { cls: "co-map-node", type: "button" });
             b.createEl("strong", { text: n.entry.title });
             b.createSpan({ text: n.path + " · " + label(n.entry.ref) });
             b.title = n.entry.ref.url;
-            b.onclick = action2;
+            b.onclick = action3;
             return b;
           };
           const side = (left) => {
@@ -29550,14 +30544,14 @@ var ReadingMap = class extends CodeOutlineModal {
       return;
     }
     render();
-    search.focus();
+    search2.focus();
     result.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest" });
   }
 };
 
 // src/reference-insert.ts
 var import_obsidian53 = require("obsidian");
-var import_commands12 = require("@codemirror/commands");
+var import_commands13 = require("@codemirror/commands");
 async function copyCard(node) {
   try {
     await navigator.clipboard.writeText(cardText(node));
@@ -29628,7 +30622,7 @@ function insertReference(app, index, view, active) {
     const next = verifyLinkInsert(text, pos, insert);
     if (card && !parseReferences(next).some((r) => r.kind === "inline" && r.from === pos))
       throw Error("此处无法显示行内引用，请选择普通正文位置。");
-    view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands12.isolateHistory.of("full"), scrollIntoView: true });
+    view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, annotations: import_commands13.isolateHistory.of("full"), scrollIntoView: true });
   }).open(), "", false, void 0, void 0, (n) => catalog.owner(n)?.entry.title).open();
 }
 function basketTarget(app, inReader) {
@@ -29664,7 +30658,7 @@ function basketTarget(app, inReader) {
     view.dispatch({
       changes: { from: line2.from, to: line2.to, insert },
       selection: { anchor: line2.from + insert.length },
-      annotations: import_commands12.isolateHistory.of("full"),
+      annotations: import_commands13.isolateHistory.of("full"),
       scrollIntoView: true
     });
   } };
@@ -29689,15 +30683,15 @@ var SharedReader = class extends CodeOutlineModal {
     const first = this.nodes[0];
     root2.createEl("h2", { text: first.entry.title + " · " + (first.version || first.entry.ref.sha.slice(0, 8)) });
     root2.createDiv({ cls: "co-parent-help", text: "共享分析 · 目标源码 " + first.entry.ref.sha.slice(0, 12) + " · 修改原分析会同步到所有共享版本" });
-    const picker = root2.createEl("select", { attr: { "aria-label": "共享分析节点" } });
-    for (const { entry: e } of this.nodes) picker.createEl("option", { text: label(e.ref) + " · " + e.title }).value = e.id;
+    const picker2 = root2.createEl("select", { attr: { "aria-label": "共享分析节点" } });
+    for (const { entry: e } of this.nodes) picker2.createEl("option", { text: label(e.ref) + " · " + e.title }).value = e.id;
     const edit = root2.createEl("button", { type: "button", text: "打开原分析", cls: "co-shared-edit" });
     const copy = root2.createEl("button", { type: "button" });
     const body = root2.createDiv();
     const show = () => {
       this.dispose?.();
       body.empty();
-      const node = this.nodes.find((n) => n.entry.id === picker.value), e = node.entry;
+      const node = this.nodes.find((n) => n.entry.id === picker2.value), e = node.entry;
       copy.textContent = "引用原分析 · " + node.shared.origin.sha.slice(0, 8);
       copy.onclick = () => this.edit(node, true);
       edit.onclick = () => {
@@ -29709,21 +30703,21 @@ var SharedReader = class extends CodeOutlineModal {
       if (e.detail) body.createDiv({ cls: "co-shared-note", text: e.detail });
       this.dispose = renderPreview(body, e.ref, this.store, void 0, void 0, { notes: e.lineNotes, readOnly: true, save: () => false });
     };
-    picker.value = this.selected;
-    picker.onchange = show;
+    picker2.value = this.selected;
+    picker2.onchange = show;
     show();
   }
 };
 
 // src/plugin/reader-actions.ts
 function createReading(ctx) {
-  function original(node, action2) {
-    if (action2 === "read") return void openIndexed(node, ctx.reader?.view, ctx.reader).catch((e) => new import_obsidian54.Notice(String(e)));
+  function original(node, action3) {
+    if (action3 === "read") return void openIndexed(node, ctx.reader?.view, ctx.reader).catch((e) => new import_obsidian54.Notice(String(e)));
     const reader = ctx.reader;
-    const valid3 = action2 === "source" ? reader?.navigationGuard() : void 0;
+    const valid3 = action3 === "source" ? reader?.navigationGuard() : void 0;
     void resolveIndexedNode(ctx.app, node.path, node.entry.id, reader?.view).then((dest) => {
       if (node.shared || dest.entry.ref.url !== node.entry.ref.url) throw Error("目标已变化，请重新展开。");
-      if (action2 === "source") {
+      if (action3 === "source") {
         if (reader !== ctx.reader || valid3 && !valid3()) return;
         const { view, entry } = dest;
         if (entry.kind !== node.entry.kind || entry.rustMethod !== node.entry.rustMethod || entry.unsafeMetadata)
@@ -29742,7 +30736,7 @@ function createReading(ctx) {
         else read2(view, owner).focusSource(entry, entry.ref.start);
         return;
       }
-      if (action2 === "edit") ctx.edit(dest.view, dest.entry);
+      if (action3 === "edit") ctx.edit(dest.view, dest.entry);
       else ctx.linkDefinition(dest.view, dest.entry);
     }).catch((e) => new import_obsidian54.Notice(String(e)));
   }
@@ -29829,19 +30823,19 @@ function createReading(ctx) {
       read2(view, entry);
     }).open();
   }
-  async function visitEntry({ node, route, line: line2, action: action2, valid: valid3, target }) {
+  async function visitEntry({ node, route, line: line2, action: action3, valid: valid3, target }) {
     const reader = ctx.reader;
     const dest = await resolveIndexedNode(ctx.app, node.path, node.entry.id, reader?.view);
     if (!valid3()) return;
     if (ctx.reader !== reader || dest.entry.ref.url !== node.entry.ref.url || dest.entry.kind !== node.entry.kind || dest.entry.rustMethod !== node.entry.rustMethod)
       throw Error("阅读窗口或节点已变化，请刷新。");
-    if (action2 === "tree") {
+    if (action3 === "tree") {
       const state = new TreeState();
       state.center = node;
       state.dir = "in";
       return overview(dest.view, dest.entry, state);
     }
-    if (action2 === "link") return ctx.linkDefinition(dest.view, dest.entry);
+    if (action3 === "link") return ctx.linkDefinition(dest.view, dest.entry);
     let root2 = dest.entry;
     const field = declaration(dest.entry);
     if (field?.field && !route) {
@@ -29880,7 +30874,7 @@ function createReading(ctx) {
     const target = ctx.tree(view).byId.get(node.entry.id);
     if (!target || target.entry.ref.url !== node.entry.ref.url || target.entry.kind !== node.entry.kind || target.entry.rustMethod !== node.entry.rustMethod) throw Error("源码节点已变化，请重新搜索。");
     const { entry } = target;
-    const scroll = import_view6.EditorView.scrollIntoView(entry.from, { y: "center" });
+    const scroll = import_view7.EditorView.scrollIntoView(entry.from, { y: "center" });
     if (view.state.field(import_obsidian54.editorLivePreviewField, false)) {
       const ids2 = [entry.id];
       for (let parent = target.parent; parent; parent = parent.parent) ids2.push(parent.entry.id);
@@ -29993,18 +30987,18 @@ function createDefinitions(ctx) {
       return;
     }
     const call = n.entry, path = filePath(view);
-    new DefinitionModal(ctx.app, ctx.store, call, tree.nodes.map((n2) => n2.entry), (action2) => {
+    new DefinitionModal(ctx.app, ctx.store, call, tree.nodes.map((n2) => n2.entry), (action3) => {
       if (filePath(view) !== path) {
         new import_obsidian55.Notice("笔记已切换，请重新打开。");
         return false;
       }
-      if (action2.type !== "existing" && !ctx.writes.unchanged(view, tree.text)) return false;
-      if (action2.type !== "new") {
-        const saved = action2.type === "existing" ? writeLink(view, tree, call.id, action2.target, action2.node) : writeLink(view, tree, call.id);
+      if (action3.type !== "existing" && !ctx.writes.unchanged(view, tree.text)) return false;
+      if (action3.type !== "new") {
+        const saved = action3.type === "existing" ? writeLink(view, tree, call.id, action3.target, action3.node) : writeLink(view, tree, call.id);
         if (saved) refresh?.();
         return saved;
       }
-      archiveDefinition(view, call, action2.ref, refresh);
+      archiveDefinition(view, call, action3.ref, refresh);
       return true;
     }, ctx.index, view, () => {
       if (ctx.writes.unchanged(view, tree.text)) void deep(view, call).catch((e) => new import_obsidian55.Notice(String(e)));
@@ -30081,9 +31075,9 @@ function createDefinitions(ctx) {
 var import_obsidian59 = require("obsidian");
 
 // src/field-access-modal.ts
-var import_commands13 = require("@codemirror/commands");
+var import_commands14 = require("@codemirror/commands");
 var import_obsidian56 = require("obsidian");
-var message4 = (err) => new import_obsidian56.Notice(err instanceof Error ? err.message : String(err));
+var message5 = (err) => new import_obsidian56.Notice(err instanceof Error ? err.message : String(err));
 var option = (el, text, value) => el.createEl("option", { text }).value = value;
 function button5(el, text, run, cls = "") {
   const b = el.createEl("button", { type: "button", text, cls });
@@ -30148,7 +31142,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       });
       this.close();
     } catch (err) {
-      message4(err);
+      message5(err);
     }
   }
   reverse(root2, nodes, lookup) {
@@ -30187,14 +31181,14 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
           const add2 = list.createEl("label", { text: "加入摘录篮 " }).createEl("input", { type: "checkbox" });
           add2.onchange = async () => {
             try {
-              const latest = await this.snapshot();
-              const current = latest.nodes.find((n) => n.path === r.source.path && n.entry.id === r.source.entry.id);
+              const latest2 = await this.snapshot();
+              const current = latest2.nodes.find((n) => n.path === r.source.path && n.entry.id === r.source.entry.id);
               if (!current || current.duplicateId || current.entry.ref.url !== r.source.entry.ref.url || current.entry.detail !== r.source.entry.detail) throw Error("访问已变化，请重新打开。");
               if (this.live) this.actions.excerpt?.(current);
               add2.disabled = true;
             } catch (e) {
               add2.checked = false;
-              message4(e);
+              message5(e);
             }
           };
         }
@@ -30223,7 +31217,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
       const revert = createEl("button");
       revert.textContent = "撤销";
       revert.onclick = () => {
-        if (!view.dom.isConnected || view.state.doc !== after || view.state.readOnly || !(0, import_commands13.undo)(view)) {
+        if (!view.dom.isConnected || view.state.doc !== after || view.state.readOnly || !(0, import_commands14.undo)(view)) {
           new import_obsidian56.Notice("笔记已变化，请在原笔记中撤销。");
           return;
         }
@@ -30383,14 +31377,14 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
         save.disabled = true;
         editor2.inert = true;
         try {
-          const { nodes: latest, current } = await this.snapshot();
+          const { nodes: latest2, current } = await this.snapshot();
           if (!this.live || !editor2.contains(query)) return;
-          const target = latest.find((n) => n.path === chosen.path && n.entry.id === chosen.entry.id);
+          const target = latest2.find((n) => n.path === chosen.path && n.entry.id === chosen.entry.id);
           if (!target || target.entry.ref.url !== chosen.entry.ref.url || declaration(target.entry)?.qualified !== declaration(chosen.entry)?.qualified)
             throw Error("目标已变化，请重新选择。已归档的字段仍可复用。");
           const link = this.index.target(target, current.path);
           if (!link) throw Error("字段链接尚无法解析，请稍后重试。");
-          const detail = editAccess(current, accessIndex(latest, this.resolve).from(current), prior, { target, link, input });
+          const detail = editAccess(current, accessIndex(latest2, this.resolve).from(current), prior, { target, link, input });
           const before = this.view.state.doc;
           if (this.actions.commit(current, detail)) {
             const key4 = fieldKey(target);
@@ -30400,7 +31394,7 @@ var FieldAccessModal = class _FieldAccessModal extends CodeOutlineModal {
             this.saved(before, target, input.operation, input.line);
           }
         } catch (err) {
-          message4(err);
+          message5(err);
         } finally {
           save.disabled = false;
           editor2.inert = false;
@@ -30603,7 +31597,7 @@ var StructureGraphView = class extends CodeOutlineModal {
     let list = root2.clientWidth > 0 && root2.clientWidth < 500, scale = 1, x = 0, y = 0;
     const toggle2 = bar.createEl("button"), stage = root2.createDiv("co-stage"), world = stage.createDiv("co-world");
     const controls = [];
-    const action2 = (text, fn2) => {
+    const action3 = (text, fn2) => {
       const b = bar.createEl("button", { text });
       b.onclick = fn2;
       controls.push(b);
@@ -30620,8 +31614,8 @@ var StructureGraphView = class extends CodeOutlineModal {
       list = !list;
       draw();
     };
-    action2("−", () => zoom(0.8));
-    action2("+", () => zoom(1.25));
+    action3("−", () => zoom(0.8));
+    action3("+", () => zoom(1.25));
     const cards = /* @__PURE__ */ new Map();
     const fit2 = () => {
       if (list || !stage.clientWidth) return;
@@ -30632,8 +31626,8 @@ var StructureGraphView = class extends CodeOutlineModal {
       y = (stage.clientHeight - scale * h) / 2 + scale * (16 - top);
       transform();
     };
-    action2("适应窗口", fit2);
-    action2("复位", () => {
+    action3("适应窗口", fit2);
+    action3("复位", () => {
       positions.clear();
       scale = 1;
       x = y = 0;
@@ -30964,7 +31958,7 @@ var RelationModal = class extends CodeOutlineModal {
     const selected = footer.createDiv({ cls: "co-relation-selected", attr: { "aria-live": "polite" } });
     const save = footer.createEl("button", { text: "确认保存", cls: "mod-cta" });
     let saving = false;
-    const picker = relationPicker(results, source, nodes, kind, (target) => {
+    const picker2 = relationPicker(results, source, nodes, kind, (target) => {
       save.disabled = saving || !target;
       selected.textContent = target ? "已选 " + target.entry.title + " · " + target.entry.ref.path + " · " + label(target.entry.ref) : "点选一项目标后保存";
     }, this.inferred);
@@ -30973,8 +31967,8 @@ var RelationModal = class extends CodeOutlineModal {
     const proof = extra.createEl("label", { text: "依据永久链接（条件实现须填实际赋值位置）" }).createEl("input", { type: "text" });
     let prior;
     const configure = () => {
-      const simple = picker.isType() || !!symbolTarget(kind.value);
-      help.hidden = !picker.isType();
+      const simple = picker2.isType() || !!symbolTarget(kind.value);
+      help.hidden = !picker2.isType();
       help.textContent = "字段直接保存该类型的值时选「内嵌」，保存指针时选「指针」。";
       caption.textContent = simple ? "补充说明和依据（选填）" : "适用条件与依据";
       extra.open = !simple || !!prior;
@@ -30982,11 +31976,11 @@ var RelationModal = class extends CodeOutlineModal {
     configure();
     if (this.symbolSelection) {
       form.open = true;
-      picker.reset(void 0, this.symbolSelection.name);
+      picker2.reset(void 0, this.symbolSelection.name);
     }
     kind.onchange = () => {
-      const target = picker.target(), required = symbolTarget(kind.value);
-      if (!required || target?.entry.kind !== required) picker.reset(void 0, required ? picker.query() : "");
+      const target = picker2.target(), required = symbolTarget(kind.value);
+      if (!required || target?.entry.kind !== required) picker2.reset(void 0, required ? picker2.query() : "");
       configure();
     };
     const preview = root2.createDiv("co-relation-preview");
@@ -31001,20 +31995,20 @@ var RelationModal = class extends CodeOutlineModal {
       else new import_obsidian58.Notice("请填写有效永久链接。");
     };
     save.onclick = async () => {
-      const target = picker.target();
+      const target = picker2.target();
       if (!target) return new import_obsidian58.Notice("请选择目标节点。");
       saving = true;
       save.disabled = true;
       try {
         const evidence = parseRef(proof.value.trim()) || void 0;
         if (proof.value.trim() && !evidence) throw Error("依据链接无效。");
-        const note2 = condition.value.trim() || (picker.isType() ? field + " 的类型定义" : symbolTarget(kind.value) ? kind.value + " " + target.entry.title : "");
+        const note2 = condition.value.trim() || (picker2.isType() ? field + " 的类型定义" : symbolTarget(kind.value) ? kind.value + " " + target.entry.title : "");
         const input = { kind: kind.value, line: Number(line2.value), condition: note2, evidence };
         if (evidence) await this.store.get(evidence).then((lines) => {
           if (lines.length < evidence.end) throw Error("依据超出源码范围。");
         });
-        const latest = await this.snapshot(), current = latest.catalog.current(target);
-        if (!this.live || picker.target() !== target) return;
+        const latest2 = await this.snapshot(), current = latest2.catalog.current(target);
+        if (!this.live || picker2.target() !== target) return;
         if (symbolTarget(input.kind) && (current.entry.kind !== target.entry.kind || current.entry.title !== target.entry.title))
           throw Error("符号定义已变化，请重新选择。");
         if (declaration(current.entry)?.qualified !== declaration(target.entry)?.qualified)
@@ -31026,7 +32020,7 @@ var RelationModal = class extends CodeOutlineModal {
         new import_obsidian58.Notice(String(err));
       } finally {
         saving = false;
-        save.disabled = !picker.target();
+        save.disabled = !picker2.target();
       }
     };
     if (decl) root2.createEl("button", { text: "展开关系图" }).onclick = () => void graphView().catch((e2) => new import_obsidian58.Notice(String(e2)));
@@ -31061,9 +32055,9 @@ var RelationModal = class extends CodeOutlineModal {
         kind.value = r.kind;
         condition.value = symbolTarget(r.kind) && r.condition === r.kind + " " + target?.entry.title ? "" : r.condition;
         proof.value = r.evidence?.url || "";
-        picker.reset(target);
+        picker2.reset(target);
         configure();
-        picker.focus();
+        picker2.focus();
       };
       item.createEl("button", { text: "解除", cls: "co-relation-remove" }).onclick = () => {
         void this.snapshot().then(({ source: fresh }) => {
@@ -31078,10 +32072,10 @@ var RelationModal = class extends CodeOutlineModal {
       incoming.querySelector("h3").textContent = "引用位置 · " + count;
       if (!count) root2.createDiv({ cls: "co-parent-help", text: "尚未记录引用。选中使用处的标识符，点「关联符号」。" });
     }
-    if (this.symbolSelection) picker.focus();
+    if (this.symbolSelection) picker2.focus();
     if (empty2 || field && !rows.some((r) => r.source === source && (r.record.kind === "指针" || r.record.kind === "内嵌"))) {
       form.open = true;
-      if (field) picker.focus();
+      if (field) picker2.focus();
     }
   }
 };
@@ -31210,7 +32204,7 @@ function createRelations(ctx) {
 }
 
 // src/plugin/node-actions.ts
-var import_commands14 = require("@codemirror/commands");
+var import_commands15 = require("@codemirror/commands");
 var import_state7 = require("@codemirror/state");
 var import_obsidian62 = require("obsidian");
 
@@ -31383,13 +32377,13 @@ function applyFile(tree, picks, alias) {
   if (alias.length > 80 || hasControlCharacter(alias) || /[<>#[\]]/.test(alias)) throw Error("版本别名需为不含标记的单行文本，最多 80 个字符。");
   const changes = [], copies = [];
   const selected = /* @__PURE__ */ new Set();
-  for (const { row, action: action2 } of picks) {
-    if (action2 === "skip") continue;
+  for (const { row, action: action3 } of picks) {
+    if (action3 === "skip") continue;
     const e = row.entry, id2 = e.id;
     if (!row.target || !row.choices.length || tree.byId.get(id2)?.entry !== e || selected.has(row.target.url) || row.kind === "manual" || row.kind === "exists") throw Error("迁移计划已失效，请重新预览。");
     selected.add(row.target.url);
     let metadata2 = groupId(e) ? "" : " <!-- co-group " + id2 + " -->";
-    if (action2 === "share") {
+    if (action3 === "share") {
       if (row.choices.some((c) => c.changed)) throw Error("源码有变化，无法共享分析。");
       metadata2 += " " + reuseMarker(e.ref, row.target, alias);
     } else copies.push({ id: id2, choices: row.choices });
@@ -31405,7 +32399,7 @@ function applyFile(tree, picks, alias) {
   const updated = new OutlineTree(applyText(tree.text, changes));
   tree.verifyProtected(updated);
   if (updated.nodes.length !== tree.nodes.length) throw Error("复用将改变原节点边界。");
-  for (const { row, action: action2 } of picks) if (action2 === "share") {
+  for (const { row, action: action3 } of picks) if (action3 === "share") {
     const e = updated.byId.get(row.entry.id)?.entry;
     if (!e || e.unsafeMetadata || !bindings(e).some((b) => b.ref.url === row.target?.url)) throw Error("复用信息校验失败。");
   }
@@ -31453,19 +32447,19 @@ var FileVersionModal = class extends CodeOutlineModal {
     target.value = this.input;
     const alias = root2.createEl("input", { type: "text", attr: { "aria-label": "目标版本别名", placeholder: "版本别名（可选，如 Linux 6.18）" } });
     const load = root2.createEl("button", { type: "button", text: "预览文件迁移", cls: "co-file-load" });
-    const message5 = root2.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
+    const message6 = root2.createDiv({ cls: "co-parent-help", attr: { "aria-live": "polite" } });
     const result = root2.createDiv({ cls: "co-file-results" });
     const reset = () => {
       this.generation++;
       load.disabled = false;
       result.empty();
-      message5.textContent = "";
+      message6.textContent = "";
     };
     target.oninput = file2.onchange = reset;
     load.onclick = async () => {
       reset();
       const token = this.generation;
-      message5.textContent = "正在核对源码和已有记录…";
+      message6.textContent = "正在核对源码和已有记录…";
       load.disabled = true;
       try {
         const source = groups[Number(file2.value)][0].from, ref = versionTarget(source, target.value).ref;
@@ -31529,7 +32523,7 @@ var FileVersionModal = class extends CodeOutlineModal {
             };
           }
         }
-        message5.textContent = "仅逐行一致的函数默认共享。变更可能影响语义，展开差异后再选择复制。";
+        message6.textContent = "仅逐行一致的函数默认共享。变更可能影响语义，展开差异后再选择复制。";
         const save = result.createEl("button", { type: "button", cls: "mod-cta co-file-save", text: "确认迁移" });
         refresh();
         save.onclick = async () => {
@@ -31538,18 +32532,18 @@ var FileVersionModal = class extends CodeOutlineModal {
           try {
             const current = await this.hooks.known();
             if (token !== this.generation) return;
-            const latest = planFile(this.tree, source, ref, old, next, current);
-            if (picks.some((p, i) => p.action !== "skip" && latest[i].kind !== p.row.kind))
+            const latest2 = planFile(this.tree, source, ref, old, next, current);
+            if (picks.some((p, i) => p.action !== "skip" && latest2[i].kind !== p.row.kind))
               throw Error("目标已有新分析，请重新预览。");
             if (this.hooks.commit(applyFile(this.tree, picks, alias.value))) this.close();
           } catch (error) {
-            if (token === this.generation) message5.textContent = error instanceof Error ? error.message : String(error);
+            if (token === this.generation) message6.textContent = error instanceof Error ? error.message : String(error);
           } finally {
             if (token === this.generation) refresh();
           }
         };
       } catch (error) {
-        if (token === this.generation) message5.textContent = error instanceof Error ? error.message : String(error);
+        if (token === this.generation) message6.textContent = error instanceof Error ? error.message : String(error);
       } finally {
         if (token === this.generation) load.disabled = false;
       }
@@ -31582,7 +32576,7 @@ var TransferModal = class extends CodeOutlineModal {
     mode.createEl("option", { text: "复制子树（保留原分析）" }).value = "copy";
     mode.createEl("option", { text: "移动子树（更新引用）" }).value = "move";
     mode.value = this.mode;
-    const search = root2.createEl("label", { text: "搜索目标笔记" }).createEl("input", { type: "search", cls: "co-transfer-search" });
+    const search2 = root2.createEl("label", { text: "搜索目标笔记" }).createEl("input", { type: "search", cls: "co-transfer-search" });
     const dest = root2.createEl("label", { text: "目标笔记" }).createEl("select", { cls: "co-transfer-destination" });
     const anchor = root2.createEl("label", { text: "插入位置" }).createEl("select", { cls: "co-transfer-anchor" });
     const status = root2.createDiv({ cls: "co-parent-help", text: "正在读取笔记库…" });
@@ -31638,19 +32632,19 @@ var TransferModal = class extends CodeOutlineModal {
       status.textContent = preview.disabled ? reason : "选择目标后预览。";
     };
     const fillDest = () => {
-      const old = dest.value, filter = search.value.toLowerCase();
+      const old = dest.value, filter = search2.value.toLowerCase();
       dest.empty();
       for (const path of [...snapshot?.keys() || []].filter((p) => p !== source && p.toLowerCase().includes(filter)).sort()) dest.createEl("option", { text: path }).value = path;
       if ([...dest.options].some((o) => o.value === old)) dest.value = old;
       fillAnchor();
     };
-    search.oninput = fillDest;
+    search2.oninput = fillDest;
     dest.onchange = fillAnchor;
     anchor.onchange = clearPlan;
     mode.onchange = clearPlan;
     const freeze = (state) => {
       this.active = state;
-      for (const el of [mode, search, dest, anchor, preview, cancel]) el.disabled = state;
+      for (const el of [mode, search2, dest, anchor, preview, cancel]) el.disabled = state;
       apply.disabled = state || !plan;
     };
     preview.onclick = async () => {
@@ -31700,9 +32694,9 @@ var TransferModal = class extends CodeOutlineModal {
       try {
         const result = await this.service.run(plan, snapshot, this.view);
         if (!result.ok) {
-          const message5 = result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") + "。请勿重启插件，先运行「恢复上次跨笔记转移」。" : "");
-          new import_obsidian60.Notice(message5, 15e3);
-          if (this.live) status.textContent = message5;
+          const message6 = result.message + (result.pending.length ? "；待恢复笔记：" + result.pending.map((e) => e.path).join("、") + "。请勿重启插件，先运行「恢复上次跨笔记转移」。" : "");
+          new import_obsidian60.Notice(message6, 15e3);
+          if (this.live) status.textContent = message6;
           clearPlan();
           return;
         }
@@ -31786,18 +32780,18 @@ var VersionModal = class extends CodeOutlineModal {
         if (explicit && !snippet(newLines, ref).length) throw Error("目标永久链接超出文件行数。");
         status.textContent = "目标：" + ref.path + " · " + ref.sha + " · " + newLines.length + " 行";
         const candidates = versionCandidates(original.ref, ref, oldLines, newLines, original.title);
-        const picker = result.createEl("select", { cls: "co-version-candidates", attr: { "aria-label": "目标候选区间" } });
-        picker.createEl("option", { text: candidates.length ? "选择候选或手动输入区间" : "未找到可靠候选，请手动输入区间" }).value = "";
-        for (const candidate of candidates) picker.createEl("option", { text: "L" + rangeText2(candidate) + " · " + candidate.reason }).value = rangeText2(candidate);
+        const picker2 = result.createEl("select", { cls: "co-version-candidates", attr: { "aria-label": "目标候选区间" } });
+        picker2.createEl("option", { text: candidates.length ? "选择候选或手动输入区间" : "未找到可靠候选，请手动输入区间" }).value = "";
+        for (const candidate of candidates) picker2.createEl("option", { text: "L" + rangeText2(candidate) + " · " + candidate.reason }).value = rangeText2(candidate);
         const range = result.createEl("input", { type: "text", cls: "co-version-range", attr: { placeholder: "目标行号，例如 120-145", "aria-label": "目标区间" } });
         range.value = explicit ? rangeText2(ref) : candidates.length === 1 ? rangeText2(candidates[0]) : "";
-        picker.value = range.value;
+        picker2.value = range.value;
         const locator = result.createDiv({ cls: "co-version-locator" });
-        const search = locator.createEl("input", { type: "search", attr: { placeholder: "在目标文件中查找源码文本（辅助定位）", "aria-label": "目标源码搜索" } });
+        const search2 = locator.createEl("input", { type: "search", attr: { placeholder: "在目标文件中查找源码文本（辅助定位）", "aria-label": "目标源码搜索" } });
         const hits = locator.createDiv({ cls: "co-version-hits" });
-        search.oninput = () => {
+        search2.oninput = () => {
           hits.empty();
-          const needle = search.value.trim();
+          const needle = search2.value.trim();
           if (!needle) return;
           let count = 0;
           for (let i = 0; i < newLines.length; i++) {
@@ -31814,8 +32808,8 @@ var VersionModal = class extends CodeOutlineModal {
         };
         const preview = result.createEl("button", { type: "button", cls: "co-version-preview", text: "生成差异与迁移预览" });
         const body = result.createDiv({ cls: "co-version-body" });
-        picker.onchange = () => {
-          range.value = picker.value;
+        picker2.onchange = () => {
+          range.value = picker2.value;
           body.empty();
         };
         range.oninput = () => body.empty();
@@ -31989,6 +32983,8 @@ function createNodeActions(ctx) {
           return ctx.sharing.open({ type: request.type === "share" ? "single" : "tree", path: filePath(view), id: entry.id }, view);
         case "convertClass":
           return ctx.forms.convertClass(view, entry);
+        case "newTrait":
+          return ctx.forms.newTrait(view, n.entry);
         case "rustMembers":
           return ctx.forms.rustMembers(view, n.entry);
         case "rustConvert":
@@ -32111,7 +33107,7 @@ function createNodeActions(ctx) {
       },
       commit: (changes) => {
         if (path !== filePath(view) || !ctx.writes.unchanged(view, tree.text)) throw Error("原笔记已变化，请重新预览。");
-        view.dispatch({ changes, annotations: [import_state7.Transaction.userEvent.of("input.outline"), import_commands14.isolateHistory.of("full")] });
+        view.dispatch({ changes, annotations: [import_state7.Transaction.userEvent.of("input.outline"), import_commands15.isolateHistory.of("full")] });
         ctx.index.clear();
         ctx.library.changed();
         ctx.bridge.changed();
@@ -32462,14 +33458,14 @@ var ReadingReview = class {
       p.filter = value;
       this.changed();
     });
-    const search = bar.createEl("input", {
+    const search2 = bar.createEl("input", {
       type: "search",
       value: p.query ?? "",
       cls: "co-round-grow",
       attr: { placeholder: "搜索批注、文件或函数", "aria-label": "搜索批注" }
     });
-    search.oninput = () => {
-      p.query = search.value;
+    search2.oninput = () => {
+      p.query = search2.value;
       this.changed();
     };
     if (this.writable) {
@@ -33949,8 +34945,8 @@ var CandidateReview = class extends CodeOutlineModal {
       const c = new ReferenceCatalog(this.app, snapshot.nodes, snapshot.failed, snapshot.conflicts);
       const checked = await verifyWriting(batch, w2, c, this.store);
       await this.verifyDisk(checked);
-      const latest = await this.index.refresh();
-      const current = new ReferenceCatalog(this.app, latest.nodes, latest.failed, latest.conflicts);
+      const latest2 = await this.index.refresh();
+      const current = new ReferenceCatalog(this.app, latest2.nodes, latest2.failed, latest2.conflicts);
       for (const n of checked) reviewedNode(current, n);
       if (!live()) throw Error("联动已暂停或审核窗口已关闭。");
     };
@@ -34023,9 +35019,9 @@ var CandidateReview = class extends CodeOutlineModal {
         if (s !== draft.target) draft.checked = check2.checked = false;
         draft.target = s;
       });
-      const action2 = controls.createEl("select", { cls: "co-decision", attr: { "aria-label": "处理方式" } });
-      for (const text of ["留待下次", "确认条件实现", "记录为待确认", "忽略"]) action2.createEl("option", { text }).value = text;
-      action2.value = draft.action;
+      const action3 = controls.createEl("select", { cls: "co-decision", attr: { "aria-label": "处理方式" } });
+      for (const text of ["留待下次", "确认条件实现", "记录为待确认", "忽略"]) action3.createEl("option", { text }).value = text;
+      action3.value = draft.action;
       const evidence = controls.createEl("select", { cls: "co-evidence", attr: { "aria-label": "赋值依据" } });
       evidence.createEl("option", { text: "配对赋值依据" }).value = "";
       for (const p of proof) if (receipt.results[p.i] !== "忽略") evidence.createEl("option", { text: location3(p.ref) }).value = String(p.i);
@@ -34044,11 +35040,11 @@ var CandidateReview = class extends CodeOutlineModal {
       const condition = box.createEl("input", { type: "text", value: draft.condition, attr: { placeholder: "适用条件或待核对的问题", "aria-label": "适用条件或疑问" } });
       condition.oninput = () => draft.condition = condition.value;
       const updateDecision = () => {
-        draft.action = action2.value;
-        check2.parentElement.hidden = action2.value !== "确认条件实现";
-        condition.hidden = action2.value === "留待下次";
+        draft.action = action3.value;
+        check2.parentElement.hidden = action3.value !== "确认条件实现";
+        condition.hidden = action3.value === "留待下次";
       };
-      action2.onchange = updateDecision;
+      action3.onchange = updateDecision;
       updateDecision();
       definitions3.push({ i, draft, target });
     }
@@ -34091,14 +35087,14 @@ var CandidateReview = class extends CodeOutlineModal {
         const origin2 = source();
         for (const i of discard) results[i] = "忽略";
         for (const { target, draft, i } of definitions3) {
-          const { action: action2, condition, evidence, checked } = draft;
-          if (action2 === "留待下次") continue;
-          if (action2 === "忽略") {
+          const { action: action3, condition, evidence, checked } = draft;
+          if (action3 === "留待下次") continue;
+          if (action3 === "忽略") {
             results[i] = "忽略";
             continue;
           }
           if (!origin2) throw Error("请先选择同提交的来源调用点。");
-          const node = target(), confirmed = action2 === "确认条件实现";
+          const node = target(), confirmed = action3 === "确认条件实现";
           if (!node) throw Error("请先选择目标函数或单独归档。");
           const link = this.index.target(node, origin2.path);
           if (!link) throw Error("目标链接无法唯一解析。");
@@ -34177,8 +35173,8 @@ function createExternalEditor(ctx) {
     const local = ctx.bridge.local = ctx.store.local = new LocalGit(ctx.app, () => ctx.bridge.publishAnalysis());
     ctx.addCommand({ id: "local-git", name: "配置本机 Git 仓库与编辑器", callback: () => new GitSettings(ctx.app, local).open() });
     ctx.store.openEditor = (ref) => void ctx.bridge.jump(local, ref).then((result) => new import_obsidian68.Notice(result), (error) => {
-      const message5 = createFragment();
-      message5.append(String(error) + " ");
+      const message6 = createFragment();
+      message6.append(String(error) + " ");
       const copy = createEl("button");
       copy.textContent = "复制源码位置";
       copy.onclick = async () => {
@@ -34189,8 +35185,8 @@ function createExternalEditor(ctx) {
           new import_obsidian68.Notice(ref.url, 15e3);
         }
       };
-      message5.append(copy);
-      new import_obsidian68.Notice(message5, 15e3);
+      message6.append(copy);
+      new import_obsidian68.Notice(message6, 15e3);
     });
     ctx.app.workspace.onLayoutReady?.(() => ctx.bridge.restore());
     const reading = () => new ReadingSession(ctx.app, ctx.store, ctx.archives, new ReadingFiles(ctx.bridge.readingId()), () => ctx.bridge.changed());
@@ -34211,10 +35207,10 @@ function createExternalEditor(ctx) {
       (ref, kind, done) => ctx.archiveOnly(void 0, { ref, kind }, done),
       (view, source, detail) => writeCandidates(view, source, detail)
     ).open() });
-    for (const [id2, name3, action2] of [
+    for (const [id2, name3, action3] of [
       ["enable-vim", "启用本机 Vim 联动并复制目录", () => ctx.bridge.enable()],
       ["disable-vim", "停用本机 Vim 联动并清除索引", () => ctx.bridge.disable()]
-    ]) ctx.addCommand({ id: id2, name: name3, callback: () => void action2().catch((e) => new import_obsidian68.Notice(String(e))) });
+    ]) ctx.addCommand({ id: id2, name: name3, callback: () => void action3().catch((e) => new import_obsidian68.Notice(String(e))) });
     ctx.registerObsidianProtocolHandler?.("code-outline", (data) => {
       const ref = parseRef(data.url || "");
       if (!ref) {
@@ -34804,7 +35800,7 @@ var import_obsidian70 = require("obsidian");
 // src/rust-title-migration.ts
 function targetKind({ entry: e, parent }) {
   if (!/\.rs$/i.test(e.ref.path) || e.unsafeMetadata) return;
-  if (e.kind === "call" || e.kind === "flow") return;
+  if (e.kind === "trait" || e.kind === "impl" || e.kind === "call" || e.kind === "flow") return;
   const decl = declaration(e);
   if (decl?.field) return parent && contains(parent.entry.ref, e.ref) ? "field" : void 0;
   if (decl) return "struct";
@@ -34818,13 +35814,13 @@ function replacement(entry, kind, symbols, lines) {
   const decl = declaration(entry);
   let matches = symbols.filter((s) => s.kind === kind && s.ref.start === ref.start && s.ref.end === ref.end);
   if (kind === "class" && !matches.length) matches = rustClasses(lines, ref).map((g2) => ({ kind, ref: g2.ref, title: g2.name }));
-  const eligible = matches.filter((s) => {
+  const eligible2 = matches.filter((s) => {
     if (decl?.field && !(s.title === decl.qualified || s.title.endsWith("::" + decl.qualified))) return false;
     if (decl && !decl.field && s.title.split(/::| /).at(-1) !== decl.name) return false;
     return legacyRustName(title, s.title, ref.path);
   });
-  if (eligible.length !== 1 || eligible[0].title === title) return;
-  return eligible[0].title;
+  if (eligible2.length !== 1 || eligible2[0].title === title) return;
+  return eligible2[0].title;
 }
 var RustTitleMigration = class extends CodeOutlineModal {
   constructor(app, store, tree, save) {
@@ -35002,14 +35998,14 @@ function registerCommands(ctx) {
     const view = active();
     if (view) ctx.add(view);
   };
-  for (const [id2, name3, action2] of [
+  for (const [id2, name3, action3] of [
     ["collapse-source", "收起全部源码", "hideSource"],
     ["collapse-tree", "折叠到顶层", "fold"],
     ["expand-tree", "展开全部层级", "expand"],
     ["show-details", "显示全部详细注释", "details"],
     ["hide-details", "收起全部详细注释", "hideDetails"]
   ]) {
-    ctx.addCommand({ id: id2, name: name3, callback: () => active()?.dispatch({ effects: allRows.of(action2) }) });
+    ctx.addCommand({ id: id2, name: name3, callback: () => active()?.dispatch({ effects: allRows.of(action3) }) });
   }
   ctx.addCommand({ id: "check-format", name: "检查笔记格式版本", callback: () => {
     const view = active();
@@ -35027,7 +36023,7 @@ function registerCommands(ctx) {
     if (node) ctx.read(view, node.entry);
     else new import_obsidian70.Notice("请先添加源码节点。");
   };
-  const search = (pending2) => {
+  const search2 = (pending2) => {
     const md = ctx.app.workspace.getActiveViewOfType(import_obsidian70.MarkdownView);
     const view = md?.editor?.cm;
     const title = (pending2 ? "全局分析进度" : "全库源码节点搜索") + (ctx.library.version ? " · " + ctx.library.version.slice(-40, -32) : "");
@@ -35105,8 +36101,8 @@ function registerCommands(ctx) {
       return ctx.writes.commit(view, tree, () => changes, id2, parent, void 0, true, parents);
     }).open();
   } });
-  ctx.addCommand({ id: "search-index", name: "全库源码节点搜索", callback: () => search(false) });
-  ctx.addCommand({ id: "analysis-queue", name: "全局待分析与疑问列表", callback: () => search(true) });
+  ctx.addCommand({ id: "search-index", name: "全库源码节点搜索", callback: () => search2(false) });
+  ctx.addCommand({ id: "analysis-queue", name: "全局待分析与疑问列表", callback: () => search2(true) });
   ctx.addCommand({ id: "rebuild-index", name: "重建全库源码索引", callback: () => {
     ctx.index.clear();
     ctx.bridge.changed();
@@ -35176,12 +36172,63 @@ function registerCommands(ctx) {
   } });
 }
 
-// src/plugin/editor.ts
-var import_view7 = require("@codemirror/view");
+// src/trait-widget.ts
+var import_state8 = require("@codemirror/state");
+var import_view8 = require("@codemirror/view");
 var import_obsidian71 = require("obsidian");
+function traitExtension(ctx) {
+  class TraitWidget extends import_view8.WidgetType {
+    constructor(record2) {
+      super();
+      this.record = record2;
+    }
+    eq(other) {
+      return this.record.raw === other.record.raw && this.record.path === other.record.path;
+    }
+    toDOM(view) {
+      const t2 = this.record, root2 = createDiv();
+      root2.addClass("co-trait-record");
+      root2.dataset.id = t2.id;
+      const label2 = t2.links.some((l) => l.role === "定义") ? "已关联定义" : "待关联定义";
+      const edit = root2.createEl("button", { type: "button", text: t2.title || unnamed, attr: { title: "编辑 Trait · " + t2.path + "#^" + t2.id } });
+      edit.onclick = () => new TraitModal(ctx, t2.path, view, t2).open();
+      root2.createSpan({ text: [label2, t2.status && statusLabel(t2.status), t2.note].filter(Boolean).join(" · ") });
+      if (t2.detail) {
+        const more = root2.createEl("details");
+        more.createEl("summary", { text: "详情" });
+        more.createDiv({ text: t2.detail });
+      }
+      const def = t2.links.find((l) => l.role === "定义");
+      if (def) root2.createEl("button", { type: "button", text: "定位定义" }).onclick = async () => {
+        const graph = await hierarchy(ctx.app, ctx.index);
+        const n = graph.catalog.lookup(def.link, t2.path);
+        if (n && eligible(n) && n.entry.ref.url === def.url && n.entry.kind === "trait") await ctx.openIndexed(n, view);
+        else new TraitModal(ctx, t2.path, view, t2).open();
+      };
+      return root2;
+    }
+  }
+  const build = (state) => {
+    if (!state.field(import_obsidian71.editorLivePreviewField, false)) return import_view8.Decoration.none;
+    const path = state.field(import_obsidian71.editorInfoField, false)?.file?.path;
+    if (!path) return import_view8.Decoration.none;
+    const records = traitRecords(path, state.doc.toString());
+    return import_view8.Decoration.set(records.filter((t2) => !t2.duplicate).map((t2) => import_view8.Decoration.replace({ block: true, widget: new TraitWidget(t2) }).range(t2.from, t2.to)));
+  };
+  return import_state8.StateField.define({
+    create: build,
+    update: (old, tr2) => tr2.docChanged || tr2.startState.field(import_obsidian71.editorLivePreviewField, false) !== tr2.state.field(import_obsidian71.editorLivePreviewField, false) || tr2.startState.field(import_obsidian71.editorInfoField, false)?.file?.path !== tr2.state.field(import_obsidian71.editorInfoField, false)?.file?.path ? build(tr2.state) : old,
+    provide: (f) => import_view8.EditorView.decorations.from(f)
+  });
+}
+
+// src/plugin/editor.ts
+var import_view9 = require("@codemirror/view");
+var import_obsidian72 = require("obsidian");
 function registerEditor(ctx) {
   ctx.registerEditorExtension([
     ctx.refs.extension(),
+    traitExtension(ctx),
     outlineExtension(
       ctx.store,
       (entry, view) => ctx.edit(view, entry),
@@ -35209,7 +36256,7 @@ function registerEditor(ctx) {
       (entry, view) => void ctx.favorite(view, entry),
       (entry, view) => void ctx.fields.jumpToType(view, entry)
     ),
-    import_view7.EditorView.updateListener.of((update) => {
+    import_view9.EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         ctx.noteRevision++;
         ctx.refs.changed();
@@ -35217,9 +36264,9 @@ function registerEditor(ctx) {
         ctx.library.changed();
       }
     }),
-    import_view7.EditorView.domEventHandlers({
+    import_view9.EditorView.domEventHandlers({
       paste: (event, view) => {
-        if (!view.state.field(import_obsidian71.editorLivePreviewField, false)) return false;
+        if (!view.state.field(import_obsidian72.editorLivePreviewField, false)) return false;
         const selection2 = view.state.selection;
         if (selection2.ranges.length !== 1 || !selection2.main.empty) return false;
         const line2 = view.state.doc.lineAt(selection2.main.head);
@@ -35237,7 +36284,7 @@ function registerEditor(ctx) {
 }
 
 // src/plugin/workspace.ts
-var import_obsidian72 = require("obsidian");
+var import_obsidian73 = require("obsidian");
 function createWorkspace(ctx) {
   let modal;
   function openBasket(focus) {
@@ -35265,7 +36312,7 @@ function createWorkspace(ctx) {
     if (modal) return;
     const reader = ctx.reader;
     if (mode === "path" && !reader) {
-      new import_obsidian72.Notice("请先在函数阅读器中选择路径。");
+      new import_obsidian73.Notice("请先在函数阅读器中选择路径。");
       return;
     }
     const target = basketTarget(ctx.app, !!reader);
@@ -35309,10 +36356,10 @@ function createWorkspace(ctx) {
     ctx.addCommand({ id: "append-flow", name: "加入已有流程", callback: () => compose("existing") });
     ctx.addCommand({ id: "manage-shares", name: "管理与更新分享", callback: () => ctx.sharing.manage() });
     ctx.addCommand({ id: "open-excerpt-basket", name: "打开摘录篮", callback: () => openBasket() });
-    const showLibrary = () => void ctx.library.show().catch((e) => new import_obsidian72.Notice(String(e)));
+    const showLibrary = () => void ctx.library.show().catch((e) => new import_obsidian73.Notice(String(e)));
     ctx.addCommand({ id: "floating-outline", name: "切换浮动大纲", callback: () => {
       if (ctx.reader) return ctx.reader.toggleFloating();
-      const md = ctx.app.workspace.getActiveViewOfType(import_obsidian72.MarkdownView);
+      const md = ctx.app.workspace.getActiveViewOfType(import_obsidian73.MarkdownView);
       const cm = md?.editor?.cm;
       const path = md?.file?.path;
       const doc = cm?.dom.ownerDocument ?? ctx.app.workspace.activeLeaf?.view.containerEl.ownerDocument ?? document;
@@ -35326,7 +36373,7 @@ function createWorkspace(ctx) {
       ctx.library.toggleFloating(doc.body, void 0, context2);
     } });
     ctx.addCommand({ id: "knowledge-library", name: "打开源码知识库", callback: showLibrary });
-    ctx.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void ctx.library.show(true).catch((e) => new import_obsidian72.Notice(String(e))) });
+    ctx.addCommand({ id: "knowledge-search", name: "聚焦源码知识库搜索", callback: () => void ctx.library.show(true).catch((e) => new import_obsidian73.Notice(String(e))) });
     ctx.addRibbonIcon("library", "打开源码知识库", showLibrary);
     const vault = ctx.app.vault;
     if (!vault) return;
@@ -35344,7 +36391,7 @@ function createWorkspace(ctx) {
 }
 
 // src/main.ts
-var CodeOutlinePlugin = class extends import_obsidian73.Plugin {
+var CodeOutlinePlugin = class extends import_obsidian74.Plugin {
   constructor() {
     super(...arguments);
     this.store = new SourceStore();
@@ -35405,7 +36452,9 @@ var CodeOutlinePlugin = class extends import_obsidian73.Plugin {
       this.reading.visitEntry,
       () => this.compose(),
       this.store,
-      this.reading.locateOutline
+      this.reading.locateOutline,
+      (node) => new HierarchyModal(this, node).open(),
+      (record2) => new TraitModal(this, record2.path, void 0, record2).open()
     );
     this.orders = new OrderControls(this.app, this.order);
     this.archives = new ArchiveService(
