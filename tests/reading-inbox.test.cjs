@@ -44,7 +44,7 @@ function fixture(t,status="finished"){
     };
     return {root,find,click,query,show,close:()=>modal.close(),flush:()=>modal.view.flush()};
   };
-  return {open,files,folder,id,json,original,docs};
+  return {p,open,files,folder,id,json,original,docs};
 }
 
 test("real inbox previews a merge, persists review edits across reopen, never restores authority, then writes only chosen IDs",async t=>{
@@ -290,4 +290,38 @@ test("review a merged function, return, reload and write the reviewed fields wit
   assert.equal(new api.OutlineTree(docs.get(a.path)).byId.get(a.blockId).entry.note,"归并后的函数说明");
   assert.deepEqual(data.progress.drafts,{});
   next.close();
+});
+
+test("save and exit persists even a pending-only line, resumes via draft box and requires explicit confirmation",async t=>{
+  const {p,open,files,id,docs,original}=fixture(t),page=open();
+  await page.show();page.click("选中无冲突项");page.click("审核节点");
+  const form=()=>document.querySelector(".co-workbench"),q=s=>form()?.querySelector(s);
+  await until(()=>q('[data-line="4"] .co-line-add'));
+  q('[data-line="4"] .co-line-add').click();
+  input(q(".co-line-input"),"还没");
+  input(q(".co-line-input"),"还没写完");
+  assert.match(q(".co-draft-save").textContent,/保存中/);
+  byText(form(),"暂存并退出").click();
+  await until(()=>!form()&&!page.root.isConnected);
+  assert.deepEqual(docs,original);
+  const progress=(await files.load(id)).progress;
+  assert.deepEqual(Object.values(progress.drafts)[0].ops.map(o=>[o.type,o.line,o.draft]),[["pending",4,"还没写完"]]);
+  const box=new api.DraftBox(p.app,p.store,p.archives,()=>new api.ReadingSession(p.app,p.store,p.archives,files,()=>{}),()=>{});
+  box.open();await until(()=>byText(box.contentEl,"继续审核"));
+  assert.match(box.contentEl.textContent,/1 条行批注待提交/);
+  byText(box.contentEl,"继续审核").click();
+  await until(()=>q(".co-line-input"));
+  assert.equal(q(".co-line-input").value,"还没写完");
+  byText(form(),"预览差异").click();await wait(30);
+  assert.ok(byText(form(),"确认写入").hidden);
+  assert.deepEqual(docs,original);
+  input(q(".co-line-input"),"完成了");
+  byText(form(),"保存批注").click();
+  await until(()=>q(".co-draft-save").textContent==="已暂存");
+  byText(form(),"预览差异").click();await until(()=>!byText(form(),"确认写入").disabled);
+  byText(form(),"确认写入").click();await until(()=>!form());
+  const data=await files.load(id);
+  assert.deepEqual(data.progress.drafts,{});
+  assert.match(docs.get(data.receipts[hex(2)].path),/完成了/);
+  assert.doesNotMatch(docs.get(data.receipts[hex(2)].path),/还没写完/);
 });

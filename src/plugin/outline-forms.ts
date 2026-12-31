@@ -15,9 +15,8 @@ import { label, type RangeDraft, sameFile } from "../ranges";
 import { parseRef,type Ref } from "../source";
 import type { Placement } from "../tree";
 import type CodeOutlinePlugin from "../main";
-import {applyText} from "../transfer";
+import {editClassSeed} from "../class-draft";
 import {OutlineTree} from "../tree";
-import {methodEvidence} from "../rust-class";
 import { freshId } from "./outline-writes";
 
 type Context = Pick<CodeOutlinePlugin,
@@ -138,15 +137,8 @@ export function createOutlineForms(ctx: Context) {
       if(ctx.writes.unchanged(view,tree.text))convertClass(view,n.entry,done);
     }:undefined,form=>{
       const value={...form,detail:editor.merge(form.detail)};
-      const after=applyText(tree.text,tree.edit(n,value)),next=new OutlineTree(after);
-      tree.verifyProtected(next,{verifiedMembers:true,rustMethods:methodEvidence(value.classMembers)});
-      const members=tree.verifyClassMembers(next,id,value);
-      if(next.nodes.length!==tree.nodes.length+members.size||tree.nodes.some(old=>{
-        const item=next.byId.get(old.entry.id);
-        return !item||(item.parent?.entry.id||"")!==(old===n?value.parentId:old.parent?.entry.id||"");
-      }))throw Error("请检查原节点及成员的归属。");
       const path=filePath(view);
-      return {seed:{path,before:tree.text,after,exists:true,blocks:{},root:id,manual:tree.manual},
+      return {seed:editClassSeed(tree,path,id,value),
         write:async result=>{
           const final=new OutlineTree(result.after),parents=new Map<string,string>();
           for(const node of final.nodes)if(!tree.byId.has(node.entry.id))parents.set(node.entry.id,node.parent?.entry.id||"");

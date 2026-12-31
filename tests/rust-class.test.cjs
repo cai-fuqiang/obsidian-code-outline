@@ -871,3 +871,98 @@ test("converting an existing continuous class updates its open preview and prese
   assert.equal(q(".co-ref").textContent,"3 段");
   assert(undo(view));assert.equal(tree().text,doc);
 });
+
+function draftStorage(t){
+  const previous=Object.getOwnPropertyDescriptor(window,"localStorage"),values=new Map();
+  const storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+  Object.defineProperty(window,"localStorage",{configurable:true,value:storage});
+  t.after(()=>Object.defineProperty(window,"localStorage",previous));
+  return {values,storage,records:()=>JSON.parse([...values.entries()].find(([k])=>k.includes("class-drafts:"))?.[1]??"[]")};
+}
+const draftButton=(text,scope=".co-workbench")=>[...q(scope).querySelectorAll("button")].find(b=>b.textContent===text);
+async function draftWait(fn){
+  for(let i=0;i<160;i++){if(fn())return;await tick();}
+  assert.fail(String(fn)+" · "+warnings.at(-1)+" · "+document.body.textContent.slice(-300));
+}
+const writeDraft=(input,text)=>{input.value=text;input.dispatchEvent(new window.Event("input"));};
+for(const edit of [false,true])test("Rust draft box restores selected members, unsent line and notes in a fresh plugin · "+(edit?"edit":"archive"),async t=>{
+  const {records}=draftStorage(t);
+  const doc=edit?"unrelated private text\n\n- [Vm]("+whole.url+") <!-- co-type class --> ^co-vm":"";
+  const {p,tree,view}=setup(t,doc);
+  if(edit){p.edit(view,tree().nodes[0].entry);await tick();q(".co-class-split").click();}
+  else{p.add(view,undefined,whole.url);change(".co-type","class");}
+  await tick();
+  q(".co-class-members input").click();
+  save();await tick();
+  const pick=async name=>{[...q(".co-workbench").querySelectorAll(".co-draft-name")].find(b=>b.querySelector("span").textContent===name).click();await tick();};
+  await pick("run()");
+  writeDraft(q(".co-workbench textarea"),"**运行**");
+  q('.co-workbench [data-line="14"] .co-line-add').click();
+  writeDraft(q(".co-workbench .co-line-input"),"正在编辑");
+  draftButton("暂存并退出").click();
+  await draftWait(()=>!document.querySelector(".co-workbench,.co-node-editor"));
+  assert.equal(records().length,1);
+  assert.doesNotMatch(JSON.stringify(records()),/unrelated private text|fn nested/);
+  assert.equal(tree().text,doc);
+  const fresh=setup(t,doc);
+  const command=fresh.p.commands.find(c=>c.id==="draft-box");
+  command.callback();await tick();
+  assert.match(q(".co-draft-box").textContent,/正在编辑/);
+  draftButton("继续审核",".co-draft-box").click();
+  await draftWait(()=>document.querySelector(".co-workbench .co-line-input"));
+  assert.equal(q(".co-workbench .co-line-input").value,"正在编辑");
+  assert.equal(q(".co-workbench textarea").value,"**运行**");
+  assert.equal(q(".co-workbench .co-draft-save").textContent,"已暂存");
+  assert.equal(fresh.tree().text,doc);
+  draftButton("保存批注").click();
+  await require("./host.cjs").confirmDraft();
+  const entries=fresh.tree().nodes.map(n=>n.entry);
+  assert.equal(entries.find(e=>e.title.endsWith("run()")).lineNotes.get(14),"正在编辑");
+  assert.ok(!entries.some(e=>e.kind==="struct"));
+  assert.equal(records().length,0);
+});
+test("failed Rust save keeps the form open, retries, then deletion requires confirmation",async t=>{
+  const {records,storage}=draftStorage(t),set=storage.setItem;
+  const {p,tree,view}=setup(t);
+  p.add(view,undefined,whole.url);change(".co-type","class");await tick();save();await tick();
+  storage.setItem=()=>{throw Error("quota");};
+  writeDraft(q(".co-workbench textarea"),"保留修改");
+  draftButton("暂存并退出").click();
+  await draftWait(()=>document.querySelector(".co-draft-save")?.textContent==="保存失败");
+  assert.equal(q(".co-workbench textarea").value,"保留修改");
+  storage.setItem=set;
+  draftButton("暂存并退出").click();
+  await draftWait(()=>!document.querySelector(".co-workbench"));
+  assert.equal(records().length,1);
+  p.commands.find(c=>c.id==="draft-box").callback();await tick();
+  draftButton("删除草稿",".co-draft-box").click();
+  assert.equal(records().length,1);draftButton("确认删除",".co-draft-box").click();await tick();
+  assert.equal(records().length,0);assert.equal(tree().text,"");
+});
+
+test("Rust draft box refuses an outdated deletion and keeps recoverable text if the target changed",async t=>{
+  const {records}=draftStorage(t),{p,tree,view}=setup(t);
+  p.add(view,undefined,whole.url);change(".co-type","class");await tick();save();await tick();
+  writeDraft(q(".co-workbench textarea"),"原审核内容");
+  await draftWait(()=>records().length===1);
+  const cmd=p.commands.find(c=>c.id==="draft-box");
+  cmd.callback();await tick();
+  writeDraft(q(".co-workbench textarea"),"最新审核内容");
+  await draftWait(()=>JSON.stringify(records()).includes("最新审核内容"));
+  draftButton("删除草稿",".co-draft-box").click();draftButton("确认删除",".co-draft-box").click();await tick();
+  assert.match(String(warnings.at(-1)),/其他窗口/);
+  assert.equal(records().length,1);
+  draftButton("返回").click();await tick();
+  view.dispatch({changes:{from:0,insert:"外部修改"}});
+  draftButton("刷新",".co-draft-box").click();await tick();
+  draftButton("继续审核",".co-draft-box").click();
+  await draftWait(()=>String(warnings.at(-1)).includes("目标已被其他源码或笔记占用"));
+  assert.equal(records().length,1);
+  assert.equal(tree().text,"外部修改");
+  view.dispatch({changes:{from:0,to:view.state.doc.length,insert:"# src/lib.rs"}});
+  draftButton("继续审核",".co-draft-box").click();
+  await draftWait(()=>String(warnings.at(-1)).includes("目标笔记已变化"));
+  assert.equal(records().length,1);
+  assert.equal(tree().text,"# src/lib.rs");
+  assert.match(q(".co-draft-box").textContent,/最新审核内容/);
+});

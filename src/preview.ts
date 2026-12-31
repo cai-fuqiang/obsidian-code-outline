@@ -726,6 +726,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       if (!alive || revision !== current) return;
       const plain=!prism;
       render();
+      if(annotations?.pending&&editing)root.querySelector(".co-line-input")?.scrollIntoView?.({block:"nearest"});
       if (plain && await highlighting && alive && revision===current && !editing &&
           !picker?.active() && !root.querySelector(".co-search:not([hidden])")) render();
     } catch (error) {

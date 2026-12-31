@@ -3,6 +3,7 @@ import {methodHelp,sourceDefinitions,uniqueRustDefinition} from "./definition-se
 import {Notice} from "obsidian";
 import {declaration,type Declaration} from "./declarations";
 import {DraftWorkbench,type DraftCache} from "./draft-workbench";
+import {classPersistence} from "./class-draft";
 import type {App} from "obsidian";
 import type {SourceStore} from "./source";
 import {archiveEdit,groupId} from "./archive";
@@ -146,15 +147,17 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
         const target=plan,base=target.analysis.tree,result=archiveEdit(target.analysis,value,options);
         const root=result.entry.id;
         let saved:Awaited<ReturnType<typeof service.saveClass>>;
+        const seed={path:target.path,exists:target.exists,before:base.text,after:result.text,root,blocks:{},manual:base.manual};
+        const session=classPersistence(review.app,review.cache,seed,value,{folder:target.folder,alias:options.alias,link,localNote});
         new DraftWorkbench(review.app,review.store,{
-          seeds:[{path:target.path,exists:target.exists,before:base.text,after:result.text,root,blocks:{},manual:base.manual}],
-          cache:review.cache,
+          seeds:[seed],cache:review.cache,persist:session.persist,exit:close,
           write:async([patch])=>{
+            session.check();
             if(generation!==token||ref()?.url!==value.ref.url)throw Error("归档选区已变化，请重新核对。");
             ctx.check?.(link);
             saved=await service.saveClass(target,root,patch,source);
           },
-          done:()=>{for(const key of Object.keys(review.cache))delete review.cache[key];close();ctx.done(saved,link,again,false,localNote);}
+          done:()=>{session.clear();close();ctx.done(saved,link,again,false,localNote);}
         }).open();
         return;
       }

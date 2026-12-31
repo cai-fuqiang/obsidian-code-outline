@@ -323,3 +323,30 @@ test("converted functions replay with extra selected lines and leave no empty ow
   resumed.apply({type:"toggle",id:"co-new"});
   assert.deepEqual(resumed.result().blocks,fresh.blocks);
 });
+
+test("pending lines survive regenerated IDs, require an exact source, and block destructive structural changes",async t=>{
+  const {seed,lines}=proposed(),cache={};
+  const opts={seeds:[seed],cache,persist:async()=>{},write:async()=>assert.fail(),done:()=>{}};
+  const w=new api.DraftWorkbench({},{get:async()=>lines},opts);
+  w.open();t.after(()=>w.modalEl.remove());await tick();
+  const q=s=>w.contentEl.querySelector(s);
+  q('[data-line="4"] .co-line-add').click();
+  const input=q(".co-line-input");
+  input.value="原文";input.dispatchEvent(new window.Event("input"));
+  const type=q(".co-draft-kind");
+  type.value="flow";type.dispatchEvent(new window.Event("change"));
+  assert.equal(w.book.value(w.id).kind,"function");
+  q(".co-draft-row input").click();
+  assert.ok(!w.book.disabled(w.book.node(w.id)));
+  const saved=JSON.parse(JSON.stringify(cache[seed.path]));
+  assert.equal(saved.ops.length,1);
+  const child=new api.NodeDraft({...seed,after:seed.after.replace("^co-f","^co-next"),blocks:{a:"co-next"}});
+  const restored=[];
+  assert.deepEqual(child.resume(saved,(id,line)=>restored.push([id,line])),[]);
+  assert.deepEqual(restored,[["co-next",{line:4,draft:"原文"}]]);
+  assert.equal(child.resume(saved).length,1);
+  saved.ops[0].file+="other";
+  assert.equal(child.resume(saved,()=>assert.fail()).length,1);
+  input.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Escape"}));
+  assert.deepEqual(cache,{});
+});

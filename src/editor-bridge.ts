@@ -196,9 +196,13 @@ export class EditorBridge {
     }catch(e){this.stop();new Notice("本次 Vim 联动已停止："+String(e));}
     finally{this.busy=false;}
   }
-  readingId(){
+  currentReadingId(){
     const id=readState(window.localStorage,this.key)||readState(window.localStorage,this.key+"-previous");
-    if(!id||!/^[a-f0-9]{32}$/.test(id))throw Error("请先在本库启用一次本机 Vim 联动。");
+    return id&&/^[a-f0-9]{32}$/.test(id)?id:undefined;
+  }
+  readingId(){
+    const id=this.currentReadingId();
+    if(!id)throw Error("请先在本库启用一次本机 Vim 联动。");
     return id;
   }
 }

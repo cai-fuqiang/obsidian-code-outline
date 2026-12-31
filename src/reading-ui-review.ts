@@ -28,7 +28,7 @@ export class ReadingReview {
   private focused?:Row;
 
   constructor(private root:HTMLElement,private session:ReadingSession,private data:RoundData,
-    private run:(task:()=>Promise<void>)=>void,private reload:()=>Promise<void>){}
+    private run:(task:()=>Promise<void>)=>void,private reload:()=>Promise<void>,private exit?:()=>void){}
 
   show(){
     const {p}=this.model;
@@ -68,14 +68,14 @@ export class ReadingReview {
 
   // Serialize local progress snapshots. A keystroke arriving during fsync
   // schedules one more snapshot of the latest text, even if the modal closes.
-  private persist(){
+  private persist(notify=true){
     if(!this.writable)return;
     this.dirty=true;
     this.saving=this.saving.then(async()=>{
       if(!this.dirty)return;
       this.dirty=false;
       try{await this.session.save(this.data);this.failure="";}
-      catch(e){this.failure="未保存整理进度 · "+String(e);new Notice(this.failure,9000);}
+      catch(e){this.failure="未保存整理进度 · "+String(e);if(notify)new Notice(this.failure,9000);}
     });
   }
   async flush(){
@@ -259,7 +259,7 @@ export class ReadingReview {
       if(this.focused)this.detail(this.focused);
     });
   }
-  private async workbench(){
+  async workbench(){
     this.closePreview();
     const review=await this.session.workbench(this.data);
     if(!this.root.isConnected)return;
@@ -267,12 +267,15 @@ export class ReadingReview {
     const cache=this.data.progress.drafts??{};
     const sources=new Map(this.data.items.map(item=>[item.id,"#"+item.seq+" · "+item.text]));
     new DraftWorkbench(this.session.app,this.session.store,{
-      seeds:review.seeds,warnings:review.errors,cache,sources,
-      persist:()=>{
+      seeds:review.seeds,warnings:review.errors.map(msg=>"本次跳过 · "+msg),cache,sources,
+      persist:async()=>{
         this.data.progress.drafts=cache;
-        this.persist();
+        this.persist(false);
         this.summary(this.model.visible());
+        await this.saving;
+        if(this.failure)throw Error(this.failure);
       },
+      exit:()=>this.exit?.(),
       prepare:async results=>{await this.flush();review.prepare(results);},
       write:async()=>{const messages=await this.session.confirm(this.data);new Notice(messages.join("\n"),10000);},
       done:()=>this.run(()=>this.reload())

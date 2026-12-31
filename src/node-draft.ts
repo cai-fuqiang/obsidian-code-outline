@@ -3,7 +3,7 @@ import {declaration} from "./declarations";
 import {nodeText,type Entry} from "./formats";
 import {kindStyle,type Kind} from "./kinds";
 import {groupId,pending,verifyPlacement} from "./ownership";
-import {contains,fileRange,label,rangeKey} from "./ranges";
+import {contains,fileRange,includesLine,label,rangeKey} from "./ranges";
 import type {Patch} from "./reading-types";
 import {parseRef,type Ref} from "./source";
 import {allocateId,applyText,type TextChange} from "./transfer";
@@ -15,7 +15,9 @@ type Fields=Pick<Entry,"title"|"note"|"detail"|"status"|"style"> & {notes:[numbe
 type Add={type:"add";id:string;parent:string;after?:string;url:string;kind:"block"|"call"|"flow"|"function";title:string};
 type Retype={type:"kind";id:string;kind:Kind|"";wrapper?:string};
 type Op=Add|Retype|{type:"move";id:string;move:Move}|{type:"delete"|"toggle";id:string}|{type:"edit";id:string;fields:Fields};
-export type SavedDraft={ops:Op[]; keys:Record<string,string>};
+export type PendingLine={line:number;draft:string};
+export type PendingOp=PendingLine & {type:"pending";id:string;file:string};
+export type SavedDraft={ops:(Op|PendingOp)[]; keys:Record<string,string>;updatedAt?:number;focus?:string};
 type State={tree:OutlineTree; edits:Map<string,Fields>; off:Set<string>; added:Set<string>; moved:Set<string>; ops:Op[]};
 export type DraftResult=Patch & {manual:string[];added:number;updated:number;moved:number;ref:Ref};
 const fields=(e:Entry):Fields=>({title:e.title,note:e.note,detail:e.detail,status:e.status,style:e.style,notes:[...e.lineNotes]});
@@ -45,7 +47,7 @@ function mergeFields(base:Fields,draft:Fields,current:Fields,explicit=false):Fie
     notes:[...notes]};
 }
 // Earlier progress files contain one full snapshot per focus change.
-function snapshots(ops:Op[]){
+function snapshots(ops:SavedDraft["ops"]){
   const seen=new Set<string>();
   return ops.slice().reverse().filter(op=>{
     if(op.type==="kind")seen.delete(op.id);
@@ -286,7 +288,7 @@ export class NodeDraft {
     }
     return key;
   }
-  save():SavedDraft{
+  save(pending:PendingOp[]=[],focus?:string):SavedDraft{
     const keys:Record<string,string>={};
     // Keep only identities referenced by actual edits in local round progress.
     const remember=(id?:string)=>{
@@ -298,14 +300,16 @@ export class NodeDraft {
       if(op.type==="add"){remember(op.parent);remember(op.after);}
       if(op.type==="move")remember(op.move.target);
     }
-    return {keys,ops:snapshots(this.state.ops)};
+    for(const item of pending)remember(item.id);
+    remember(focus);
+    return {keys,ops:[...snapshots(this.state.ops),...pending],...(focus?{focus}:{})};
   }
   applySnapshot(id:string,op:Extract<Op,{type:"edit"}>,key?:string){
     const current=fields(this.value(id));
     this.edit(id,key?mergeFields(identity(key).original,op.fields,current,true):op.fields);
   }
-  resume(saved:SavedDraft){
-    const lookup=new Map<string,string>(),unmatched:Op[]=[];
+  resume(saved:SavedDraft,line?:(id:string,item:PendingLine)=>void,focus?:(id:string)=>void){
+    const lookup=new Map<string,string>(),unmatched:SavedDraft["ops"]=[];
     const sources=new Map<string,string>();
     for(const n of this.base.nodes){
       if(!this.scope.has(n.block))continue;
@@ -334,13 +338,25 @@ export class NodeDraft {
           this.edit(id,mergeFields(original,op.fields,fields(this.node(id).entry)));
           continue;
         }
-        const id=map(op.id,op.type==="kind");
-        if(op.type==="add")this.apply({...op,id,parent:map(op.parent),after:op.after&&map(op.after)});
+        const id=map(op.id,op.type==="kind"||op.type==="pending");
+        if(op.type==="pending"){
+          if(!line||!this.canResumeLine(id,op))throw Error("行批注需要核对。");
+          line(id,{line:op.line,draft:op.draft});
+        }else if(op.type==="add")this.apply({...op,id,parent:map(op.parent),after:op.after&&map(op.after)});
         else if(op.type==="move")this.apply({...op,id,move:{...op.move,target:op.move.target&&map(op.move.target)}});
         else this.apply({...op,id});
       }catch{unmatched.push(op);}
     }
+    if(saved.focus&&focus)try{
+      const id=map(saved.focus,true);
+      if(this.tree.byId.has(id))focus(id);
+    }catch{/* Selection is optional when an item was deselected. */}
     return unmatched;
+  }
+  canResumeLine(id:string,item:PendingOp){
+    const n=this.tree.byId.get(id);
+    return !!n&&this.editable(id)&&!this.disabled(n)&&typeof item.draft==="string"&&Number.isSafeInteger(item.line)&&
+      item.file===n.entry.ref.url.split("#")[0]&&includesLine(n.entry.ref,item.line);
   }
   result():DraftResult|undefined{
     const s=this.state,blocks:Record<string,string>={},changes:TextChange[]=[],expected:Entry[]=[];

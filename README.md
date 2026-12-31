@@ -1,4 +1,4 @@
-# Code Outline 1.21.2
+# Code Outline 1.22.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
@@ -10,7 +10,7 @@ Choose **Rust class** and use **按定义分段** to select a type declaration a
 
 ## Review a batch before writing
 
-Choose **审核节点** in a finished Neovim round or when splitting a Rust class. The left pane shows the resulting outline. Use **节点类型** and **父节点** at the top of the editor to change the type and parent of a new draft. Converting a new function to a fragment keeps the function as its parent. Select lines to add a block or call, edit notes and Markdown, or drag a subtree. Hold Shift to change parents. Use **上一项** and **下一项** to move between selected nodes. With one selected node, go straight to **预览差异**. Review the changes before choosing **确认写入**. See the [workbench guide](README.zh-CN.md#节点草稿工作台).
+Choose **审核节点** in a finished Neovim round or when splitting a Rust class. The left pane shows the resulting outline. Use **节点类型** and **父节点** at the top of the editor to change the type and parent of a new draft. Converting a new function to a fragment keeps the function as its parent. Select lines to add a block or call, edit notes and Markdown, or drag a subtree. Hold Shift to change parents. Use **上一项** and **下一项** to move between selected nodes. With one selected node, go straight to **预览差异**. Review the changes before choosing **确认写入**. Use **暂存并退出** to save locally and exit. Open **节点草稿箱** from the command palette to resume a Rust class or Neovim review after restarting Obsidian. Unsubmitted line annotations reopen as editable text. Save or cancel them before previewing. See the [workbench guide](README.zh-CN.md#节点草稿工作台).
 
 ## Quick start
 

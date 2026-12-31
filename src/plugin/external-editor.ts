@@ -2,6 +2,7 @@ import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import { blockLink, enclosing } from "../archive";
 import { ReadingInbox } from "../reading-inbox";
+import { DraftBox } from "../draft-box";
 import { ReadingSession } from "../reading-session";
 import { ReadingFiles } from "../reading-files";
 import { CandidateReview } from "../candidate-review";
@@ -33,11 +34,13 @@ export function createExternalEditor(ctx: Context) {
       message.append(copy);new Notice(message,15000);
     });
     ctx.app.workspace.onLayoutReady?.(()=>ctx.bridge.restore());
+    const reading=()=>new ReadingSession(ctx.app,ctx.store,ctx.archives,new ReadingFiles(ctx.bridge.readingId()),()=>ctx.bridge.changed());
+    const drafts=()=>new DraftBox(ctx.app,ctx.store,ctx.archives,()=>ctx.bridge.currentReadingId()?reading():undefined,node=>
+      void ctx.openIndexed(node).catch(e=>new Notice(String(e)))).open();
+    ctx.addCommand({id:"draft-box",name:"节点草稿箱",callback:drafts});
     ctx.addCommand({id:"reading-inbox",name:"整理 Neovim 批注",callback:()=>{
       try{
-        const files=new ReadingFiles(ctx.bridge.readingId());
-        const session=new ReadingSession(ctx.app,ctx.store,ctx.archives,files,()=>ctx.bridge.changed());
-        new ReadingInbox(ctx.app,session).open();
+        new ReadingInbox(ctx.app,reading(),undefined,drafts).open();
       }catch(e){new Notice(String(e));}
     }});
     ctx.addCommand({id:"review-candidates",name:"审核编辑器候选",callback:()=>

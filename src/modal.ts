@@ -11,6 +11,7 @@ import {openEditorWindow} from "./editor-window";
 import {outlineSourcePicker,type SplitContext} from "./split-outline";
 import {CodeOutlineModal} from "./modal-base";
 import {classEditor} from "./class-editor";
+import {classPersistence} from "./class-draft";
 import {gitBinding} from "./git-binding";
 import {legacyRustName} from "./rust-titles";
 import {rustSuggestion,type ClassDraft} from "./rust-class";
@@ -63,14 +64,6 @@ export class OutlineModal extends CodeOutlineModal {
     return false;
   }
 
-  close(){
-    if(!this.detached&&Object.keys(this.drafts).length){
-      const host=this.contentEl.querySelector<HTMLElement>(".co-form-actions")||this.contentEl;
-      ask(host,"关闭将放弃工作台中的修改。","放弃草稿",()=>super.close());
-      return;
-    }
-    super.close();
-  }
   private finish(){
     if(this.detached)this.detached.detach();
     else this.close();
@@ -511,7 +504,7 @@ export class OutlineModal extends CodeOutlineModal {
         this.convert(()=>this.finish());return;
       }
       if(Object.keys(this.drafts).length&&!value.classMembers?.length){
-        ask(actions,"不拆分将放弃工作台中的修改。","放弃并继续",()=>{
+        ask(actions,"本次不拆分，已暂存的修改仍可在草稿箱中查看。","继续",()=>{
           for(const key of Object.keys(this.drafts))delete this.drafts[key];
           submit(again,convert);
         });
@@ -521,14 +514,17 @@ export class OutlineModal extends CodeOutlineModal {
       if(value.classMembers?.length&&this.reviewClass){
         try{
           const review=this.reviewClass(value);
+          const session=classPersistence(this.app,this.drafts,review.seed,value,{edit:review.seed.root!});
           new DraftWorkbench(this.app,this.store,{seeds:[review.seed],cache:this.drafts,
+            persist:session.persist,exit:()=>this.finish(),
             write:async([result])=>{
+              session.check();
               if(!this.alive||!this.sameNote())throw Error("原编辑窗口已变化。");
               const fresh=await this.store.get(value.ref,false);
               if(!sourceLines||fresh.length!==sourceLines.length||fresh.some((l,i)=>l!==sourceLines![i]))
                 throw Error("源码已变化，请重新选择。");
               await review.write(result);
-            },done:()=>{this.drafts={};this.finish();}}).open();
+            },done:()=>{session.clear();this.drafts={};this.finish();}}).open();
         }catch(error){new Notice(String(error));}
         return;
       }

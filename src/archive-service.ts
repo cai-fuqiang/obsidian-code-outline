@@ -167,6 +167,12 @@ export class ArchiveService {
     if(plan.folder&&!plan.paths.length)this.pref(value.ref.repo.toLowerCase(),plan.folder);
     return {path,entry:result.entry};
   }
+  async classTree(path:string){
+    const file=this.app.vault.getFileByPath(path);
+    if(!file||file.path!==path||file.extension!=="md")throw Error("原笔记已移动，请核对 "+path);
+    const text=this.open(path)?.editor.state.doc.toString()??await this.app.vault.read(file);
+    return archiveTree(text,this.manual(path));
+  }
   saveClass(plan:DestinationPlan,root:string,result:import("./node-draft").DraftResult,source?:EditorView){
     return this.enqueue(async()=>{
       const {path,analysis}=plan;

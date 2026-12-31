@@ -12,11 +12,15 @@ export class ReadingInbox extends CodeOutlineModal {
   private view?:ReadingReview;
   private closed=false;
   private busy=false;
-  constructor(app:App,private session:ReadingSession){super(app);}
+  constructor(app:App,private session:ReadingSession,private resume?:string,private drafts?:()=>void){super(app);}
   onOpen(){
     this.modalEl.addClass("co-round-dialog");
     this.contentEl.addClass("co-modal","co-inbox");
-    this.run(()=>this.home());
+    this.run(async()=>{
+      if(!this.resume)return this.home();
+      await this.openRound(this.resume);
+      if(!this.closed)await this.view?.workbench();
+    });
   }
   onClose(){
     this.closed=true;
@@ -53,6 +57,7 @@ export class ReadingInbox extends CodeOutlineModal {
     if(this.closed)return;
     const bar=this.header("整理 Neovim 批注",false);
     action(bar,"刷新",()=>this.run(()=>this.home()));
+    if(this.drafts)action(bar,"草稿箱",()=>{this.close();this.drafts?.();});
     action(bar,"查看旧草稿",()=>this.run(()=>this.legacy()));
     const list=this.contentEl.createDiv("co-round-scroll");
     for(const error of this.session.errors)list.createDiv({cls:"co-round-warning",text:error});
@@ -67,6 +72,7 @@ export class ReadingInbox extends CodeOutlineModal {
       top.createSpan({text:states[round.status],cls:"co-round-badge"});
       const open=action(top,round.title,()=>this.run(()=>this.openRound(round.id)),"co-round-grow co-round-open");
       open.title=round.status==="finished"?"打开整理进度":"只读查看";
+      if(Object.keys(progress.drafts??{}).length)top.createSpan({text:"有暂存草稿",cls:"co-round-badge"});
       top.createSpan({cls:"co-round-meta",text:new Date(round.updatedAt).toLocaleString()});
       const meta=row.createDiv("co-round-bar");
       meta.createSpan({text:pending.length+" 条未处理 · "+pending.filter(x=>x.kind==="question").length+" 个疑问"});
@@ -127,7 +133,7 @@ export class ReadingInbox extends CodeOutlineModal {
     header.createSpan({text:states[round.status],cls:"co-round-badge"});
     action(header,"刷新",()=>this.run(()=>this.openRound(round.id)));
     const body=this.contentEl.createDiv("co-round-view");
-    this.view=new ReadingReview(body,this.session,data,task=>this.run(task),()=>this.openRound(round.id));
+    this.view=new ReadingReview(body,this.session,data,task=>this.run(task),()=>this.openRound(round.id),()=>this.close());
     this.view.show();
   }
 }

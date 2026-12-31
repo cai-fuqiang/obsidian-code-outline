@@ -7,7 +7,7 @@ import {proseEditor} from "./field-access";
 import {kinds,kindSelector,type Kind} from "./kinds";
 import {CodeOutlineModal} from "./modal-base";
 import {nodeTextFields,styleControls} from "./node-controls";
-import {NodeDraft,type DraftResult,type DraftSeed,type SavedDraft} from "./node-draft";
+import {NodeDraft,type DraftResult,type DraftSeed,type SavedDraft,type PendingOp} from "./node-draft";
 import {renderPreview} from "./preview";
 import {contains,label} from "./ranges";
 import {action,ask,diff} from "./reading-ui-parts";
@@ -18,7 +18,7 @@ import type {Move} from "./tree";
 export type DraftCache=Record<string,SavedDraft>;
 type Options={
   seeds:DraftSeed[];cache:DraftCache;warnings?:string[];sources?:Map<string,string>;
-  persist?:()=>void;prepare?:(results:DraftResult[])=>Promise<void>;
+  persist?:()=>Promise<void>;exit?:()=>void;prepare?:(results:DraftResult[])=>Promise<void>;
   write:(results:DraftResult[])=>Promise<void>;done:()=>void;
 };
 type Point={book:NodeDraft;state:ReturnType<NodeDraft["checkpoint"]>;id:string;folds:Set<string>};
@@ -46,7 +46,10 @@ export class DraftWorkbench extends CodeOutlineModal {
   private inspect!:HTMLButtonElement;
   private confirmWrite!:HTMLButtonElement;
   private status!:HTMLElement;
-  private pending=new Map<string,{line:number;draft:string}>();
+  private pending=new Map<string,PendingOp>();
+  private indicator!:HTMLElement;
+  private saving?:Promise<void>;
+  private failed=false;
   private dispose?:()=>void;
   private ready?:DraftResult[];
   private busy=false;
@@ -55,16 +58,24 @@ export class DraftWorkbench extends CodeOutlineModal {
   private issues=new Map<NodeDraft,SavedDraft["ops"]>();
   constructor(app:App,private store:SourceStore,private opt:Options){
     super(app);
+    let focus:{book:NodeDraft;id:string;at:number}|undefined;
     this.books=opt.seeds.map(seed=>{
       const book=new NodeDraft(seed),saved=opt.cache[seed.path];
       if(saved){
-        const lost=book.resume(saved);
+        const lost=book.resume(saved,(id,item)=>{
+          const key=seed.path+"#"+id;
+          if(this.pending.has(key))throw Error("已有未提交的行批注。");
+          this.pending.set(key,{...item,type:"pending",id,file:book.node(id).entry.ref.url.split("#")[0]});
+        },id=>{
+          const at=saved.updatedAt??0;
+          if(!focus||at>focus.at)focus={book,id,at};
+        });
         if(lost.length)this.issues.set(book,lost);
       }
       return book;
     });
-    this.book=this.books[0];
-    this.id=this.book.seed.root||[...this.book.targets][0];
+    this.book=focus?.book??this.books[0];
+    this.id=focus?.id||this.book.seed.root||[...this.book.targets][0];
   }
   onOpen(){
     this.modalEl.addClass("co-draft-dialog");
@@ -91,7 +102,17 @@ export class DraftWorkbench extends CodeOutlineModal {
     this.panel.hidden=true;
     const footer=root.createDiv("co-draft-bar co-draft-foot");
     this.status=footer.createSpan({attr:{"aria-live":"polite"}});
+    this.indicator=footer.createSpan({cls:"co-draft-save",attr:{role:"status"}});
+    this.indicator.textContent=Object.keys(this.opt.cache).length?"已暂存":"";
     action(footer,"返回",()=>this.close());
+    if(this.opt.persist)action(footer,"暂存并退出",()=>this.run(async()=>{
+      this.changed(true);
+      await this.saving;
+      if(this.failed)return;
+      super.close();
+      this.opt.exit?.();
+      new Notice("已暂存。可从命令面板打开「节点草稿箱」继续审核。");
+    }));
     this.inspect=action(footer,"预览差异",()=>this.run(()=>this.preview()));
     this.confirmWrite=action(footer,"确认写入",()=>this.run(()=>this.commit()),"mod-cta");
     root.onkeydown=e=>{
@@ -103,9 +124,15 @@ export class DraftWorkbench extends CodeOutlineModal {
   }
   close(){
     if(this.busy&&!this.finished)return;
-    if(!this.finished&&this.pending.size){
-      ask(this.notice,"有未提交的编辑。返回会保留节点草稿，未完成的行批注会丢失。","返回",()=>super.close());
-      return;
+    if(!this.finished&&this.opt.persist){
+      if(this.saving){
+        void this.run(async()=>{await this.saving;if(!this.failed)super.close();});
+        return;
+      }
+      if(this.failed){
+        ask(this.notice,"最新修改未保存。可点「暂存并退出」重试。","放弃未保存的修改",()=>super.close());
+        return;
+      }
     }
     super.close();
   }
@@ -123,18 +150,49 @@ export class DraftWorkbench extends CodeOutlineModal {
     const from=forward?this.redo:this.undo,to=forward?this.undo:this.redo;
     const p=from.pop();
     if(!p)return;
+    if(!this.validLines(p.book,p.state)){from.push(p);return;}
     to.push({...this.point(),book:p.book,state:p.book.checkpoint(),id:p.book===this.book?this.id:p.id});
     this.book=p.book;this.book.restore(p.state);this.id=p.id;this.folds=p.folds;
     if(!this.book.tree.byId.has(this.id))this.id=[...this.book.targets][0];
     this.changed();this.render();
   }
-  private changed(){
+  private lines(d:NodeDraft){
+    return [...this.pending].flatMap(([key,op])=>key===d.seed.path+"#"+op.id?[op]:[]);
+  }
+  private validLines(d:NodeDraft,state=d.checkpoint()){
+    const current=d.checkpoint();
+    d.restore(state);
+    const lost=this.lines(d).find(op=>!d.canResumeLine(op.id,op));
+    d.restore(current);
+    if(lost)this.error("此操作将移除未提交的行批注，请先保存或取消 L"+lost.line+"。");
+    return !lost;
+  }
+  private snapshot(d:NodeDraft){
+    return {...d.save(this.lines(d),d===this.book?this.id:undefined),updatedAt:Date.now()};
+  }
+  private persist(){
+    if(!this.opt.persist)return;
+    this.indicator.textContent="保存中…";this.failed=false;
+    this.indicator.classList.remove("is-error");
+    const saved=this.opt.persist().then(()=>{
+      if(this.saving!==saved)return;
+      this.indicator.textContent=Object.keys(this.opt.cache).length?"已暂存":"";
+    }).catch(error=>{
+      if(this.saving!==saved)return;
+      this.failed=true;
+      this.indicator.textContent="保存失败";
+      this.indicator.classList.add("is-error");
+      this.error(error);
+    }).finally(()=>{if(this.saving===saved)this.saving=undefined;});
+    this.saving=saved;
+  }
+  private changed(force=false){
     const d=this.book;
     if(!this.issues.has(d)){
-      if(d.changes)this.opt.cache[d.seed.path]=d.save();
+      if(force||d.changes||this.lines(d).length)this.opt.cache[d.seed.path]=this.snapshot(d);
       else delete this.opt.cache[d.seed.path];
-      this.opt.persist?.();
     }
+    this.persist();
     this.resetPreview();
   }
   private update(fn:(join:boolean)=>void,field="",refresh=true){
@@ -142,6 +200,9 @@ export class DraftWorkbench extends CodeOutlineModal {
     const before=this.point(),join=!!field&&this.field===field;
     try{fn(join);}catch(e){this.error(e);return;}
     if(before.state===this.book.checkpoint())return;
+    if(!this.validLines(this.book)){
+      this.book.restore(before.state);this.id=before.id;return;
+    }
     if(!join)this.undo.push(before);
     this.field=field;this.redo=[];
     this.changed();
@@ -234,7 +295,8 @@ export class DraftWorkbench extends CodeOutlineModal {
   private tag(d:NodeDraft,id:string){
     const kind=d.node(id).entry.kind;
     const change=!d.editable(id)?"已有":d.before.byId.has(id)?"更新":"新增";
-    return change+" · "+(kind?kinds[kind].label:"普通节点");
+    const line=this.pending.get(d.seed.path+"#"+id);
+    return (line?"L"+line.line+" 待提交 · ":"")+change+" · "+(kind?kinds[kind].label:"普通节点");
   }
   private draw(){
     const pos=this.list.scrollTop,q=this.query.value.trim().toLowerCase();
@@ -385,7 +447,7 @@ export class DraftWorkbench extends CodeOutlineModal {
   private render(){
     this.drag=undefined;this.field="";this.resetPreview();this.dispose?.();this.notice.empty();this.draw();
     this.list.querySelector('[aria-current=true]')?.scrollIntoView?.({block:"nearest"});
-    for(const msg of this.opt.warnings||[])this.notice.createDiv({text:"本次跳过 · "+msg});
+    for(const msg of this.opt.warnings||[])this.notice.createDiv({text:msg});
     for(const path of Object.keys(this.opt.cache))if(!this.books.some(b=>b.seed.path===path))
       this.notice.createDiv({text:"本次未选择，仍保留草稿 · "+path});
     for(const [book,ops] of this.issues){
@@ -396,17 +458,20 @@ export class DraftWorkbench extends CodeOutlineModal {
       for(const op of ops){
         const item=row.createDiv();
         item.createSpan({text:op.type==="edit"?[op.fields.title,op.fields.note,op.fields.detail,...op.fields.notes.map(a=>a.join(" "))].join(" · "):
-          op.type==="add"?op.title+" "+op.url:op.type+" · "+op.id});
+          op.type==="pending"?"未提交行批注 L"+op.line+" · "+op.draft:op.type==="add"?op.title+" "+op.url:op.type+" · "+op.id});
         const remove=()=>{
           ops.splice(ops.indexOf(op),1);
           if(!ops.length)this.issues.delete(book);
-          if(!ops.length)this.opt.cache[book.seed.path]=book.save();
+          if(!ops.length)this.opt.cache[book.seed.path]=this.snapshot(book);
           else{
-            const prior=this.opt.cache[book.seed.path],current=book.save();
-            this.opt.cache[book.seed.path]={keys:{...prior.keys,...current.keys},ops:[...current.ops,...ops]};
+            const prior=this.opt.cache[book.seed.path],current=this.snapshot(book);
+            this.opt.cache[book.seed.path]={...current,keys:{...prior.keys,...current.keys},ops:[...current.ops,...ops]};
           }
-          this.opt.persist?.();this.render();
+          this.persist();this.render();
         };
+        if(op.type==="pending")action(item,"恢复到当前节点",()=>{
+          this.pending.set(this.key,{...op,id:this.id});remove();
+        }).disabled=this.book!==book||this.pending.has(this.key)||!book.canResumeLine(this.id,op);
         if(op.type==="edit")action(item,"应用到当前节点",()=>{
           try{book.applySnapshot(this.id,op,this.opt.cache[book.seed.path].keys[op.id]);remove();}catch(e){this.error(e);}
         }).disabled=this.book!==book||!book.editable(this.id)||book.disabled(book.node(this.id));
@@ -431,7 +496,11 @@ export class DraftWorkbench extends CodeOutlineModal {
     add.disabled=call.disabled=fn.disabled=true;
     const dispose=renderPreview(preview,e.ref,this.store,undefined,undefined,{
       notes:e.lineNotes,readOnly:!active,pending:this.pending.get(key),
-      onPending:item=>{if(item)this.pending.set(key,item);else this.pending.delete(key);this.draw();},
+      onPending:item=>{
+        if(item)this.pending.set(key,{...item,type:"pending",id,file:e.ref.url.split("#")[0]});
+        else if(!this.pending.delete(key))return;
+        this.changed();this.draw();
+      },
       draftRange:r=>{
         picked=r;range.textContent=label(r);
         add.disabled=call.disabled=fn.disabled=false;
@@ -521,6 +590,7 @@ export class DraftWorkbench extends CodeOutlineModal {
   }
   private async preview(){
     if(this.ready){this.resetPreview();return;}
+    await this.saving;
     if(this.issues.size)throw Error("还有草稿未匹配，请先核对。");
     for(const d of this.books)for(const n of d.rows)
       if(!d.disabled(n)&&this.pending.has(d.seed.path+"#"+n.entry.id)){
