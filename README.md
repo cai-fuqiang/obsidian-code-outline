@@ -1,10 +1,14 @@
-# Code Outline 1.22.0
+# Code Outline 1.23.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
 [中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Four-file example](#trace-two-scenarios-through-one-source-file)
 
 ## Select separate Rust class ranges
+
+Drag the first range by its line numbers. Hold **Cmd** on macOS or **Ctrl** on Windows and Linux while dragging another range, or click **追加选区** before the next drag. Choose **Rust class · 自动拆分** in the outline to review one class with members from the selected ranges. In the class editor, you can also enter several ranges at once, such as `10-25, 48-60`.
+
+Analysis blocks can be nested under any node, including a structure, a field or a class. Selecting documentation inside an existing node keeps it there. New line notes default to the most specific available node. Existing notes stay with their original owner.
 
 Choose **Rust class** and use **按定义分段** to select a type declaration and its implementations in the same file and commit. Add, edit or remove individual ranges under **源码范围**. Preview and copy only the selected lines, with the original line numbers preserved in the preview. The Markdown permalink still spans the first through last line. [See the editing guide](README.zh-CN.md#把一段-rust-代码拆成-class-节点).
 

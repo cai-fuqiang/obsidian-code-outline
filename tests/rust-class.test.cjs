@@ -966,3 +966,66 @@ test("Rust draft box refuses an outdated deletion and keeps recoverable text if 
   assert.equal(tree().text,"# src/lib.rs");
   assert.match(q(".co-draft-box").textContent,/最新审核内容/);
 });
+
+function multiDrag(scope,start,end,modifier={}){
+  const number=n=>q(scope+' [data-line="'+n+'"] .co-preview-number');
+  const handle=number(start),target=number(end);
+  document.elementFromPoint=()=>target;
+  try{
+    for(const type of ["pointerdown","pointermove","pointerup","click"])
+      handle.dispatchEvent(new window.MouseEvent(type,{bubbles:true,cancelable:true,...modifier}));
+  }finally{delete document.elementFromPoint;}
+}
+
+test("class range list accepts several comma-separated spans in a single edit",async t=>{
+  const {p,view}=setup(t);
+  host.requestUrl=async()=>({status:200,text:segmentedSource.join("\n")});
+  p.add(view,undefined,ref(1).url);change(".co-type","class");await tick();
+  q(".co-class-range-add").click();await applyRange("8-10，3-5");
+  assert.deepEqual(previewRows(),[1,3,4,5,8,9,10]);
+  assert.equal(document.querySelectorAll(".co-class-members input:checked").length,3);
+});
+
+test("Cmd drag and append in the modal combine Rust declarations before automatic member review",async t=>{
+  const {p,view,tree}=setup(t);
+  host.requestUrl=async()=>({status:200,text:segmentedSource.join("\n")});
+  p.add(view,undefined,ref(1).url);await tick();
+  multiDrag(".co-editor-source",5,3,{metaKey:true});await tick();
+  assert.equal(q(".co-type").value,"class");
+  assert.equal(q(".co-selected-range").textContent,"L1、L3–5");
+  q(".co-editor-source .co-append-range").click();
+  multiDrag(".co-editor-source",8,10);await tick();
+  assert.equal(q(".co-selected-range").textContent,"L1、L3–5、L8–10");
+  assert.doesNotMatch(q(".co-class-members").textContent,/wrong|Hidden/);
+  assert(!document.querySelector('.co-editor-source [data-line="6"] .co-line-add'));
+  save();await tick();await require("./host.cjs").confirmDraft();
+  assert.match(tree().text,/co-ranges 1-1,3-5,8-10/);
+  assert.deepEqual(tree().nodes.map(n=>n.entry.title),["crate::Vm","struct crate::Vm","crate::Vm.id","crate::Vm::start()","<crate::Vm as Stop>::stop()"]);
+  assert(undo(view));assert.equal(tree().text,"");
+});
+
+test("outline Ctrl drag keeps just the selected Rust parts through archive and review",async t=>{
+  const doc="- [source]("+ref("1-L10").url+") ^co-source";
+  const {tree}=setup(t,doc);
+  host.requestUrl=async()=>({status:200,text:segmentedSource.join("\n")});
+  q(".co-title").click();await tick();
+  const scope='[data-co-id="co-source"]';
+  q(scope+' [data-line="1"] .co-preview-number').click();
+  multiDrag(scope,8,10,{ctrlKey:true});
+  assert.equal(q(scope+" .co-range-label").textContent,"L1、L8–10");
+  q(scope+" .co-class").click();await tick();
+  assert.deepEqual(previewRows(),[1,8,9,10]);
+  save();await tick();await require("./host.cjs").confirmDraft();
+  assert.match(tree().text,/co-ranges 1-1,8-10/);
+  assert.doesNotMatch(tree().text,/Hidden|start\(\)|co-inbox/);
+});
+
+test("comment-only archive reuses class, then its analysis block, with no syntax-derived function",()=>{
+  const data=["/// VM memory","/// other","#[derive(Clone)]","pub enum Region {","    Default,","}"];
+  const root="- [Region]("+ref("1-L6").url+") <!-- co-type class --> ^co-region";
+  const plan=api.inspectArchive(root,ref("1-L2"),data);
+  assert.equal(plan.parents[0].id,"co-region");
+  const saved=api.archiveEdit(plan,{ref:plan.ref,kind:"block",note:"",title:"VM",parentId:"",lineNotes:new Map(),detail:""},{});
+  assert.equal(api.inspectArchive(saved.text,ref(2),data).parents[0].id,saved.entry.id);
+  assert.doesNotMatch(saved.text,/co-inbox/);
+});

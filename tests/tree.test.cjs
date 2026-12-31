@@ -88,8 +88,8 @@ test('long snippet preserves scroll and context after save; one line belongs to 
  click('[data-line="1690"] .co-line-add',lookup());type(q('.co-line-input'),'compare branches');find('保存批注',q('.co-line-controls'));await tick();
  assert.equal(q('.co-preview-code',lookup()).scrollTop,235);assert.equal(q('.co-preview-code',lookup()).scrollLeft,32);
  assert.equal(q('.co-preview-number',lookup()).textContent,'1646');
- assert.equal(node(1011).entry.lineNotes.get(1690),'compare branches');
- assert(!node(1015).entry.lineNotes.has(1690))
+ assert.equal(node(1015).entry.lineNotes.get(1690),'compare branches');
+ assert(!node(1011).entry.lineNotes.has(1690))
 });
 test('reparent matrix verifies every legal move and rejects descendant targets',()=>{
  const {EditorState}=require('@codemirror/state');

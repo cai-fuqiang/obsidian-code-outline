@@ -1,8 +1,8 @@
-import {verifyOwnership,type OwnershipCheck} from "./ownership";
+import {analysisNode,verifyOwnership,type OwnershipCheck} from "./ownership";
 import {declaration} from "./declarations";
 import { blockIdLines, nodeText, scanNote, parseScanned, FORMAT_MARKER, blockedAt, Marker, Entry, width } from "./formats";
 import { rowsFor } from "./outline";
-import { rangeKey, contains, label, RangeDraft, sameFile, sections } from "./ranges";
+import { rankOwners, rangeKey, contains, label, RangeDraft, sameFile, sections } from "./ranges";
 import type { FormValue, ParentOption } from "./modal";
 
 export type Placement = {at:"auto"|"first"|"last"|"before"|"after";ref?:string};
@@ -141,6 +141,14 @@ export class OutlineTree {
       }
     }
     return added;
+  }
+
+  rankParents(candidates:Node[]){
+    return rankOwners(candidates.map(n=>n.entry),e=>{
+      const ids:string[]=[];
+      for(let p=this.byId.get(e.id)?.parent;p;p=p.parent)ids.push(p.entry.id);
+      return ids;
+    });
   }
 
   parents(exclude?: Node, block = exclude?.block): ParentOption[] {
@@ -329,6 +337,31 @@ export class OutlineTree {
     if (root.end===last.end)
       return [{from:root.entry.from,to:last.end,insert:"\n"+outline}];
     return [remove,{from:last.end,to:last.end,insert:"\n\n"+outline}];
+  }
+
+  // Wrap whole sibling subtrees in their existing order in one undo step.
+  // Never reconstruct their Markdown, annotations, IDs or extension metadata.
+  wrap(value:FormValue,id:string,confirmed:string[]):Change[] {
+    const parent=this.target(value.parentId);
+    if(!parent||value.placement)throw Error("包裹已有节点时请保留原位置。");
+    this.writable(parent);
+    const siblings=this.siblings(parent.block,parent);
+    const children=siblings.filter(n=>contains(value.ref,n.entry.ref));
+    const first=children[0];
+    if(!first||children.length!==confirmed.length||children.some((n,i)=>n.entry.id!==confirmed[i]))
+      throw Error("包含的子节点已变化，请重新选取。");
+    const indent=first.entry.indent;
+    const nested=indent+(indent.slice(parent.entry.indent.length)||"  ");
+    const parts=[nodeText(value,id,indent)];
+    for(const [i,n] of children.entries()){
+      if(!analysisNode(n.entry)||contains(n.entry.ref,value.ref))
+        throw Error("请保留原定义、字段和同范围节点的归属。");
+      if(i&&this.text.slice(children[i-1].end,n.entry.from)!=="\n")
+        throw Error("要包裹的子节点不连续，请先整理顺序。");
+      this.checkBoundary(n);
+      parts.push(retab(this.text.slice(n.entry.from,n.end),n.entry.indent,nested));
+    }
+    return [{from:first.entry.from,to:children.at(-1)!.end,insert:parts.join("\n")}];
   }
 
   add(value: FormValue, id: string, line: Line, anchor?: Node, separate = false): Change[] {

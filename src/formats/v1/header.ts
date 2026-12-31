@@ -1,4 +1,4 @@
-import {classRange,rangeText} from "../../ranges";
+import {segmentedRange,rangeText} from "../../ranges";
 import type {Ref} from "../../source";
 import { isAnalysisStatus, statusMarker, type AnalysisStatus } from "../../analysis-state";
 import { kindStyle, kinds, Kind, targetParts, typeMarker } from "../../kinds";
@@ -24,6 +24,10 @@ function parts(body:string) {
   return {rawNote:body.slice(0,start),tokens:tokens.slice(first)};
 }
 
+function canSegment(kind:Kind|undefined,ref:Ref){
+  return kind==="class"?/\.rs$/i.test(ref.path):!kind||kind==="block";
+}
+
 export function parseMetadata(body:string,ref?:Ref) {
   const {rawNote,tokens}=parts(body);
   let rustMethod:string|undefined, fieldGroup:string|undefined, fieldType:string|undefined;
@@ -38,7 +42,7 @@ export function parseMetadata(body:string,ref?:Ref) {
     } else if(key==="ranges"){
       try{
         if(!ref||link||ref.ranges)throw Error();
-        const parsed=classRange(ref,value.split(",").map(s=>{
+        const parsed=segmentedRange(ref,value.split(",").map(s=>{
           const [start,end]=s.split("-").map(Number);
           return {start,end};
         }));
@@ -70,7 +74,7 @@ export function parseMetadata(body:string,ref?:Ref) {
       unknownMetadata.push(raw.trimStart());
     }
   }
-  if(ref?.ranges&&kind!=="class")unsafeMetadata=true;
+  if(ref?.ranges&&!canSegment(kind,ref))unsafeMetadata=true;
   return {kind,target,status,rustMethod,fieldGroup,fieldType,style:style || kindStyle(kind),note:rawNote.trim(),unknownMetadata,unsafeMetadata};
 }
 
@@ -83,9 +87,9 @@ export function writeHeader(value:FormValue,id:string,indent:string,original?:st
   const type=typeMarker(value);
   const ranges=value.ref.ranges;
   if(ranges){
-    const normalized=classRange(value.ref,ranges);
-    if(value.kind!=="class"||!normalized.ranges||normalized.url!==value.ref.url||rangeText(normalized)!==rangeText(value.ref))
-      throw Error("请核对 Rust class 的分段范围。");
+    const normalized=segmentedRange(value.ref,ranges);
+    if(!canSegment(value.kind,value.ref)||!normalized.ranges||normalized.url!==value.ref.url||rangeText(normalized)!==rangeText(value.ref))
+      throw Error("分段范围仅支持普通节点、逻辑块和 Rust class。");
   }
   const segments=ranges?" <!-- co-ranges "+rangeText(value.ref)+" -->":"";
   const status=statusMarker(value.status);

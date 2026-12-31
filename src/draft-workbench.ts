@@ -399,15 +399,21 @@ export class DraftWorkbench extends CodeOutlineModal {
       parents.empty();
       if(types.value==="function")parents.createEl("option",{text:"顶层（无父节点）"}).value="";
       else{
+        const candidates:Row[]=[];
         for(const p of book.rows){
           if(range&&!contains(p.entry.ref,range))continue;
           if(book.disabled(p)&&!book.before.byId.has(p.entry.id))continue;
-          let owner:Row|undefined=p;
-          while(owner&&owner.entry.kind!=="function")owner=owner.parent;
-          if(owner)parents.createEl("option",{text:book.value(p.entry.id).title+" · "+label(p.entry.ref)}).value=p.entry.id;
+          candidates.push(p);
+          parents.createEl("option",{text:book.value(p.entry.id).title+" · "+label(p.entry.ref)}).value=p.entry.id;
         }
         const anchor=mode==="sibling"?n.parent:n;
-        if(selected&&[...parents.options].some(o=>o.value===selected))parents.value=selected;
+        if(range&&mode==="child"&&book===d&&candidates.includes(n)){
+          const nested=candidates.filter(p=>p===n||p.index>n.index&&p.index<=n.index+n.count);
+          const ranked=book.tree.rankParents(nested);
+          if(nested.length&&!ranked.id)parents.createEl("option",{text:"请选择父节点"}).value="";
+          parents.value=ranked.id;
+        }
+        else if(selected&&[...parents.options].some(o=>o.value===selected))parents.value=selected;
         else if(book===d&&anchor&&[...parents.options].some(o=>o.value===anchor.entry.id))parents.value=anchor.entry.id;
         if(!parents.options.length)parents.createEl("option",{text:"没有包含此范围的父节点"}).value="";
       }

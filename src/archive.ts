@@ -13,7 +13,7 @@ import {OutlineTree} from "./tree";
 import {identicalRange} from "./vault-index";
 import {declaration,hasDeclaration,scanDeclarations,validateDeclaration,type Declaration,type DeclarationScan} from "./declarations";
 
-import {groupId,pending,verifyIdentity} from "./ownership";
+import {definitionReference,groupId,managed,pending,verifyIdentity} from "./ownership";
 export {groupId,pending,managed,sameFileIdentity} from "./ownership";
 const archiveHeading=(ref:Ref)=>"# "+ref.path;
 export function archivePath(ref:Ref,folder:string) {
@@ -83,11 +83,11 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const rustMethods=methodEvidence(rust);
   const rustFunctions=rust.filter(s=>s.kind==="function"&&contains(s.ref,ref));
   const fn=lines && enclosing(lines,ref,source?.scan,rust);
-  const result:DeclarationScan=lines&&scan&&!fn?scanDeclarations(lines,ref,scan):{declarations:[]};
+  const result:DeclarationScan=lines&&scan&&!fn&&!ref.ranges?scanDeclarations(lines,ref,scan):{declarations:[]};
   // Previously confirmed manual declarations remain discoverable even when
   // the source is offline. A stored interval alone never proves uniqueness.
   const stored:Declaration[]=[];
-  if(!fn&&!result.declarations.length&&/\.(c|h)$/i.test(ref.path)){
+  if(!ref.ranges&&!fn&&!result.declarations.length&&/\.(c|h)$/i.test(ref.path)){
     for(const {entry,parent} of tree.nodes){
       const d=declaration(entry);
       if(!d||!contains(entry.ref,ref))continue;
@@ -106,16 +106,24 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
   const owner=(n:typeof tree.nodes[number])=>{
     for(let a:typeof n|undefined=n;a;a=a.parent)if(a.entry.kind==="function")return a;
   };
-  const parents=tree.nodes.filter(n=>{
-    if(!contains(n.entry.ref,ref)||identicalRange(n.entry.ref,ref)||hasDeclaration(n.entry))return false;
-    const f=owner(n);
-    return f&&functions.includes(f)&&(!n.entry.kind||["function","flow","block","call"].includes(n.entry.kind));
-  }).map(n=>n.entry).sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
+  const candidatesForParent=tree.nodes.filter(n=>{
+    if(!contains(n.entry.ref,ref)||contains(ref,n.entry.ref)||definitionReference(n.entry)||pending(n.entry))return false;
+    // An unrelated function can be inside the outer span of a Rust class.
+    // Only a matching method may own its body during automatic archival.
+    if(fn)return functions.includes(owner(n)!);
+    let root=n;
+    while(root.parent)root=root.parent;
+    if(!managed(root.entry)||pending(root.entry))return false;
+    const field=declaration(n.entry)?.field;
+    if(field&&n.parent&&identicalRange(n.parent.entry.ref,n.entry.ref))return false;
+    return true;
+  });
+  const {matches:parents,id:preferred}=tree.rankParents(candidatesForParent);
   const selected=lines&&snippet(lines,ref);
   const macro=selected&&definitionName("macro",selected);
   const globalName=!fn&&!result.structure&&selected&&/[;]\s*$/.test(selected.at(-1)!)&&
     !scan?.pairs.some(pair=>pair.open.line<ref.start&&pair.close.line>=ref.start)?definitionName("global",selected):undefined;
-  const symbol:Kind|undefined=macro?"macro":globalName?"global":undefined;
+  const symbol:Kind|undefined=ref.ranges?undefined:macro?"macro":globalName?"global":undefined;
   const classOwners=fn&&!functions.length?rustFunctions.filter(m=>m.owner&&identicalRange(m.ref,fn.ref))
     .flatMap(m=>roots.filter(e=>e.kind==="class"&&contains(e.ref,fn.ref)&&e.title===m.owner)):[];
   const sameRange=tree.nodes.filter(n=>identicalRange(n.entry.ref,ref)&&!hasDeclaration(n.entry)&&
@@ -128,10 +136,10 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     !roots.some(r=>r.ref.sha===ref.sha&&groupId(r)===groupId(e)));
   const group=fn?.unique&&matching.length===1?groupId(matching[0]):undefined;
   const rustAmbiguous=/\.rs$/i.test(ref.path)&&ambiguousRustRange(rustFunctions.length,functions.map(n=>n.entry),!!fn);
-  const ambiguous=rustAmbiguous||classOwners.length>1||functions.length>1||parents.slice(1).some(p=>!contains(p.ref,parents[0].ref)||identicalRange(p.ref,parents[0].ref));
+  const ambiguous=rustAmbiguous||classOwners.length>1||functions.length>1||!!parents.length&&!preferred;
   const inbox=roots.find(e=>sameFile(e.ref,ref)&&pending(e));
   const title=macro||globalName||(lines?suggestTitle(lines,ref):label(ref));
-  const kind:Kind=symbol??(fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
+  const kind:Kind=ref.ranges?"block":symbol??(fn&&fn.ref.start===ref.start?"block":/^(if|else|match|for|while|switch|case)\b/.test(title)?"flow":
     /^[a-zA-Z_]\w*\(\)$/.test(title)?"call":"block");
   const expectedKind=fn&&identicalRange(fn.ref,ref)?"function":kind;
   const exact=sameRange.filter(e=>e.kind===expectedKind);
@@ -186,6 +194,8 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
   const ids=new Set(Array.from(tree.text.matchAll(/\^(co-[\w-]+)\s*$/gm),m=>m[1]));
   const fresh=()=>{const id=allocateId(ids);ids.add(id);return id};
   let id=existing?.id||fresh(), changes:TextChange[]=[], added=0;
+  if(!choice.inbox&&choice.parent&&!parents.some(p=>p.id===choice.parent))
+    throw Error("父节点已变化，请重新选择。");
   const parent=choice.inbox?undefined:parents.find(p=>p.id===choice.parent)||(!a.ambiguous?parents[0]:undefined);
   if(!d&&!existing&&!choice.inbox&&value.kind!=="class"&&a.ambiguous&&!parent)throw Error("归属不明确，请选择父节点。");
   let expected=d?"":parent?.id||"";
@@ -237,7 +247,7 @@ export function archiveEdit(a:Analysis,value:FormValue,choice:ArchiveChoice) {
       if(!tree.text)change.insert=archiveHeading(ref)+"\n\n"+change.insert;
       changes=[change];
     }
-  } else if(!choice.inbox && (value.kind==="class"||!fn&&!parents.length&&(value.kind==="macro"||value.kind==="global"))){
+  } else if(!choice.inbox && (value.kind==="class"||!fn&&(value.kind==="macro"||value.kind==="global"))){
 
     expected="";
     const title=value.title||a.title;

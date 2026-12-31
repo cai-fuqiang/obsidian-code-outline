@@ -1,6 +1,6 @@
 import {declaration,hasDeclaration} from "./declarations";
 import type {Entry} from "./formats";
-import {contains,label,rangeKey,rangeText,includesLine} from "./ranges";
+import {contains,intersects,label,rangeKey,rangeText,includesLine} from "./ranges";
 import type {Ref} from "./source";
 import type {OutlineTree} from "./tree";
 
@@ -39,6 +39,9 @@ function definitionKey({entry:e,parent}:Node){
   return JSON.stringify([r.repo.toLowerCase(),r.path,r.sha,r.start,r.end,rangeText(r),e.kind,d?.qualified,d?.field?parent?.entry.id:undefined]);
 }
 
+export const fragmentKind=(kind?:Entry["kind"])=>!kind||kind==="block"||kind==="flow"||kind==="call";
+export const analysisNode=(e:Entry)=>fragmentKind(e.kind)&&!hasDeclaration(e)&&!pending(e)&&!definitionReference(e);
+
 function functionOwner(parent?:Node){
   for(let n=parent;n;n=n.parent){
     if(n.entry.kind==="function")return n.entry;
@@ -60,6 +63,16 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
       throw Error("字段须保留在所属结构体下，跨笔记转移时请移动整个结构体。");
     return;
   }
+  // Analysis follows the selected source range. Moving an existing function
+  // fragment still requires the same defining function, including same-line methods.
+  if(analysisNode(entry)){
+    const prior=functionOwner(original?.parent),owner=functionOwner(parent);
+    const changedFunction=prior&&(!owner||(transfer||owner.id!==prior.id)&&
+      (owner.ref.url!==prior.ref.url||owner.rustMethod!==prior.rustMethod));
+    if((!p&&entry.kind)||(!verifiedMembers&&changedFunction))
+      throw Error("片段须保留在所属节点内，不能更换所属函数。专题请使用普通引用、卡片或流程步骤。");
+    return;
+  }
   if(p?.kind==="class"){
     if(original?.parent?.entry.id===p.id&&original.entry.kind==="function"&&
        entry.ref.url!==original.entry.ref.url&&!verifiedMembers)
@@ -71,13 +84,7 @@ export function verifyPlacement(entry:Entry,parent:Node|undefined,{original,veri
   }
   if(p&&["function","class","macro","global"].includes(entry.kind||""))
     throw Error("完整定义请独立归档，通过调用点关联。");
-  if(p?.kind==="struct")throw Error("结构体下只允许所属字段。");
-  if(!hasDeclaration(entry)&&!pending(entry)&&["call","flow","block"].includes(entry.kind||"")){
-    const owner=functionOwner(parent),prior=functionOwner(original?.parent);
-    if(!owner||!verifiedMembers&&prior&&(transfer||owner.id!==prior.id)&&
-      (owner.ref.url!==prior.ref.url||owner.rustMethod!==prior.rustMethod))
-      throw Error("片段须保留在所属函数定义内。专题请使用普通引用、卡片或流程步骤。");
-  }
+  if(p?.kind==="struct")throw Error("结构体下只允许所属字段和分析节点。");
 }
 
 // Identity comes from the original evidence even when replacing the only root.
@@ -100,6 +107,24 @@ export function verifyOwnership(before:OutlineTree,next:OutlineTree,{verifiedMem
     if(owner){
       if(original)verifyIdentity(before.nodes.map(n=>n.entry),owner.ref,path);
       verifyIdentity(next.nodes.map(n=>n.entry),owner.ref,path);
+    }
+    // Grandfather existing layouts. Text edits, sorting and a move of an
+    // entire subtree must not force a rewrite of legacy overlapping ranges.
+    const siblings=new Map<Node,Node[]>();
+    for(const n of next.nodes){
+      if(!n.parent||pending(n.entry)||definitionReference(n.entry))continue;
+      const peers=siblings.get(n.parent)??[];
+      peers.push(n);siblings.set(n.parent,peers);
+    }
+    for(const n of changed){
+      if(!n.parent||pending(n.entry)||definitionReference(n.entry))continue;
+      const old=before.byId.get(n.entry.id);
+      if(old?.parent?.entry.id===n.parent.entry.id&&rangeKey(old.entry.ref)===rangeKey(n.entry.ref))continue;
+      for(const other of siblings.get(n.parent)??[]){
+        const a=n.entry.ref,b=other.entry.ref;
+        if(n!==other&&intersects(a,b)&&!contains(a,b)&&!contains(b,a))
+          throw Error("选区与「"+other.entry.title+"」"+label(b)+" 部分交叉，请调整范围。");
+      }
     }
     const seen=new Map<string,Node[]>();
     // A transfer of an entire Class preserves an existing sibling pair.

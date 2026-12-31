@@ -58,6 +58,11 @@ test("workbench supports source selection, reparenting, undo, redo and one previ
     q('[data-line="'+start+'"] .co-preview-number').click();
     if(end)q('[data-line="'+end+'"] .co-preview-number').dispatchEvent(new window.MouseEvent("click",{shiftKey:true}));
     btn("＋ 逻辑块").click();q('[aria-label="新节点标题"]').value=name;
+    if(name==="分支"){
+      const owner=q('[aria-label="新增节点父节点"]');
+      assert.match(owner.selectedOptions[0].textContent,/处理/);
+      owner.value="co-root"; // Explicitly override the default, then test moving it back.
+    }
     btn("加入草稿").click();await tick();
     assert.equal(q(".co-draft-name[aria-current=true] span").textContent,name,String(warnings.at(-1)));
   }

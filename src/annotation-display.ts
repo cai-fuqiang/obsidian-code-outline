@@ -8,7 +8,7 @@ import { kinds } from "./kinds";
 import type { Entry } from "./outline";
 import type { AnnotationTree } from "./annotation-tree";
 import { readState, writeState } from "./local-state";
-import { label, sameFile, type RangeActions } from "./ranges";
+import { includesLine, label, sameFile, type RangeActions } from "./ranges";
 
 export type AnnotationRenderer=()=>ReturnType<typeof noteRenderer>;
 
@@ -50,8 +50,9 @@ export function initialRanges(host:HTMLElement){
 // The range label remains visible even when more intervals share a line.
 function drawBrackets(children:RangeActions["children"],rows:ReadonlyMap<number,HTMLElement>){
   const ends=[0,0,0];
-  const lastLines=new Set(children.map(child=>child.ref.end));
-  const ordered=[...children].sort((a,b)=>a.ref.start-b.ref.start || b.ref.end-a.ref.end);
+  const spans=children.flatMap(child=>(child.ref.ranges??[child.ref]).map(ref=>({ref,style:child.style})));
+  const lastLines=new Set(spans.map(child=>child.ref.end));
+  const ordered=spans.sort((a,b)=>a.ref.start-b.ref.start || b.ref.end-a.ref.end);
   for(const {ref,style} of ordered){
     // A shared edge needs a divider even if the bracket lanes are full.
     if(lastLines.has(ref.start-1))rows.get(ref.start)?.classList.add("co-range-boundary");
@@ -125,7 +126,7 @@ export function annotationHover(root:HTMLElement,code:HTMLElement,tools:RangeAct
     const last=expanded?end:start;
     for(let n=start;n<=last;n++){
       const row=rows.get(n);
-      if(!row||row.hidden)continue;
+      if(!row||row.hidden||!includesLine(entry.ref,n))continue;
       highlighted.push({row,color:row.dataset.color});
       row.dataset.color=entry.style.color;
       row.classList.add("co-fold-preview");

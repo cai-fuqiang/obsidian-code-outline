@@ -81,7 +81,7 @@ test("archive preview replaces arbitrary sibling placement, more inherits select
   key(el(".co-quick-title"),"Escape");assert.equal(tree().text,doc);
   choose(19,20);click(".co-extract");click(".co-quick-more");
   assert.equal(q(document,".co-modal input").value,link(19,20));
-  assert.equal(q(document,".co-archive-mode").value,"archive");
+  assert.equal(q(document,".co-parent-select").value,"co-lookup");
   q(document,".co-modal .co-form-actions button").click();
   assert.equal(tree().text,doc);
 });
@@ -179,7 +179,7 @@ test("changing selected range, copying its URL and pressing Esc require no write
   assert.equal(tree().text,parent);assert.equal(calls(),1);
 });
 
-test("one viewport creates grandchildren, allows parent override, handles crossing ranges",async t=>{
+test("one viewport creates grandchildren, allows legacy branch choices and rejects bypassing descendants",async t=>{
   const {el,click,choose,tree,v}=await open(t,[fn,item("a",12,22,1),item("b",18,28,1)].join("\n"));
   choose(14,15);click(".co-extract");
   assert.equal(el(".co-quick-parent").value,"co-a");
@@ -191,8 +191,9 @@ test("one viewport creates grandchildren, allows parent override, handles crossi
   el(".co-quick-parent").value="co-b";click(".co-quick-save");await tick();
   assert.equal(tree().nodes.at(-1).parent.entry.id,"co-b");
   choose(15,16);click(".co-extract");el(".co-quick-parent").value="co-lookup";
-  click(".co-quick-save");await tick();assert.equal(tree().nodes[3].depth,1);
-  assert.equal(tree().nodes[3].entry.ref.url,link(15,16));
+  const original=tree().text;
+  click(".co-quick-save");await tick();assert.equal(tree().text,original);
+  assert.match(String(warnings.at(-1)),/已有节点/);
 });
 test("shared line keeps independent owners and edits the selected original exactly once",async t=>{
   const doc=[parent,lineNote(15),item("branch",12,20,1),item("nested",14,18,2),"    "+lineNote(15).replace("note 15","nested note"),
@@ -791,4 +792,70 @@ test("detailed mode is the default and switching persists locally across reopen 
   assert.equal(mode(),"simple");
   click(".co-annotation-mode button:last-child");assert.equal(mode(),"detailed");
   assert.equal(tree().text,text);
+});
+
+test("documentation selected under a Rust class stays local, including More and nested line notes",async t=>{
+  const text=item("lookup",17,34).replace("namei.c","region.rs").replace(" ^co-"," <!-- co-type class --> ^co-");
+  const {v,el,choose,click,tree}=await open(t,text);
+  choose(18,23);click(".co-extract");el(".co-quick-title").value="VM memory";click(".co-quick-save");await tick();
+  const child=tree().nodes[1].entry;
+  assert.equal(tree().nodes[1].parent.entry.id,"co-lookup");
+  assert.doesNotMatch(tree().text,/co-inbox|待归类/);
+  choose(19,20);click(".co-extract");click(".co-quick-more");await tick();
+  assert.equal(q(document,".co-parent-select").value,child.id);
+  q(document,".co-node-editor .mod-cta").click();await tick();
+  assert.equal(tree().nodes[2].parent.entry.id,child.id);
+  click('[data-line="19"] .co-line-add');
+  assert.equal(el(".co-note-owner").value,tree().nodes[2].entry.id);
+  el(".co-line-input").value="nested";key(el(".co-line-input"),"Enter");await tick();
+  assert.equal(tree().nodes[2].entry.lineNotes.get(19),"nested");
+  assert(undo(v));assert(undo(v));assert(undo(v));assert.equal(tree().text,text);
+});
+
+test("new line notes require a choice between ambiguous peers",async t=>{
+  const text=[fn,item("a",14,16,1),item("b",15,18,1)].join("\n");
+  const {el,click,tree}=await open(t,text);
+  click('[data-line="15"] .co-line-add');
+  assert.equal(el(".co-note-owner").value,"");
+  el(".co-line-input").value="ambiguous";key(el(".co-line-input"),"Enter");
+  assert.equal(tree().text,text);
+  const owner=el(".co-note-owner");owner.value="co-b";owner.dispatchEvent(new window.Event("change"));
+  el(".co-line-input").value="chosen";key(el(".co-line-input"),"Enter");await tick();
+  assert.equal(tree().byId.get("co-b").entry.lineNotes.get(15),"chosen");
+});
+
+test("wrapping previews whole subtrees, rejects partial intersections and preserves IDs on undo",async t=>{
+  const text=[fn,lineNote(15),item("a",14,16,1),item("nested",15,15,2),item("b",18,20,1)].join("\n");
+  const {v,el,choose,click,tree}=await open(t,text);
+  choose(12,15);click(".co-extract");click(".co-quick-save");
+  assert.match(String(warnings.at(-1)),/交叉/);assert.equal(tree().text,text);
+  key(el(".co-quick-title"),"Escape");
+  choose(12,21);click(".co-extract");click(".co-quick-save");
+  assert.match(el(".co-round-ask").textContent,/a L14–16.*b L18–20/);
+  assert.equal(tree().text,text);
+  click(".co-round-ask .mod-warning");await tick();
+  const [root,wrapper,a,nested,b]=tree().nodes;
+  assert.equal(a.parent,wrapper);assert.equal(b.parent,wrapper);assert.equal(nested.parent,a);
+  assert.equal(root.entry.lineNotes.get(15),"note 15");assert.equal(nested.entry.id,"co-nested");
+  assert(undo(v));assert.equal(tree().text,text);
+});
+
+test("disjoint drag creates one analysis node, leaves the gap editable and reuses its exact selection",async t=>{
+  const {el,choose,click,tree,root}=await open(t,fn);
+  choose(12,14);click(".co-append-range");dragLines(n=>el('[data-line="'+n+'"] .co-preview-number'),22,20);
+  assert.equal(root().querySelectorAll(".co-picked").length,6);
+  assert.equal(el(".co-range-label").textContent,"L12–14、L20–22");
+  click(".co-extract");click(".co-quick-save");await tick();
+  const child=tree().nodes[1].entry;
+  assert.deepEqual(child.ref.ranges,[{start:12,end:14},{start:20,end:22}]);
+  assert.equal(root().querySelectorAll(".co-track").length,6);
+  assert(!root().querySelector('[data-line="16"] .co-track'));
+  click('[data-line="16"] .co-line-add');assert.equal(el(".co-note-owner").value,"co-lookup");
+  key(el(".co-line-input"),"Escape");
+  choose(16,17);click(".co-extract");click(".co-quick-save");await tick();
+  assert.equal(tree().nodes[2].parent.entry.id,"co-lookup");
+  choose(12,14);click(".co-append-range");dragLines(n=>el('[data-line="'+n+'"] .co-preview-number'),20,22);
+  click(".co-extract");await tick();
+  assert.equal(q(document,".co-modal input").value,link(12,22));
+  assert.equal(tree().nodes.length,3);
 });

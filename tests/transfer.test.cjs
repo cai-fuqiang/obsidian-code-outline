@@ -235,9 +235,14 @@ for(const kind of ['call','flow','block'])for(const mode of ['copy','move']){
   assert.equal(new api.OutlineTree(p.edits[0].after).nodes[1].parent.entry.id,'co-owner');
  });
 }
-test('nested fragments cannot hide inside an unrelated wide definition',()=>{
- const map=notes();map.set('Src.md',source.replace('co-type function','co-type global'));
- assert.throws(()=>api.planTransfer(map,{source:'Src.md',destination:'Dest.md',id:'co-root',mode:'copy'},resolveFor(map)),/所属/);
+test('a complete global carries analysis children but cannot orphan them or cross their range',()=>{
+ const map=notes(),global=source.replace('co-type function','co-type global');
+ map.set('Src.md',global);
+ const copy=id=>api.planTransfer(map,{source:'Src.md',destination:'Dest.md',id,mode:'copy'},resolveFor(map));
+ assert.equal(copy('co-root').nodes,3);
+ assert.throws(()=>copy('co-child'),/所属/);
+ map.set('Src.md',global.replace('1-L60','1-L20'));
+ assert.throws(()=>copy('co-root'),/跨越/);
 });
 test('transfer modal disables topic landing and execution replans a changed choice',async t=>{
  const plugin=new api.Plugin(),map=notes();map.set('Topic.md','# Topic');

@@ -32,6 +32,21 @@ test('named struct and multiline members share one root, preserve selection, reu
   const mixed=add(renamed,20);
   assert.equal(api.parseEntries(mixed.text).filter(e=>e.kind==='function').length,1);
 });
+test("struct comments and multiline fields both accept analysis without changing declaration identity",()=>{
+  const root=add("",6);
+  const save=(text,id,range)=>{
+    const before=new api.OutlineTree(text),parent=before.byId.get(id);
+    const edits=before.add({...form(ref(range)),kind:"block",title:"Analysis",parentId:id},"co-child",
+      {from:parent.entry.from,to:parent.entry.to,text:""},parent);
+    const next=new api.OutlineTree(api.applyText(text,edits));before.verifyProtected(next);
+    assert.equal(next.byId.get("co-child").parent.entry.id,id);
+    assert.deepEqual(next.byId.get(root.entry.id).entry.unknownMetadata,root.entry.unknownMetadata);
+    assert.match(next.text,/co-field dentry.d_inode/);
+  };
+  save(root.text,api.parseEntries(root.text)[0].id,12);
+  save(root.text,root.entry.id,5);
+});
+
 test('same-line fields require a choice and stay independent',()=>{
   assert.throws(()=>add('',7),/选择/);
   const a=add('',7,{member:'a'}),b=add(a.text,7,{member:'b'});

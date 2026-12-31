@@ -209,9 +209,9 @@ test("reader renders Markdown details, isolates external ranges and keeps nested
   assert.match(q(".co-reader .co-preview-message").textContent,/超出文件范围/);
   assert(!document.querySelector(".co-reader .co-target"));
   act('[title="后退"]');await tick();
-  for(const [i,text] of ["root note","branch note"].entries()){
+  for(const [i,text] of ["branch note","root note"].entries()){
     act('[data-line="5"] .co-line-add');
-    assert.equal(q(".co-note-owner").value,i?"co-branch":"co-walk");
+    assert.equal(q(".co-note-owner").value,i?"co-walk":"co-branch");
     type(q(".co-line-input"),text);act(".co-line-control");await tick();
   }
   const tree=new api.OutlineTree(v.state.doc.toString());

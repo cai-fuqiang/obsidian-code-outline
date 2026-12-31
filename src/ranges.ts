@@ -5,7 +5,7 @@ import type { Ref,LineRange } from "./source";
 import type { Entry } from "./outline";
 
 export type RangeMode = "child" | "sibling" | "split" | "choose";
-export type RangeDraft = { rustMember?:boolean;lines?:string[]; kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
+export type RangeDraft = { wrap?:string[]; rustMember?:boolean;lines?:string[]; kind?:Kind; parentId?:string; mode: RangeMode; ref: Ref; title: string; note: string };
 export type RangeActions = {
   entry: Entry;
   children: LinkedEntry[];
@@ -37,9 +37,14 @@ export function fileRange(ref: Ref, start: number, end: number): Ref {
 }
 
 // The Markdown permalink spans the outer bounds. Only the listed lines belong
-// to a segmented class. Adjacent segments remain independently editable.
+// to a segmented node. Adjacent segments remain independently editable.
 export function classRange(ref:Ref,parts:readonly LineRange[]):Ref {
-  if(!parts.length||!/\.rs$/i.test(ref.path))throw Error("Rust class 至少需要一段 Rust 源码。");
+  if(!/\.rs$/i.test(ref.path))throw Error("Rust class 仅支持 Rust 源码。");
+  return segmentedRange(ref,parts);
+}
+
+export function segmentedRange(ref:Ref,parts:readonly LineRange[]):Ref {
+  if(!parts.length)throw Error("请至少选择一段源码。");
   const ranges=parts.map(({start,end})=>({start,end})).sort((a,b)=>a.start-b.start);
   for(const [i,{start,end}] of ranges.entries()){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<1||end<start)
@@ -96,6 +101,26 @@ export function contains(outer: Ref, inner: Ref): boolean {
   });
 }
 
+export function intersects(a:Ref,b:Ref) {
+  return sameFile(a,b)&&(a.ranges??[a]).some(x=>(b.ranges??[b]).some(y=>x.start<=y.end&&y.start<=x.end));
+}
+
+// Prefer the smallest real coverage. Equal spans have a unique owner only
+// along one ancestor chain (e.g. a Class wrapping just its declaration).
+export function rankOwners<T extends {ref:Ref;id:string}>(items:T[],ancestors:(item:T)=>readonly string[]) {
+  const size=(e:T)=>(e.ref.ranges??[e.ref]).reduce((n,p)=>n+p.end-p.start+1,0);
+  const matches=items.slice().sort((a,b)=>size(a)-size(b)||ancestors(b).length-ancestors(a).length);
+  const first=matches[0];
+  const unique=first&&matches.slice(1).every(e=>contains(e.ref,first.ref)&&
+    (!contains(first.ref,e.ref)||ancestors(first).includes(e.id)));
+  return {matches,id:unique?first.id:""};
+}
+
+export function appendRange(current:Ref,next:Ref){
+  if(!sameFile(current,next))throw Error("只能追加同一文件、同一提交的源码。");
+  return segmentedRange(current,mergedRanges([...(current.ranges??[current]),...(next.ranges??[next])]));
+}
+
 // Physical intervals guide the UI. Only an explicit expansion changes the source link.
 export function relation(source:Ref,selected:Ref) {
   if (contains(source,selected)) return "inside";
@@ -105,7 +130,7 @@ export function relation(source:Ref,selected:Ref) {
 
 export function expanded(source:Ref,selected:Ref):Ref {
   if (!sameFile(source,selected)) throw Error("只能扩展同一提交、同一文件中的选区。");
-  if(source.ranges)return classRange(source,mergedRanges([...source.ranges,...(selected.ranges??[selected])]));
+  if(source.ranges)return appendRange(source,selected);
   const start=Math.min(source.start,selected.start),end=Math.max(source.end,selected.end);
   return fileRange(source,start,end);
 }
@@ -115,6 +140,7 @@ export function label(ref: LineRange & Pick<Ref,"ranges">): string {
 }
 
 export function sections(original: Ref, selection: Ref): Ref[] {
+  if(original.ranges||selection.ranges)throw Error("拆分只适用于连续范围。");
   if (!contains(original,selection) || original.url === selection.url)
     throw Error("请选择原区间的一部分再拆分。");
   const result = [selection];
@@ -145,10 +171,6 @@ export function descendants(rows:readonly {entry:Entry;depth:number;block:string
 }
 
 export function parentChoices(root:Entry, children:LinkedEntry[], selection:Ref) {
-  const matches = children.filter(e=>e.ref.url!==selection.url && contains(e.ref,selection));
-  // Only a unique interval contained by all other candidates is unambiguous.
-  const sorted = matches.sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
-  const first = sorted[0];
-  const id = !first ? root.id : sorted.slice(1).every(e=>e.ref.url!==first.ref.url && contains(e.ref,first.ref)) ? first.id : "";
-  return {matches:sorted,id};
+  const matches = children.filter(e=>contains(e.ref,selection)&&!contains(selection,e.ref));
+  return matches.length?rankOwners(matches,e=>e.ancestors):{matches,id:root.id};
 }

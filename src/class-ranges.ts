@@ -32,12 +32,13 @@ export function classRanges(host:HTMLElement,apply:(ref:Ref)=>void){
       message.textContent="";
       const part=parts[index];
       editor.createSpan({text:part?"第 "+(index+1)+" 段":"新范围"});
-      const input=pending=editor.createEl("input",{type:"text",attr:{"aria-label":part?"修改第 "+(index+1)+" 段":"新范围",placeholder:"如 42-58"}});
+      const input=pending=editor.createEl("input",{type:"text",attr:{"aria-label":part?"修改第 "+(index+1)+" 段":"新范围",placeholder:"如 42-58, 76-92"}});
       input.value=part?label(part):"";
       const submit=()=>{
         try{
           const next=[...parts];
-          next[index]=parseRange(ref,input.value);
+          const selected=input.value.split(/[,，、]/).map(text=>parseRange(ref,text));
+          next.splice(index,part?1:0,...selected);
           accept(classRange(ref,next));
         }catch(e){message.textContent=e instanceof Error?e.message:String(e);input.focus();}
       };

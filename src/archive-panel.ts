@@ -88,7 +88,7 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
           option(annotation,"仅本次正文引用","link");
         }
       }
-      if(!fn&&!parents.length&&/\.(c|h)$/i.test(r.path)&&(!p.offline||p.analysis.stored.length)){
+      if(!r.ranges&&!fn&&(!parents.length||structure||p.analysis.declarations.length||p.analysis.stored.length)&&/\.(c|h)$/i.test(r.path)&&(!p.offline||p.analysis.stored.length)){
         pick=declarationPicker(options,p.analysis,(name,selected)=>{
           typeRow.hidden=!!name;
           if(duplicateRow)duplicateRow.hidden=!!name;

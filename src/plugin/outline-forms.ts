@@ -10,8 +10,9 @@ import { filePath } from "../definitions";
 import { proseEditor } from "../field-access";
 import { DeleteModal, OutlineModal, OutlineTitleModal, StatusModal, type FormValue } from "../modal";
 import { type Entry, literalLines } from "../outline";
-import {archiveEdit,inspectArchive} from "../archive";
-import { label, type RangeDraft, sameFile } from "../ranges";
+import {fragmentKind} from "../ownership";
+import {kindStyle} from "../kinds";
+import { contains,label, type RangeDraft, sameFile } from "../ranges";
 import { parseRef,type Ref } from "../source";
 import type { Placement } from "../tree";
 import type CodeOutlinePlugin from "../main";
@@ -65,15 +66,42 @@ export function createOutlineForms(ctx: Context) {
       }
     }
     const initial: FormValue = {kind:draft.kind,parentId:"",ref:draft.ref,title:draft.title===label(draft.ref)?"":draft.title,note:draft.note,detail:"",lineNotes:new Map()};
-    if(!more&&draft.mode==="child"&&draft.lines&&(!draft.kind||["call","flow","block"].includes(draft.kind))){
-      try{
-        const plan=inspectArchive(tree.text,draft.ref,draft.lines,tree.manual);
-        const parent=plan.parents.find(p=>p.id===draft.parentId)??(!plan.ambiguous?plan.parents[0]:undefined);
-        if(parent&&!plan.sameRange.length&&!plan.declarations.length){
-          const result=archiveEdit(plan,initial,{parent:parent.id});
-          return preserve(()=>ctx.writes.commit(view,tree,()=>result.changes,result.entry.id,parent.id,undefined,true));
+    if(draft.mode==="child"&&fragmentKind(draft.kind)){
+      // Keep the user's choice tied to this exact outline. Re-running archive
+      // inference here would discard the selected parent outside functions.
+      const id=allocate();
+      const subtree=tree.nodes.slice(n.index,n.index+n.count+1);
+      const save=(value:FormValue)=>{
+        const parent=tree.byId.get(value.parentId);
+        if(!parent||!subtree.includes(parent)||!contains(parent.entry.ref,value.ref)||
+          !contains(entry.ref,value.ref)||!fragmentKind(value.kind)||value.declaration){
+          new Notice("请选择当前大纲内包含选区的父节点。完整定义请单独归档。");return false;
         }
-      }catch(e){new Notice(String(e));}
+        if(contains(value.ref,parent.entry.ref)){
+          new Notice("选区与父节点相同，请直接编辑已有节点。");return false;
+        }
+        const reassigned=draft.wrap&&new Map(draft.wrap.map(child=>[child,id]));
+        const commit=()=>ctx.writes.commit(view,tree,()=>{
+          if(draft.wrap)return tree.wrap(value,id,draft.wrap);
+          for(const sibling of subtree){
+            if(sibling.parent!==parent)continue;
+            if(contains(sibling.entry.ref,value.ref))throw Error("请在已有节点「"+sibling.entry.title+"」内添加或直接编辑。");
+            if(contains(value.ref,sibling.entry.ref))throw Error("选区包含已有节点，请重新确认包裹。");
+          }
+          return tree.add(value,id,{from:parent.entry.from,to:parent.entry.to,text:""},parent);
+        },id,parent.entry.id,undefined,true,reassigned);
+        return ctx.writes.placed(view,value,more?commit():preserve(commit));
+      };
+      initial.parentId=draft.parentId||entry.id;
+      initial.title=draft.title;
+      initial.style=kindStyle(draft.kind);
+      if(!more)return save(initial);
+      const parents=tree.parents(undefined,n.block).filter(p=>{
+        const node=tree.byId.get(p.id)!;
+        return subtree.includes(node)&&contains(p.ref,draft.ref);
+      });
+      new OutlineModal(ctx.app,ctx.store,initial,false,parents,save).openFor(view);
+      return true;
     }
     ctx.archive.archiveOnly(view,initial);
     return true;

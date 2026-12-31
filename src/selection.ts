@@ -1,3 +1,5 @@
+import {ask} from "./reading-ui-parts";
+import {analysisNode,fragmentKind} from "./ownership";
 import {rustSuggestion} from "./rust-class";
 import {shortRustTitle,shortRustTitles} from "./rust-titles";
 import {definitionName,symbolName,type SymbolRelation} from "./symbols";
@@ -12,7 +14,7 @@ import { inlineNote } from "./inline-note";
 import { Kind, kinds, kindSelector, kindStyle } from "./kinds";
 import { callName, flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
-import { contains, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
+import { appendRange, segmentedRange, contains, includesLine, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
 import type { Ref } from "./source";
 
 function button(el:HTMLElement, text:string, run:()=>void, cls=""): HTMLButtonElement {
@@ -38,25 +40,35 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     const top = code.getBoundingClientRect().top - panel.getBoundingClientRect().top;
     if (top > 0) code.scrollTop -= top;
   }
-  let prevStart=0,prevEnd=0;
-  const paint = (a:number,b:number) => {
-    const start=Math.min(a,b),end=Math.max(a,b);
-    const update=(n:number,active:boolean)=>{
-      const row=rows.get(n);
-      row?.classList.toggle("co-picked",active);
-      row?.querySelector(".co-preview-number")?.setAttribute("aria-pressed",String(active));
+  let adding=false;
+  let prior:Ref|undefined;
+  let painted:Ref|undefined;
+  function highlight(next?:Ref){
+    const update=(ref:Ref|undefined,active:boolean,skip?:Ref)=>{
+      if(!ref)return;
+      for(const part of ref.ranges??[ref])for(let n=part.start;n<=part.end;n++){
+        if(skip&&includesLine(skip,n))continue;
+        const row=rows.get(n);
+        row?.classList.toggle("co-picked",active);
+        row?.querySelector(".co-preview-number")?.setAttribute("aria-pressed",String(active));
+      }
     };
-    for(let n=prevStart;n<=prevEnd;n++) if(n<start || n>end)update(n,false);
-    for(let n=start;n<=end;n++) if(n<prevStart || n>prevEnd)update(n,true);
-    prevStart=start;prevEnd=end;
+    update(painted,false,next);
+    update(next,true,painted);
+    painted=next;
+  }
+  const dragRange=(a:number,b:number,append:boolean)=>{
+    const part=fileRange(source.ref,Math.min(a,b),Math.max(a,b));
+    return append&&selection?appendRange(selection,part):part;
   };
+  const paint=(a:number,b:number,append=false)=>highlight(dragRange(a,b,append||adding));
   function reset() {
     if (selection) code.scrollTop = initialTop;
     selection = undefined;
     adjustment=undefined;
     editing = false;
     panel.replaceChildren();
-    paint(0,0);
+    adding=false;prior=undefined;highlight();
   }
   function annotate() {
     if (!selection || relation(source.ref,selection)!=="inside") return;
@@ -66,6 +78,11 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   }
   function typed(kind:Kind) {
     if(!selection || editing)return;
+    if(selection.ranges&&kind==="class"){
+      if(tools.apply({mode:"choose",ref:selection,kind,title:label(selection),note:""},true))reset();
+      return;
+    }
+    if(selection.ranges&&kind!=="block")return;
     const area=relation(source.ref,selection);
     if(area==="overlap") {new Notice("请先选择归属，再选择节点类型。");return;}
     const mode=area==="inside"?"child":"sibling";
@@ -93,9 +110,18 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     if (!ref) return;
     const inside=relation(source.ref,ref)==="inside";
     if (!inside && (mode==="child" || mode==="split")) return;
+    if(mode==="split"&&(ref.ranges||source.ref.ranges)){new Notice("拆分只适用于连续范围。");return;}
     if (mode==="choose") {
-      if (tools.apply({mode,ref,kind:undefined,title:label(ref),note:""},true)) reset();
+      if (tools.apply({mode,ref,kind:ref.ranges?(/\.rs$/i.test(ref.path)?"class":"block"):undefined,title:label(ref),note:""},true)) reset();
       return;
+    }
+    if(mode==="child"&&fragmentKind(initial)){
+      const same=tools.children.filter(c=>contains(c.ref,ref)&&contains(ref,c.ref));
+      if(same.length||contains(ref,source.ref)){
+        if(same.length>1){new Notice("多个节点使用此范围，请先定位已有节点。");return;}
+        tools.edit(same[0]??source);
+        return;
+      }
     }
     const split = mode === "split";
     if (split && ref.url === source.ref.url) {
@@ -124,6 +150,9 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       parent.value = id;
     }
     const type=split ? undefined : kindSelector(panel,initial,"co-quick-kind");
+    if(type&&ref.ranges)for(const option of [...type.options]){
+      if(!["","block","class"].includes(option.value))option.remove();
+    }
     if(type&&!/\.rs$/i.test(ref.path))type.querySelector('option[value="class"]')?.remove();
     const title = panel.createEl("input",{type:"text",cls:"co-quick-title",attr:{"aria-label":"节点标题"}});
     title.placeholder = "标题（默认 " + label(ref) + "）";
@@ -173,8 +202,21 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     },"co-adjust-flow").title="回到起始行，点击新的结束行";
     const save = (more:boolean) => {
       if (parent && !parent.value) { new Notice("请选择父节点"); parent.focus(); return; }
-      const ok = tools.apply({lines,mode,kind:type?.value as Kind || undefined,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()},more);
-      if (ok) reset();
+      const kind=type?.value as Kind || undefined;
+      const draft={lines,mode,kind,ref,parentId:parent?.value,title:title.value.trim() || label(ref),note:note.value.trim()};
+      const apply=(wrap?:string[])=>{if(tools.apply({...draft,wrap},more))reset();};
+      if(parent&&fragmentKind(kind)){
+        panel.oninput=()=>panel.querySelector(".co-round-ask")?.remove();
+        const covered=tools.children.filter(c=>c.ancestors.at(-1)===parent.value&&contains(ref,c.ref));
+        if(covered.length){
+          if(covered.some(c=>!analysisNode(c))){new Notice("选区包含定义或字段，请保留其原有归属。");return;}
+          ask(panel,"将以下节点及其子树移入新节点："+covered.map(c=>c.title+" "+label(c.ref)).join("、"),
+            "确认包裹",()=>apply(covered.map(c=>c.id)));
+          showPanel();
+          return;
+        }
+      }
+      apply();
     };
     if (!split) button(panel,"更多",()=>save(true),"co-quick-more");
     button(panel,"取消",reset);
@@ -201,23 +243,44 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     choices.hidden=true;
     return choices;
   }
-  function select(a:number,b:number,expression?:string) {
+  function select(a:number,b:number,expression?:string,append=false,extend=false) {
     if (editing) {new Notice("请先保存或取消正在编辑的节点。");return;}
     if (!rows.has(a) || !rows.has(b)) return;
     if(source.ref.ranges&&source.ref.ranges.some((r,i,parts)=>i&&parts[i-1].end+1<r.start&&
       Math.min(a,b)<r.start&&Math.max(a,b)>=r.start)){
-      reset();new Notice("请在同一段源码中选取。");return;
+      highlight(selection);new Notice("请在同一段内拖选，再追加其他段。");return;
     }
     anchor = a;
     if (!selection) initialTop = code.scrollTop;
-    const ref = selection = fileRange(source.ref,Math.min(a,b),Math.max(a,b));
+    const part=fileRange(source.ref,Math.min(a,b),Math.max(a,b));
+    if(!extend)prior=append||adding?selection:undefined;
+    adding=false;
+    display(prior?appendRange(prior,part):part,part.end,expression);
+  }
+  function display(ref:Ref,endLine:number,expression?:string){
+    selection=ref;
     const kind=relation(source.ref,ref);
-    paint(a,b);
+    highlight(ref);
     panel.replaceChildren();
     panel.createSpan({cls:"co-range-label",text:label(ref)});
-    for (const existing of tools.children.filter(child=>child.ref.url===ref.url)) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
+    const add=button(panel,"追加选区",()=>{
+      adding=!adding;
+      add.textContent=adding?"请拖选下一段":"追加选区";
+      add.setAttribute("aria-pressed",String(adding));
+    },"co-append-range");
+    add.title="保留当前选区，再拖选行号。也可按住 Ctrl/⌘ 拖选。";
+    if(prior)button(panel,"撤回上一段",()=>{
+      const previous=prior!;
+      const remaining=previous.ranges?.slice(0,-1);
+      prior=remaining?.length?segmentedRange(previous,remaining):undefined;
+      anchor=previous.ranges?.at(-1)?.start??previous.start;
+      adding=false;
+      display(previous,previous.end);
+    },"co-undo-range");
+    if(ref.ranges&&/\.rs$/i.test(ref.path))button(panel,"Rust class · 自动拆分",()=>typed("class"),"co-class");
+    for (const existing of tools.children.filter(child=>contains(child.ref,ref)&&contains(ref,child.ref))) button(panel,"已有子节点 · " + existing.title,()=>tools.locate(existing),"co-existing");
     if (kind==="inside") {
-      if(tools.symbol||(tools.access&&!hasDeclaration(source))){
+      if(!ref.ranges&&(tools.symbol||(tools.access&&!hasDeclaration(source)))){
         const matches=tools.children.filter(c=>!hasDeclaration(c)&&contains(c.ref,ref))
           .sort((a,b)=>(a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
         const target=matches[0]||source;
@@ -252,17 +315,17 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
         }
       }
       button(panel,"＋ 逻辑块",()=>typed("block"),"co-extract").title = "B / Enter · 新建子节点";
-      button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
-      button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
-      const definitions=group("定义","co-define");
+      if(!ref.ranges)button(panel,"控制流",()=>typed("flow"),"co-flow").title="F · 识别分支范围";
+      if(!ref.ranges)button(panel,"函数调用",()=>typed("call"),"co-call").title="C · 记录调用点，定义可稍后关联";
+      const definitions=ref.ranges?undefined:group("定义","co-define");
       for(const id of ["function","class","struct","macro","global"] as const){
-        if(id==="class"&&!/\.rs$/i.test(ref.path))continue;
+        if(!definitions||id==="class"&&!/\.rs$/i.test(ref.path))continue;
         button(definitions,kinds[id].label,()=>typed(id),"co-"+id).dataset.color=kinds[id].color;
       }
     } else {
       panel.createSpan({cls:"co-context-hint",text:kind==="outside" ? "范围外 · Enter 预览归档" : "选区跨越边界，请归档或重新选行"});
     }
-    if(/\.rs$/i.test(ref.path)&&(source.kind==="class"||source.kind==="struct"))
+    if(!ref.ranges&&/\.rs$/i.test(ref.path)&&(source.kind==="class"||source.kind==="struct"))
       button(panel,"关联 Rust 成员",()=>{
         if(tools.apply({ref,rustMember:true,title:label(ref),note:"",mode:"choose"},true))reset();
       },"co-rust-select");
@@ -271,13 +334,13 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
     button(more,"按源码归档",()=>startQuick("choose"),"co-choose-parent").title="按文件和定义确定归属";
     if (kind==="inside") {
       const split = button(more,"拆分",()=>startQuick("split"),"co-split");
-      split.disabled = ref.url === source.ref.url;
+      split.disabled = !!ref.ranges||!!source.ref.ranges||ref.url === source.ref.url;
       split.title = "S · 将原区间分成连续的同级节点";
     }
-    button(more,"复制链接",()=>void navigator.clipboard.writeText(ref.url)
+    button(more,ref.ranges?"复制连续范围链接":"复制链接",()=>void navigator.clipboard.writeText(ref.url)
       .then(()=>new Notice("已复制 " + label(ref) + " 的永久链接"),()=>new Notice("无法访问剪贴板")),"co-copy-link");
     button(panel,"取消",reset).title = "Esc";
-    const end = rows.get(ref.end);
+    const end = rows.get(endLine);
     if (end) {
       const note = end.nextElementSibling;
       (note?.classList.contains("co-line-note") ? note : end).after(panel);
@@ -327,6 +390,13 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
   };
   return {
     paint, reset, select, selected:()=>selection,
+    snapshot:()=>selection?{ref:selection,prior,anchor,adding,initialTop}:undefined,
+    resume:(state:{ref:Ref;prior?:Ref;anchor:number;adding:boolean;initialTop:number})=>{
+      if(!rows.has(state.ref.start)||!rows.has(state.ref.end))return;
+      prior=state.prior;anchor=state.anchor;initialTop=state.initialTop;
+      display(state.ref,state.ref.end);
+      if(state.adding)panel.querySelector<HTMLButtonElement>(".co-append-range")?.click();
+    },
     draft:()=>{
       if(adjustment)return [adjustment.title,adjustment.note].filter(Boolean).join("\n");
       const title=panel.querySelector<HTMLInputElement>(".co-quick-title")?.value;
@@ -335,11 +405,14 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       const parent=panel.querySelector<HTMLSelectElement>(".co-quick-parent")?.selectedOptions[0]?.textContent;
       return [panel.querySelector(".co-range-label")?.textContent,parent,title,note].filter(Boolean).join("\n");
     },
-    click:(n:number,shift:boolean) => select(selection && (shift || selection.start === selection.end) ? anchor : n,n),
+    click:(n:number,shift:boolean) => {
+      const extend=!!selection&&!adding&&(shift||selection.start===selection.end);
+      select(extend?anchor:n,n,undefined,false,extend);
+    },
     busy:()=>editing,
     active:()=>!!selection,
     scrollTop:()=>selection ? initialTop : code.scrollTop,
-    restore:()=>paint(selection?.start || 0,selection?.end || 0),
+    restore:()=>highlight(selection),
   };
 }
 
@@ -396,7 +469,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       const toggle = headers.get(child.id)!;
       const nested = child.ancestors.some(id=>{
         const outer=isClosed(id) && linked.get(id);
-        return outer && outer.ref.start<=child.ref.start && outer.ref.end>=child.ref.end;
+        return outer && contains(outer.ref,child.ref);
       });
       toggle.parentElement!.hidden = nested;
       toggle.parentElement!.classList.toggle("co-expanded",!closed);
@@ -405,7 +478,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       const caption=toggle.querySelector<HTMLElement>(".co-embedded-label")!;
       caption.hidden=!closed && !!child.note;
       toggle.setAttribute("aria-description",(closed?"展开 ":"折叠 ")+label(child.ref)+(tree?"，第 "+child.ancestors.length+" 层":""));
-      if (closed) for (let n = child.ref.start; n <= child.ref.end; n++) covered.add(n);
+      if (closed) for(const part of child.ref.ranges??[child.ref])for(let n=part.start;n<=part.end;n++)covered.add(n);
     }
     for (const [line,row] of rows) {
       const hide=covered.has(line) && !starts.has(line);
@@ -419,7 +492,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
   const byLength = [...tools.children].sort((a,b) => (a.ref.end-a.ref.start)-(b.ref.end-b.ref.start));
   for (const child of byLength) {
     const {ref,style} = child;
-    for (let n=ref.start;n<=ref.end;n++) {
+    for(const part of ref.ranges??[ref])for(let n=part.start;n<=part.end;n++) {
       // Overlapping intervals share the narrow gutter. Keep every header
       // interactive, but prefer the more specific range for the line marker.
       if (marked.has(n)) continue;
@@ -427,7 +500,7 @@ export function embedChildren(code:HTMLElement, actions:HTMLElement, tools:Range
       const gutter = rows.get(n)?.querySelector<HTMLElement>(".co-line-gutter");
       if (!gutter) continue;
       const mark = button(gutter,"",()=>{
-        const hits = byLength.filter(e=>e.ref.start<=n && n<=e.ref.end);
+        const hits = byLength.filter(e=>includesLine(e.ref,n));
         if (hits.length===1) return tools.locate(child);
         code.querySelector(".co-overlap")?.remove();
         const pick = rows.get(n)!.createEl("select",{cls:"co-overlap",attr:{"aria-label":"定位到重叠节点"}});

@@ -7,7 +7,7 @@ import { declaration } from "./declarations";
 import { scanC, scanSource, supportsStructure } from "./structure";
 import type { Entry } from "./outline";
 import { annotationColumn, embedChildren, selectionPanel } from "./selection";
-import { contains, includesLine, fileRange, label, rangeKey, type RangeActions, type RangeDraft } from "./ranges";
+import { appendRange, contains, rankOwners, includesLine, fileRange, label, rangeKey, type RangeActions, type RangeDraft } from "./ranges";
 import * as obsidian from "obsidian";
 import { Ref, SourceStore, snippet, suggestTitle, parseRef } from "./source";
 
@@ -59,6 +59,7 @@ type LineEditor = {
   pending?:{line:number;draft:string};
   onPending?:(item?:{line:number;draft:string})=>void;
   pickingPart?:()=>boolean;
+  multiple?:boolean;
   selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
@@ -95,7 +96,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     button(banner,"丢弃",()=>{pending?.delete(draftKey);banner.remove();});
   }
   let picker: ReturnType<typeof selectionPanel> | undefined;
-  let showGaps=false;
+  let showGaps=false,adding=false;
+  let prior:Ref|undefined;
   let anchor = ref.start;
   if (choose&&!ref.ranges) { before = 5; after = 24; }
   let prism: PrismLike | null = null;
@@ -113,7 +115,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     linkedNotes.set(line,sources);
   }
   const noteAt = (line:number,owner?:Entry) => (owner?.lineNotes || notes).get(line);
-  let editing: { line: number; owner?:Entry; draft: string; confirm: boolean; error?: string } | null = annotations?.pending?{...annotations.pending,confirm:false}:null;
+  let editing: { line: number; owner?:Entry; chooseOwner?:boolean; draft: string; confirm: boolean; error?: string } | null = annotations?.pending?{...annotations.pending,confirm:false}:null;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
     const el = createEl("button");
@@ -126,7 +128,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     return el;
   };
 
-  function beginNote(line: number,owner?:Entry): void {
+  function addNote(line:number) {
+    if(!ranges)return beginNote(line);
+    const candidates=ranges.children.filter(e=>includesLine(e.ref,line)&&!e.lineNotes.has(line));
+    const {matches,id}=rankOwners(candidates,e=>e.ancestors);
+    // If all annotations already exist, the gutter edits the current node.
+    // Clicking an existing note always edits its original owner.
+    beginNote(line,id?matches[0]:undefined,!!matches.length&&!id);
+  }
+
+  function beginNote(line: number,owner?:Entry,chooseOwner=false): void {
     if (!alive || !annotations || annotations.readOnly) return;
     if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
     picker?.reset();
@@ -135,7 +146,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       root.querySelector<HTMLInputElement>(".co-line-input")?.focus();
       return;
     }
-    editing = { line, owner, draft: noteAt(line,owner) || "", confirm: false };
+    editing = { line, owner, chooseOwner, draft: chooseOwner?"":noteAt(line,owner) || "", confirm: false };
     render();
     const input = root.querySelector<HTMLInputElement>(".co-line-input");
     input?.focus({ preventScroll: true });
@@ -149,6 +160,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
 
   function finishNote(text: string): void {
     if (!alive || !editing || !annotations) return;
+    if(editing.chooseOwner){new obsidian.Notice("多个节点包含此行，请选择批注归属。");return;}
     const line = editing.line;
     let saved = false;
     const code = root.querySelector<HTMLElement>(".co-preview-code");
@@ -166,8 +178,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   }
 
   function renderNote(parent: HTMLElement, row:HTMLElement, line: number, owner?:Entry): void {
-    const note = noteAt(line,owner);
     const active = editing?.line === line && editing.owner === owner;
+    const note = active&&editing?.chooseOwner?undefined:noteAt(line,owner);
     if (!note && !active) return;
     const panel = createDiv();
     panel.className = "co-line-note";
@@ -227,14 +239,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       input.className = "co-line-input";
       input.placeholder = "输入行批注";
       input.setAttribute("aria-label", "第 " + line + " 行批注");
-      if (ranges && !note) {
+      if (ranges && (!note||state.chooseOwner)) {
         const target = controls.createEl("select",{cls:"co-note-owner",attr:{"aria-label":"批注归属"}});
+        if(state.chooseOwner)target.createEl("option",{text:"请选择批注归属"}).value="";
         for (const candidate of [ranges.entry,...ranges.children]) {
-          if (candidate.ref.start > line || candidate.ref.end < line || candidate.lineNotes.has(line)) continue;
+          if (!includesLine(candidate.ref,line) || candidate.lineNotes.has(line)) continue;
           target.createEl("option",{text:candidate.title+" · L"+candidate.ref.start}).value=candidate.id;
         }
-        target.value=owner?.id || ranges.entry.id;
+        target.value=state.chooseOwner?"":owner?.id || ranges.entry.id;
         target.onchange=()=>{
+          state.chooseOwner=!target.value;
           state.owner = ranges.children.find(e=>e.id===target.value);
           render();
           root.querySelector<HTMLInputElement>(".co-line-input")?.focus({preventScroll:true});
@@ -263,7 +277,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
   }
 
-  function select(start: number, end: number, whole=false): void {
+  function select(start: number, end: number, whole=false,append=false,extend=false): void {
     if (!choose) return;
     if (editing) {
       new obsidian.Notice("请先保存或取消行批注。");
@@ -284,12 +298,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       return;
     }
     if (!next) return;
+    const base=annotations?.pickingPart?.()?undefined:extend?prior:append||adding?ref:undefined;
+    const combined=base?appendRange(base,next):next;
     anchor=start;
-    if(!choose(next,whole)) return;
+    if(!choose(combined,whole)) return;
+    prior=base;adding=false;
     // Keep the current viewport stable while changing either boundary.
-    before = Math.max(0,before + lo - ref.start);
-    after = Math.max(0,after + ref.end - hi);
-    ref = next;
+    before = Math.max(0,before + combined.start - ref.start);
+    after = Math.max(0,after + ref.end - combined.end);
+    if(combined.ranges)showGaps=true;
+    ref = combined;
     suggest();
     render();
   }
@@ -297,6 +315,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   function render(): void {
     if (!alive) return;
     if (picker?.busy()) {new obsidian.Notice("请先保存或取消正在编辑的节点。");return;}
+    const savedSelection=picker?.snapshot();
     const previous = root.querySelector<HTMLElement>(".co-preview-code");
     const scrollTop = previous?.scrollTop ?? annotations?.position?.top ?? 0;
     const scrollLeft = previous?.scrollLeft ?? annotations?.position?.left ?? 0;
@@ -383,7 +402,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       range.setAttribute("aria-live","polite");
       range.textContent = ref.ranges&&ref.ranges.length>3?ref.ranges.length+" 段":label(ref);
       if(ref.ranges)range.title=label(ref);
-      picker.createSpan({text:ref.ranges&&!annotations?.draftRange?"点「修改」后拖选行号或输入起止行":annotations?.draftRange?"拖动行号或 Shift 扩选":"点击结束行 · 拖动行号或 Shift 扩选"});
+      picker.createSpan({text:ref.ranges&&!annotations?.draftRange?"Ctrl/⌘ 拖选追加范围":annotations?.draftRange?"拖动行号或 Shift 扩选":"点击结束行 · 拖动行号或 Shift 扩选"});
+      if(annotations?.multiple){
+        const add=button(picker,adding?"请拖选下一段":"追加选区",()=>{
+          if(annotations.pickingPart?.()){new obsidian.Notice("请先应用或取消正在编辑的范围。");return;}
+          adding=!adding;render();
+        });
+        add.classList.add("co-append-range");
+        add.setAttribute("aria-pressed",String(adding));
+        add.title="保留已选范围。也可按住 Ctrl/⌘ 拖选更多行。";
+      }
       if(ref.ranges&&annotations?.selectRange){
         button(picker,showGaps?"隐藏段间源码":"展开段间源码",()=>{
           showGaps=!showGaps;render();
@@ -430,11 +458,11 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
     // Navigation, embedding and line notes keep their original source boundaries.
     const visible=(before || after) ? new Map<number,HTMLElement>() : rows;
-    picker = tools ? selectionPanel(root,code,lines,tools,beginNote,visible) : undefined;
+    picker = tools ? selectionPanel(root,code,lines,tools,addNote,visible) : undefined;
     if (picker) {
       const tip = createSpan();
       tip.className = "co-pick-tip";
-      tip.textContent = "拖选行号创建节点";
+      tip.textContent = "拖选行号创建节点 · Ctrl/⌘ 拖选追加";
       bar.insertBefore(tip,actions);
     }
     const grammar = prism?.languages[language(ref.path)];
@@ -491,14 +519,14 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         visit(tokenRoot, []);
       } catch { fragments.length = 0; }
     }
-    let drag: {start:number; end:number} | undefined;
+    let drag: {start:number; end:number; append:boolean} | undefined;
     let dragged = false;
     if (choose || picker) {
       const paint = (a:number,b:number) => {
-        if (picker) { picker.paint(a,b); return; }
+        if (picker) { picker.paint(a,b,drag?.append); return; }
         code.querySelectorAll<HTMLElement>(".co-preview-row").forEach(row => {
           const n = Number(row.dataset.line);
-          row.classList.toggle("co-preview-selected", n >= Math.min(a,b) && n <= Math.max(a,b));
+          row.classList.toggle("co-preview-selected", !!(drag?.append||adding)&&includesLine(ref,n) || n >= Math.min(a,b) && n <= Math.max(a,b));
         });
       };
       code.onpointermove = event => {
@@ -530,10 +558,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         if (span && span.start !== span.end) {
           if (picker) {
             dragged = true;
-            picker.select(span.start,span.end);
+            picker.select(span.start,span.end,undefined,span.append);
           } else {
             dragged=true;restore();
-            select(span.start,span.end);
+            select(span.start,span.end,false,span.append);
           }
         }
       };
@@ -551,8 +579,8 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         gutter.className = "co-line-gutter";
         if (selected && !annotations.readOnly) {
           const line = n;
-          const available=notes.has(n) && ranges?.children.find(e=>e.ref.start<=n && n<=e.ref.end && !e.lineNotes.has(n));
-          const add = button(gutter, "添加行批注", () => beginNote(line,available || undefined));
+          const available=notes.has(n) && ranges?.children.find(e=>includesLine(e.ref,n) && !e.lineNotes.has(n));
+          const add = button(gutter, "添加行批注", () => addNote(line));
           add.className = "co-line-add";
           add.textContent = "";
           add.title = notes.has(n) && !available ? "编辑行批注" : "添加行批注";
@@ -570,7 +598,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         number.addEventListener("click",e=>{
           e.preventDefault();
           e.stopPropagation();
-          if((!choose&&!picker)||e.metaKey||e.ctrlKey){
+          if(!dragged&&((!choose&&!picker)||e.metaKey||e.ctrlKey)){
             e.stopImmediatePropagation();
             store.openEditor?.(fileRange(ref,n,n));
           }
@@ -587,7 +615,10 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         const pick = (shift:boolean) => {
           if (editing) {new obsidian.Notice("请先保存或取消行批注。");return;}
           if (picker) picker.click(n,shift);
-          else select(shift || !annotations?.draftRange&&!annotations?.pickingPart?.()&&ref.start === ref.end ? anchor : n,n);
+          else {
+            const extend=!adding&&(shift||!annotations?.draftRange&&!annotations?.pickingPart?.()&&ref.start===ref.end);
+            select(extend?anchor:n,n,false,false,extend);
+          }
         };
         number.draggable = false;
         number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开"+(ref.repo.startsWith("local:")?"编辑器":" GitHub") : "");
@@ -595,15 +626,16 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         number.setAttribute("aria-pressed",String(!picker && selected));
         number.onpointerdown = e => {
           dragged = false;
-          if (e.button !== 0 || e.metaKey || e.ctrlKey || editing || picker?.busy()) return;
+          const append=e.metaKey||e.ctrlKey;
+          if (e.button !== 0 || append&&!picker&&!annotations?.multiple || editing || picker?.busy()) return;
           e.preventDefault();
-          drag = {start:n,end:n};
+          drag = {start:n,end:n,append};
           number.setPointerCapture?.(e.pointerId);
         };
         number.onclick = e => {
+          if (dragged) {dragged = false;e.preventDefault();return;}
           if (picker && (e.ctrlKey || e.metaKey)) return;
           e.preventDefault();
-          if (dragged) {dragged = false;return;}
           e.stopPropagation();
           // A completed drag replaced this row before the click event.
           if (root.contains(number)) pick(e.shiftKey);
@@ -684,6 +716,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     let ready:(()=>void)|undefined;
     if (tools && picker) {
       const active=picker;
+      if(savedSelection)active.resume(savedSelection);
       const embedded=embedChildren(code,actions,tools,folded,()=>!!editing || active.active(),rows,annotations?.annotationRenderer?.());
       if(embedded)rangeSwitch(actions,code,tools.children,rows,embedded.marked,showRanges,next=>{showRanges=next;});
       if(embedded || notes.size){

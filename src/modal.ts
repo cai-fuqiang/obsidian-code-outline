@@ -186,9 +186,12 @@ export class OutlineModal extends CodeOutlineModal {
     let sourceLines:string[]|undefined;
     const updateClass=()=>{
       const ref=selection();
-      type.querySelector<HTMLOptionElement>('option[value="class"]')!.disabled=!!ref&&!/\.rs$/i.test(ref.path);
+      for(const option of type.options){
+        option.disabled=option.value==="class"?!!ref&&!/\.rs$/i.test(ref.path):
+          !!ref?.ranges&&option.value!==""&&option.value!=="block";
+      }
       url.readOnly=!!bound||!!ref?.ranges;
-      type.disabled=!!this.defining||!!this.initial.declaration||!!ref?.ranges;
+      type.disabled=!!this.defining||!!this.initial.declaration||!!ref?.ranges&&this.initial.kind==="class";
       rust.update(kind==="class",ref,ref&&rangeKey(ref)===this.previewKey?sourceLines:undefined);
     };
     let archiveDeclaration:Declaration|undefined;
@@ -316,8 +319,9 @@ export class OutlineModal extends CodeOutlineModal {
       const excluded=outside.filter(e=>!bound||!declaration(e)?.field);
       const inherited=outside.filter(e=>bound&&declaration(e)?.field&&e.ref.url===previous?.url);
       diff.textContent=previous && next && rangeKey(previous)!==rangeKey(next) ? "范围变化  "+label(previous)+" → "+label(next) : "";
-      if (confirmRange.dataset.url!==next?.url) confirmBox.checked=false;
-      confirmRange.dataset.url=next?.url || "";
+      const key=next?rangeKey(next):"";
+      if (confirmRange.dataset.url!==key) confirmBox.checked=false;
+      confirmRange.dataset.url=key;
       confirmRange.hidden=!excluded.length;
       affected.textContent=excluded.map(e=>e.title+" "+label(e.ref)).join("、")+
         (inherited.length?"  沿用结构体范围的字段将同步调整："+inherited.map(e=>e.title).join("、"):"")+
@@ -402,17 +406,21 @@ export class OutlineModal extends CodeOutlineModal {
         }
       }, undefined, {
         notes,
+        multiple:!bound&&!this.defining,
         pickingPart:()=>kind==="class"&&!!rust.pending(),
         selectRange: (next,whole) => {
           if(bound?.field&&!contains(bound.root,next)){new Notice("字段须保留在结构体范围 "+label(bound.root)+" 内。");return false;}
           if (currentKey() !== current) return false;
-          if(kind==="class"){
-            const input=rust.pending();
-            if(input){input.value=label(next);input.focus();return false;}
-            if(segmented){
-              new Notice("请先点对应范围的「修改」，再拖选行号或输入起止行。");
-              return false;
-            }
+          if(kind==="class"&&rust.pending()){
+            if(next.ranges){new Notice("请先应用或取消正在编辑的范围。");return false;}
+            const input=rust.pending()!;
+            input.value=label(next);input.focus();return false;
+          }
+          if(next.ranges&&kind&&kind!=="class"&&kind!=="block"){
+            new Notice("请先选择 Rust class 或逻辑块，再追加选区。");return false;
+          }
+          if(segmented&&!next.ranges&&kind==="class"){
+            new Notice("请使用追加选区，或在范围列表中修改、删除原有段。");return false;
           }
           if (!compatible(next)) {
             new Notice("选区将排除行批注 " + [...notes.keys()].filter(n=>!canAttach(next,n,noteSource)).map(n=>"L"+n).join("、") + "，未更改范围。");
@@ -421,7 +429,13 @@ export class OutlineModal extends CodeOutlineModal {
           if(bounds)bounds.value=label(next);
           if(whole && !kind&&!bound)updateKind("function");
           review(next);
-          current = this.previewKey = url.value = next.url;
+          segmented=next.ranges?next:undefined;
+          url.value=next.url;
+          current=this.previewKey=rangeKey(next);
+          if(segmented&&!kind){
+            updateKind(!this.editing&&this.archive&&/\.rs$/i.test(next.path)?"class":"block");
+            captionSave();
+          }
           void this.routing?.update();
           checkDuplicates();
           return true;

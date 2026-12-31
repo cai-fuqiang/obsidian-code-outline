@@ -23,7 +23,7 @@ export function declarationPicker(host:HTMLElement,a:Analysis,update:(title?:str
   for(const [i,d] of a.stored.entries())
     option("复用 struct "+d.name+(d.field?"."+d.field:"")+" · "+label(d.ref),"saved-"+i);
   if(!promote){
-    if(!structure)option("沿用节点类型 · 无法定位时待归类","normal");
+    if(!structure||a.parents.length&&!declarations.length)option(a.parents.length?"保存为分析子节点":"沿用节点类型 · 无法定位时待归类","normal");
     option("待归类 · 保留原选区","inbox");
   }
   if(lines)option("手动指定结构体与字段…","manual");
