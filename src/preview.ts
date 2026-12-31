@@ -60,6 +60,7 @@ type LineEditor = {
   onPending?:(item?:{line:number;draft:string})=>void;
   pickingPart?:()=>boolean;
   multiple?:boolean;
+  origin?:Ref;
   selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
@@ -572,6 +573,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const selected = showGaps?includesLine(ref,n):n>=ref.start&&n<=ref.end;
       row.className = "co-preview-row" + (selected ? " co-preview-selected" : "");
       row.dataset.line = String(n);
+      if(annotations?.origin&&includesLine(annotations.origin,n))row.addClass("co-original-line");
       if (selected) rows.set(n,row);
       if (visible!==rows) visible.set(n,row);
       if (annotations) {

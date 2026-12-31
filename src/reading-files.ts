@@ -42,7 +42,7 @@ export async function atomic(file:string,data:unknown){
 
 // Share the lease protocol with Neovim. Only an explicit finish can reclaim a
 // dead writer. A second claimant cannot unlink a replacement owner's lock.
-async function exclusive<T>(file:string,run:()=>Promise<T>){
+export async function exclusive<T>(file:string,run:()=>Promise<T>){
   const owner=await optional(readJson<{pid:number;token:string}>(file));
   if(owner){
     check(owner.token);
@@ -65,9 +65,10 @@ async function exclusive<T>(file:string,run:()=>Promise<T>){
 }
 
 export class ReadingFiles {
+  private readonly origins=new Map<string,import("./reading-v2").Revision["origin"]>();
   readonly root:string;
   readonly cache:string;
-  constructor(id:string,home=require("os").homedir()){
+  constructor(readonly id:string,home=require("os").homedir()){
     this.root=home+"/.local/share/code-outline/reading/"+check(id);
     this.cache=home+"/.cache/code-outline/"+id;
   }
@@ -121,6 +122,22 @@ export class ReadingFiles {
         merged.add(key);previous=seq;
       }
     }
+    const records=this.root+"/v2/records";
+    const prior=new Map(items.map(a=>[a.id,a]));
+    const keys=(await optional(disk().readdir(records))??[]).filter(valid);
+    for(let i=0;i<keys.length;i+=32)await Promise.all(keys.slice(i,i+32).map(async key=>{
+      const path=records+"/"+key+"/1.json";
+      if(!this.origins.has(key))try{
+        const first=await optional(readJson<import("./reading-v2").Revision>(path));
+        if(!first)return;
+        if(first.format!==2||first.vaultId!==this.id||first.id!==key)throw Error("格式或库不符");
+        this.origins.set(key,first.origin);
+      }catch(e){issues.push(path+" · "+String(e));return;}
+      const origin=this.origins.get(key);
+      if(origin?.roundId!==id)return;
+      const item=prior.get(origin.id);
+      if(item&&item.revision===origin.revision)item.unavailable="已接续为新草稿";
+    }));
     return {round,items,issues,progress,receipts,blocked:[]};
   }
   async finish(id:string){
@@ -132,6 +149,8 @@ export class ReadingFiles {
   }
   async remove(id:string){
     const data=await this.load(id);
+    if(data.items.some(a=>a.unavailable)||await optional(disk().lstat(this.path(id)+"/writing.json"))&&
+      (await readJson<unknown[]>(this.path(id)+"/writing.json")).length)throw Error("存在接续原稿或未决写入，请保留本轮。");
     if(data.round.status!=="finished"||data.issues.length)throw Error("请先结束阅读并检查损坏的原稿。");
     const keys=data.items.map(a=>a.legacyKey).filter(Boolean);
     if(keys.length){

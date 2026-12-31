@@ -17,13 +17,14 @@ export class ReadingInbox extends CodeOutlineModal {
     this.modalEl.addClass("co-round-dialog");
     this.contentEl.addClass("co-modal","co-inbox");
     this.run(async()=>{
-      if(!this.resume)return this.home();
+      if(!this.resume)return this.home(true);
       await this.openRound(this.resume);
       if(!this.closed)await this.view?.workbench();
     });
   }
   onClose(){
     this.closed=true;
+    this.view?.dispose();
     this.session.close();
     this.contentEl.empty();
   }
@@ -46,13 +47,17 @@ export class ReadingInbox extends CodeOutlineModal {
   private header(title:string,back=true){
     const root=this.contentEl;
     root.empty();
-    this.view=undefined;
+    this.view?.dispose();this.view=undefined;
     const bar=root.createDiv("co-round-bar");
     if(back)action(bar,"全部轮次",()=>this.run(()=>this.home()));
     bar.createEl("h2",{text:title,cls:"co-round-grow"});
     return bar;
   }
-  private async home(){
+  private async home(initial=false){
+    if(initial&&await this.session.hasQueue()){
+      try{return await this.openRound("queue");}
+      catch(e){new Notice(String(e),9000);}
+    }
     const rounds=await this.session.list();
     if(this.closed)return;
     const bar=this.header("整理 Neovim 批注",false);
@@ -65,7 +70,7 @@ export class ReadingInbox extends CodeOutlineModal {
     for(const data of rounds){
       const {items,round,receipts,progress,issues}=data;
       const ignored=new Set(progress.merges.filter(ids=>progress.edits[ids[0]]?.state==="ignored").flat());
-      const pending=items.filter(x=>!x.withdrawn&&!receipts[x.id]&&!ignored.has(x.id)&&progress.edits[x.id]?.state!=="ignored");
+      const pending=items.filter(x=>!x.unavailable&&!x.withdrawn&&!receipts[x.id]&&!ignored.has(x.id)&&progress.edits[x.id]?.state!=="ignored");
       const repos=new Set(items.map(x=>parseRef(progress.edits[x.id]?.url||x.url||"")?.repo||"待定位"));
       const row=list.createDiv("co-round-card");
       const top=row.createDiv("co-round-bar");
@@ -73,10 +78,19 @@ export class ReadingInbox extends CodeOutlineModal {
       const open=action(top,round.title,()=>this.run(()=>this.openRound(round.id)),"co-round-grow co-round-open");
       open.title=round.status==="finished"?"打开整理进度":"只读查看";
       if(Object.keys(progress.drafts??{}).length)top.createSpan({text:"有暂存草稿",cls:"co-round-badge"});
-      top.createSpan({cls:"co-round-meta",text:new Date(round.updatedAt).toLocaleString()});
+      top.createSpan({cls:"co-round-meta",text:round.format===2?"跨轮次":new Date(round.updatedAt).toLocaleString()});
       const meta=row.createDiv("co-round-bar");
       meta.createSpan({text:pending.length+" 条未处理 · "+pending.filter(x=>x.kind==="question").length+" 个疑问"});
       meta.createSpan({text:[...repos].join(" · "),cls:"co-round-grow co-round-meta"});
+      if(round.format===2){
+        for(const r of data.rounds??[]){
+          const line=row.createDiv("co-round-bar");
+          line.createSpan({text:r.title+" · "+states[r.status],cls:"co-round-meta"});
+          if(r.status!=="finished")action(line,"结束阅读",()=>ask(line,"确认已退出该轮写入会话？","确认结束",()=>this.run(async()=>{
+            await this.session.finishV2(r.id);await this.home();
+          })));
+        }
+      }else{
       action(meta,"导出",()=>this.run(async()=>{new Notice("已导出至 "+await this.session.exportRound(round.id),12000);}));
       if(round.status==="finished"){
         action(meta,"清理",()=>ask(row,"永久删除本机这一轮的原稿、进度与回执，保留已写入的笔记。建议先导出。","确认清理",
@@ -84,6 +98,7 @@ export class ReadingInbox extends CodeOutlineModal {
       }else{
         action(meta,"结束阅读",()=>ask(row,"请先关闭对应的 Neovim 写入会话。结束后原稿只读，不会写入笔记。","确认结束",
           ()=>this.run(async()=>{await this.session.finish(round.id);await this.home();})));
+      }
       }
       for(const text of issues)row.createDiv({text,cls:"co-round-warning"});
     }

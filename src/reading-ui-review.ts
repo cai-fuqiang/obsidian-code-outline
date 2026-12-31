@@ -1,3 +1,5 @@
+import {OutlineTree} from "./tree";
+import {singleReview} from "./reading-single";
 import {DraftWorkbench} from "./draft-workbench";
 import {Notice} from "obsidian";
 import {context,editor} from "./reading-ui-editor";
@@ -15,6 +17,7 @@ export class ReadingReview {
   private preview=this.root.createDiv("co-round-preview");
   private footer=this.root.createDiv("co-round-bar co-round-foot");
   private status=this.footer.createSpan({cls:"co-round-grow",attr:{"aria-live":"polite"}});
+  private batch?:HTMLButtonElement;
   private combine?:HTMLButtonElement;
   private inspect?:HTMLButtonElement;
   private reviewNodes?:HTMLButtonElement;
@@ -26,6 +29,40 @@ export class ReadingReview {
   private failure="";
   private pending=0;
   private focused?:Row;
+  private disposePage?:()=>void;
+  dispose(){
+    this.disposePage?.();this.disposePage=undefined;
+    this.root.classList.remove("co-single-open");
+  }
+  private open(row:Row){
+    const model=this.model;
+    row=model.head(row);
+    if(!this.writable||model.state(row)!=="未处理")return;
+    this.dispose();this.closePreview();
+    model.p.current=row.item.id;
+    this.root.classList.add("co-single-open");
+    this.disposePage=singleReview(this.root,this.session,model,row,{
+      persist:()=>{this.persist(false);return this.flush();},
+      leave:op=>{
+        const queue=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
+        const index=queue.indexOf(row);
+        if(["advance","add","only"].includes(op))model.select([row],true);
+        if(["later","ignore"].includes(op))model.select([row],false);
+        this.persist(false);
+        this.run(async()=>{
+          this.dispose();this.rebuild(row.ids);await this.flush();
+          if(op==="only"||op==="all"){
+            if(Object.keys(this.model.p.drafts??{}).length)await this.workbench();
+            else await this.compare(op==="only"?row.ids:undefined);
+            return;
+          }
+          const next=op==="advance"?queue.slice(index+1).find(r=>!model.selected(r)):
+            op==="prev"?queue[index-1]:op==="next"?queue[index+1]:undefined;
+          if(next)this.open(this.model.byId.get(next.item.id)!);
+        });
+      }
+    });
+  }
 
   constructor(private root:HTMLElement,private session:ReadingSession,private data:RoundData,
     private run:(task:()=>Promise<void>)=>void,private reload:()=>Promise<void>,private exit?:()=>void){}
@@ -40,7 +77,19 @@ export class ReadingReview {
       mode.textContent=p.grouped?"阅读顺序":"按函数归组";
       this.changed();
     });
-    choices(bar,"筛选批注",filters.map(f=>[f,f]),p.filter||"全部",value=>{p.filter=value;this.changed();});
+    const v2=this.data.round.format===2;
+    if(v2){
+      this.root.classList.add("co-cross-round");
+      choices(bar,"阅读主题",[["","全部轮次"],...(this.data.rounds??[]).map(r=>[r.id,r.title] as [string,string])],p.topic??"",id=>{
+        p.topic=id||undefined;this.changed();
+      });
+      this.batch=action(bar,"预览无冲突项",()=>{
+        const rows=this.model.visible().filter(r=>this.model.safe(r));
+        const scope=[...new Set(rows.flatMap(r=>r.ids))];
+        this.run(()=>this.compare(scope));
+      },"mod-cta");
+    }
+    choices(bar,"筛选批注",(v2?[...filters,"需要判断","可批量确认","只读"]:filters).map(f=>[f,f]),p.filter||"全部",value=>{p.filter=value;this.changed();});
     const search=bar.createEl("input",{type:"search",value:p.query??"",cls:"co-round-grow",
       attr:{placeholder:"搜索批注、文件或函数","aria-label":"搜索批注"}});
     search.oninput=()=>{p.query=search.value;this.changed();};
@@ -51,12 +100,17 @@ export class ReadingReview {
         this.changed();
       });
       this.safe.title="添加当前筛选结果中无需人工核对的条目";
+      if(v2)this.safe.hidden=true;
       action(this.footer,"取消全选",()=>{p.selected=[];this.changed();});
       this.combine=action(this.footer,"合并所选",()=>this.merge(this.model.rows.filter(r=>this.model.selected(r))));
-      this.reviewNodes=action(this.footer,"审核节点",()=>this.run(()=>this.workbench()),"mod-cta");
+      this.reviewNodes=action(this.footer,"审核节点",()=>{
+        const rows=this.model.rows.filter(r=>this.model.selected(r));
+        if(v2&&rows.length===1)this.open(rows[0]);
+        else if(rows.length||!this.focused)this.run(()=>this.workbench());else this.open(this.focused);
+      },"mod-cta");
       this.inspect=action(this.footer,"预览差异",()=>this.run(()=>Object.keys(this.model.p.drafts||{}).length?this.workbench():this.compare()));
       this.write=action(this.footer,"写入所选",()=>this.run(()=>this.commit()),"mod-cta");
-      this.write.disabled=true;
+      this.write.disabled=true;if(v2)this.write.hidden=true;
     }
     if(this.data.issues.length){
       const issue=bar.createEl("details",{cls:"co-round-warning"});
@@ -86,7 +140,8 @@ export class ReadingReview {
 
   private collect(){
     const model=this.model,current=model.p.current;
-    const todo=model.rows.filter(row=>row===model.head(row)&&row.ref&&!row.result&&!row.error);
+    const todo=model.rows.filter(row=>row===model.head(row)&&row.ref&&!row.result&&!row.error&&
+      (!row.item.record||model.state(row)==="未处理"));
     const focus=model.byId.get(current??"");
     const first=focus?todo.indexOf(model.head(focus)):-1;
     if(first>0)todo.unshift(...todo.splice(first,1));
@@ -108,12 +163,13 @@ export class ReadingReview {
   }
 
   private closePreview(){
-    if(this.write)this.write.disabled=true;
+    if(this.write){this.write.disabled=true;if(this.data.round.format===2)this.write.hidden=true;}
     this.preview.empty();
     this.preview.hidden=true;
     this.middle.hidden=this.right.hidden=false;
   }
   private changed(){
+    this.dispose();
     this.closePreview();
     this.persist();
     this.draw();
@@ -144,6 +200,19 @@ export class ReadingReview {
         this.summary(model.visible());
       }else this.changed();
     };
+    if(this.data.round.format===2&&model.state(row)==="未处理"&&row.ids.length===1){
+      this.right.empty();
+      const edit=model.edit(row);
+      this.right.createEl("h3",{text:edit.mode==="update"?"审核修改":edit.node?"审核节点":"随手记"});
+      const reason=model.warning(row);
+      if(reason)this.right.createDiv({text:reason,cls:"co-round-warning"});
+      if(edit.node)this.right.createDiv({text:[edit.node.title,edit.node.note,edit.node.detail].filter(Boolean).join("\n"),cls:"co-round-text"});
+      this.right.createDiv({text:model.head(row).result?.path??"",cls:"co-round-meta"});
+      action(this.right,"打开编辑页",()=>this.open(row),"mod-cta");
+      action(this.right,"暂留",()=>update({state:"later"}));
+      action(this.right,"忽略",()=>update({state:"ignored"}));
+      return;
+    }
     editor(this.right,model,row,{
       update,
       merge:rows=>this.merge(rows),
@@ -168,9 +237,28 @@ export class ReadingReview {
       const key=group(model.head(row)),list=groups.get(key)??[];
       list.push(row);groups.set(key,list);
     }
+    const v2=this.data.round.format===2;
+    const section=(r:Row)=>{
+      const state=model.state(r);
+      if(state==="已写入")return "已处理";
+      if(state==="忽略"||state==="暂留"||state==="已撤回")return "暂留与忽略";
+      if(state!=="未处理"||!r.ref||r.error||r.result&&!r.result.target)return "暂不可写入";
+      return model.safe(r)?"可批量确认":"需要判断";
+    };
+    if(v2&&!p.grouped){
+      const order=["需要判断","可批量确认","暂不可写入","暂留与忽略","已处理"];
+      visible.sort((a,b)=>order.indexOf(section(a))-order.indexOf(section(b)));
+    }
     let last="";
     for(const row of visible){
       const {item}=row,head=model.head(row),key=group(head);
+      if(v2&&!p.grouped&&section(row)!==last){
+        last=section(row);
+        const rows=visible.filter(r=>section(r)===last);
+        const nodes=new Set(rows.map(r=>r.result?.mode==="block"?r.item.id:r.result?.path+"#"+r.result?.target+"#"+r.result?.group));
+        const notes=new Set(rows.map(r=>r.result?.path).filter(Boolean));
+        this.list.createDiv({cls:"co-round-group",text:last+" · "+rows.length+" 条 · "+nodes.size+" 节点 · "+notes.size+" 篇"});
+      }
       if(p.grouped&&key!==last){
         const title=this.list.createDiv("co-round-group");
         title.createSpan({text:key.replace(row.ref?.sha??"",row.ref?.sha.slice(0,8)??""),attr:{title:key}});
@@ -193,6 +281,17 @@ export class ReadingReview {
         };
       }
       const open=action(line,"",()=>{
+        if(this.disposePage){
+          this.run(async()=>{
+            const previous=this.model.p.current;
+            this.dispose();p.current=item.id;
+            this.rebuild(previous?[previous]:[]);
+            const next=this.model.byId.get(item.id);
+            if(next)this.open(next);
+          });
+          return;
+        }
+        this.dispose();
         p.current=item.id;
         this.closePreview();
         this.persist();
@@ -201,8 +300,14 @@ export class ReadingReview {
         this.focused=row;
         this.detail(row);
         open.focus({preventScroll:true});
+        if(!open.dataset.moving)this.open(row);
       },"co-round-link");
+      if(this.writable&&state==="未处理"){
+        const b=action(line,model.edit(row).node?"继续编辑":"建为子节点",()=>this.run(async()=>this.open(row)),"co-single-link");
+        b.title="直接编辑本条";
+      }
       open.onkeydown=e=>{
+        if(e.key==="Enter"&&!e.isComposing){e.preventDefault();this.open(row);return;}
         if(e.key===" "&&this.writable){
           e.preventDefault();
           line.querySelector<HTMLInputElement>("input")?.click();
@@ -212,13 +317,13 @@ export class ReadingReview {
         e.preventDefault();
         const links=[...this.list.querySelectorAll<HTMLButtonElement>(".co-round-link")];
         const next=links[links.indexOf(open)+(e.key==="ArrowDown"?1:-1)];
-        next?.click();
+        if(next){next.dataset.moving="1";next.click();delete next.dataset.moving;}
         next?.scrollIntoView?.({block:"nearest"});
       };
       open.setAttribute("aria-current",String(row===current));
       open.createSpan({text:"#"+item.seq+"  "+location(row),cls:"co-round-meta"});
       const tag=state!=="未处理"?state:issue?"待确认":row.ids.length>1?"已合并":kinds[item.kind];
-      open.createSpan({text:tag+" · "+item.text,cls:issue&&state==="未处理"?"co-round-warning":""});
+      open.createSpan({text:tag+" · "+(model.edit(row).node?.title||item.text),cls:issue&&state==="未处理"?"co-round-warning":""});
       open.title=issue||item.text;
     }
     if(!visible.length)this.list.createDiv({text:"没有匹配的批注。"});
@@ -242,11 +347,17 @@ export class ReadingReview {
     }
     this.status.textContent=visible.length+"/"+model.rows.length+" 条"+(this.writable?
       " · 已选 "+selected.length+" 条"+(merged?"（已合并为 1 组）":"")+" · "+paths.size+" 篇 · 待确认 "+count:" · 只读")+(this.pending?" · 核对中":"");
+    if(this.batch){
+      const n=visible.filter(r=>model.safe(r)).length;
+      this.batch.disabled=!!this.pending||!n||!!Object.keys(model.p.drafts??{}).length;
+      this.batch.textContent=this.pending?"正在核对…":"预览无冲突项 · "+n+" 条";
+      if(this.reviewNodes)this.reviewNodes.textContent=selected.length>1?"整理整棵树":"审核节点";
+    }
     if(this.inspect){
       this.inspect.disabled=!selected.length;
       this.inspect.hidden=!!Object.keys(this.model.p.drafts||{}).length;
     }
-    if(this.reviewNodes)this.reviewNodes.disabled=!selected.length;
+    if(this.reviewNodes)this.reviewNodes.disabled=!selected.length&&(!this.focused||model.state(this.focused)!=="未处理");
     if(this.report)this.report.disabled=!!this.pending;
     if(this.safe)this.safe.disabled=!!this.pending||!visible.some(r=>model.safe(r));
   }
@@ -281,17 +392,36 @@ export class ReadingReview {
       done:()=>this.run(()=>this.reload())
     }).open();
   }
-  private async compare(){
+  private async compare(scope?:string[]){
     this.closePreview();
-    const {patches,errors}=await this.session.preview(this.data);
+    const {patches,errors}=await this.session.preview(this.data,scope);
     if(!this.root.isConnected)return;
     this.openPreview();
     this.preview.createSpan({text:"  将写入 "+patches.length+" 篇 · "+patches.reduce((n,p)=>n+Object.keys(p.blocks).length,0)+" 条批注"});
     for(const text of errors)this.preview.createDiv({text:"本次跳过 · "+text,cls:"co-round-warning"});
     for(const patch of patches){
       const row=this.model.byId.get(Object.keys(patch.blocks)[0]);
+      if(this.data.round.format===2){
+        const before=new OutlineTree(patch.before),after=new OutlineTree(patch.after);
+        const changes=this.preview.createEl("details");changes.open=true;
+        changes.createEl("summary",{text:patch.path+" · "+Object.keys(patch.blocks).length+" 条来源"});
+        for(const node of after.nodes){
+          const e=node.entry,old=before.byId.get(e.id)?.entry;
+          if(old&&!Object.values(patch.blocks).includes(e.id))continue;
+          changes.createDiv({text:"　".repeat(node.depth)+(old?"更新 ":"＋ ")+e.title+" · L"+e.ref.start+" "+e.note});
+        }
+        if(patch.before===patch.after)changes.createDiv({text:"内容一致，仅记录已核对。"});
+        for(const id of Object.keys(patch.blocks)){
+          const source=this.model.byId.get(id)!,edit=this.model.edit(source);
+          if(source.item.record?.content.important||edit.mode==="line"||patch.lines?.[id])
+            changes.createDiv({text:"#"+source.item.seq+" · 重点、轮次及行批注的理解状态仅在本机保留。",cls:"co-round-meta"});
+          if(edit.node?.wrap||edit.node?.relocated||edit.node?.base&&Object.entries(edit.node.base).some(([k,v])=>v&&!edit.node![k as keyof typeof edit.node]))
+            changes.createDiv({text:"#"+source.item.seq+" · 请核对清空字段、范围或子树变化",cls:"co-round-warning"});
+        }
+      }
       diff(this.preview,patch,row?.ref);
     }
+    if(this.batch){this.write!.hidden=false;this.write!.textContent="确认写入 "+patches.length+" 篇";}
     this.write!.disabled=!patches.length;
   }
   private async commit(){

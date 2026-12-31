@@ -325,3 +325,100 @@ test("save and exit persists even a pending-only line, resumes via draft box and
   assert.match(docs.get(data.receipts[hex(2)].path),/完成了/);
   assert.doesNotMatch(docs.get(data.receipts[hex(2)].path),/还没写完/);
 });
+
+test("one click on an unchecked question opens the shared editor, scopes the preview and creates a nested child",async t=>{
+  const {open,docs,original,files,id}=fixture(t),page=open();
+  await page.show();
+  page.query('[aria-label="选择第 2 条"]').click();
+  page.query(".co-round-link").click();
+  const form=()=>page.query(".co-single"),q=s=>form()?.querySelector(s);
+  await until(()=>q('[aria-label="父节点"]')&&q('[data-line="2"]'));
+  assert.equal(q('[aria-label="节点简注"]').value,"为什么是 0");
+  assert.equal(q(".co-status-select").value,"question");
+  input(q('[aria-label="节点标题"]'),"初值");
+  input(q("textarea"),"**推理**\n\n第二段");
+  byText(form(),"插入中间父节点").click();
+  q('[data-line="3"] .co-preview-number').click();
+  input(q('[aria-label="中间父级标题"]'),"初始化逻辑");
+  byText(form(),"仅预览本条").click();
+  await until(()=>!page.find("写入所选").disabled);
+  assert.deepEqual(docs,original);
+  assert.doesNotMatch(page.query(".co-round-preview").textContent,/加一/);
+  page.click("写入所选");
+  await until(()=>page.query(".co-round-right")?.textContent.includes("已写入"));
+  const data=await files.load(id),receipt=data.receipts[hex(1)];
+  assert.deepEqual(data.progress.selected,[hex(2)]);
+  const node=new api.OutlineTree(docs.get(receipt.path)).byId.get(receipt.blockId);
+  assert.equal(node.entry.title,"初值");
+  assert.equal(node.entry.status,"question");
+  assert.equal(node.entry.detail,"**推理**\n\n第二段");
+  assert.equal(node.parent.entry.title,"初始化逻辑");
+  assert.equal(node.parent.parent.entry.kind,"function");
+  page.close();
+});
+
+test("50 cross-round revisions, one group preview and one confirmation archive 45 nodes under three shared parents",async t=>{
+  const {open,docs,original,files,p,json}=fixture(t);
+  const dir=files.root+"/v2";
+  mkdirSync(dir+"/rounds",{recursive:true});
+  p.store.get=async()=>["int f(void) {",...Array(18).fill(" check();"),"}"];
+  const stamp={format:2,vaultId:files.id};
+  for(let n=1;n<=3;n++){
+    const id=hex(n);
+    json(dir+"/rounds/"+id+".json",{...stamp,id,status:"finished",title:"轮次 "+n,createdAt:n,updatedAt:100+n});
+  }
+  for(let i=0;i<50;i++){
+    const id=hex(100+i),roundId=hex(i%3+1),line=2+Math.floor(i/3),path="test"+i%3+".c";
+    const link=url(line).replace("code.c",path);
+    mkdirSync(dir+"/records/"+id,{recursive:true});
+    const source={url:link,sha:"a".repeat(40),repo:"local:test/kernel",path,ranges:[{start:line,end:line}]};
+    json(dir+"/records/"+id+"/1.json",{...stamp,id,roundId,seq:i+1,createdAt:1+i,savedAt:2+i,rev:1,
+      form:"node",action:"save",intent:"child",visibility:"review",source:i<45?source:undefined,
+      localHint:{file:"/tmp/"+path,start:line,end:line},content:{kind:"call",title:"检查 "+i,note:"测试",detail:"",status:"doing",important:false}});
+  }
+  const page=open();
+  await until(()=>page.find("预览无冲突项 · 45 条")&&!page.find("预览无冲突项 · 45 条").disabled);
+  page.click("预览无冲突项 · 45 条");
+  await until(()=>page.find("确认写入 3 篇"));
+  assert.deepEqual(docs,original);
+  page.click("确认写入 3 篇");
+  await until(()=>page.root.textContent.includes("已处理 · 45 条"));
+  const receipts=require("node:fs").readdirSync(dir+"/receipts");
+  assert.equal(receipts.length,3);
+  for(const name of receipts){
+    const r=JSON.parse(readFileSync(dir+"/receipts/"+name));
+    const tree=new api.OutlineTree(docs.get(r.path));
+    assert.equal(tree.nodes.length,16);
+    assert.equal(new Set(tree.nodes.slice(1).map(n=>n.parent.entry.id)).size,1);
+    assert.equal(new Set(Object.values(r.receipts).map(a=>a.blockId)).size,15);
+  }
+  page.close();
+});
+
+test("single review supplements an exact match and preserves the earlier line comment and block ID",async t=>{
+  const {docs,open,files,id,p}=fixture(t);
+  p.app.vault.process=async(file,apply)=>docs.set(file.path,apply(docs.get(file.path)));
+  const path="Code/kernel/code.c.md";
+  docs.set(path,[
+    "- [f()]("+url("1-L5")+") <!-- co-type function --> ^co-original",
+    "  - [初始化]("+url(2)+") 早期观察 <!-- co-type block --> ^co-first",
+    "    - [L2]("+url(2)+") 💬 既有行批注"
+  ].join("\n"));
+  const page=open();
+  await page.show();
+  page.query(".co-round-link").click();
+  const form=()=>page.query(".co-single");
+  await until(()=>form()?.querySelector('[aria-label="节点简注"]')?.value==="早期观察 · 为什么是 0"&&
+    form().querySelector('[aria-label="父节点"]')?.disabled&&!form().textContent.includes("正在核对位置"));
+  input(form().querySelector("textarea"),"补充解释");
+  byText(form(),"仅预览本条").click();
+  await until(()=>!page.find("写入所选").disabled);
+  page.click("写入所选");
+  await until(()=>page.query(".co-round-right")?.textContent.includes("已写入"));
+  const tree=new api.OutlineTree(docs.get(path)),n=tree.byId.get("co-first");
+  assert.equal(tree.nodes.length,2);
+  assert.equal(n.entry.detail,"补充解释");
+  assert.equal(n.entry.lineNotes.get(2),"既有行批注");
+  assert.equal((await files.load(id)).receipts[hex(1)].blockId,"co-first");
+  page.close();
+});

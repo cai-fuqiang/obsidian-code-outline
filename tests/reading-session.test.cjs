@@ -164,3 +164,201 @@ test("a manual child can be saved with its original parent update excluded and n
   assert.deepEqual(fresh.receipts,{});assert.deepEqual(fresh.progress.selected,[item.id]);
   assert.deepEqual(fresh.progress.drafts,{});
 });
+
+async function linked(t){
+  try{if(/NVIM v0\.[0-9]\./.test(execFileSync("nvim",["--version"],{encoding:"utf8"})))return;}catch{return;}
+  const ctx=await setup(t,true),{files,store,home}=ctx;
+  const repo=home+"/repo";
+  fs.mkdirSync(repo);
+  const git=(...args)=>execFileSync("git",["-C",repo,...args],{encoding:"utf8"}).trim();
+  git("init","-q");git("config","codeoutline.id","lab/core");
+  fs.writeFileSync(repo+"/main.c","int main(void) {\n  check();\n  return 0;\n}\n");
+  git("add",".");git("-c","user.name=Test","-c","user.email=t@example.org","-c","commit.gpgsign=false","-c","core.hooksPath=/dev/null","commit","-qm","init");
+  store.local={mapping:()=>({root:repo,fallback:false}),resolve:async()=>({root:repo,fallback:false})};
+  await api.directory(files.cache);
+  await api.atomic(files.cache+"/reading.json",{format:2,vaultId:files.id});
+  const nvim=code=>{
+    fs.writeFileSync(home+"/test.lua",`
+      vim.opt.rtp:prepend(vim.fn.getcwd())
+      vim.g.mapleader=","
+      require("code_outline").setup({local_dir=vim.env.CO_CACHE})
+      vim.cmd.edit(vim.env.HOME.."/repo/main.c")
+      local function keys(s) vim.api.nvim_feedkeys(vim.keycode(s),"xt",false) end
+      local records=require("code_outline.records")
+      ${code}`);
+    execFileSync("nvim",["--headless","-u","NONE","-i","NONE","-n","-l",home+"/test.lua"],{env:{...process.env,HOME:home,CO_CACHE:files.cache}});
+  };
+  return {...ctx,repo,git,nvim};
+}
+test("structured v2 revisions across two real Neovim lifetimes archive once with no field re-entry",async t=>{
+  const ctx=await linked(t);
+  if(!ctx)return t.skip("requires Neovim 0.10+");
+  const {open,nvim,docs,files,git}=ctx;
+  nvim('vim.cmd("2CodeOutlineAnnotate ? 原问题");vim.cmd("CodeOutlineRead finish")');
+  const stale=open(),d=await stale.load("queue");
+  assert.deepEqual(d.issues,[]);
+  d.progress.selected=[d.items[0].id];
+  await stale.save(d);
+  await stale.preview(d);
+  nvim('keys("2G,ce");vim.ui.input=function(_,cb)cb("检查参数")end;keys("gt");vim.api.nvim_buf_set_lines(0,0,-1,false,{"**答案**","","- 细节"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  await assert.rejects(stale.confirm(d));
+  const s=open(),data=await s.load("queue");
+  assert.deepEqual(data.progress.selected,[]);
+  assert.equal(data.items.length,1);
+  const [a]=data.items;
+  assert.equal(a.revision,2);
+  data.progress.selected=[a.id];
+  await s.save(data);
+  const {patches,errors}=await s.preview(data);
+  assert.deepEqual(errors,[]);
+  assert.match(patches[0].after,/检查参数/);
+  assert.equal(docs.size,0);
+  assert.match((await s.confirm(data))[0],/已写入/);
+  const fresh=await open().load("queue");
+  const receipt=fresh.receipts[a.id];
+  assert.equal(receipt.revision,2);
+  const entry=new api.OutlineTree(docs.get(receipt.path)).byId.get(receipt.blockId).entry;
+  assert.equal(entry.detail,"**答案**\n\n- 细节");
+  assert.equal(entry.note,"原问题");
+  assert.equal(entry.status,"question");
+  assert.equal(fs.readdirSync(files.root+"/v2/receipts").length,1);
+  assert.equal(git("status","--porcelain"),"");
+});
+
+test("receipt replaces stale index, status merges over external prose and a conflicting field stays pending",async t=>{
+  const ctx=await linked(t);if(!ctx)return t.skip("requires Neovim");
+  const {open,nvim,docs,files,git}=ctx;
+  nvim('keys("2G,ce");vim.ui.input=function(_,cb)cb("检查")end;keys("gt");vim.api.nvim_buf_set_lines(0,0,-1,false,{"解释"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  const session=open(),d=await session.load("queue"),id=d.items[0].id;
+  d.progress.selected=[id];await session.save(d);
+  const batch=await session.preview(d);assert.deepEqual(batch.errors,[]);
+  const path=batch.patches[0].path;
+  assert.match((await session.confirm(d))[0],/已写入/);
+  nvim('local lib=require("code_outline.library");local items=lib.all();assert(#items==1,vim.inspect(items));assert(items[1].state=="已写入待刷新");vim.ui.select=function(_,_,cb)cb("done")end;require("code_outline.edit").action(items[1],"s");vim.cmd("CodeOutlineRead finish")');
+  const s=open(),next=await s.load("queue");
+  assert.deepEqual(next.issues,[]);
+  assert.equal(next.items[0].id,id);
+  assert.deepEqual(next.items[0].record.changedFields,["status"]);
+  docs.set(path,docs.get(path).replace("解释","库内补写"));
+  next.progress.selected=[id];await s.save(next);
+  const b=await s.preview(next);
+  assert.deepEqual(b.errors,[]);
+  assert.match(b.patches[0].after,/库内补写/);
+  assert.match(b.patches[0].after,/co-status done/);
+  assert.match((await s.confirm(next))[0],/已写入/);
+  const tree=new api.OutlineTree(docs.get(path));
+  const snap=api.editorSnapshot({nodes:tree.nodes.map(n=>({entry:n.entry,path})),failed:[]});
+  await api.atomic(files.cache+"/index.json",snap);
+  nvim('keys("2G,ce");assert(vim.bo.filetype=="markdown");vim.api.nvim_buf_set_lines(0,0,-1,false,{"个人新解释"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish");local items=require("code_outline.library").all();assert(#items==2,vim.inspect(items))');
+  docs.set(path,docs.get(path).replace("库内补写","另一方解释"));
+  const latest=open(),state=await latest.load("queue");
+  state.progress.selected=[id];await latest.save(state);
+  const clash=await latest.preview(state);
+  assert.equal(clash.patches.length,0);
+  assert.match(clash.errors.join(""),/detail/);
+  assert.match(docs.get(path),/另一方解释/);
+  assert.equal(git("status","--porcelain"),"");
+});
+
+test("recovery verifies disk before publishing a v2 receipt and never replays an interrupted write",async t=>{
+  const ctx=await linked(t);if(!ctx)return t.skip("requires Neovim");
+  const {nvim,open,docs,files}=ctx;
+  nvim('vim.cmd("2CodeOutlineAnnotate 确认来源");vim.cmd("CodeOutlineRead finish")');
+  const session=open(),d=await session.load("queue"),id=d.items[0].id;
+  const {patches}=await session.preview(d,[id]);
+  assert.equal(patches.length,1);
+  const path=patches[0].path;
+  assert.match((await session.confirm(d))[0],/已写入/);
+  const dir=files.root+"/v2";
+  const [file]=fs.readdirSync(dir+"/receipts");
+  const receipt=dir+"/receipts/"+file,intent=dir+"/intents/"+file;
+  fs.renameSync(receipt,intent);
+  const text=docs.get(path);
+  docs.set(path,text+"\nmanual");
+  const blocked=await open().load("queue");
+  assert.deepEqual(blocked.blocked,[id]);
+  assert.equal(docs.get(path),text+"\nmanual");
+  assert.ok(fs.existsSync(intent)&&!fs.existsSync(receipt));
+  nvim('local v=vim.tbl_values(records.load().latest)[1].record;v.content.note="未决";local ok,err=pcall(require("code_outline.reading").publish,v);assert(not ok and err:find("未决"),err);vim.cmd("CodeOutlineRead finish")');
+  docs.set(path,text);
+  const done=await open().load("queue");
+  assert.deepEqual(done.blocked,[]);
+  assert.equal(done.receipts[id].revision,1);
+  assert.ok(!fs.existsSync(intent)&&fs.existsSync(receipt));
+  assert.equal(docs.get(path),text);
+});
+
+test("new revisions retain independent review decisions and require a choice for each divergent field",async t=>{
+  const ctx=await linked(t);if(!ctx)return t.skip("requires Neovim");
+  const {nvim,open,docs}=ctx;
+  nvim('keys("2G,ce");vim.api.nvim_buf_set_lines(0,0,-1,false,{"初稿"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  const s=open(),data=await s.load("queue"),id=data.items[0].id;
+  data.progress.edits[id].node.title="审核命名";
+  data.progress.edits[id].node.detail="审核解释";
+  data.progress.selected=[id];
+  await s.save(data);
+  nvim('keys("2G,ce");vim.api.nvim_buf_set_lines(0,0,-1,false,{"新解释"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  const fresh=open(),d=await fresh.load("queue"),e=d.progress.edits[id];
+  assert.equal(e.node.title,"审核命名");
+  assert.equal(e.node.detail,"审核解释");
+  assert.deepEqual(e.incoming,{detail:"新解释"});
+  assert.deepEqual(d.progress.selected,[]);
+  await assert.rejects(fresh.preview(d,[id]),/分歧/);
+  assert.equal(docs.size,0);
+  e.node.detail=e.incoming.detail;
+  delete e.incoming;
+  await fresh.save(d);
+  const p=await fresh.preview(d,[id]);
+  assert.deepEqual(p.errors,[]);
+  assert.match(p.patches[0].after,/审核命名/);
+  assert.match(p.patches[0].after,/新解释/);
+});
+
+test("local child previews its dependency, saves one shared definition and reuses the final archived parent",async t=>{
+  const ctx=await linked(t);if(!ctx)return t.skip("requires Neovim");
+  const {nvim,open,docs}=ctx;
+  nvim('vim.cmd("2,3CodeOutlineEdit");vim.api.nvim_buf_set_lines(0,0,-1,false,{"局部父级"});vim.cmd.wq();local item=vim.tbl_values(records.load().latest)[1];require("code_outline.edit").child(item);vim.cmd("2CodeOutlineEdit");vim.api.nvim_buf_set_lines(0,0,-1,false,{"子级解释"});vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  const s=open(),d=await s.load("queue");
+  const child=d.items.find(x=>x.record.parentRef),parent=d.items.find(x=>!x.record.parentRef);
+  const preview=await s.preview(d,[child.id]);
+  assert.deepEqual(preview.errors,[]);
+  const patch=preview.patches[0],tree=new api.OutlineTree(patch.after);
+  assert.equal(tree.nodes.length,3);
+  assert.equal(tree.byId.get(patch.blocks[child.id]).parent.entry.id,patch.blocks[parent.id]);
+  await s.preview(d,[parent.id]);
+  assert.match((await s.confirm(d))[0],/已写入/);
+  const t2=open(),after=await t2.load("queue");
+  assert.equal(after.progress.edits[child.id].target,after.receipts[parent.id].blockId);
+  const next=await t2.preview(after,[child.id]);
+  assert.deepEqual(next.errors,[]);
+  assert.match((await t2.confirm(after))[0],/已写入/);
+  const result=new api.OutlineTree(docs.get(patch.path));
+  assert.equal(result.nodes.length,3);
+  assert.equal(result.nodes[2].parent.entry.detail,"局部父级");
+});
+
+test("formal line notes have distinct identities and only update the intended line of a function",async t=>{
+  const ctx=await linked(t);if(!ctx)return t.skip("requires Neovim");
+  const {open,nvim,docs,files}=ctx;
+  nvim('vim.cmd("2CodeOutlineAnnotate 第一条");vim.cmd("3CodeOutlineAnnotate 第二条");vim.cmd("CodeOutlineRead finish")');
+  const s=open(),d=await s.load("queue");
+  const {patches,errors}=await s.preview(d,d.items.map(i=>i.id));
+  assert.deepEqual(errors,[]);
+  assert.match((await s.confirm(d))[0],/已写入/);
+  const path=patches[0].path;
+  const first=new api.OutlineTree(docs.get(path)).nodes[0].entry;
+  assert.equal(first.lineNotes.size,2);
+  await api.atomic(files.cache+"/index.json",api.editorSnapshot({nodes:[{entry:first,path}],failed:[]}));
+  nvim('keys("2G,ce");assert(vim.bo.filetype=="markdown");assert(vim.fn.getline(1)=="第一条");vim.fn.setline(1,"再次确认");vim.cmd.wq();vim.cmd("CodeOutlineRead finish")');
+  const next=open(),latest=await next.load("queue");
+  assert.deepEqual(latest.issues,[]);
+  assert.equal(latest.items[0].record.targetRef.line,2);
+  assert.equal(latest.items[0].revision,2);
+  assert.deepEqual(latest.items[0].record.changedFields,["note"]);
+  assert.deepEqual((await next.preview(latest,[latest.items[0].id])).errors,[]);
+  assert.match((await next.confirm(latest))[0],/已写入/);
+  const final=new api.OutlineTree(docs.get(path)).nodes[0].entry;
+  assert.equal(final.id,first.id);
+  assert.equal(final.lineNotes.get(2),"再次确认");
+  assert.equal(final.lineNotes.get(3),"第二条");
+});

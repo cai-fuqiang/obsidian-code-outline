@@ -3,7 +3,9 @@ import {matchDeclaration} from "./archive";
 import type {ArchiveService,DestinationPlan} from "./archive-service";
 import {accessDetail} from "./field-access";
 import type {Entry} from "./formats";
-import {label} from "./ranges";
+import {contains,label} from "./ranges";
+import {structure} from "./reading-snapshot";
+import {conflicts,fields,keys} from "./reading-node";
 import {composeReading,type Destination} from "./reading-merge";
 import type {Mode,Patch,Proposal,Suggestion} from "./reading-types";
 import {parseRef} from "./source";
@@ -22,7 +24,7 @@ function options(plan:DestinationPlan,p:Proposal):Suggestion {
   const {path,paths,analysis:a}=plan,{ref,fn,sameRange,parents,stored}=a;
   const group=fn?fn.title+" · "+label(fn.ref):a.structure?.name||parents.find(e=>e.kind==="function")?.title||"其他";
   const targets:Suggestion["targets"]=[];
-  const base={path,paths:paths.length?paths:[path],group,source:snippet(plan),targets};
+  const base={analysis:a,path,paths:paths.length?paths:[path],group,source:snippet(plan),targets};
   const blocked=(reason:string):Suggestion=>({...base,target:"",mode:"detail",reason});
   if(plan.offline)return blocked("固定提交源码不可用，请核对仓库映射后重试。");
   if(plan.other.some(n=>n.shared))return blocked("共享版本，请先核对原分析或建立独立快照。");
@@ -33,9 +35,18 @@ function options(plan:DestinationPlan,p:Proposal):Suggestion {
     const notes=[...e.lineNotes].filter(([n])=>n>=ref.start&&n<=ref.end).map(([n,s])=>"L"+n+" · "+s);
     targets.push({id:e.id,title:e.title+" · "+label(e.ref),existing:[e.note,accessDetail(e.detail),...notes].filter(Boolean).join("\n")});
   };
-  const reasons:string[]=[];
-  if(paths.length>1)reasons.push("多个归档笔记，请选目标");
   if(p.path&&p.path!==path)return blocked("目标笔记已变化，请重新选择。");
+  if(p.mode==="update"&&p.node?.base&&p.target){
+    const n=a.tree.byId.get(p.target);
+    if(!n||!contains(n.entry.ref,ref)||p.node.structure&&p.node.structure!==structure(n.entry,n.parent?.entry.id))
+      return blocked("正式目标、范围或父级已变化，请重新核对。");
+    add(n.entry);
+    const now=fields(n.entry,p.node.line),clash=conflicts(p.node,now);
+    const clear=keys.some(k=>now[k]&&!p.node![k]&&p.node!.base![k]!==p.node![k]);
+    return {...base,target:p.target,mode:"update",reason:clash.length?"字段冲突 · "+clash.join("、"):clear?"清空已有字段，请单独核对":undefined};
+  }
+  const reasons:string[]=[];
+  if(paths.length>1&&!p.path)reasons.push("多个归档笔记，请选目标");
   if(plan.other.length&&!(plan.onlyMixed&&paths.length===1&&fn&&sameRange.length===1))
     reasons.push("其他笔记有相同位置，请核对");
   const declarations=a.declarations.length?a.declarations:stored;
@@ -78,7 +89,7 @@ function options(plan:DestinationPlan,p:Proposal):Suggestion {
   });
   const hasText=exact&&(selected.note||selected.detail);
   if(occupied||hasText)reasons.push("已有内容，请核对合并方式");
-  if(long)reasons.push("长批注，请核对详情");
+  if(long&&!p.node)reasons.push("长批注，请核对详情");
   let mode:Mode="line";
   if(declarations.length||target==="@symbol")mode=selected||long?"detail":"note";
   else if(target==="@pending")mode="block";
@@ -90,9 +101,9 @@ function options(plan:DestinationPlan,p:Proposal):Suggestion {
 
 function validate(p:Proposal){
   const ref=parseRef(p.ref.url);
-  if(!ref||!identicalRange(p.ref,ref)||p.ref.repo!==ref.repo||p.ref.url!==ref.url)
+  if(!ref||!identicalRange({...p.ref,ranges:undefined},ref)||p.ref.repo!==ref.repo||p.ref.url!==ref.url)
     throw Error("请核对固定提交和行号。");
-  if(!p.ids.length||!p.text.trim()||/\0|<!--\s*\/?co-|<!--\s*code-outline/i.test(p.text))
+  if(!p.ids.length||!p.node&&!p.text.trim()||/\0|<!--\s*\/?co-|<!--\s*code-outline/i.test(p.text))
     throw Error("批注为空或含有保留的格式标记。");
 }
 

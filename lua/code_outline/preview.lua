@@ -24,7 +24,13 @@ local function document(buf, data, width)
   end
   local function entry(e, historical)
     divider()
-    table.insert(sections, { line = #lines + 1, path = e.path })
+    local section={line=#lines+1,path=e.path}
+    if not historical and e.editable and e.url and require("code_outline.reading_store").root() then
+      local src=require("code_outline.records").source(e.url)
+      section.item=require("code_outline.library").formal(src.repo.."/"..src.path,e)
+      section.item.file=section.item.file~="" and section.item.file or data.file
+    end
+    table.insert(sections,section)
     local icon, label, group = status(historical and "history" or e.status)
     local title = e.title ~= "" and e.title or "未命名笔记"
     local range = "L" .. e.start .. (e.start == e["end"] and "" or "–" .. e["end"])
@@ -45,6 +51,12 @@ local function document(buf, data, width)
       end
       table.sort(numbers)
       for _, n in ipairs(numbers) do
+        if section.item then
+          local t=section.item
+          local item=require("code_outline.library").formal(t.target.source.repo.."/"..t.target.source.path,e,n)
+          item.file=t.file
+          table.insert(sections,{line=#lines+1,item=item,path=e.path})
+        end
         add({ "  ▎ L" .. n .. "  ", "CoLineNote" }, { e.lines[tostring(n)], "CoSummary" })
       end
     end
@@ -66,6 +78,11 @@ local function document(buf, data, width)
     table.insert(sections, {line=#lines + 1, item=item})
     local range = "L" .. item.start .. (item.start == item["end"] and "" or "–" .. item["end"])
     add({"  ✎ #" .. item.seq .. "  " .. draft.text:gsub("[\r\n]+", " "), item.withdrawn and "CoMeta" or "CoTitle"})
+    if item.record then
+      local c=item.record.content
+      if c.title~="" and c.title~=item.text then add({"  "..c.title,"CoSummary"}) end
+      if c.detail~="" then for _,line in ipairs(vim.split(c.detail,"\n",{plain=true})) do add({"  "..line}) end end
+    end
     add({"  " .. draft.label .. " · " .. range ..
       (draft.editable and (item.withdrawn and " · u 恢复" or " · e 编辑  d 撤回") or " · 只读"), "CoMeta"})
   end
@@ -104,7 +121,17 @@ function M.open(data)
   end
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
+  data.file=api.nvim_buf_get_name(0)
   data.drafts = require("code_outline.reading").details(data)
+  local now={}
+  for _,e in ipairs(require("code_outline.library").overlay(data.now,data.link)) do
+    for _,r in ipairs(e.ranges or {e}) do
+      if r.start<=data.first and r["end"]>=data.last and (not e.hidden or e.lines[tostring(data.first)]) then
+        table.insert(now,e);break
+      end
+    end
+  end
+  data.now=now
   local sections = document(buf, data, width)
   vim.bo[buf].modifiable = false
 

@@ -106,9 +106,24 @@ end
 local function combine(state, line, draft)
   local formal = state.formal[line]
   if draft and formal then
-    draft.count, draft.has_detail = draft.count + formal.count, formal.has_detail
+    draft.count, draft.has_detail = draft.count + formal.count, draft.has_detail or formal.has_detail
   end
   state.rows[line] = draft or formal
+end
+
+function M.link()
+  local state=buffers[api.nvim_get_current_buf()]
+  return state and state.link:match("^[^#]+")
+end
+function M.refresh()
+  for buf in pairs(buffers) do
+    if api.nvim_buf_is_valid(buf) then vim.b[buf].co_stamp=nil end
+  end
+  for _,win in ipairs(api.nvim_list_wins()) do
+    if vim.bo[api.nvim_win_get_buf(win)].buftype=="" then
+      api.nvim_win_call(win,function()vim.cmd("silent CodeOutlineRefresh")end)
+    end
+  end
 end
 
 function M.update(key, line)
@@ -150,7 +165,7 @@ function M.render(entries, link, time)
       row.text, row.status, row.span = text, e.status, span
     end
   end
-  for _, e in ipairs(entries) do
+  for _, e in ipairs(require("code_outline.library").overlay(entries,link)) do
     add(e, e.start, vim.trim(e.note) ~= "" and e.note or e.title, false)
     for line, text in pairs(e.lines) do add(e, tonumber(line), text, true) end
   end
@@ -217,13 +232,18 @@ function M.setup(opts)
   mappings = {}
   if (vim.b.code_outline_dir or vim.g.code_outline_dir or "") == "" or vim.g.code_outline_keys == 0 then return end
   local keys = vim.tbl_extend("force", {
-    annotate = "<leader>cn", preview = "<leader>cp", toggle = "<leader>ct", next = "]n", prev = "[n",
+    edit="<leader>ce", browse="<leader>cb", annotate = "<leader>cn", preview = "<leader>cp", toggle = "<leader>ct", next = "]n", prev = "[n",
   }, opts.annotation_keys or {})
   local function bind(key, m, rhs, desc)
     if key and vim.fn.maparg(key, m) == "" then
       vim.keymap.set(m, key, rhs, { silent = true, desc = desc })
       table.insert(mappings, { key = key, mode = m, rhs = rhs })
     end
+  end
+  for _,key in ipairs({"edit","browse"}) do
+    local command=key=="edit" and "CodeOutlineEdit" or "CodeOutlineBrowse"
+    bind(keys[key],"n","<Cmd>"..command.."<CR>",command)
+    bind(keys[key],"x",":"..command.."<CR>",command)
   end
   bind(keys.annotate, "n", "<Cmd>CodeOutlineAnnotate<CR>", "记录本轮批注")
   bind(keys.annotate, "x", ":CodeOutlineAnnotate<CR>", "批注选区")

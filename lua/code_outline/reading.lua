@@ -1,6 +1,7 @@
 local M = {}
 local api = vim.api
 local store = require("code_outline.reading_store")
+local records = require("code_outline.records")
 local source = require("code_outline.reading_source")
 local sessions, pending = {}, {}
 local labels = {active="阅读中", paused="已暂停", finished="已结束"}
@@ -9,18 +10,25 @@ local function root()
   return assert(store.root(), "请将 local_dir 设为 Obsidian 复制的本机联动目录。")
 end
 
+local function rounds(dir)
+  local all=records.rounds()
+  vim.list_extend(all,store.rounds(dir))
+  table.sort(all,function(a,b)return a.updatedAt>b.updatedAt end)
+  return all
+end
+local function backend(r) return r.format==2 and records or store end
 local function current()
   local dir = store.root()
   if not dir then return end
   if sessions[dir] == nil then
-    local rounds = store.rounds(dir)
+    local rounds = rounds(dir)
     local r = rounds[1]
     for _, candidate in ipairs(rounds) do
       if candidate.status ~= "finished" then r = candidate; break end
     end
     sessions[dir] = false
     if r then
-      local ok, s = pcall(store.open, dir, r)
+      local ok, s = pcall(backend(r).open, dir, r)
       if ok then sessions[dir] = s else vim.notify(tostring(s), vim.log.levels.WARN) end
     end
   end
@@ -37,24 +45,25 @@ end
 function M.stamp()
   local s = current()
   local stamp = require("code_outline.annotations").stamp
+  if s and s.round.format==2 then return source.stamp()..records.stamp() end
   if s and not s.token then
     local ok, nextSession = pcall(store.sync, s)
     sessions[s.root] = ok and nextSession or false
     if not ok then vim.notify(tostring(nextSession), vim.log.levels.WARN) end
     s = sessions[s.root]
   end
-  return source.stamp() .. (s and s.round.id .. s.round.updatedAt .. stamp(s.path .. "/receipts.json") or "")
+  return source.stamp() .. (store.root() and records.stamp() or "") .. (s and s.round.id .. s.round.updatedAt .. stamp(s.path .. "/receipts.json") or "")
 end
 
 local function group(link)
   local s = current()
-  if not s then return end
+  if not s or s.round.format==2 then return end
   return s.files[link:match("^[^#]+")], s
 end
 
 function M.summary(link, indexTime, line)
   local file, s = group(link)
-  local rows = {}
+  local rows = require("code_outline.library").summary(link,line)
   if not file then return rows end
   local receipts = store.receipts(s)
   local function collect(n, items)
@@ -78,7 +87,7 @@ function M.summary(link, indexTime, line)
 end
 
 function M.details(data)
-  local rows = {}
+  local rows = require("code_outline.library").details(data)
   local file, s = group(data.link)
   if not file then return rows end
   local receipts = store.receipts(s)
@@ -105,14 +114,14 @@ local function last(s)
 end
 
 local function resume(s)
-  store.resume(s)
+  backend(s.round).resume(s)
   refresh(s)
   local item = last(s)
   vim.notify(M.status() .. " · " .. s.questions .. " 个疑问" ..
     (item and " · " .. item.file .. ":" .. item.start .. " · :CodeOutlineRead last" or ""))
 end
 
-local function start(title)
+local function start(title,structured)
   local dir = root()
   local s = current()
   assert(not s or not s.token, "请先暂停或结束当前轮次。")
@@ -120,12 +129,15 @@ local function start(title)
     local project = vim.fs.root(0, ".git") or vim.fn.getcwd()
     title = vim.fs.basename(project) .. os.date(" %m-%d %H:%M")
   end
-  s = store.create(dir, title)
+  if structured and not records.enabled() then
+    vim.notify("已启用本机 v2 阅读稿，请更新 Obsidian 插件并开启联动后审核。")
+  end
+  s = ((structured or records.enabled()) and records or store).create(dir,title)
   refresh(s)
   return s
 end
 
-local function writer()
+local function writer(structured)
   local s = current()
   if s and s.token then return s end
   if s and s.round.status ~= "finished" then
@@ -134,7 +146,7 @@ local function writer()
     if choice == 1 then resume(s); return s end
     if choice ~= 2 then return end
   end
-  return start("")
+  return start("",structured)
 end
 
 local function parse(text)
@@ -151,12 +163,15 @@ local function parse(text)
 end
 
 local function persist(s, old, change)
-  local ok, item = pcall(store.save, s, old, change)
+  local ok, item
+  if s.round.format==2 then ok,item=pcall(records.save,s,records.quick(change))
+  else ok,item=pcall(store.save, s, old, change) end
   if not ok then
     pending[s.root] = {session=s, old=old, change=change}
     error(tostring(item) .. " · 输入已保留，修复后执行 :CodeOutlineRead retry。", 0)
   end
   pending[s.root] = nil
+  if item.record then require("code_outline.browse").refresh() end
   vim.cmd.redrawstatus()
   if item.reason then
     if vim.bo.buftype == "" then vim.cmd("silent CodeOutlineRefresh") end
@@ -193,10 +208,29 @@ local function annotate(args)
     end
     if s then persist(s, nil, draft) end
   end)
-  if args.args == "" then vim.ui.input({prompt="✎ "}, save) else save(args.args) end
+  if args.args ~= "" then save(args.args);return end
+  local expand=false
+  local mapped=vim.fn.maparg("<C-G>","c")==""
+  local function clear()
+    if mapped then pcall(vim.keymap.del,"c","<C-G>",{buffer=buf}) end
+  end
+  if mapped then vim.keymap.set("c","<C-G>",function() expand=true;return "<CR>" end,{buffer=buf,expr=true}) end
+  local ok,err=pcall(vim.ui.input,{prompt="✎ "},safe(function(text)
+    clear()
+    if expand and buf==api.nvim_get_current_buf() and tick==api.nvim_buf_get_changedtick(buf) then
+      local loc=source.capture(args.line1,args.line2,args.bang)
+      if loc then
+        local draft=records.quick(vim.tbl_extend("force",parse(text) or {kind="note",text=""},loc))
+        require("code_outline.edit").open(draft)
+      end
+    else save(text) end
+  end))
+  clear()
+  if not ok then error(err) end
 end
 
 M.revise = safe(function(item, action)
+  if item.record or item.formal then return require("code_outline.edit").action(item,action) end
   local s = current()
   assert(s and s.round.id == item.roundId and s.token, "本轮只读，请先恢复。")
   assert(not pending[s.root], "上次输入仍待保存，请先执行 :CodeOutlineRead retry。")
@@ -233,26 +267,39 @@ local function command(args)
   if op == "start" then start(vim.trim(title)); return end
   assert(s or op == "rounds", "还没有阅读轮次。请用 :CodeOutlineRead start 或直接批注。")
   if op == "pause" or op == "finish" then
-    store.stop(s, op == "pause" and "paused" or "finished")
+    backend(s.round).stop(s, op == "pause" and "paused" or "finished")
     refresh(s)
     vim.notify(s.count .. " 条已保存至本机，" .. (op == "pause" and "已暂停" or "等待整理"))
   elseif op == "resume" then resume(s)
   elseif op == "last" then source.jump(last(s))
   elseif op == "rounds" then
     assert(not s or not s.token, "请先暂停或结束当前轮次。")
-    vim.ui.select(store.rounds(dir), {
+    vim.ui.select(rounds(dir), {
       prompt="查看阅读轮次", format_item=function(r)
         return labels[r.status] .. " · " .. r.title .. os.date(" · %m-%d %H:%M", math.floor(r.updatedAt/1000))
       end,
     }, safe(function(r)
-      if r and dir == root() then refresh(store.open(dir, r)); vim.notify(M.status()) end
+      if r and dir == root() then refresh(backend(r).open(dir, r)); vim.notify(M.status()) end
     end))
   elseif op == "list" or op == "" then
     require("code_outline.reading_list").open(s, prefixes)
   else error("请使用 start、pause、resume、finish、list、last、rounds 或 retry。", 0) end
 end
 
+function M.publish(value)
+  local s=writer(true)
+  assert(s,"已取消保存")
+  local item=records.save(s,value)
+  vim.cmd.redrawstatus()
+  require("code_outline.annotations").refresh()
+  require("code_outline.browse").refresh(item.id)
+  return item
+end
+M.safe=safe
 function M.setup(options)
+  require("code_outline.backup").setup()
+  require("code_outline.edit").setup(options)
+  require("code_outline.browse").setup(options)
   api.nvim_create_user_command("CodeOutlineRead", safe(command), {nargs="*", complete=function()
     return {"start", "pause", "resume", "finish", "list", "last", "rounds", "retry"}
   end})

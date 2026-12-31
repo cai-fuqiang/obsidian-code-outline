@@ -1,6 +1,8 @@
+import {atomic} from "./reading-files";
 import {decodeCandidates,editorPermalink,fingerprint,type Receipt} from "./editor-candidates";
 import {rustRules,type LocalGit} from "./local-git";
-import {accessDetail} from "./field-access";
+import {rowsFor} from "./outline";
+import {snapshotEntry} from "./reading-snapshot";
 import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
 import {readState,writeState} from "./local-state";
@@ -28,13 +30,17 @@ function missing(error:unknown){
 }
 export function editorSnapshot(snapshot:IndexSnapshot) {
   const files=Object.create(null) as Record<string,unknown[]>;
-  for(const {path,entry:e} of withReuse(snapshot).nodes){
-    const key=e.ref.repo.toLowerCase()+"/"+editorPermalink(e.ref).split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
-    (files[key]??=[]).push({path,id:e.id,sha:e.ref.sha,start:e.ref.start,end:e.ref.end,
-      title:e.title,note:e.note,detail:accessDetail(e.detail),lines:Object.fromEntries(e.lineNotes),
-      kind:e.kind||"",status:e.status||""});
+  const entries=new Map<string,typeof snapshot.nodes[number]["entry"][]>();
+  for(const {path,entry} of snapshot.nodes){
+    const list=entries.get(path)??[];list.push(entry);entries.set(path,list);
   }
-  return {format:1,updated:Date.now(),failed:snapshot.failed.length,files};
+  const parents=new Map<string,string|undefined>();
+  for(const [path,list] of entries)for(const row of rowsFor(list))parents.set(path+"#"+row.entry.id,row.parent);
+  for(const {path,entry:e,shared,duplicateId} of withReuse(snapshot).nodes){
+    const key=e.ref.repo.toLowerCase()+"/"+editorPermalink(e.ref).split("/blob/"+e.ref.sha+"/")[1].split("#")[0];
+    (files[key]??=[]).push(snapshotEntry(path,e,parents.get(path+"#"+e.id),!shared&&!duplicateId&&!snapshot.failed.length));
+  }
+  return {format:1,reading:2,generation:crypto.randomUUID(),updated:Date.now(),failed:snapshot.failed.length,files};
 }
 
 export class EditorBridge {
@@ -54,6 +60,7 @@ export class EditorBridge {
     const dir=require("os").homedir()+"/.cache/code-outline/"+id;
     await this.fs.mkdir(dir,{recursive:true,mode:0o700});
     if(this.disabled)return;
+    await atomic(dir+"/reading.json",{format:2,vaultId:id,fields:true});
     this.folder=dir;this.lastFolder=dir;
     this.publishAnalysis();
     this.dirty=true;
@@ -104,7 +111,7 @@ export class EditorBridge {
     const id=readState(window.localStorage,this.key);
     if(id)writeState(window.localStorage,this.key+"-previous",id);
     writeState(window.localStorage,this.key,"");
-    if(dir)for(const name of ["rust-upstream.json","index.json"])await this.fs.unlink(dir+"/"+name).catch((e:unknown)=>{if(!missing(e))throw e;});
+    if(dir)for(const name of ["rust-upstream.json","index.json","reading.json"])await this.fs.unlink(dir+"/"+name).catch((e:unknown)=>{if(!missing(e))throw e;});
     new Notice("已停止 Vim 联动。阅读轮次和旧草稿均保留。");
   }
   async jump(local:LocalGit,ref:Ref){
@@ -189,7 +196,9 @@ export class EditorBridge {
       this.dirty=false;
       const data=editorSnapshot(await this.index.refresh());
       if(dir!==this.folder)return;
-      const temp=dir+"/index.tmp";
+      const roots=Object.fromEntries(Object.entries(this.local?.config().repos??{}).map(([repo,m])=>[repo,m.root]));
+      Object.assign(data,{roots});
+      const temp=dir+"/index."+data.generation+".tmp";
       await this.fs.writeFile(temp,JSON.stringify(data),{mode:0o600});
       if(dir===this.folder)await this.fs.rename(temp,dir+"/index.json");
       else await this.fs.unlink(temp);

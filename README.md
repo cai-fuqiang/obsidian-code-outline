@@ -1,8 +1,12 @@
-# Code Outline 1.24.0
+# Code Outline 1.25.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
 [中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Four-file example](#trace-two-scenarios-through-one-source-file)
+
+## Read offline and review in Obsidian
+
+Use `<leader>ce` to edit a node in a Markdown buffer and `<leader>cb` to browse drafts across reading rounds. In Obsidian, open **整理 Neovim 批注** and click an entry to edit it directly, or preview all unambiguous items in the filtered list. [Full guide in Chinese](docs/neovim-reading.md).
 
 ## Browse Rust traits across files
 
@@ -78,9 +82,11 @@ Use **隐藏未分析方法** in the outline toolbar to hide bare leaf methods o
 2. Start with `:CodeOutlineRead start Cache validation` or press `<leader>cn` in Normal or Visual mode. Enter saves a local annotation. Escape or empty input cancels. Prefix questions with `? ` and important observations with `! `. Multiple annotations can share a line. Use `:CodeOutlineAnnotate!` for the current Cargo dependency.
 3. Open `<leader>cp` or `:CodeOutlineRead list`. Edit with `e`, withdraw with `d`, restore with `u`. In the cross-file list use `/` to search, `f` for this file, `?` for questions, `!` for important notes, `x` for withdrawn items, `a` to reset, Enter to jump and `q` to return. Quickfix stays intact. Unverified locations keep their text without a commit. After checking the source, place the cursor at the correct start line and use `r` in the list to confirm a new link.
 4. Use `:CodeOutlineRead pause`, `resume`, `last`, `rounds` or `finish`. A single editor owns a round. Resume after a restart or start a separate round. Use `retry` before quitting if saving failed. Finishing freezes the originals without launching Obsidian or writing Markdown. Set `annotation_keys.annotate` to remap or disable capture. For a custom status line use `require("code_outline.reading").status`.
-5. In Obsidian open **整理 Neovim 批注**. Active and paused rounds are read-only. Review the pinned source in reading order or by function, merge observations, edit targets, defer or ignore items. Nothing is preselected. **选中无冲突项** selects safe matches in the filtered list. After merging with **合并所选**, the originals stay checked as one group. Use **拆开合并** only to regroup them. Inspect **预览差异** and click **写入所选** to commit the displayed changes per note. A changed note requires another preview. After an interruption an exact match restores receipts only. Check mismatches manually before retrying. **预览阅读记录** and **新建阅读记录** separately create a chronological Markdown record.
+5. Use Ctrl-G during native quick entry or press `<leader>ce` to edit a Markdown draft. Set the title with `gt`, summary with `gn`, status with `gs`, kind with `gk` and parent with `gp`. Save locally with `:wq`. Editing an archived node creates a field-level proposal. Revisions can continue in later rounds.
+6. Press `<leader>cb` to browse pending drafts. Tab switches scope, `gv` cycles source, topic and status views, `p` previews, Enter jumps, `H` shows history and `g?` lists keys. Use `:CodeOutlineRecover` to reopen interrupted edits.
+7. In Obsidian open **整理 Neovim 批注**. Click an item to adjust the highlighted range, parent and fields or choose **预览无冲突项**. Review the proposed tree and Markdown before confirming the listed notes. Unfinished rounds are read-only. New revisions invalidate old previews. Each note has its own receipt. An interrupted write only receives a receipt automatically if the saved result matches exactly.
 
-Originals, review progress and receipts are private plaintext files in `~/.local/share/code-outline/reading/<vault-id>/`. Clearing the bridge cache leaves them intact. Copy the path, export JSON or explicitly delete a finished round from the inbox. Keep these files out of sync folders. For legacy drafts use **查看旧草稿 → 导入本机收件箱**. Originals are preserved and repeat imports deduplicated. Interrupted files require manual review. Completed receipts cannot be imported.
+Originals, review progress and receipts live in `~/.local/share/code-outline/reading/<vault-id>/`. Keep this plaintext directory private. Use `:CodeOutlineBackup` and `:CodeOutlineRestore path` for v2 history. The disposable index lives under `~/.cache/code-outline/`. Previous rounds remain available under **全部轮次**, with their original JSON export and cleanup controls. Use **查看旧草稿 → 导入本机收件箱** for older queue files. After downgrade, older clients cannot see new revisions or continuation links.
 
 **Neovim annotations.** Update the editor scripts from `main` and [enable the local bridge](README.zh-CN.md#本机联动与草稿). Neovim 0.10+ shows summaries or titles beside matching source lines without editing the file. A 📖 marks a line where a note with details starts. Use `<leader>cp` for the Markdown preview, `Tab` to cycle through notes, `o` to open the selected note and `q` to close. Jump with `]n` and `[n`, toggle with `<leader>ct`, or use `:CodeOutlineAnnotations above` for long lines. [Display and key settings](README.zh-CN.md#neovim-虚拟注释与详情浮窗).
 

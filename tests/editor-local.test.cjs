@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const {api}=require('./host.cjs');
-for(const script of ['nvim_annotations','nvim_reading'])test('Neovim · '+script, t => {
+for(const script of ['nvim_annotations','nvim_reading','nvim_nodes'])test('Neovim · '+script, t => {
   let version;
   try { version=execFileSync('nvim',['--version'],{encoding:'utf8'}); }
   catch { t.skip('Neovim not installed'); return; }
@@ -175,7 +175,10 @@ test("VFS bridge never writes on startup, restore or periodic refresh even for u
   for(let i=0;i<100&&!fs.existsSync(path.join(cache,"index.json"));i++)await new Promise(r=>setTimeout(r,10));
   assert(fs.existsSync(path.join(cache,"index.json")));
   bridge.changed();tick();while(bridge.busy)await new Promise(r=>setTimeout(r,5));
-  assert.equal(fs.readdirSync(cache).length,5);
+  assert.deepEqual(fs.readdirSync(cache).sort(),[
+    "index.json","note-test.json","note-test.json.done","note-test.json.review","note-test.json.working","reading.json"
+  ]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache,"reading.json"))),{format:2,vaultId:id,fields:true});
   assert.deepEqual(docs,before);
 });
 
@@ -231,3 +234,14 @@ for(const issue of ["two archives","only mixed","other analysis","shared","wrong
     assert.deepEqual(docs,before);
   });
 }
+
+test("formal snapshots show relation evidence in previews but keep it outside editable prose",()=>{
+  const path="VFS-Call-Chain.md";
+  const nodes=api.parseEntries(fs.readFileSync("tests/fixtures/mixed-vfs/"+path,"utf8")).map(entry=>({entry,path}));
+  const index=api.editorSnapshot({nodes,failed:[]});
+  const entry=Object.values(index.files).flat().find(e=>e.id==="co-dispatch");
+  assert.equal(entry.detail,api.accessDetail(nodes.find(n=>n.entry.id===entry.id).entry.detail));
+  assert.match(entry.detail,/ext4_lookup/);
+  assert.equal(typeof entry.prose,"string");
+  assert.doesNotMatch(entry.prose,/co-relation|ext4_lookup/);
+});

@@ -56,6 +56,7 @@ export function editor(box:HTMLElement,model:ReadingRows,row:Row,actions:Actions
   const {data}=model,{item,ids,peers}=row,head=model.head(row),{result}=head;
   const state=model.state(row),edit=model.edit(row);
   box.createEl("h3",{text:"整理 · "+ids.map(id=>"#"+model.byId.get(id)!.item.seq).join("、")});
+  if(item.unavailable){box.createDiv({text:item.unavailable});return;}
   if(data.round.status!=="finished"){
     box.createDiv({text:"本轮只读。请先在 Neovim 结束阅读，或关闭写入会话后回到轮次列表确认结束。"});
     return;

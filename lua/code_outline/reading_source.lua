@@ -115,7 +115,9 @@ function M.jump(item)
       local ok, link = pcall(api.nvim_buf_call, buf, function()
         return (require("code_outline").permalink(line, last, nil, "lookup"))
       end)
-      live = ok and (item.cargoKey or item.url) == link
+      local sourceLine=item.target and item.target.line or item.record and item.record.targetRef and item.record.targetRef.line
+      live = ok and ((item.cargoKey or item.url) == link or sourceLine and
+        item.url:match("^[^#]+")==link:match("^[^#]+"))
     end
     if live then
       if vim.bo.modified and not vim.o.hidden then vim.cmd("split") end
@@ -128,7 +130,7 @@ function M.jump(item)
   if not item.url then error("原文件不可用，批注仍可从列表查看。", 0) end
   local data, sha = object(item)
   assert(data, "无法读取原提交；批注保留在列表中。")
-  line = tonumber(item.url:match("#L(%d+)"))
+  line = item.target and item.target.line or item.record and item.record.targetRef and item.record.targetRef.line or tonumber(item.url:match("#L(%d+)"))
   vim.cmd("noautocmd new")
   vim.bo.buftype, vim.bo.bufhidden, vim.bo.swapfile, vim.bo.modeline = "nofile", "wipe", false, false
   api.nvim_buf_set_lines(0, 0, -1, false, vim.split(data:gsub("\n$", ""), "\n", {plain=true}))

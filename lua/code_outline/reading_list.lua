@@ -4,7 +4,7 @@ function M.open(s, prefixes)
   local file = api.nvim_buf_get_name(0)
   local width = math.min(108, vim.o.columns - 4)
   local height = math.min(math.floor(vim.o.lines * 0.72), math.max(#s.items, 3))
-  local receipts = require("code_outline.reading_store").receipts(s)
+  local receipts = s.round.format==2 and require("code_outline.records").load().receipts or require("code_outline.reading_store").receipts(s)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   local win = api.nvim_open_win(buf, true, {

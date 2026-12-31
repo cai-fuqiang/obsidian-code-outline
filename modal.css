@@ -592,3 +592,35 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-trait-record button {white-space:normal;overflow-wrap:anywhere;height:auto;min-height:2em}
 .co-trait-record > span {color:var(--text-muted);font-size:var(--font-ui-small)}
 .co-trait-record details {width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.co-round-view.co-single-open {grid-template-columns:minmax(190px,21fr) minmax(0,79fr);grid-template-rows:minmax(0,1fr)}
+.co-round-view.co-single-open>:not(.co-single,.co-round-list){display:none}
+.co-single {min-width:0;padding-left:.45em;gap:.5em}
+.co-single .co-editor-header{padding:0 0 .4em}
+.co-single .co-editor-source .co-form-preview {flex:0 1 auto;min-height:0}
+.co-single .co-editor-fields .co-form-field:has(button){display:flex;align-items:end;gap:.4em}
+.co-single .co-form-field label{flex:1;min-width:0;margin:.45em 0}
+.co-single .co-form-field input{min-width:0}
+.co-single .co-editor-fields .co-round-bar{margin:.45em 0}
+.co-single .co-detail-body :is(textarea,.co-detail-preview){height:clamp(9em,25vh,22em)}
+.co-single .co-single-focus{display:none}
+.co-single .co-editor-fields pre{max-height:15em;overflow:auto;overflow-wrap:anywhere}
+.co-single-raw {max-height:16vh;overflow:auto;background:var(--co-sub);padding:.4em .65em;border-radius:6px}
+.co-single-raw summary {cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.co-inbox .co-single-link {background:transparent;color:var(--co-purple);box-shadow:none;padding:.2em;font-size:.83em}
+.co-single .co-editor-fields select {max-width:100%;text-overflow:ellipsis}
+.co-single .co-editor-fields button {margin:.3em .35em .3em 0}
+.co-single .co-round-bar select {width:auto;flex:1}
+.co-single-tree {flex:none;max-height:20vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.92em;line-height:1.6;padding:.55em .7em;border-radius:6px;background:var(--co-sub)}
+.co-single-insert {color:var(--co-purple);font-weight:600}
+.co-single-tools {padding:.55em 0}
+.co-single .co-original-line .co-preview-number {box-shadow:inset 3px 0 var(--co-purple)}
+.co-single .co-original-line .co-preview-number:before {content:"●";color:var(--co-purple);font-size:.7em}
+@media(max-width:1050px){
+ .co-round-view.co-single-open {display:flex;overflow:hidden}
+ .co-round-view.co-single-open>.co-round-list {display:none}
+ .co-single {flex:1;min-height:0;padding:0}
+ .co-single .co-single-focus{display:inline-flex}
+ .co-single .co-editor-body {display:block;overflow:auto}
+ .co-single .co-editor-source,.co-single .co-editor-fields {max-height:none;overflow:visible}
+}

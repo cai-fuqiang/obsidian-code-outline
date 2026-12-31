@@ -1,6 +1,7 @@
 import type {Item,Progress,RoundData,Suggestion} from "./reading-types";
 import {parseRef,type Ref} from "./source";
-import {fileRange,label,sameFile} from "./ranges";
+import {siblingImpact} from "./reading-node";
+import {contains,fileRange,label,sameFile,segmentedRange} from "./ranges";
 
 export type Row={
   item:Item; ids:string[]; ref?:Ref; key:string; peers:Row[]; result?:Suggestion; error?:string;
@@ -29,7 +30,9 @@ export class ReadingRows {
     const sets=new Map<string,string[]>(),positions=new Map<string,Row[]>();
     for(const merge of this.p.merges)for(const id of merge)sets.set(id,merge);
     for(const item of [...data.items].sort((a,b)=>a.seq-b.seq)){
-      const ref=parseRef(this.p.edits[item.id]?.url||item.url||"")||undefined;
+      const base=parseRef(this.p.edits[item.id]?.url||item.url||"")||undefined;
+      const spans=item.record?.targetRef?.source.ranges;
+      const ref=base&&spans&&spans.length>1?segmentedRange(base,spans):base;
       const key=ref?.url||item.id;
       const peers=positions.get(key)??[];
       positions.set(key,peers);
@@ -43,6 +46,7 @@ export class ReadingRows {
   head(row:Row){return this.byId.get(row.ids[0])!;}
   state(row:Row){
     const {item}=row;
+    if(item.unavailable)return "只读";
     if(item.withdrawn)return "已撤回";
     if(this.data.receipts[item.id])return "已写入";
     if(this.locked.has(item.id))return "写入中断";
@@ -57,7 +61,22 @@ export class ReadingRows {
   warning(row:Row){
     const {result,error}=this.head(row);
     if(!row.ref)return row.item.reason||"缺少固定提交，请核对位置。";
-    const text=this.edit(row).text;
+    const {text,node,mode,incoming}=this.edit(row);
+    if(incoming)return "新修订与审核稿存在分歧";
+    const parent=node?.parentRecord;
+    if(parent){
+      const p=this.byId.get(parent);
+      if(!p?.ref||!contains(p.ref,row.ref)||this.state(p)!=="未处理"||this.edit(p).mode!=="block")return "父级待定，请核对归属";
+    }
+    if(node&&mode==="block"&&result?.analysis){
+      const a=result.analysis;
+      if(a.sameRange.length)return "同范围节点已存在";
+      if(node.wrap?.length||node.relocated)return "请核对范围或子树变化";
+      if(a.fn&&contains(row.ref,a.fn.ref)!==(node.kind==="function"))return "请核对完整函数范围";
+      if(!a.fn&&node.kind==="function")return "无法识别完整函数";
+      if(siblingImpact(a.tree,result.target,row.ref).peers.length)return "选区涉及已有节点";
+    }
+    if(row.item.record?.form==="quick"&&!node&&row.item.kind==="question")return "疑问尚未选择节点或行批注";
     if(text!==undefined&&!text.trim())return "整理稿不能为空。";
     if(text&&(text.length>160||/[\r\n]/.test(text)))return "长批注，请核对写入方式。";
     if(this.check(row))return "旧稿可能已写入，请先核对。";
@@ -68,9 +87,12 @@ export class ReadingRows {
     if(row.ids.some(id=>!this.byId.get(id)?.item.url))return "人工关联的位置，请核对后勾选。";
     return "";
   }
-  safe(row:Row){
+  safe(row:Row,seen=new Set<string>()):boolean{
+    if(seen.has(row.item.id))return false;
+    seen.add(row.item.id);
+    const parent=this.edit(row).node?.parentRecord;
     return this.state(row)==="未处理"&&!!this.head(row).result&&!this.warning(row)&&
-      !row.ids.some(id=>this.byId.get(id)?.item.needsReview);
+      !row.ids.some(id=>this.byId.get(id)?.item.needsReview)&&(!parent||this.safe(this.byId.get(parent)!,seen));
   }
   selected(row:Row){return this.p.selected.includes(row.item.id);}
   select(rows:Row[],checked:boolean){
@@ -84,7 +106,10 @@ export class ReadingRows {
     const query=this.p.query?.trim().toLowerCase(),filter=this.p.filter??"全部";
     const rows=this.rows.filter(row=>{
       const {item}=row,state=this.state(row);
-      if(query&&![item.text,this.edit(row).text,location(row),group(this.head(row))].join(" ").toLowerCase().includes(query))return false;
+      if(this.p.topic&&item.roundId!==this.p.topic)return false;
+      if(query&&![item.topic,item.record?.content.title,item.record?.content.detail,item.text,this.edit(row).text,this.head(row).result?.path,location(row),group(this.head(row))].join(" ").toLowerCase().includes(query))return false;
+      if(filter==="需要判断")return state==="未处理"&&!this.safe(row);
+      if(filter==="可批量确认")return this.safe(row);
       if(filter==="已选")return this.selected(row);
       if(filter==="待确认")return state==="写入中断"||state==="未处理"&&!!this.warning(row);
       return filter==="全部"||filter===state||filter===kinds[item.kind];
@@ -111,6 +136,7 @@ export class ReadingRows {
     if(this.singleMerge(rows))return "所选批注已合并，无需再次合并。";
     if(rows.some(r=>r.ids.length>1))return "所选批注包含合并组。如需重新组合，请先拆开合并。";
     if(rows.some(r=>this.state(r)!=="未处理"))return "只能合并未处理的批注。";
+    if(rows.some(r=>this.edit(r).mode==="update"))return "正式节点修改请按字段核对。";
     if(rows.some(r=>this.check(r)))return "请先核对旧稿与笔记。";
     if(!this.sharedFile(rows))return "只能合并同一文件、同一提交的批注。";
     return "";
@@ -120,7 +146,11 @@ export class ReadingRows {
     rows.sort((a,b)=>a.item.seq-b.item.seq);
     const ids=rows.map(r=>r.item.id),edit=this.edit(rows[0]);
     this.p.merges.push(ids);
-    this.p.edits[ids[0]]={url:edit.url,reviewed:edit.reviewed,text:rows.map(r=>this.edit(r).text??r.item.text).join("；")};
+    const texts=rows.map(r=>{
+      const e=this.edit(r);
+      return e.node?[e.node.title,e.node.note,e.node.detail].filter(Boolean).join("\n"):e.text??r.item.text;
+    });
+    this.p.edits[ids[0]]={prior:edit,revision:edit.revision,url:edit.url,reviewed:edit.reviewed,text:texts.join(edit.revision?"\n\n":"；")};
     this.p.current=ids[0];
     this.select(rows,true);
     return true;
@@ -130,7 +160,7 @@ export class ReadingRows {
     const edit=this.edit(row);
     // Restore each original draft rather than applying a merged paragraph
     // to the first line as well as the subsequent individual annotations.
-    this.p.edits[row.ids[0]]={url:edit.url,reviewed:edit.reviewed};
+    this.p.edits[row.ids[0]]=edit.prior??{revision:edit.revision,url:edit.url,reviewed:edit.reviewed};
     this.select([row],false);
   }
 }

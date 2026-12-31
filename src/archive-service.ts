@@ -204,6 +204,10 @@ export class ArchiveService {
       if(!!file!==exists||file&&this.open(path)&&await this.app.vault.read(file)!==before)
         throw Error("请保存归档笔记并重新预览。");
       await beforeWrite?.();
+      if(exists&&before===after){
+        if(!file||await this.app.vault.read(file)!==before)throw Error("笔记已变化，请重新预览。");
+        return;
+      }
       await this.commit(path,exists,before,{text:after,changes:[{from:0,to:before.length,insert:after}]},true);
     });
   }

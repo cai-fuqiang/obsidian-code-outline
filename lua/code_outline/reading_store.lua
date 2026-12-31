@@ -69,14 +69,14 @@ end
 
 function M.release(s)
   if not s or not s.token then return end
-  local file = s.path .. "/writer.lock"
+  local file = s.lock or s.path .. "/writer.lock"
   local ok, owner = pcall(read, file)
   if ok and owner.token == s.token then assert(uv.fs_unlink(file)) end
   s.token = nil
 end
 
 local function acquire(s)
-  local file = s.path .. "/writer.lock"
+  local file = s.lock or s.path .. "/writer.lock"
   if uv.fs_stat(file) then
     local owner = read(file)
     if type(owner.pid) ~= "number" or owner.pid <= 0 or not valid(owner.token) then
@@ -84,7 +84,7 @@ local function acquire(s)
     end
     local _, _, reason = uv.kill(owner.pid, 0)
     if reason ~= "ESRCH" then error("另一实例正在写入，请只读查看或新开一轮。", 0) end
-    if vim.fn.confirm("写入进程已退出，恢复「" .. s.round.title .. "」？", "恢复(&Y)\n取消(&N)", 2) ~= 1 then
+    if not s.short and vim.fn.confirm("写入进程已退出，恢复「" .. s.round.title .. "」？", "恢复(&Y)\n取消(&N)", 2) ~= 1 then
       error("已取消。", 0)
     end
     -- Serialize stale-owner removal so two recovering readers cannot remove
@@ -254,4 +254,5 @@ function M.receipts(s)
   return s.receipts
 end
 
+M.id, M.now, M.read, M.write, M.acquire, M.valid = id, now, read, write, acquire, valid
 return M

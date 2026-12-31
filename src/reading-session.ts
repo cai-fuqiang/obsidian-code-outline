@@ -2,10 +2,11 @@ import type {DraftResult} from "./node-draft";
 import type {App} from "obsidian";
 import type {ArchiveService} from "./archive-service";
 import {ReadingArchive} from "./reading-archive";
-import {atomic,optional,readJson,ReadingFiles} from "./reading-files";
+import {optional,readJson,ReadingFiles} from "./reading-files";
+import {queue,loadQueue,finishRound,names,progressPath,root,storeProgress} from "./reading-v2";
 import {ReadingLedger} from "./reading-ledger";
 import {importLegacy,scanLegacy} from "./reading-legacy";
-import {fileRange,sameFile} from "./ranges";
+import {contains,fileRange,sameFile,segmentedRange} from "./ranges";
 import {parseRef,type SourceStore} from "./source";
 import type {Item,Patch,Preview,Proposal,RoundData,Suggestion} from "./reading-types";
 
@@ -16,16 +17,22 @@ function proposal(data:RoundData,ids:string[]):Proposal{
   const refs=rows.map(item=>{
     const ref=parseRef(edits[item.id]?.url||item.url||"");
     if(!ref)throw Error("待定位，请人工核对固定提交和行号。");
+    if(item.record?.targetRef&&ref.url!==item.record.targetRef.source.url)throw Error("正式修改不可更换位置。");
     return ref;
   });
   if(refs.some(r=>!sameFile(r,refs[0])))throw Error("只能合并同一版本、同一文件的批注。");
-  const ref=fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end)));
-  const {text,mode,path,target}=edits[ids[0]]??{};
-  return {ids,ref,text:text??rows.map(a=>a.text).join("；"),mode,path,target};
+  const spans=rows[0].record?.targetRef?.source.ranges;
+  const ref=spans&&spans.length>1?segmentedRange(refs[0],spans):fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end)));
+  const {text,mode,path,target,node}=edits[ids[0]]??{};
+  if(node&&!node.relocated&&rows.some(item=>{
+    const origin=parseRef(item.url??"");
+    return origin&&!item.record?.targetRef&&!contains(ref,origin);
+  }))throw Error("选区已变化，请确认改挂。");
+  return {ids,ref,node,text:text??rows.map(a=>a.text).join("；"),mode,path,target};
 }
 const signature=(d:RoundData)=>JSON.stringify([d.round,d.items,d.progress,d.receipts,d.blocked]);
 function available(d:RoundData,item:Item){
-  return !item.withdrawn&&!d.receipts[item.id]&&!d.blocked.includes(item.id);
+  return !item.unavailable&&!item.withdrawn&&!d.receipts[item.id]&&!d.blocked.includes(item.id);
 }
 function finished(data:RoundData){
   if(data.round.status!=="finished")throw Error("阅读未结束，仅供查看。");
@@ -33,7 +40,7 @@ function finished(data:RoundData){
 function recordText(data:RoundData,links:Map<string,{path:string;blockId:string}>){
   const lines=["# "+data.round.title,""];
   for(const a of data.items){
-    if(a.withdrawn)continue;
+    if(a.withdrawn||a.unavailable)continue;
     const ref=parseRef(data.progress.edits[a.id]?.url||a.url||"");
     const location=ref?"[源码 L"+ref.start+(ref.end===ref.start?"":"–"+ref.end)+"]("+ref.url+")":"（待定位）";
     const r=data.receipts[a.id]??links.get(a.id);
@@ -60,14 +67,20 @@ export class ReadingSession {
   close(){this.closed=true;this.invalidate();}
   legacy(){return scanLegacy(this.files);}
   importLegacy(keys:string[]){return importLegacy(this.files,keys);}
+  finishV2(id:string){return finishRound(this.files,id);}
+  private read(id:string){return id===queue?loadQueue(this.files):this.files.load(id);}
   finish(id:string){return this.files.finish(id);}
   remove(id:string){return this.files.locked(()=>this.files.remove(id));}
   exportRound(id:string){return this.files.exportRound(id);}
   readonly errors:string[]=[];
+  async hasQueue(){return (await names(root(this.files)+"/records")).length>0;}
   async list(){
     this.invalidate();
     const rounds:RoundData[]=[];
     this.errors.length=0;
+    if((await names(root(this.files)+"/rounds")).length){
+      try{rounds.push(await loadQueue(this.files));}catch(e){this.errors.push(root(this.files)+" · "+String(e));}
+    }
     for(const id of await this.files.ids()){
       try{rounds.push(await this.files.load(id));}
       catch(e){this.errors.push(this.files.path(id)+" · "+String(e));}
@@ -79,17 +92,17 @@ export class ReadingSession {
     this.links.clear();
     this.archive=new ReadingArchive(this.service);
     return this.files.locked(async()=>{
-      const data=await this.files.load(id);
+      const data=await this.read(id);
       if(data.round.status==="finished"){
         await (await ReadingLedger.open(this.app,this.files,data)).reconcile();
         const allowed=new Set(data.items.filter(a=>available(data,a)).map(a=>a.id));
         const selected=data.progress.selected.filter(id=>allowed.has(id));
         if(selected.length!==data.progress.selected.length){
           data.progress.selected=selected;
-          await atomic(this.files.path(id)+"/progress.json",data.progress);
+          await storeProgress(this.files,data,data.progress);
         }
       }
-      this.versions.set(data,JSON.stringify(data.progress));
+      this.versions.set(data,JSON.stringify(id===queue?await optional(readJson(progressPath(this.files,id)))??null:data.progress));
       return data;
     });
   }
@@ -98,22 +111,27 @@ export class ReadingSession {
     this.invalidate();
     const serialized=JSON.stringify(data.progress);
     await this.files.locked(async()=>{
-      const dir=this.files.path(data.round.id);
-      const prior=await optional(readJson(dir+"/progress.json"))??{selected:[],edits:{},merges:[]};
-      if(this.versions.get(data)!==JSON.stringify(prior)||(await this.files.round(data.round.id)).status!=="finished")
+      const id=data.round.id;
+      const prior=await optional(readJson(progressPath(this.files,id)))??(id===queue?null:{selected:[],edits:{},merges:[]});
+      if(this.versions.get(data)!==JSON.stringify(prior)||id!==queue&&(await this.files.round(id)).status!=="finished")
         throw Error("请重新打开轮次。");
-      await atomic(dir+"/progress.json",JSON.parse(serialized));
+      await storeProgress(this.files,data,JSON.parse(serialized));
       this.versions.set(data,serialized);
     });
   }
   async resolve(data:RoundData,id:string){
     finished(data);this.invalidate();
     await this.files.locked(async()=>{
+      const prior=await optional(readJson(progressPath(this.files,data.round.id)))??(data.round.id===queue?null:{selected:[],edits:{},merges:[]});
+      if(this.versions.get(data)!==JSON.stringify(prior))throw Error("审核进度已变化，请重新核对。");
       const ledger=await ReadingLedger.open(this.app,this.files,data);
       data.progress.selected=data.progress.selected.filter(i=>!data.blocked.includes(i));
-      await atomic(this.files.path(data.round.id)+"/progress.json",data.progress);
+      await storeProgress(this.files,data,data.progress);
       await ledger.release(id);
     });
+  }
+  inspect(ref:import("./source").Ref,edit:import("./reading-types").Edit,ids:string[],text:string){
+    return this.archive.suggest({...edit,ref,ids,text});
   }
   async suggest(data:RoundData,ids:string[]):Promise<Suggestion>{
     const archive=this.archive,s=await archive.suggest(proposal(data,ids));
@@ -124,14 +142,31 @@ export class ReadingSession {
     }
     return s;
   }
-  async preview(data:RoundData):Promise<Preview>{
+  async preview(data:RoundData,scope=data.progress.selected):Promise<Preview>{
     finished(data);
     const generation=this.invalidate(),key=signature(data);
     const patches:Patch[]=[],errors:string[]=[],groups=new Map<string,Proposal[]>();
-    const {selected,merges,edits}=data.progress,seen=new Set<string>();
+    const {merges,edits}=data.progress,seen=new Set<string>();
+    const items=new Map(data.items.map(a=>[a.id,a])),visiting=new Set<string>(),ordered=new Set<Item>();
+    const visit=(id:string)=>{
+      const a=items.get(id);
+      if(edits[id]?.incoming)throw Error("请先核对新修订与审核稿的分歧。");
+      if(!a||!available(data,a)||edits[id]?.state)throw Error("依赖的父节点不可用，请恢复父级或更改归属。");
+      if(ordered.has(a))return;
+      if(visiting.has(id))throw Error("局部父子关系形成循环。");
+      visiting.add(id);
+      const parent=edits[id]?.node?.parentRecord;
+      if(parent){
+        if(edits[parent]?.mode!=="block"||merges.some(m=>m.includes(parent)))throw Error("父级尚未建为独立节点。");
+        visit(parent);
+      }
+      visiting.delete(id);ordered.add(a);
+    };
+    for(const item of data.items)if(scope.includes(item.id))visit(item.id);
+    const selected=[...ordered].map(a=>a.id);
     const writer=new ReadingArchive(this.service);
-    for(const item of data.items){
-      if(!selected.includes(item.id)||seen.has(item.id))continue;
+    for(const item of ordered){
+      if(seen.has(item.id))continue;
       const ids=merges.find(set=>set.includes(item.id))??[item.id];
       for(const id of ids){
         const a=data.items.find(x=>x.id===id);
@@ -140,6 +175,12 @@ export class ReadingSession {
         seen.add(id);
       }
       const p=proposal(data,ids);
+      const parent=p.node?.parentRecord;
+      if(parent){
+        const dependency=[...groups.values()].flat().find(d=>d.ids.includes(parent));
+        if(!dependency||p.path&&p.path!==dependency.path){errors.push("#"+item.seq+" · 父级未选中或笔记不符");continue;}
+        p.path=dependency.path;
+      }
       const s=await writer.suggest(p);
       if(!s.path||!s.target||p.path&&p.path!==s.path||s.paths.length>1&&!p.path){
         errors.push("#"+item.seq+" · "+(s.reason||"请选择归档目标"));continue;
@@ -181,14 +222,23 @@ export class ReadingSession {
     if(!preview||preview.data!==data||preview.key!==signature(data)||!preview.patches.length)
       throw Error("请重新预览差异。");
     return this.files.locked(async()=>{
-      const fresh=await this.files.load(data.round.id);
+      const fresh=await this.read(data.round.id);
       await (await ReadingLedger.open(this.app,this.files,fresh)).reconcile();
-      if(signature(fresh)!==preview.key)throw Error("原稿、进度或回执已变化，请重新打开。");
+      const stale=(patch:Patch)=>Object.keys(patch.blocks).some(id=>{
+        const prior=data.items.find(a=>a.id===id),now=fresh.items.find(a=>a.id===id);
+        return !now||!prior||!available(fresh,now)||prior.revision!==now.revision||
+          JSON.stringify([prior.record,data.progress.edits[id],data.progress.merges.find(g=>g.includes(id))])!==
+          JSON.stringify([now.record,fresh.progress.edits[id],fresh.progress.merges.find(g=>g.includes(id))]);
+      });
+      if(signature(fresh)!==preview.key&&(data.round.id!==queue||preview.patches.every(stale)||
+        JSON.stringify(fresh.progress.drafts)!==JSON.stringify(data.progress.drafts)))
+        throw Error("原稿、进度或回执已变化，请重新打开。");
       const results:string[]=[],ledger=await ReadingLedger.open(this.app,this.files,fresh);
       const written:string[]=[];
       for(const patch of preview.patches){
         if(this.closed||signature(data)!==preview.key)break;
         try{
+          if(stale(patch))throw Error("原稿已更新，请重新审核。");
           let intent;
           await preview.writer.write(patch,async()=>{
             if(this.closed||signature(data)!==preview.key)throw Error("确认已失效。");
@@ -200,9 +250,12 @@ export class ReadingSession {
         }catch(e){results.push(patch.path+" · "+String(e));}
       }
       if(written.length&&data.progress.drafts&&signature(data)===preview.key){
-        for(const path of written)delete data.progress.drafts[path];
-        await atomic(this.files.path(data.round.id)+"/progress.json",data.progress);
-        this.versions.set(data,JSON.stringify(data.progress));
+        for(const path of written){
+          delete data.progress.drafts[path];
+          if(fresh.progress.drafts)delete fresh.progress.drafts[path];
+        }
+        await storeProgress(this.files,fresh,fresh.progress);
+        this.versions.set(data,JSON.stringify(fresh.progress));
       }
       return results;
     });
