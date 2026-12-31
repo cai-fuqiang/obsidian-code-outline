@@ -1500,6 +1500,7 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-draft-notice{max-height:20vh;color:var(--text-warning);overflow-wrap:anywhere}
 .co-draft-notice:empty{display:none}
 .co-draft-foot{border-top:1px solid var(--co-line);padding-top:10px}
+.co-draft-position{color:var(--text-muted);font-size:var(--font-ui-small);font-variant-numeric:tabular-nums;padding-inline:4px}
 .co-workbench .co-preview-code{max-height:58vh}
 .co-workbench .co-preview-row.co-picked{background:var(--background-modifier-active-hover);box-shadow:inset 3px 0 var(--co-purple)}
 .co-workbench .co-editor-source>strong{overflow-wrap:anywhere}

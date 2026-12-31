@@ -24666,8 +24666,9 @@ var DraftWorkbench = class extends CodeOutlineModal {
     header2.createEl("h2", { text: "节点草稿工作台" });
     this.back = action(header2, "撤销", () => this.history(false));
     this.forward = action(header2, "重做", () => this.history(true));
-    action(header2, "上一项", () => this.step(-1));
-    action(header2, "下一项", () => this.step(1));
+    this.previousNode = action(header2, "上一项", () => this.step(-1));
+    this.position = header2.createSpan({ cls: "co-draft-position", attr: { "aria-live": "polite" } });
+    this.nextNode = action(header2, "下一项", () => this.step(1));
     this.notice = root2.createDiv({ cls: "co-draft-notice", attr: { "aria-live": "polite" } });
     const grid = root2.createDiv("co-draft-grid"), left = grid.createDiv("co-draft-left");
     const top = left.createDiv("co-draft-bar");
@@ -24778,7 +24779,8 @@ var DraftWorkbench = class extends CodeOutlineModal {
   }
   resetPreview() {
     this.ready = void 0;
-    this.confirmWrite.disabled = true;
+    this.confirmWrite.hidden = this.confirmWrite.disabled = true;
+    this.inspect.classList.add("mod-cta");
     this.panel.hidden = true;
     this.panel.empty();
     this.inspect.textContent = "预览差异";
@@ -24792,10 +24794,11 @@ var DraftWorkbench = class extends CodeOutlineModal {
   }
   step(by) {
     const rows = this.books.flatMap((book) => book.rows.filter((n) => book.editable(n.entry.id) && !book.disabled(n)).map((n) => ({ book, id: n.entry.id })));
-    if (!rows.length) return;
-    const i = rows.findIndex((r2) => r2.id === this.id && r2.book === this.book), r = rows[(i + by + rows.length) % rows.length];
+    const i = rows.findIndex((r) => r.id === this.id && r.book === this.book);
+    if (!rows.length || rows.length === 1 && i === 0) return;
+    const index = i < 0 ? by === 1 ? 0 : rows.length - 1 : (i + by + rows.length) % rows.length;
     this.query.value = "";
-    this.focus(r.book, r.id);
+    this.focus(rows[index].book, rows[index].id);
   }
   move(book, id2, move) {
     const row = book.node(id2);
@@ -24874,7 +24877,7 @@ var DraftWorkbench = class extends CodeOutlineModal {
     this.list.empty();
     this.back.disabled = !this.undo.length;
     this.forward.disabled = !this.redo.length;
-    let count = 0;
+    let count = 0, current = 0;
     for (const d of this.books) {
       const path = d.seed.path;
       this.list.createDiv({ cls: "co-draft-path", text: path });
@@ -24883,7 +24886,10 @@ var DraftWorkbench = class extends CodeOutlineModal {
       let block = "";
       for (const { n, entry: e } of rows) {
         const id2 = e.id, key3 = path + "#" + id2, selected = this.key === key3, editable = d.editable(id2), off = d.disabled(n);
-        if (editable && !off) count++;
+        if (editable && !off) {
+          count++;
+          if (selected) current = count;
+        }
         if (q2 && ![e.title, e.note, e.ref.path, label(e.ref), path].join(" ").toLowerCase().includes(q2)) continue;
         let hidden = false;
         if (!q2) {
@@ -24932,6 +24938,10 @@ var DraftWorkbench = class extends CodeOutlineModal {
       }
     }
     this.list.scrollTop = pos;
+    this.previousNode.hidden = count < 2;
+    this.nextNode.hidden = !count || count === 1 && current === 1;
+    this.nextNode.textContent = count === 1 && !current ? "定位选中项" : "下一项";
+    this.position.textContent = !count ? "未选中节点" : count === 1 ? "仅选中 1 个节点" : current ? current + " / " + count : "已选 " + count + " 项";
     this.status.textContent = this.books.length + " 篇 · 选中 " + count + " 个节点" + (this.pending.size ? " · " + this.pending.size + " 条行批注未完成" : "");
   }
   menu(d, n) {
@@ -25196,8 +25206,9 @@ var DraftWorkbench = class extends CodeOutlineModal {
       diff(this.panel, r, r.ref);
     }
     this.ready = results;
-    this.confirmWrite.disabled = false;
+    this.inspect.classList.remove("mod-cta");
     this.inspect.textContent = "返回编辑";
+    this.confirmWrite.hidden = this.confirmWrite.disabled = false;
   }
   async commit() {
     if (!this.ready) return;
