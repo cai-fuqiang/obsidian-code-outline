@@ -33,7 +33,7 @@ function! s:IndexStamp(path) abort
   return a:path.':'.getftime(a:path).':'.getfsize(a:path)
 endfunction
 
-function! s:Current(link) abort
+function! s:LoadIndex() abort
   let l:dir = s:Dir()
   let l:path = l:dir.'/index.json'
   if empty(l:dir) || !filereadable(l:path)
@@ -46,7 +46,39 @@ function! s:Current(link) abort
     if get(l:data, 'format', 0) != 1 | throw 'Code Outline: 索引格式不支持' | endif
     let s:index = l:data
     let s:stamp = l:stamp
+    unlet! s:indexed_repos
   endif
+endfunction
+
+" Called only for local reads with multiple otherwise ambiguous GitHub remotes.
+" Never choose between forks that have equally strong evidence in the snapshot.
+function! CodeOutlineIndexedRepo(repos,path,sha) abort
+  call s:LoadIndex()
+  if !exists('s:indexed_repos')
+    let s:indexed_repos={}
+    for l:file in keys(s:index.files)
+      let s:indexed_repos[matchstr(l:file,'^[^/]\+/[^/]\+')]=1
+    endfor
+  endif
+  let l:matches=[{},{},{}]
+  for l:repo in a:repos
+    let l:key=tolower(l:repo)
+    if !has_key(s:indexed_repos,l:key) | continue | endif
+    let l:rows=get(s:index.files,l:key.'/'.a:path,[])
+    let l:rank=empty(l:rows) ? 2 : 1
+    for l:row in l:rows
+      if l:row.sha==#a:sha | let l:rank=0 | break | endif
+    endfor
+    let l:matches[l:rank][l:key]=l:repo
+  endfor
+  for l:group in l:matches
+    if !empty(l:group) | return len(l:group)==1 ? values(l:group)[0] : '' | endif
+  endfor
+  return ''
+endfunction
+
+function! s:Current(link) abort
+  call s:LoadIndex()
   let l:normalized = substitute(a:link,'^co-git://','https://github.com/local:','')
   let l:m = matchlist(l:normalized, '^https://github.com/\([^/]\+/[^/]\+\)/blob/\([a-f0-9]\{40}\)/\(.*\)#L')
   if empty(l:m) | throw 'Code Outline: 无法确认源码位置' | endif
@@ -93,12 +125,12 @@ function! s:Refresh(force) abort
     return
   endif
   let l:file = s:Dir().'/index.json'
-  let l:stamp = [s:IndexStamp(l:file),b:changedtick,expand("%:p")]
+  let l:stamp = [s:IndexStamp(l:file),b:changedtick,expand("%:p"),get(b:,'code_outline_remote',get(g:,'code_outline_remote',''))]
   if !a:force && get(b:,'co_stamp',[]) ==# l:stamp | return | endif
   call s:Clear()
   try
     if a:force==1 | let s:stamp='' | endif
-    let [l:now,l:old]=s:Current(s:Link(1,1))
+    let [l:now,l:old]=s:Current(s:Link(1,1,'lookup'))
     let l:marks={}
     let l:symbols=s:Symbols(l:old)
     for l:line in values(l:symbols)
@@ -123,7 +155,7 @@ function! s:Refresh(force) abort
 endfunction
 
 function! CodeOutlineLocalPreview(first,last,...) abort
-  let l:link=s:Link(a:first,a:last)
+  let l:link=s:Link(a:first,a:last,'lookup')
   let [l:now,l:old]=s:Current(l:link)
   call filter(l:now,'v:val.start<=a:first && v:val.end>=a:last')
   call sort(l:now,{a,b->(a.end-a.start)-(b.end-b.start)})

@@ -31,7 +31,7 @@ local function github(url)
   end
 end
 
-local function repository(dir, requested)
+local function repository(dir, requested, lookup)
   local output = git(dir, { "remote", "-v" }, "无法读取 Git 远端。")
   local remotes = {}
   for line in output:gmatch("[^\n]+") do
@@ -46,6 +46,12 @@ local function repository(dir, requested)
   end
   local names = vim.tbl_keys(remotes)
   if #names == 1 then return remotes[names[1]] end
+  if #names > 1 and lookup then
+    local repo = vim.fn.CodeOutlineIndexedRepo(vim.tbl_values(remotes), lookup.path, lookup.sha)
+    if repo ~= "" then return repo end
+    table.sort(names)
+    fail("请用 :let b:code_outline_remote = '远端名' 指定当前文件的 GitHub 远端。\n可选 " .. table.concat(names, "、"))
+  end
   if #names > 1 then fail("存在多个 GitHub 远端，请用 :CodeOutlineCopy 远端名 指定一个。") end
   fail("未找到指向 github.com 的 GitHub 远端。")
 end
@@ -56,7 +62,7 @@ local function encode(path)
   end))
 end
 
-local function committed_file(file, remote)
+local function committed_file(file, remote, lookup)
   file = vim.uv.fs_realpath(file) or fail("当前文件不存在。")
   local dir = vim.fs.dirname(file)
   local head = git(dir, { "rev-parse", "--show-prefix", "HEAD" }, "当前文件不在已有提交的 Git 仓库中。")
@@ -66,7 +72,8 @@ local function committed_file(file, remote)
   local id = vim.system({ "git", "-C", dir, "config", "--local", "--get", "codeoutline.id" }, { text = true }):wait(5000)
   local base
   if id.code == 1 then
-    base = "https://github.com/" .. repository(dir, remote or options.remote or vim.g.code_outline_remote)
+    base = "https://github.com/" .. repository(dir, remote or options.remote or vim.g.code_outline_remote,
+      lookup and { path = encode(path), sha = sha })
   else
     local name = vim.trim(id.stdout or "")
     if id.code ~= 0 or not name:match("^[%w_.%-]+/[%w_.%-]+$") or not github("https://github.com/" .. name) then
@@ -109,7 +116,7 @@ function M.permalink(first, last, remote, action)
     data = raw
   else
     if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
-    url, data = committed_file(file, remote or vim.b.code_outline_remote)
+    url, data = committed_file(file, remote or vim.b.code_outline_remote, action == "lookup")
   end
   data = data:gsub("\r\n","\n")
   first = first or vim.api.nvim_win_get_cursor(0)[1]
@@ -196,7 +203,10 @@ end
 function M.note(mode, first, last, note, current)
   if mode == "preview" and (vim.b.code_outline_dir or vim.g.code_outline_dir or "") ~= "" then
     local ok, err = pcall(vim.fn.CodeOutlineLocalPreview, first, last, current and 1 or 0)
-    if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
+    if not ok then
+      local message = tostring(err):gsub("^.-Code Outline: ", "")
+      vim.notify(message, vim.log.levels.WARN, { title = "Code Outline" })
+    end
     return
   end
   local action = mode=="record" and (current and "current" or "choose") or "current"

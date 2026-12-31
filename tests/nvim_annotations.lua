@@ -50,8 +50,9 @@ local function test()
     { title = "old()", start = 120, ["end"] = 140, kind = "function", status = "done", sha = string.rep("a", 40),
       note = "历史笔记", detail = "", lines = { ["3"] = "旧行号" }, path = "旧.md" },
   }
+  local files = { ["test/kernel/demo.rs"] = entries }
   local function publish()
-    local snapshot = { format = 1, updated = 1700000000000, files = { ["test/kernel/demo.rs"] = entries }, failed = 0 }
+    local snapshot = { format = 1, updated = 1700000000000, files = files, failed = 0 }
     vim.fn.writefile({ vim.json.encode(snapshot) }, repo .. "/tmp")
     assert(vim.uv.fs_rename(repo .. "/tmp", repo .. "/index.json"))
   end
@@ -126,6 +127,45 @@ local function test()
   vim.cmd("doautocmd TextChanged")
   assert(#marks() == 0)
   vim.cmd("edit!")
+  assert(#marks() == 3)
+
+  -- A non-GitHub origin and several forks must not block a unique local match.
+  git("remote", "rename", "origin", "github_upstream")
+  git("remote", "add", "origin", "git@example.org:internal/kernel.git")
+  git("remote", "add", "other", "git@github.com:Other/kernel.git")
+  git("remote", "add", "mirror", "https://github.com/TEST/kernel.git")
+  vim.cmd.CodeOutlineRefresh()
+  assert(#marks() == 3)
+  keys("3G,cp")
+  assert(api.nvim_get_current_win() ~= source)
+  contains(vim.fn.getline(1), "read()")
+  keys("q")
+  assert(not pcall(co.permalink, 1, 1), "local lookup must not select a remote for copying")
+  local fork = vim.deepcopy(entries[2])
+  fork.title, fork.sha = "分支", string.rep("b", 40)
+  files["other/kernel/demo.rs"] = { fork }
+  publish()
+  vim.cmd("doautocmd CursorHold")
+  assert(#marks() == 3, "prefer matching commit over historical fork")
+  fork.sha = sha
+  publish()
+  vim.cmd("doautocmd CursorHold")
+  assert(#marks() == 0, "never pick an arbitrary fork when both match")
+  local notify, warning = vim.notify
+  vim.notify = function(message) warning = message end
+  keys(",cp")
+  vim.notify = notify
+  contains(warning, "b:code_outline_remote")
+  contains(warning, "github_upstream")
+  assert(not warning:find("CodeOutlineLocalPreview") and not warning:find("SNR"))
+  vim.b.code_outline_remote = "other"
+  vim.cmd("doautocmd CursorHold")
+  assert(#marks() == 1)
+  contains(text(marks()[1][4].virt_lines[1]), "分支")
+  vim.b.code_outline_remote = nil
+  files["other/kernel/demo.rs"] = nil
+  publish()
+  vim.cmd("doautocmd CursorHold")
   assert(#marks() == 3)
   vim.fn.delete(repo .. "/index.json")
   vim.cmd("doautocmd CursorHold")
