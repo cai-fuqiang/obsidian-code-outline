@@ -522,6 +522,10 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-draft-diff pre,.co-draft-original{white-space:pre-wrap;overflow-wrap:anywhere}
 .co-draft-add,.co-draft-original{background:var(--co-sub);border:1px solid var(--co-line);border-radius:8px;padding:10px;margin:8px 0}
 .co-draft-add>*{margin:4px 0}
+.co-draft-structure{display:grid;grid-template-columns:minmax(7.5em,1fr) minmax(0,2fr);gap:6px 10px;margin-bottom:5px}
+.co-draft-structure label,.co-draft-structure select{min-width:0;width:100%;text-overflow:ellipsis}
+.co-draft-structure .co-parent-search{grid-column:1/-1}
+.co-draft-structure select:disabled{opacity:1;color:var(--text-muted);cursor:default}
 .co-draft-notice{max-height:20vh;color:var(--text-warning);overflow-wrap:anywhere}
 .co-draft-notice:empty{display:none}
 .co-draft-foot{border-top:1px solid var(--co-line);padding-top:10px}

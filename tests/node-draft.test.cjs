@@ -187,3 +187,139 @@ test("navigation follows selected nodes across notes and recovers when the focus
   nav("撤销").click();nav("撤销").click();
   assert.equal(q(".co-draft-position").textContent,"1 / 2");
 });
+
+function proposed(){
+  const {ref,lines}=setup();
+  const url=ref("1-L4").url;
+  const seed={path:"Code/a.c.md",before:"",exists:false,blocks:{a:"co-f"},itemRefs:{a:ref(2)},
+    after:"- [f()]("+url+") <!-- co-type function --> <!-- co-group co-version --> ^co-f"};
+  const b=new api.NodeDraft(seed);
+  b.edit("co-f",{notes:[[2,"first"]]});
+  seed.after=b.result().after;
+  return {seed,ref,lines};
+}
+test("four old edits rebase as one on the same function with additional inbox annotations",()=>{
+  const {seed,ref}=proposed(),draft=new api.NodeDraft(seed);
+  draft.edit("co-f",{notes:[]});
+  draft.edit("co-f",{note:"summary"});
+  draft.edit("co-f",{detail:"draft"});
+  draft.edit("co-f",{detail:"final"});
+  const saved=draft.save();
+  assert.equal(saved.ops.length,1);
+  const legacy=JSON.parse(JSON.stringify({...saved,ops:draft.checkpoint().ops}));
+  assert.equal(legacy.ops.length,4);
+  const more=new api.NodeDraft(seed);
+  more.edit("co-f",{notes:[[2,"first"],[3,"second"]]});
+  const fresh={...seed,after:more.result().after.replace("^co-f","^co-fresh"),
+    blocks:{a:"co-fresh",b:"co-fresh"},itemRefs:{a:ref(2),b:ref(3)}};
+  const next=new api.NodeDraft(fresh);
+  assert.deepEqual(next.resume(legacy),[]);
+  const e=next.value("co-fresh");
+  assert.equal(e.note,"summary");assert.equal(e.detail,"final");
+  assert.deepEqual([...e.lineNotes],[[3,"second"]]);
+  assert.deepEqual(next.result().blocks,fresh.blocks);
+  const conflict=new api.NodeDraft({...fresh,after:fresh.after.replace("first","external")});
+  assert.equal(conflict.resume(legacy).length,1);
+  assert.equal(conflict.value("co-fresh").lineNotes.get(2),"external");
+  const unrelated=new api.NodeDraft({...fresh,blocks:{b:"co-fresh"}});
+  const lost=unrelated.resume(legacy);
+  assert.equal(lost.length,1);
+  assert.equal(unrelated.value("co-fresh").detail,"");
+  unrelated.applySnapshot("co-fresh",lost[0],saved.keys["co-f"]);
+  assert.deepEqual([...unrelated.value("co-fresh").lineNotes],[[3,"second"]]);
+});
+
+test("workbench exposes type and parent on a new top-level definition, preserving metadata, review and undo",async t=>{
+  const {seed,lines}=proposed(),cache={},writes=[];
+  const w=new api.DraftWorkbench({},{get:async()=>lines},{cache,seeds:[seed],write:async r=>writes.push(...r),done:()=>{}});
+  w.open();t.after(()=>w.modalEl.remove());await tick();
+  const q=s=>w.contentEl.querySelector(s);
+  const btn=name=>[...w.contentEl.querySelectorAll("button")].find(b=>b.textContent===name);
+  const type=()=>q('.co-editor-fields select[aria-label="节点类型"]');
+  const parent=()=>q('.co-editor-fields select[aria-label="父节点"]');
+  const change=kind=>{
+    type().value=kind;type().dispatchEvent(new window.Event("change"));
+    assert.equal(type().value,kind,String(warnings.at(-1)));
+  };
+  assert.equal(type().value,"function");assert.ok(parent().disabled);
+  assert.match(parent().textContent,/顶层/);
+  const input=q(".co-editor-fields textarea");
+  input.value="review";input.dispatchEvent(new window.Event("input"));
+  change("block");
+  assert.match(parent().textContent,/f\(\)/);
+  assert.equal(w.book.node(w.id).entry.ref.start,2);
+  assert.equal(w.book.node(w.id).entry.ref.end,2);
+  assert.equal(w.book.value(w.id).style.icon,"layers");
+  change("flow");change("call");
+  btn("撤销").click();assert.equal(type().value,"flow");
+  btn("重做").click();assert.equal(type().value,"call");
+  change("function");
+  assert.equal(w.book.tree.nodes.length,1);assert.equal(w.book.node(w.id).entry.ref.start,1);
+  assert.match(w.book.result().after,/co-group co-version/);
+  change("block");
+  const replay=new api.NodeDraft(seed);
+  assert.deepEqual(replay.resume(JSON.parse(JSON.stringify(cache[seed.path]))),[]);
+  assert.deepEqual(replay.result(),w.book.result());
+  await confirmDraft();
+  const result=writes[0],tree=new api.OutlineTree(result.after),child=tree.byId.get(result.blocks.a);
+  assert.equal(child.entry.kind,"block");assert.equal(child.entry.detail,"review");
+  assert.deepEqual([...child.entry.lineNotes],[[2,"first"]]);
+  assert.equal(child.parent.entry.kind,"function");
+  assert.deepEqual(child.parent.entry.unknownMetadata,["<!-- co-group co-version -->"]);
+  assert.deepEqual(child.entry.unknownMetadata,[]);
+});
+
+test("manual drafts can switch fragment kinds but cannot change existing or member definitions",()=>{
+  const {book,ref,seed}=setup();
+  const id=book.add("co-root",ref(2),"block","part");
+  book.edit(id,{style:{color:"red",icon:"layers"},note:"saved"});
+  book.retype(id,"call");
+  assert.deepEqual(book.value(id).style,{color:"red",icon:"arrow-up-right"});
+  assert.throws(()=>book.retype(id,"function"));
+  assert.throws(()=>book.retype("co-root","call"));
+  const replay=new api.NodeDraft(seed);
+  assert.deepEqual(replay.resume(book.save()),[]);
+  assert.deepEqual(replay.result(),book.result());
+  const member=new api.NodeDraft({...seed,root:"co-class",before:"",blocks:{},
+    after:"- [C]("+ref("1-L4","lib.rs").url+") <!-- co-type class --> ^co-class\n  - [run()]("+ref("2-L3","lib.rs").url+") <!-- co-type function --> ^co-run"});
+  assert.throws(()=>member.retype("co-run","block"));
+  assert.throws(()=>member.retype("co-class","function"));
+});
+
+
+test("add dialog filters parents by range and commits the selected flow under its parent",async t=>{
+  const {seed,lines,ref}=setup();
+  const draft=new api.NodeDraft(seed);
+  const parent=draft.add("co-root",ref("2-L3"),"block","inside");
+  draft.add("co-root",ref(1),"block","outside");
+  const w=new api.DraftWorkbench({},{get:async()=>lines},{cache:{[seed.path]:draft.save()},seeds:[seed],write:async()=>{},done:()=>{}});
+  w.open();t.after(()=>w.close());await tick();
+  const el=name=>w.contentEl.querySelector('.co-draft-add [aria-label="'+name+'"]');
+  const click=name=>[...w.contentEl.querySelectorAll("button")].find(e=>e.textContent===name).click();
+  click("＋ 添加");
+  el("源码范围").value="2";el("新增节点类型").value="flow";
+  el("新增节点类型").dispatchEvent(new window.Event("change"));
+  assert.deepEqual([...el("新增节点父节点").options].map(o=>o.value),["co-root",parent]);
+  el("新增节点父节点").value=parent;
+  click("加入草稿");await tick();
+  assert.equal(w.book.value(w.id).kind,"flow",String(warnings.at(-1)));
+  assert.equal(w.book.node(w.id).parent.entry.id,parent);
+  assert.match(w.book.result().after,/co-type flow/);
+});
+
+test("converted functions replay with extra selected lines and leave no empty owner on exclusion",()=>{
+  const {seed,ref}=proposed(),draft=new api.NodeDraft(seed);
+  draft.retype("co-f","block");draft.edit("co-f",{note:"saved"});
+  const more=new api.NodeDraft(seed);
+  more.edit("co-f",{notes:[[2,"first"],[3,"second"]]});
+  const fresh={...seed,after:more.result().after.replace("^co-f","^co-new"),blocks:{a:"co-new",b:"co-new"},itemRefs:{a:ref(2),b:ref(3)}};
+  const resumed=new api.NodeDraft(fresh);
+  assert.deepEqual(resumed.resume(draft.save()),[]);
+  assert.equal(resumed.value("co-new").ref.end,3);
+  assert.equal(resumed.value("co-new").lineNotes.get(3),"second");
+  assert.equal(resumed.value("co-new").note,"saved");
+  resumed.apply({type:"toggle",id:"co-new"});
+  assert.equal(resumed.result(),undefined);
+  resumed.apply({type:"toggle",id:"co-new"});
+  assert.deepEqual(resumed.result().blocks,fresh.blocks);
+});

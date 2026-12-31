@@ -131,7 +131,8 @@ export class ReadingArchive {
     const rows=await Promise.all(group.map(p=>resolve(prepare,p)));
     if(approved!==JSON.stringify(group))throw Error("选择已变化，请重新预览。");
     const patch=composeReading(rows);
-    this.seeds.set(patch,{...patch,manual:rows[0].plan.analysis.tree.manual,
+    const itemRefs=Object.fromEntries(group.flatMap(p=>p.ids.map(id=>[id,p.ref])));
+    this.seeds.set(patch,{...patch,itemRefs,manual:rows[0].plan.analysis.tree.manual,
       restricted:rows.some(r=>!!r.plan.existingOnly.length)});
     Object.freeze(patch.blocks);Object.freeze(patch);
     this.previews.set(patch,async()=>{

@@ -4,12 +4,12 @@ import {encodeAnnotation} from "./annotations";
 import {enclosing} from "./archive";
 import {parseRange} from "./declaration-picker";
 import {proseEditor} from "./field-access";
-import {kinds} from "./kinds";
+import {kinds,kindSelector,type Kind} from "./kinds";
 import {CodeOutlineModal} from "./modal-base";
 import {nodeTextFields,styleControls} from "./node-controls";
 import {NodeDraft,type DraftResult,type DraftSeed,type SavedDraft} from "./node-draft";
 import {renderPreview} from "./preview";
-import {label} from "./ranges";
+import {contains,label} from "./ranges";
 import {action,ask,diff} from "./reading-ui-parts";
 import {shortRustTitles} from "./rust-titles";
 import {parseRef,type Ref,type SourceStore} from "./source";
@@ -81,7 +81,7 @@ export class DraftWorkbench extends CodeOutlineModal {
     const grid=root.createDiv("co-draft-grid"),left=grid.createDiv("co-draft-left");
     const top=left.createDiv("co-draft-bar");
     top.createEl("strong",{text:"待写入节点"});
-    action(top,"＋ 添加",()=>this.create("top")).title="在所选笔记添加顶层函数";
+    action(top,"＋ 添加",()=>this.create("top")).title="在所选笔记添加函数或代码片段";
     this.query=left.createEl("input",{type:"search",attr:{placeholder:"搜索标题、路径、简注或行号","aria-label":"搜索草稿"}});
     this.query.oninput=()=>this.draw();
     this.list=left.createDiv("co-draft-list");
@@ -232,7 +232,9 @@ export class DraftWorkbench extends CodeOutlineModal {
     this.list.querySelectorAll<HTMLElement>("[data-co-drop]").forEach(el=>delete el.dataset.coDrop);
   }
   private tag(d:NodeDraft,id:string){
-    return d.hand(id)?"手动新增":!d.editable(id)?"已有":d.before.byId.has(id)?"更新":"新增";
+    const kind=d.node(id).entry.kind;
+    const change=!d.editable(id)?"已有":d.before.byId.has(id)?"更新":"新增";
+    return change+" · "+(kind?kinds[kind].label:"普通节点");
   }
   private draw(){
     const pos=this.list.scrollTop,q=this.query.value.trim().toLowerCase();
@@ -300,7 +302,7 @@ export class DraftWorkbench extends CodeOutlineModal {
     action(bar,"添加子节点",()=>this.create("child"));
     action(bar,"添加同级",()=>this.create(n.parent?"sibling":"top"));
     if(d.editable(this.id)){
-      if(n.parent&&!d.disabled(n))action(bar,"修改父节点",()=>this.fields.querySelector<HTMLElement>(".co-parent-search")?.focus());
+      if(!d.disabled(n))action(bar,"修改父节点",()=>this.fields.querySelector<HTMLElement>(".co-draft-structure")?.focus());
       if(d.hand(this.id))action(bar,"删除草稿",()=>ask(bar,"移除该草稿及 "+n.count+" 个子节点？","删除",()=>{
         this.update(()=>{
           d.apply({type:"delete",id:this.id});
@@ -313,18 +315,43 @@ export class DraftWorkbench extends CodeOutlineModal {
   private create(mode:"top"|"child"|"sibling",ref?:Ref,kind="block"){
     if(this.ready)this.resetPreview();
     const d=this.book,n=d.node(this.id),top=mode==="top";
-    if(d.seed.restricted&&!top){this.error("混排笔记仅可补充已有步骤。");return;}
+    if(d.seed.restricted){this.error("混排笔记仅可补充已有步骤。");return;}
     const box=this.source.createDiv("co-draft-add");
     this.source.querySelectorAll(".co-draft-add").forEach(el=>{if(el!==box)el.remove();});
     this.source.prepend(box);
-    box.createEl("strong",{text:top?"添加顶层函数":mode==="child"?"添加子节点":"添加同级节点"});
+    box.createEl("strong",{text:top?"添加节点":mode==="child"?"添加子节点":"添加同级节点"});
     const destination=box.createEl("select",{attr:{"aria-label":"目标笔记"}});
     for(const b of this.books)destination.createEl("option",{text:b.seed.path}).value=b.seed.path;
     destination.value=d.seed.path;destination.hidden=!top;
     const input=box.createEl("input",{type:"text",value:ref?label(ref):"",attr:{"aria-label":"源码范围",placeholder:"行号、范围（12–36）或源码永久链接"}});
-    const types=box.createEl("select",{attr:{"aria-label":"新增节点类型"}});
-    for(const key of ["block","call","function"] as const)types.createEl("option",{text:kinds[key].label}).value=key;
-    types.value=top?"function":kind;types.disabled=top;
+    const types=box.createEl("label",{text:"节点类型"}).createEl("select",{attr:{"aria-label":"新增节点类型"}});
+    for(const key of ["block","flow","call","function"] as const)types.createEl("option",{text:kinds[key].label}).value=key;
+    types.value=top?"function":kind;
+    const parents=box.createEl("label",{text:"父节点"}).createEl("select",{attr:{"aria-label":"新增节点父节点"}});
+    const fill=()=>{
+      const book=this.books.find(b=>b.seed.path===destination.value)!;
+      const selected=parents.value;
+      let range:Ref|undefined;
+      try{range=parseRef(input.value.trim())||parseRange(book===d?n.entry.ref:book.rows[0].entry.ref,input.value);}
+      catch{/* Still typing the range. Validate it again when adding. */}
+      parents.empty();
+      if(types.value==="function")parents.createEl("option",{text:"顶层（无父节点）"}).value="";
+      else{
+        for(const p of book.rows){
+          if(range&&!contains(p.entry.ref,range))continue;
+          if(book.disabled(p)&&!book.before.byId.has(p.entry.id))continue;
+          let owner:Row|undefined=p;
+          while(owner&&owner.entry.kind!=="function")owner=owner.parent;
+          if(owner)parents.createEl("option",{text:book.value(p.entry.id).title+" · "+label(p.entry.ref)}).value=p.entry.id;
+        }
+        const anchor=mode==="sibling"?n.parent:n;
+        if(selected&&[...parents.options].some(o=>o.value===selected))parents.value=selected;
+        else if(book===d&&anchor&&[...parents.options].some(o=>o.value===anchor.entry.id))parents.value=anchor.entry.id;
+        if(!parents.options.length)parents.createEl("option",{text:"没有包含此范围的父节点"}).value="";
+      }
+      parents.disabled=parents.options.length<2;
+    };
+    input.oninput=types.onchange=destination.onchange=fill;fill();
     const title=box.createEl("input",{type:"text",attr:{placeholder:"节点标题，留空使用源码建议","aria-label":"新节点标题"}});
     const bar=box.createDiv("co-draft-bar");
     action(bar,"取消",()=>box.remove());
@@ -333,19 +360,19 @@ export class DraftWorkbench extends CodeOutlineModal {
       const range=parseRef(input.value.trim())||parseRange(book===d?n.entry.ref:book.rows[0].entry.ref,input.value);
       const lines=await this.store.get(range,false);
       if(!lines||range.end>lines.length)throw Error("请核对固定提交和源码范围。");
-      const type=types.value as "function"|"block"|"call";
-      let parent=mode==="child"?this.id:n.parent?.entry.id||"";
+      const type=types.value as "function"|"block"|"call"|"flow";
+      const parent=parents.value;
       let suggested=lines[range.start-1]?.trim().slice(0,80);
       if(type==="function"){
         const fn=enclosing(lines,range);
         if(!fn)throw Error("未识别到唯一完整函数，请从定义中选取。");
         if(fn.ref.url!==range.url){input.value=fn.ref.url;throw Error("已扩展到完整函数 "+fn.title+" · "+label(fn.ref)+"，请核对后再次添加。");}
-        parent="";suggested=fn.title;
+        suggested=fn.title;
       }
       this.book=book;
       if(book!==d)this.id=[...book.targets][0];
       this.update(()=>{
-        this.id=book.add(parent,range,type,title.value.trim()||suggested||label(range),parent&&mode==="sibling"?n.entry.id:undefined);
+        this.id=book.add(parent,range,type,title.value.trim()||suggested||label(range),parent&&mode==="sibling"&&n.parent?.entry.id===parent?n.entry.id:undefined);
         this.query.value="";this.folds.delete(book.seed.path+"#"+parent);
       });
       if(box.isConnected){this.book=d;this.id=n.entry.id;return;}
@@ -363,7 +390,9 @@ export class DraftWorkbench extends CodeOutlineModal {
       this.notice.createDiv({text:"本次未选择，仍保留草稿 · "+path});
     for(const [book,ops] of this.issues){
       const row=this.notice.createEl("details");
-      row.createEl("summary",{text:book.seed.path+" · "+ops.length+" 项草稿无法匹配，请核对"});
+      row.open=true;
+      row.createEl("summary",{text:book.seed.path+" · "+ops.length+" 项草稿待核对"});
+      row.createDiv({text:"所选原稿或节点内容已变化。请重新勾选原稿，或在左侧选中目标节点后应用修改。"});
       for(const op of ops){
         const item=row.createDiv();
         item.createSpan({text:op.type==="edit"?[op.fields.title,op.fields.note,op.fields.detail,...op.fields.notes.map(a=>a.join(" "))].join(" · "):
@@ -379,8 +408,8 @@ export class DraftWorkbench extends CodeOutlineModal {
           this.opt.persist?.();this.render();
         };
         if(op.type==="edit")action(item,"应用到当前节点",()=>{
-          try{book.edit(this.id,op.fields);remove();}catch(e){this.error(e);}
-        }).disabled=this.book!==book||!book.editable(this.id);
+          try{book.applySnapshot(this.id,op,this.opt.cache[book.seed.path].keys[op.id]);remove();}catch(e){this.error(e);}
+        }).disabled=this.book!==book||!book.editable(this.id)||book.disabled(book.node(this.id));
         if(op.type==="add")action(item,"改挂到当前节点",()=>{
           try{book.apply({...op,parent:op.kind==="function"?"":this.id,after:undefined});remove();}catch(e){this.error(e);}
         }).disabled=this.book!==book;
@@ -415,8 +444,8 @@ export class DraftWorkbench extends CodeOutlineModal {
       }
     });
     const original=d.before.byId.get(id)?.entry;
-    const meta=this.fields.createDiv("co-draft-bar");
-    meta.createEl("strong",{text:e.kind?kinds[e.kind].label:"普通节点"});
+    if(active)this.structure(d,n);
+    else this.fields.createEl("strong",{text:e.kind?kinds[e.kind].label:"普通节点"});
     if(original&&active){
       const old=this.fields.createEl("details",{cls:"co-draft-original"});
       old.createEl("summary",{text:"对照原节点 · "+original.title});
@@ -426,7 +455,7 @@ export class DraftWorkbench extends CodeOutlineModal {
       this.fields.createDiv({cls:"co-parent-help",text:this.opt.sources?.get(item)||item});
     if(!active){
       this.fields.createEl("h3",{text:e.title});
-      this.fields.createDiv({text:d.disabled(n)?"已排除本次修改":"已有节点 · 仅供定位"});
+      this.fields.createDiv({text:d.disabled(n)?"已排除本次修改":this.issues.has(d)?"请先核对上方草稿":"已有节点 · 仅供定位"});
       this.fields.createDiv({text:e.note+"\n"+proseEditor(e.detail).prose});
       this.dispose=dispose;return;
     }
@@ -442,9 +471,28 @@ export class DraftWorkbench extends CodeOutlineModal {
     const status=this.fields.createEl("label",{text:"分析状态"}).createEl("select");
     fillStatusSelect(status,e.status);
     status.onchange=()=>this.update(()=>d.edit(id,{status:(status.value||undefined) as AnalysisStatus|undefined}),"",false);
-    if(n.parent){
-      const search=this.fields.createEl("label",{text:"父节点"}).createEl("input",{type:"search",cls:"co-parent-search",attr:{placeholder:"搜索父节点或行号"}});
-      const select=this.fields.createEl("select",{attr:{"aria-label":"父节点"}});
+    this.fields.scrollTop=this.source.scrollTop=0;
+  }
+  private structure(d:NodeDraft,n:Row){
+    const id=n.entry.id,choices=d.typeChoices(id),kind=n.entry.kind||"";
+    const box=this.fields.createDiv("co-draft-structure");
+    box.tabIndex=-1;
+    const type=kindSelector(box.createEl("label",{text:"节点类型"}),n.entry.kind,"co-draft-kind");
+    for(const option of [...type.options])if(option.value!==kind&&!choices.includes(option.value))option.remove();
+    type.disabled=type.options.length<2;
+    type.onchange=()=>{
+      const value=type.value as Kind|"";
+      type.value=kind;
+      this.update(()=>d.retype(id,value));
+    };
+    const select=box.createEl("label",{text:"父节点"}).createEl("select",{attr:{"aria-label":"父节点"}});
+    let hint="";
+    if(!n.parent){
+      select.createEl("option",{text:"顶层（无父节点）"}).value="";
+      select.disabled=true;
+      hint=kind==="function"&&choices.length?"切换为片段时，保留此函数作为父节点。":"当前节点位于顶层。";
+    }else{
+      const search=box.createEl("input",{type:"search",cls:"co-parent-search",attr:{"aria-label":"搜索父节点",placeholder:"搜索父节点或行号"}});
       const fill=()=>{
         select.empty();
         for(const p of d.rows){
@@ -461,12 +509,15 @@ export class DraftWorkbench extends CodeOutlineModal {
         select.disabled=select.options.length<=1;
       };
       search.oninput=fill;fill();
+      search.hidden=select.options.length<3;
+      if(select.disabled)hint=n.parent.entry.kind==="class"?"Rust 成员须保留所属 Class。":"当前只有一个符合源码范围和归属的父节点。";
       select.onchange=()=>{
         const target=select.value;select.value=n.parent!.entry.id;
         this.move(d,id,{type:"inside",target,cross:true});
       };
     }
-    this.fields.scrollTop=this.source.scrollTop=0;
+    if(type.disabled&&d.before.byId.has(id))hint+=" 已有节点保留原类型。";
+    if(hint)this.fields.createDiv({cls:"co-parent-help",text:hint});
   }
   private async preview(){
     if(this.ready){this.resetPreview();return;}
