@@ -42,9 +42,9 @@ nvim -u NONE -i NONE -n -c 'lua vim.opt.rtp:prepend(vim.env.CO_ROOT); require("c
 
 - **URI**　桌面已注册 Obsidian 时，在对应行试 `:CodeOutlineFind`，再试 `:CodeOutlineRecord 这里为什么重试`，先核对归档预览，取消或保存。多库先设 `g:code_outline_vault` 或 Neovim 的 `opts.vault`。说明可能留在 URI 和历史。更多命令见[反查表](commands.md#vim-与-neovim)。
 - **本机预览**　在目标库运行「启用本机 Vim 联动并复制目录」。Vim 在加载脚本前设 `let g:code_outline_dir = '/复制的目录'`，例如给上方命令加 `--cmd "let g:code_outline_dir='/复制的目录'"`。Neovim 把 `setup()` 改为 `setup({local_dir="/复制的目录"})`。重开执行 `:CodeOutlineRefresh`，到已分析行用 `:CodeOutlinePreview` [看浮窗](../images/how-to/17-preview.png)。
-- **草稿**　执行 `:CodeOutlineQuickNote`，输入简注，Enter 入队，Esc 取消。[排队提示](../images/how-to/17-draft.png)后插件可能自动写归档。回原行预览查状态，待确认时运行「处理 Vim 草稿」。Obsidian 关闭时可用上次索引，重开后再查。
+- **Neovim 阅读轮次**　关闭 Obsidian。在源码按 `<leader>cn` 输入 `? 为什么重试`，再去另一文件记一条。用 `:CodeOutlineRead list` 按 `?` 筛选，回车定位。`:CodeOutlineRead finish` 后回到 Obsidian 运行「整理 Neovim 批注」，勾选、预览差异、确认写入。参见[离线阅读和旧稿迁移](../../README.zh-CN.md#用-neovim-读完一轮)。
 - **反向跳转**　先按 [16](16-local-git.md) 绑定，普通模式运行 `:CodeOutlineListen`。自定义 `:CodeOutlineListen kernel` 时在「配置本机 Git 仓库与编辑器」填 `kernel` 并「保存会话」。回笔记悬停节点行号点「在编辑器中打开」。HEAD、文件或缓冲区不符会打开[只读快照](../images/how-to/17-snapshot.png)，如旧版条件 70。无响应先「复制源码位置」。
-- **退出**　联动目录含明文路径、注释、草稿和回执，跳转还会暂存源码。只给受信任的本机进程，不同步。结束编辑器会话并运行「停用本机 Vim 联动并清除索引」。草稿和回执保留，已写笔记需另行复原。继续 [18](18-candidates.md) 时先保持联动。
+- **退出**　联动目录含明文路径、注释、关联候选和回执，跳转还会暂存源码。只给受信任的本机进程，不同步。结束编辑器会话并运行「停用本机 Vim 联动并清除索引」。独立的阅读原稿和回执保留，已写笔记需另行复原。继续 [18](18-candidates.md) 时先保持联动。
 
 ---
 

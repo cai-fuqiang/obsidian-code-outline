@@ -423,3 +423,57 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-rust-settings summary { cursor: pointer; color: var(--text-accent); }
 .co-rust-settings :is(input,textarea) { width: 100%; margin: 5px 0; font-family: var(--font-monospace); }
 .co-rust-settings button { margin: 4px 6px 0 0; }
+
+/* Neovim reading rounds. Each pane scrolls separately on desktop. */
+.modal.co-dialog.co-round-dialog {width:min(1480px,96vw);max-width:96vw;height:min(92vh,1050px);padding:20px 22px}
+.co-modal.co-inbox {display:flex;flex-direction:column;gap:.8em;min-height:0;height:100%;overflow:hidden;font-size:var(--font-ui-medium,14px);overflow-wrap:anywhere}
+.co-inbox .co-round-bar {display:flex;flex-wrap:wrap;align-items:center;gap:.55em}
+.co-inbox > .co-round-bar:first-child {padding-right:2em}
+.co-inbox .co-round-grow {flex:1 1 10em;min-width:0}
+.co-inbox h2 {font-size:1.3em;margin:0}
+.co-inbox h3 {font-size:1em;margin:1.25em 0 .5em;letter-spacing:0}
+.co-inbox h3:first-child {margin-top:0}
+.co-inbox button {cursor:pointer}
+.co-inbox button:disabled {opacity:.5;cursor:default}
+.co-round-scroll {overflow:auto;min-height:0;flex:1}
+.co-round-card {padding:.9em;border-top:1px solid var(--co-line)}
+.co-round-card:hover {background:var(--co-sub)}
+.co-round-card label.co-round-bar {margin:0 0 .5em;flex-direction:row;flex-wrap:nowrap}
+.co-inbox .co-round-open,.co-inbox .co-round-link {background:transparent;box-shadow:none;justify-content:flex-start;height:auto;text-align:left;white-space:normal;color:var(--co-fg);padding:0;overflow-wrap:anywhere}
+.co-inbox .co-round-open {font-size:1.04em;font-weight:600}
+.co-inbox .co-round-open:hover {color:var(--co-purple)}
+.co-round-meta {color:var(--co-mut);font-size:.9em}
+.co-round-badge {color:var(--co-purple);background:var(--co-tint);padding:.2em .55em;border-radius:.4em;font-size:.85em}
+.co-round-warning {color:var(--text-warning);margin:.42em 0}
+.co-round-ask {padding:.65em;background:var(--co-rail);margin-top:.6em;border-radius:.4em}
+.co-round-view {display:grid;grid-template-columns:minmax(230px,27fr) minmax(0,44fr) minmax(240px,29fr);grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0;gap:.55em}
+.co-round-tools,.co-round-foot {grid-column:1/-1;padding:.25em 0}
+.co-inbox .co-round-tools select {width:auto;min-width:6em}
+.co-round-tools details {max-height:13vh;overflow:auto}
+.co-round-tools summary {cursor:pointer}
+.co-round-list,.co-round-middle,.co-round-right,.co-round-preview {overflow:auto;min-height:0;border:1px solid var(--co-line);border-radius:8px;padding:.9em}
+.co-round-list {padding:0;background:var(--co-sub)}
+.co-round-group {padding:.6em .75em;font-size:.9em;font-weight:600;background:var(--co-rail);display:flex;flex-wrap:wrap;align-items:center;gap:.4em;border-bottom:1px solid var(--co-line)}
+.co-round-row {display:flex;align-items:center;gap:.35em;padding:.25em .45em;border-bottom:1px solid var(--co-line)}
+.co-round-row:has([aria-current=true]) {background:var(--co-tint);box-shadow:inset 3px 0 var(--co-purple)}
+.co-inbox .co-round-link {padding:.4em .2em;display:block;min-width:0;flex:1;font:inherit}
+.co-inbox .co-round-link:hover {background:var(--co-hover)}
+.co-round-link span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0}
+.co-round-link span:first-child {display:block;text-overflow:ellipsis;white-space:nowrap}
+.co-round-view pre {margin:.65em 0;padding:.65em;white-space:pre-wrap;font:.9em/1.62 var(--co-mono);background:var(--co-sub);border-radius:6px;user-select:text}
+.co-round-view pre.co-round-source {white-space:pre;overflow:auto;max-height:36vh;display:grid;grid-template-columns:max-content}
+.co-round-view .co-round-focus {background:var(--co-tint)}
+.co-round-original {margin:.35em 0;padding:.45em .6em;background:var(--co-sub);border-radius:5px}
+.co-round-text {white-space:pre-wrap;user-select:text}
+.co-round-preview {grid-column:2/-1}
+.co-round-view .co-round-remove {background:color-mix(in srgb,var(--color-red,#d65353) 16%,transparent)}
+.co-round-view .co-round-add {background:color-mix(in srgb,var(--color-green,#38a169) 16%,transparent)}
+.co-round-foot {border-top:1px solid var(--co-line);padding-top:.6em}
+.co-round-foot span {font-size:.9em;color:var(--co-soft)}
+@media (max-width:920px) {
+  .modal.co-dialog.co-round-dialog {padding:12px}
+  .co-round-view {display:flex;flex-direction:column;overflow:auto}
+  .co-round-view > * {flex:none}
+  .co-round-list {max-height:24vh}
+  .co-round-foot {position:sticky;bottom:0;background:var(--co-bg)}
+}

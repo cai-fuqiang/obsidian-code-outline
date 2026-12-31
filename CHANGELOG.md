@@ -2,6 +2,13 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.18.0
+
+- Neovim 支持离线阅读轮次。用 `<leader>cn` 批注行或选区，跨文件查看疑问和重点，暂停、重启后继续。修订和撤回保留原序。版本不一致时保留待定位文字。
+- 新增「整理 Neovim 批注」。按阅读顺序或函数核对源码，合并、暂留、忽略或批量预览。只有确认当前差异后才逐篇写入。回执中断时核对结果，不自动重写。阅读记录单独预览和创建。
+- **升级注意**　移除 Vim 和 Neovim 的 QuickNote 及后台自动归档。先退出旧 Obsidian 实例，升级插件并重载，再更新 `main` 的 `editors/` 与 `lua/code_outline/`。历史草稿在收件箱手动导入。原笔记和简注字段保留，Markdown 格式不变。
+- Offline Neovim reading rounds replace the old draft queue. Review changes in the inbox and confirm each batch. Quit old Obsidian instances and update the plugin before the editor scripts.
+
 ## 1.17.3
 
 - 修复 Neovim 在 Kata 等多 GitHub 远端仓库中仅预览能自动匹配的问题。复制、打开、查询、跳转、归档、简注及关联候选统一使用本机索引匹配远端，保留手动指定的优先级。请同步更新 main 的编辑器脚本。

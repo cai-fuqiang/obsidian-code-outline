@@ -175,10 +175,10 @@ local function test()
     contains(opened, "mode=" .. mode .. "&")
     assert(vim.uri_decode(opened:match("&url=([^&]+)")) == url, cmd)
   end
-  vim.cmd("2,3CodeOutlineQuickNote check")
+  assert(vim.fn.exists(":CodeOutlineQuickNote") == 0)
   local function deliveries(kind) return vim.fn.glob(repo .. "/" .. kind .. "-*.json", false, true) end
   local function read(path) return vim.json.decode(vim.fn.readfile(path)[1]) end
-  assert(read(deliveries("note")[1]).url == url)
+  assert(#deliveries("note") == 0)
 
   -- Candidates in files without notes use the unique indexed repository.
   local definition = base .. "lib%20%23.rs#L1"
@@ -208,8 +208,7 @@ local function test()
   assert(#marks() == 0, "never pick an arbitrary fork when both match")
   assert(not pcall(co.permalink, 2, 3))
   assert(not pcall(co.file_link, file, 2, 3))
-  assert(not pcall(vim.cmd, "2,3CodeOutlineQuickNote ambiguous"))
-  assert(#deliveries("note") == 1)
+  assert(#deliveries("note") == 0)
   local notify, warning = vim.notify
   vim.notify = function(message) warning = message end
   keys(",cp")

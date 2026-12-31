@@ -2,13 +2,13 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const {api}=require('./host.cjs');
-test('Neovim virtual annotations and interactive preview', t => {
+for(const script of ['nvim_annotations','nvim_reading'])test('Neovim · '+script, t => {
   let version;
   try { version=execFileSync('nvim',['--version'],{encoding:'utf8'}); }
   catch { t.skip('Neovim not installed'); return; }
   if (/NVIM v0\.[0-9]\./.test(version)) { t.skip('requires Neovim 0.10+'); return; }
-  execFileSync('nvim',['--headless','-u','NONE','-i','NONE','-n','-l',path.resolve('tests/nvim_annotations.lua')],
-    {cwd:path.resolve(__dirname,'..'),timeout:15000});
+  execFileSync('nvim',['--headless','-u','NONE','-i','NONE','-n','-l',path.resolve('tests/'+script+'.lua')],
+    {cwd:path.resolve(__dirname,'..'),timeout:60000});
 });
 const link=(sha,range)=>'https://github.com/demo/linux/blob/'+sha+'/fs/overlayfs/namei.c#L'+range;
 function fixture(sha){
@@ -21,7 +21,7 @@ function fixture(sha){
     '- [old_lookup()]('+link(old,'102-L110')+') 历史 <!-- co-type function --> ^co-old',
   ].join('\n');
 }
-for(const editor of ['vim','nvim'])test(editor+' local snapshot, accurate signs, preview and an offline draft',t=>{
+for(const editor of ['vim','nvim'])test(editor+' local snapshot, accurate signs, preview without the old command',t=>{
   try{execFileSync(editor,['--version']);}catch{t.skip('editor not installed');return;}
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'code outline '));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const run=(cmd,args)=>execFileSync(cmd,args,{cwd:dir,encoding:'utf8',timeout:12000});
@@ -53,7 +53,9 @@ try
     call assert_equal(1,len(popup_list()))
     call writefile(getbufline(winbufnr(popup_list()[0]),1,'$'),'preview')
   endif
-  3,4CodeOutlineQuickNote 查找 & 重试
+  call assert_equal(0,exists(':CodeOutlineQuickNote'))
+  call assert_equal(0,exists('*CodeOutlineEnqueue'))
+  if !has('nvim') | call assert_equal('',maparg(',cn','n')) | endif
   call setline(1,'edited')
   CodeOutlineRefresh
   call assert_equal([],sign_getplaced(bufnr(),{'group':'CodeOutline'})[0].signs)
@@ -71,39 +73,20 @@ qa!
   assert.deepEqual(Object.fromEntries(JSON.parse(marks).map(s=>[s.lnum,s.name])),{1:'CoDone',3:'CoQuestion',4:'CoNote',6:'CoHistory'});
   assert.match(key,/CodeOutlinePreview/);assert.match(kept,/echo 42/);
   assert.match(read('preview'),/为什么重试/);assert.match(read('preview'),/行批注/);
-  const draft=api.decodeDraft(read(fs.readdirSync(dir).find(name=>name.startsWith('note-'))));
-  assert.equal(draft.ref.url,link(sha,'3-L4'));assert.equal(draft.note,'查找 & 重试');
+  assert(!fs.readdirSync(dir).some(n=>n.startsWith('note-')));
 });
-test('background import leaves ambiguous drafts for review, replays are idempotent',async()=>{
-  const ref=api.parseRef(link('a'.repeat(40),3)),draft={ref,note:'思考'};
-  let text='';
-  const lines=['int ovl_lookup(void)','{',' check();',' return 1;','}'];
-  const service={prepare:async()=>({analysis:api.inspectArchive(text,ref,lines),other:[]}),
-    save:async(p,value,choice)=>{text=api.archiveEdit(p.analysis,value,choice).text;}};
-  await api.importDraft(service,draft,()=>true);const saved=text;
-  assert.equal(api.parseEntries(saved)[1].note,draft.note);
-  await api.importDraft(service,draft,()=>true);assert.equal(text,saved);
-  await assert.rejects(api.importDraft(service,draft,()=>false),/停止/);
-  await assert.rejects(api.importDraft({prepare:async()=>({analysis:api.inspectArchive('',ref),other:[]})},draft,()=>true),/归属/);
-  assert.throws(()=>api.decodeDraft('{"url":"invalid","note":"a"}'));
-});
-test('bridge publishes an atomic index, owns each draft once, preserves unresolved input for review',async t=>{
+test('bridge publishes an atomic index without consuming or renaming old files',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'editor-bridge-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const sha='d'.repeat(40),url=link(sha,3),nodes=api.parseEntries(fixture(sha)).map(entry=>({path:'Linux.md',entry}));
   const index={refresh:async()=>({nodes,failed:[]})};
-  let calls=0,seen,confirmed;
-  const service={prepare:async ref=>({analysis:api.inspectArchive('',ref,['int ovl_lookup(void)','{','  check();','}']),other:[]}),
-    save:async()=>{calls++;}};
-  const bridge=new api.EditorBridge({vault:{}},index,service,(draft,done)=>{seen=draft;confirmed=done;});
+  const bridge=new api.EditorBridge({vault:{}},index);
   bridge.folder=dir;bridge.changed();
   const write=(n,url)=>fs.writeFileSync(path.join(dir,'note-'+n+'.json'),JSON.stringify({url,note:'why'}));
   write(1,url);write(2,link(sha,'1-L4').replace('namei.c','unsupported.txt'));
   await bridge.tick();await bridge.tick();
-  assert.equal(calls,1);
+
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'index.json'))).files['demo/linux/fs/overlayfs/namei.c'].length,4);
-  assert.deepEqual(fs.readdirSync(dir).sort(),['index.json','note-2.json.review']);
-  await bridge.retry();assert.equal(seen.note,'why');confirmed();
-  await new Promise(r=>setTimeout(r,20));assert.deepEqual(fs.readdirSync(dir),['index.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(),['index.json','note-1.json','note-2.json']);
   bridge.stop();
 });
 
@@ -128,19 +111,18 @@ execute 'source '.fnameescape($CO_SCRIPT)
 CodeOutlineRefresh
 let marks=sign_getplaced(bufnr(),{'group':'CodeOutline'})[0].signs
 call writefile([json_encode(marks)],'marks')
-2CodeOutlineQuickNote 正常
 2CodeOutlineRelationStart
 1,3CodeOutlineCandidates selection d
 call writefile(['int f(void) {','  return 2;','}'],expand('%:p'))
 try
-  2CodeOutlineQuickNote 磁盘已改
+  2CodeOutlineRelationStart
 catch
   call writefile([v:exception],'disk')
 endtry
 call system('git -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qam update')
 if v:shell_error | cquit | endif
 try
-  2CodeOutlineQuickNote 窗口已过期
+  2CodeOutlineRelationStart
 catch
   call writefile([v:exception],'stale')
 endtry
@@ -150,14 +132,13 @@ qa!
     {cwd,timeout:15000,env:{...process.env,CO_SCRIPT:path.resolve('editors/code-outline.vim')}});
   const read=f=>fs.readFileSync(path.join(cwd,f),'utf8');
   const drafts=fs.readdirSync(cwd).filter(f=>f.startsWith('note-')).map(f=>JSON.parse(read(f)));
-  assert.deepEqual(drafts.map(d=>d.note),['正常']);
-  assert.equal(drafts[0].url,url);
+  assert.deepEqual(drafts,[]);
   const [batch]=fs.readdirSync(cwd).filter(f=>f.startsWith('relation-'));
   const parsed=api.decodeCandidates(batch,read(batch));
   assert.equal(parsed.source.path,file);
   assert.equal(parsed.items[0].ref.path,file);
   assert.throws(()=>api.decodeCandidates(batch,read(batch).replace('%27',"'")),/规范/);
-  assert.match(read('disk'),/HEAD/);
+  assert.match(read('disk'),/HEAD|磁盘不一致/);
   assert.match(read('stale'),/缓冲区|HEAD/);
   assert.deepEqual(JSON.parse(read('marks')).map(s=>s.lnum),[2]);
 });
@@ -165,50 +146,37 @@ qa!
 const vfs=require("./vfs-archive.cjs");
 function delivery(t,env){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"co-vfs-"));
-  const bridge=new api.EditorBridge(env.app,env.index,env.service,()=>assert.fail("unexpected review"));
+  const bridge=new api.EditorBridge(env.app,env.index);
   bridge.folder=dir;
   t.after(()=>{bridge.stop();fs.rmSync(dir,{recursive:true,force:true});});
   return async(id,ref,note)=>{
     const file=path.join(dir,"note-"+id+".json"),raw=JSON.stringify({id,url:ref.url,note});
     fs.writeFileSync(file,raw);await bridge.tick();
-    assert(!fs.existsSync(file)&&!fs.existsSync(file+".working"));
-    const suffixes=[".done",".review"].filter(s=>fs.existsSync(file+s));
-    assert.equal(suffixes.length,1);
-    assert.equal(fs.readFileSync(file+suffixes[0],"utf8"),raw);
-    return suffixes[0];
+    assert.deepEqual(fs.readdirSync(dir),["note-"+id+".json"]);
+    assert.equal(fs.readFileSync(file,"utf8"),raw);
   };
 }
-test("VFS bridge receipts replay both original ranges once and leave both flows and mixed note intact",async t=>{
-  const env=vfs.vaultFixture(),{docs,app}=env,send=delivery(t,env);
-  docs.set("Mix.md",vfs.mixed);
-  const before=docs.get(vfs.path).replace("^co-fast-call","^co-fast-call\n    - [L2049]("+vfs.targets[0].ref.url+") 💬 行批注");
-  docs.set(vfs.path,before);
-  const original=api.parseEntries(before);
-  for(const {id,ref} of vfs.targets){
-    const note="来自编辑器 "+id;
-    assert.equal(await send(id,ref,note),".done");
-    const saved=docs.get(vfs.path);
-    assert.equal(await send(id,ref,note),".done");
-    assert.equal(await send("retry-"+id,ref,note),".done");
-    assert.equal(docs.get(vfs.path),saved);
+test("VFS bridge never writes on startup, restore or periodic refresh even for unique targets",async t=>{
+  const {docs,app,index}=vfs.vaultFixture();
+  const before=new Map(docs),dir=fs.mkdtempSync(path.join(os.tmpdir(),"co-restore-"));
+  const id="a".repeat(32),cache=path.join(dir,".cache/code-outline",id);
+  fs.mkdirSync(cache,{recursive:true});
+  const bridge=new api.EditorBridge(app,index);
+  t.mock.method(os,"homedir",()=>dir);
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:()=>id}});
+  t.after(()=>{bridge.stop();delete window.localStorage;fs.rmSync(dir,{recursive:true,force:true});});
+  for(const suffix of ["",".working",".review",".done"]){
+    const f="note-test.json"+suffix;
+    fs.writeFileSync(path.join(cache,f),JSON.stringify({id:"test",url:vfs.targets[0].ref.url,note:"保留"}));
   }
-  const entries=api.parseEntries(docs.get(vfs.path));
-  assert.deepEqual(entries.map(e=>e.id),original.map(e=>e.id));
-  for(const e of entries){
-    const old=original.find(n=>n.id===e.id);
-    assert.deepEqual([e.note,e.lineNotes,e.target],[old.note,old.lineNotes,old.target]);
-    assert.equal(e.detail,vfs.targets.some(n=>n.id===e.id)?"来自编辑器 "+e.id:old.detail);
-  }
-  const r=api.parseRef(vfs.targets[0].ref.url.split("#")[0]+"#L1691");
-  assert.equal(await send("fresh",r,"新增位置"),".done");
-  const reopened=await new api.VaultIndex(app).refresh();
-  assert.deepEqual(reopened.failed,[]);assert.deepEqual(reopened.flows.map(f=>f.steps.length),[8,8]);
-  assert.deepEqual(reopened.links.filter(l=>l.error),[]);
-  for(const flow of reopened.flows)for(const {id} of vfs.targets)
-    assert(flow.steps.some(s=>s.node.path===vfs.path&&s.node.entry.id===id));
-  assert(reopened.nodes.some(n=>n.path===vfs.path&&n.entry.note==="新增位置"));
-  for(const [name,text] of vfs.files)if(name!==vfs.path)assert.equal(docs.get(name),text);
-  assert.equal(docs.get("Mix.md"),vfs.mixed);
+  let tick;
+  t.mock.method(window,"setInterval",fn=>{tick=fn;return 123;});
+  bridge.restore();
+  for(let i=0;i<100&&!fs.existsSync(path.join(cache,"index.json"));i++)await new Promise(r=>setTimeout(r,10));
+  assert(fs.existsSync(path.join(cache,"index.json")));
+  bridge.changed();tick();while(bridge.busy)await new Promise(r=>setTimeout(r,5));
+  assert.equal(fs.readdirSync(cache).length,5);
+  assert.deepEqual(docs,before);
 });
 
 for(const issue of ["two archives","only mixed","other analysis","shared","wrong kind","ambiguous methods",
@@ -251,8 +219,15 @@ for(const issue of ["two archives","only mixed","other analysis","shared","wrong
       case "save failure":app.vault.process=async()=>{throw Error("disk full")};break;
     }
     const before=new Map(docs);
-    assert.equal(await delivery(t,env)("draft",ref,"等待确认"),".review");
+    await delivery(t,env)("draft",ref,"等待确认");
     assert.deepEqual(docs,before);
-    if(issue==="save failure")assert.match(String(require("./host.cjs").warnings.at(-1)),/disk full/);
+    const review=new api.ReadingArchive(service);
+    const p={ref,ids:["draft"],text:"等待确认"};
+    const suggestion=await review.suggest(p);
+    if(issue==="save failure"){
+      const patch=await review.preview([p]);
+      await assert.rejects(review.write(patch),/disk full/);
+    }else assert.ok(suggestion.reason,issue);
+    assert.deepEqual(docs,before);
   });
 }

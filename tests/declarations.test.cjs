@@ -51,16 +51,10 @@ test('ignore non-definitions and unsupported declarations, retain manual and inb
   assert.equal(add(manual.text,9,{manual:{name:'dentry',root:ref('3-L18'),field:'inner.hidden',ref:ref(9)}}).entry.id,manual.entry.id);
 });
 
-test('Vim background drafts replay once, hold ambiguous inputs, and keep the same SHA',async()=>{
-  let text='';
-  const service={prepare:async r=>({analysis:api.inspectArchive(text,r,lines),other:[]}),
-    save:async(p,value,choice)=>{text=api.archiveEdit(p.analysis,value,choice).text;}};
-  const send=line=>api.importDraft(service,{ref:ref(line),note:'测试'},()=>true);
-  await send(6);
-  const saved=text;
-  await send(6);
-  for(const line of [7,9,12,14,15])await assert.rejects(send(line),/归属/);
-  assert.equal(text,saved);
+test('field lookup preserves the same SHA and ambiguous fields need review',()=>{
+  const text=add('',6).text;
+  assert.equal(inspect(text,7).declarations.length,2);
+  for(const line of [9,12,14,15])assert.equal(inspect(text,line).declarations.length,0);
   const nodes=api.parseEntries(text).map(entry=>({path:'header.md',entry}));
   assert.equal(api.sourceMatches(nodes,ref(6),'find').matches[0].entry.title,'d_inode');
   assert.equal(api.sourceMatches(nodes,ref(6,'b'),'find').matches.length,0);
@@ -198,8 +192,7 @@ test('concurrent saves recheck the target, offline Vim input is held for review'
   assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
   const saved=texts.get(plan.path);
   assert.equal(api.parseEntries(saved).length,2);
-  await api.importDraft({prepare:async()=>({...plan,offline:true})},{ref:ref(4),note:'离线'},()=>true)
-    .then(()=>assert.fail('unexpected save'),err=>assert.match(err.message,/归属/));
+  assert.equal(api.inspectArchive(saved,ref(4)).declarations.length,0);
   assert.equal(texts.get(plan.path),saved);
 });
 

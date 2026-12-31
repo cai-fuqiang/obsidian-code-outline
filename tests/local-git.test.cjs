@@ -245,7 +245,7 @@ test("repository definition search reads C and Rust from the selected commit, ne
 for(const editor of ["vim","nvim"])test(editor+" named session opens exact range, protects dirty buffer and shows old snapshot",async t=>{
   try{execFileSync(editor,["--version"]);}catch{t.skip("editor not installed");return;}
   const {root,git,write,old,sha,ref,local}=fixture(t);
-  const bridge=new api.EditorBridge({vault:{}},{},{},()=>{});
+  const bridge=new api.EditorBridge({vault:{}},{});
   bridge.folder=root;
   write("index.json",JSON.stringify(api.editorSnapshot({nodes:[],failed:[]})));
   write("run.vim",`
@@ -255,15 +255,8 @@ let g:code_outline_session='test'
 execute 'source '.fnameescape('${path.resolve("editors/code-outline.vim")}')
 let original=bufnr()
 call cursor(2,1)
-2CodeOutlineQuickNote 重试
-call assert_equal(2,line('.'))
-let draft=glob("note-*.json")
-let link=json_decode(readfile(draft)[0]).url
-for [suffix,state] in [['','已排队'],['.working','已排队'],['.review','待确认'],['.done','已归档']]
-  if suffix!=#'' | call rename(draft,draft.suffix) | endif
-  call assert_match(state,join(CodeOutlineDeliveries(getcwd(),link,2,2)))
-  if suffix!=#'' | call rename(draft.suffix,draft) | endif
-endfor
+call assert_equal(0,exists(':CodeOutlineQuickNote'))
+call assert_equal(0,exists('*CodeOutlineDeliveries'))
 call writefile(['ready'],'ready')
 for i in range(250)
   sleep 50m
@@ -297,14 +290,7 @@ cquit
   assert.equal(await done,0);
   assert.equal(fs.readFileSync(path.join(root,"assertions"),"utf8"),"");
   assert.equal(git("rev-parse","HEAD"),sha);assert.equal(git("diff"),"");
-  const name=fs.readdirSync(root).find(n=>/^note-.*json$/.test(n));
-  const raw=fs.readFileSync(path.join(root,name),"utf8");
-  fs.renameSync(path.join(root,name),path.join(root,name+".working"));
-  let writes=0;
-  bridge.index={refresh:async()=>({nodes:[],failed:[]})};
-  bridge.service={prepare:async r=>({analysis:api.inspectArchive("",r,["int read() {","line();","}"]),other:[]}),save:async()=>{writes++;}};
-  await bridge.tick();write(name,raw);await bridge.tick();
-  assert.equal(writes,1);assert.equal(fs.readFileSync(path.join(root,name+".done"),"utf8"),raw);
+  assert(!fs.readdirSync(root).some(n=>n.startsWith("note-")));
 });
 
 test("Rust class search follows local imports at the selected commit and excludes dirty files and other modules",async t=>{

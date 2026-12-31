@@ -1,6 +1,9 @@
 import type { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import { blockLink, enclosing } from "../archive";
+import { ReadingInbox } from "../reading-inbox";
+import { ReadingSession } from "../reading-session";
+import { ReadingFiles } from "../reading-files";
 import { CandidateReview } from "../candidate-review";
 import { filePath } from "../definitions";
 import { IndexModal } from "../index-modal";
@@ -12,7 +15,7 @@ import { sourceMatches, identicalRange, type IndexedNode } from "../vault-index"
 import type CodeOutlinePlugin from "../main";
 
 type Context = Pick<CodeOutlinePlugin,
-  "addCommand" | "app" | "archiveOnly" | "bridge" | "index" | "openIndexed" |
+  "addCommand" | "archives" | "app" | "archiveOnly" | "bridge" | "index" | "openIndexed" |
   "registerObsidianProtocolHandler" | "store" | "transfers" | "tree" | "writes">;
 
 export function createExternalEditor(ctx: Context) {
@@ -30,14 +33,20 @@ export function createExternalEditor(ctx: Context) {
       message.append(copy);new Notice(message,15000);
     });
     ctx.app.workspace.onLayoutReady?.(()=>ctx.bridge.restore());
+    ctx.addCommand({id:"reading-inbox",name:"整理 Neovim 批注",callback:()=>{
+      try{
+        const files=new ReadingFiles(ctx.bridge.readingId());
+        const session=new ReadingSession(ctx.app,ctx.store,ctx.archives,files,()=>ctx.bridge.changed());
+        new ReadingInbox(ctx.app,session).open();
+      }catch(e){new Notice(String(e));}
+    }});
     ctx.addCommand({id:"review-candidates",name:"审核编辑器候选",callback:()=>
       new CandidateReview(ctx.app,ctx.bridge,ctx.index,ctx.store,
         (ref,kind,done)=>ctx.archiveOnly(undefined,{ref,kind},done),
         (view,source,detail)=>writeCandidates(view,source,detail)).open()});
     for(const [id,name,action] of [
       ["enable-vim","启用本机 Vim 联动并复制目录",()=>ctx.bridge.enable()],
-      ["disable-vim","停用本机 Vim 联动并清除索引",()=>ctx.bridge.disable()],
-      ["review-vim","处理 Vim 草稿",()=>ctx.bridge.retry()]
+      ["disable-vim","停用本机 Vim 联动并清除索引",()=>ctx.bridge.disable()]
     ] as const)ctx.addCommand({id,name,callback:()=>void action().catch(e=>new Notice(String(e)))});
     ctx.registerObsidianProtocolHandler?.("code-outline",data=>{
       const ref=parseRef(data.url||"");

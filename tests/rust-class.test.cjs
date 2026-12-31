@@ -500,7 +500,7 @@ test("same-line Rust permalink cannot append to the only recorded member, even u
   for(const lines of [traitPair,undefined,["","","","impl Vm { fn broken("]]){
     assert.throws(()=>api.archiveEdit(api.inspectArchive(text,r,lines),value,{}),/Class/);
   }
-  await assert.rejects(api.importDraft(p.archives,value,()=>true),/归属|Class/);
+  assert((await p.archives.prepare(r)).analysis.rustAmbiguous);
   assert.equal(tree().text,text);
   const before=tree(),copy=text.split("\n").find(l=>l.includes(pairNames[0])).replace(pairNames[0],"另一标题").replace(/\^co-\S+$/,"^co-clone");
   assert.throws(()=>before.verifyProtected(new api.OutlineTree(text.trimEnd()+"\n"+copy),{verifiedMembers:true}),/相同定义|方法/);

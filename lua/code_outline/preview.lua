@@ -60,6 +60,15 @@ local function document(buf, data, width)
   end
 
   if data.failed > 0 then add({ "  部分笔记读取失败", "DiagnosticWarn" }) end
+  for _, draft in ipairs(data.drafts) do
+    divider()
+    local item = draft.item
+    table.insert(sections, {line=#lines + 1, item=item})
+    local range = "L" .. item.start .. (item.start == item["end"] and "" or "–" .. item["end"])
+    add({"  ✎ #" .. item.seq .. "  " .. draft.text:gsub("[\r\n]+", " "), item.withdrawn and "CoMeta" or "CoTitle"})
+    add({"  " .. draft.label .. " · " .. range ..
+      (draft.editable and (item.withdrawn and " · u 恢复" or " · e 编辑  d 撤回") or " · 只读"), "CoMeta"})
+  end
   -- The bridge already orders entries by range length. Keep this order within
   -- each group, promoting a direct line comment ahead of enclosing scopes.
   for _, direct in ipairs({ true, false }) do
@@ -68,10 +77,7 @@ local function document(buf, data, width)
     end
   end
   for _, e in ipairs(data.old) do entry(e, true) end
-  if #data.queue > 0 then
-    divider()
-    for _, text in ipairs(data.queue) do add({ "  " .. text, "DiagnosticHint" }) end
-  elseif #sections == 0 then
+  if #sections == 0 then
     add({ "  该位置暂无记录", "CoMeta" })
   end
 
@@ -98,6 +104,7 @@ function M.open(data)
   end
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
+  data.drafts = require("code_outline.reading").details(data)
   local sections = document(buf, data, width)
   vim.bo[buf].modifiable = false
 
@@ -164,8 +171,15 @@ function M.open(data)
   if #sections > 0 then
     map("o", function()
       local path = sections[current()].path
+      if path then close(); require("code_outline").open_note(path) end
+    end)
+  end
+  for _, action in ipairs({"e", "d", "u"}) do
+    map(action, function()
+      local section = sections[current()]
+      if not section or not section.item then return end
       close()
-      require("code_outline").open_note(path)
+      require("code_outline.reading").revise(section.item, action)
     end)
   end
   if #sections > 1 then

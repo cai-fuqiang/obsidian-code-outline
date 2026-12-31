@@ -87,8 +87,7 @@ export default class CodeOutlinePlugin extends Plugin {
     this.orders = new OrderControls(this.app, this.order);
     this.archives = new ArchiveService(this.app, this.store, this.index,
       path => this.orders.settings(noteScope(this.app, path)).manual);
-    this.bridge = new EditorBridge(this.app, this.index, this.archives,
-      (draft, done) => this.archiveOnly(undefined, draft, done));
+    this.bridge = new EditorBridge(this.app, this.index);
 
     this.workspace.register();
     this.external.register();

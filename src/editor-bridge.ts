@@ -5,12 +5,10 @@ import {withReuse} from "./reuse";
 import {App,Notice} from "obsidian";
 import {readState,writeState} from "./local-state";
 import {noteScope} from "./reading-state";
-import {parseRef,type Ref} from "./source";
-import {canImportDraft,type ArchiveService} from "./archive-service";
-import {matchDeclaration} from "./archive";
+import type {Ref} from "./source";
 import type {VaultIndex,IndexSnapshot} from "./vault-index";
 
-// Desktop only. Keep the opt-in cache and incoming drafts out of the synced vault.
+// Desktop only. Keep the opt-in cache out of the synced vault.
 type Files={
   stat(path:string):Promise<{size:number}>;
   mkdir(path:string,options:{recursive:true;mode:number}):Promise<unknown>;
@@ -39,28 +37,6 @@ export function editorSnapshot(snapshot:IndexSnapshot) {
   return {format:1,updated:Date.now(),failed:snapshot.failed.length,files};
 }
 
-export type Draft={ref:Ref;note:string};
-export function decodeDraft(raw:string):Draft {
-  const data=JSON.parse(raw) as {url?:unknown;note?:unknown}|null;
-  const ref=typeof data?.url==="string"&&parseRef(data.url);
-  const note=typeof data?.note==="string"&&data.note.trim();
-  if(!ref||!note||note.length>4096||/[\r\n\0]|<!--\s*co-/.test(note))throw Error("无效的 Vim 草稿");
-  return {ref,note};
-}
-
-export async function importDraft(service:ArchiveService,{ref,note}:Draft,active:()=>boolean) {
-  const plan=await service.prepare(ref);
-  const {exact,parents,group,declarations}=plan.analysis;
-  if(!canImportDraft(plan))
-    throw Error("归属不明确，请在 Obsidian 确认");
-  if(!active())throw Error("已停止联动");
-  // Recover an interrupted delivery without appending the same note twice.
-  const prior=declarations.length?matchDeclaration(plan.analysis,declarations[0]).existing:exact[0];
-  if(prior&&(prior.note===note||prior.detail.split("\n").includes(note)))return;
-  await service.save(plan,{ref,title:"",note,detail:"",lineNotes:new Map(),parentId:""},
-    {duplicate:exact[0]?.id,parent:parents[0]?.id,group});
-}
-
 export class EditorBridge {
   private folder="";
   private timer?:number;
@@ -69,8 +45,7 @@ export class EditorBridge {
   private key:string;
   private disabled=false;
   private lastFolder="";
-  constructor(app:App,private index:VaultIndex,private service:ArchiveService,
-    private review:(draft:Draft,done:()=>void)=>void){
+  constructor(app:App,private index:VaultIndex){
     this.key="vim:"+noteScope(app,"bridge");
   }
   private get fs(){return require("fs").promises;}
@@ -130,7 +105,7 @@ export class EditorBridge {
     if(id)writeState(window.localStorage,this.key+"-previous",id);
     writeState(window.localStorage,this.key,"");
     if(dir)for(const name of ["rust-upstream.json","index.json"])await this.fs.unlink(dir+"/"+name).catch((e:unknown)=>{if(!missing(e))throw e;});
-    new Notice("已停止 Vim 联动。未处理的草稿保留在 "+dir);
+    new Notice("已停止 Vim 联动。阅读轮次和旧草稿均保留。");
   }
   async jump(local:LocalGit,ref:Ref){
     const dir=this.folder;
@@ -205,45 +180,11 @@ export class EditorBridge {
     return list;
   }
 
-  private async complete(file:string,claimed:string){
-    // New clients include a stable delivery ID. Keep the original payload as a
-    // receipt so an editor can show the result even while Obsidian is closed.
-    const data=JSON.parse(await this.fs.readFile(claimed,"utf8")) as {id?:unknown}|null;
-    if(typeof data?.id==="string"&&data.id&&file.endsWith("/note-"+data.id+".json"))await this.fs.rename(claimed,file+".done");
-    else await this.fs.unlink(claimed);
-    this.dirty=true;
-  }
-
   private async tick(){
     const dir=this.folder;
     if(this.busy||!dir)return;
     this.busy=true;
     try{
-      const names=new Set(await this.fs.readdir(dir));
-      const requests=new Set(Array.from(names).filter(n=>/^note-[a-zA-Z0-9-]+\.json(?:\.working)?$/.test(n))
-        .map(n=>n.replace(/\.working$/,"")).sort());
-      for(const name of Array.from(requests).slice(0,8)){
-        if(dir!==this.folder)return;
-        const file=dir+"/"+name,claimed=file+".working";
-        // Recover a claim interrupted by shutdown. Never overwrite an existing review.
-        if(names.has(name+".done")||names.has(name+".review")||names.has(name+".working")){
-          if(names.has(name)){
-            const prior=await this.fs.readFile(file+(names.has(name+".done")?".done":names.has(name+".review")?".review":".working"),"utf8");
-            if(prior===await this.fs.readFile(file,"utf8"))await this.fs.unlink(file);
-            else await this.fs.rename(file,dir+"/note-"+crypto.randomUUID()+".json.review");
-          }
-          if(!names.has(name+".working"))continue;
-        }else await this.fs.rename(file,claimed);
-        try{
-          const draft=decodeDraft(await this.fs.readFile(claimed,"utf8"));
-          await importDraft(this.service,draft,()=>this.folder===dir);
-          await this.complete(file,claimed);
-        }catch(e){
-          if(this.folder!==dir)return;
-          await this.fs.rename(claimed,file+".review");
-          new Notice("Vim 草稿已保留，请运行「处理 Vim 草稿」。"+String(e),9000);
-        }
-      }
       if(!this.dirty||dir!==this.folder)return;
       this.dirty=false;
       const data=editorSnapshot(await this.index.refresh());
@@ -255,13 +196,9 @@ export class EditorBridge {
     }catch(e){this.stop();new Notice("本次 Vim 联动已停止："+String(e));}
     finally{this.busy=false;}
   }
-  async retry(){
-    if(!this.folder||this.busy){new Notice("请先启用 Vim 联动或稍后重试。");return;}
-    const dir=this.folder;
-    const name=(await this.fs.readdir(dir)).sort().find(n=>/^note-[a-zA-Z0-9-]+\.json\.review$/.test(n));
-    if(!name){new Notice("没有待确认的草稿。");return;}
-    const file=dir+"/"+name;
-    const draft=decodeDraft(await this.fs.readFile(file,"utf8"));
-    this.review(draft,()=>void this.complete(file.slice(0,-7),file).catch(e=>new Notice(String(e))));
+  readingId(){
+    const id=readState(window.localStorage,this.key)||readState(window.localStorage,this.key+"-previous");
+    if(!id||!/^[a-f0-9]{32}$/.test(id))throw Error("请先在本库启用一次本机 Vim 联动。");
+    return id;
   }
 }

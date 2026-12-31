@@ -3,7 +3,7 @@ local M = {}
 local api = vim.api
 local ns = api.nvim_create_namespace("CodeOutlineAnnotations")
 local mode, max_width
-local mappings = {}
+local mappings, buffers = {}, {}
 
 function M.stamp(path)
   local stat = vim.uv.fs_stat(path)
@@ -12,6 +12,7 @@ function M.stamp(path)
 end
 
 local states = {
+  reading = { "✎", "本轮批注", "DiagnosticHint" },
   done = { "✓", "已理解", "DiagnosticOk" },
   question = { "?", "有疑问", "DiagnosticWarn" },
   doing = { "◐", "分析中", "DiagnosticInfo" },
@@ -53,16 +54,17 @@ local function truncate(text, budget)
   return vim.fn.strcharpart(text, 0, lo, true) .. "…"
 end
 
-local function redraw()
-  local rows = vim.b.co_annotations
-  if not rows then return end
-  api.nvim_buf_clear_namespace(0, ns, 0, -1)
+local function redraw(line)
+  local state = buffers[api.nvim_get_current_buf()]
+  if not state then return end
+  local rows = line and {[line]=state.rows[line]} or state.rows
+  api.nvim_buf_clear_namespace(0, ns, line and line-1 or 0, line or -1)
   local style = vim.b.co_annotation_mode or mode
   if style == "off" or vim.bo.modified then return end
   local width = api.nvim_win_get_width(0) - vim.fn.getwininfo(api.nvim_get_current_win())[1].textoff
   local prefix = vim.bo.commentstring:match("^%s*(%S-)%s*%%s%s*$")
   if not prefix or prefix == "" then prefix = "//" end
-  for _, row in ipairs(rows) do
+  for _, row in pairs(rows) do
     local code = vim.fn.getline(row.line)
     local above = style == "above"
     local start = vim.fn.strdisplaywidth(above and code:match("^%s*") or code)
@@ -98,11 +100,36 @@ end
 
 function M.clear()
   api.nvim_buf_clear_namespace(0, ns, 0, -1)
-  vim.b.co_annotations = nil
+  buffers[api.nvim_get_current_buf()] = nil
 end
 
-function M.render(entries)
-  local by_line, rows = {}, {}
+local function combine(state, line, draft)
+  local formal = state.formal[line]
+  if draft and formal then
+    draft.count, draft.has_detail = draft.count + formal.count, formal.has_detail
+  end
+  state.rows[line] = draft or formal
+end
+
+function M.update(key, line)
+  local state = buffers[api.nvim_get_current_buf()]
+  -- Edits from the cross-file list may target another loaded buffer.
+  for buf, other in pairs(buffers) do
+    if other ~= state and other.link:match("^[^#]+") == key and api.nvim_buf_is_valid(buf) then
+      vim.b[buf].co_stamp = nil
+    end
+  end
+  if not state or state.link:match("^[^#]+") ~= key then
+    vim.cmd("silent CodeOutlineRefresh")
+    return
+  end
+  local draft = require("code_outline.reading").summary(state.link, state.time, line)[line]
+  combine(state, line, draft)
+  redraw(line)
+end
+
+function M.render(entries, link, time)
+  local by_line = {}
   local lines = api.nvim_buf_line_count(0)
   local function add(e, line, text, explicit)
     if not line or line < 1 or line > lines then return end
@@ -115,7 +142,6 @@ function M.render(entries)
     if not row then
       row = { line = line, count = 0 }
       by_line[line] = row
-      table.insert(rows, row)
     end
     row.count = row.count + 1
     row.has_detail = row.has_detail or has_detail
@@ -128,13 +154,17 @@ function M.render(entries)
     add(e, e.start, vim.trim(e.note) ~= "" and e.note or e.title, false)
     for line, text in pairs(e.lines) do add(e, tonumber(line), text, true) end
   end
-  table.sort(rows, function(a, b) return a.line < b.line end)
-  vim.b.co_annotations = rows
+  local state = {link=link, time=time, formal=by_line, rows={}}
+  buffers[api.nvim_get_current_buf()] = state
+  for n, row in pairs(by_line) do state.rows[n] = row end
+  for n, draft in pairs(require("code_outline.reading").summary(link, time)) do combine(state, n, draft) end
   redraw()
 end
 
 local function jump(direction)
-  local rows = vim.b.co_annotations or {}
+  local state = buffers[api.nvim_get_current_buf()]
+  local rows = state and vim.tbl_values(state.rows) or {}
+  table.sort(rows, function(a,b) return a.line < b.line end)
   if vim.bo.modified or #rows == 0 then
     vim.notify("当前文件暂无可定位的批注")
     return
@@ -161,6 +191,7 @@ function M.setup(opts)
   assert(type(max_width) == "number" and max_width >= 3, "Invalid Code Outline annotation width")
   highlights()
   local group = api.nvim_create_augroup("CodeOutlineAnnotations", { clear = true })
+  api.nvim_create_autocmd("BufWipeout", {group=group, callback=function(args) buffers[args.buf] = nil end})
   api.nvim_create_autocmd("ColorScheme", { group = group, callback = highlights })
   api.nvim_create_autocmd({ "WinResized", "BufWinEnter", "WinEnter" }, {
     group = group, callback = function()
@@ -186,7 +217,7 @@ function M.setup(opts)
   mappings = {}
   if (vim.b.code_outline_dir or vim.g.code_outline_dir or "") == "" or vim.g.code_outline_keys == 0 then return end
   local keys = vim.tbl_extend("force", {
-    preview = "<leader>cp", toggle = "<leader>ct", next = "]n", prev = "[n",
+    annotate = "<leader>cn", preview = "<leader>cp", toggle = "<leader>ct", next = "]n", prev = "[n",
   }, opts.annotation_keys or {})
   local function bind(key, m, rhs, desc)
     if key and vim.fn.maparg(key, m) == "" then
@@ -194,6 +225,8 @@ function M.setup(opts)
       table.insert(mappings, { key = key, mode = m, rhs = rhs })
     end
   end
+  bind(keys.annotate, "n", "<Cmd>CodeOutlineAnnotate<CR>", "记录本轮批注")
+  bind(keys.annotate, "x", ":CodeOutlineAnnotate<CR>", "批注选区")
   bind(keys.preview, "n", "<Cmd>CodeOutlinePreview!<CR>", "查看笔记详情")
   bind(keys.preview, "x", ":CodeOutlinePreview!<CR>", "查看选区笔记")
   bind(keys.toggle, "n", "<Cmd>CodeOutlineAnnotations<CR>", "显示或隐藏源码注释")

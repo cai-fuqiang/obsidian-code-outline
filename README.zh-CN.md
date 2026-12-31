@@ -1,4 +1,4 @@
-# Code Outline 1.17.3 中文指南
+# Code Outline 1.18.0 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -37,7 +37,7 @@ Code Outline 是 Obsidian 桌面版的源码阅读插件。把一个 GitHub 永�
 
 - 为建立跨笔记索引和检查引用，插件会列出库内的 Markdown 文件并读取笔记。复制命令只向系统剪贴板写入内容。
 - 配置本机 Git 映射后，插件使用 Node.js 文件系统接口核对仓库和工作树文件，使用 `execFile` 直接运行 `git` 来验证仓库并读取指定提交。请只映射可信仓库。
-- 启用 Vim / Neovim 联动后，插件在 `~/.cache/code-outline/` 下的专用目录读写索引、草稿、跳转请求和回执。索引包含笔记路径、源码位置和注释。详见[本机 Git 与双向跳转](#本机-git-与双向跳转)。
+- 启用 Vim / Neovim 联动后，插件在 `~/.cache/code-outline/` 下的专用目录读写索引、关联候选、跳转请求和回执。阅读原稿另存于 `~/.local/share/code-outline/reading/`。索引包含笔记路径、源码位置和注释。详见[本机 Git 与双向跳转](#本机-git-与双向跳转)。
 - 分享预览读取选中记录及固定版本源码，不自动加载笔记附件。保存的 HTML 为明文。可选 Pages 功能会通过 GitHub CLI 查询当前账号、仓库和 Pages 状态，确认后上传本页，并匿名读取公开网址核对部署。清单不存储 GitHub 令牌。
 - 插件采用 [MIT 许可证](LICENSE)。
 
@@ -742,7 +742,7 @@ https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/
 
 ## Vim 与 Neovim
 
-编辑器集成是可选功能。只想把当前行送到 Obsidian，使用「复制永久链接」即可。需要在编辑器里查看已有注释、离线排队记录时，再启用本机联动。脚本都在 `main` 分支。
+编辑器集成是可选功能。只想把当前行送到 Obsidian，使用「复制永久链接」即可。需要在编辑器里查看已有注释、离线批注时，再启用本机联动。脚本都在 `main` 分支。
 
 ### Neovim 与 LazyVim
 
@@ -768,7 +768,7 @@ return {
 
 - 普通模式下按 `<leader>gy` 复制当前行，Visual 模式下复制整个选区。也可以用 `:CodeOutlineCopy`，或 `:12,20CodeOutlineCopy upstream` 指定行号和远端。`:CodeOutlineOpen` 在浏览器打开相同位置。`opts.key = false` 可关闭默认复制快捷键。
 - 默认依次选择 GitHub 的 `origin`、`upstream` 或唯一的其他 GitHub 远端。要手动指定，优先级依次为命令参数、`vim.b.code_outline_remote`、`opts.remote`、`vim.g.code_outline_remote`。
-- 若上述规则无法在多个 GitHub 远端间做出选择，Neovim 的所有源码链接命令都会查询本机笔记索引，包括复制、打开、跳转、查询、归档、简注、预览和关联送审。优先匹配当前文件和提交，其次匹配同路径的历史记录，最后检查是否只有一个仓库出现在索引中。同级仍有多个仓库时，可运行 `:let b:code_outline_remote = 'github_upstream'`（替换成实际远端名），再执行 `:CodeOutlineRefresh`。手动设置适用于当前缓冲区的所有联动命令。quickfix 和 LSP 候选按各自的文件路径匹配，送审前会再次核对仓库和提交。
+- 若上述规则无法在多个 GitHub 远端间做出选择，Neovim 的所有源码链接命令都会查询本机笔记索引，包括复制、打开、跳转、查询、归档、批注、预览和关联送审。优先匹配当前文件和提交，其次匹配同路径的历史记录，最后检查是否只有一个仓库出现在索引中。同级仍有多个仓库时，可运行 `:let b:code_outline_remote = 'github_upstream'`（替换成实际远端名），再执行 `:CodeOutlineRefresh`。手动设置适用于当前缓冲区的所有联动命令。quickfix 和 LSP 候选按各自的文件路径匹配，送审前会再次核对仓库和提交。
 
 ### Neovim 中按固定上游版本读 Rust 依赖
 
@@ -785,7 +785,7 @@ rust-vmm/vmm-sys-util vmm-sys-util vmm-sys-util
 ```
 
 4. 点「验证版本」，核对完整提交后点「保存分析版本」。同一来源仓库与 crate 只能对应一处。切换分支不会改变保存的提交，重新固定只影响后续操作。设置按库写入本机联动目录的 `rust-upstream.json`，含仓库名、工作树路径、提交和 crate 规则。停用联动会清除这份配置快照。
-5. 在 Neovim 选中方法，用 `:CodeOutlineCopy` 复制、`:CodeOutlineOpen` 打开、`:CodeOutlineRecord` 预览归档，或用 `:CodeOutlineQuickNote` 加入简注队列。需要本次使用实际依赖时，在命令名后加 `!`，如 `:146,155CodeOutlineRecord! 核对当前实现`。
+5. 在 Neovim 选中方法，用 `:CodeOutlineCopy` 复制、`:CodeOutlineOpen` 打开、`:CodeOutlineRecord` 预览归档，或用 `:CodeOutlineAnnotate` 在本轮记录批注。需要本次使用实际依赖时，在命令名后加 `!`，如 `:146,155CodeOutlineRecord! 核对当前实现`。
 
 **怎样核对差异**　例如 `kvm-ioctls 0.12.1` 的 `VcpuFd::get_regs` 在 L146–155，上游 `4517e647` 中为 L233–242。命令会重新定位范围。实现或属性变化时可以查看差异并选择上游、当前依赖或取消。相同签名和相同路径的唯一匹配可以在本次会话中记住。签名变化、多个候选、需要将部分选区扩大为完整方法时须重新确认。无法定位时可选当前依赖，或取消后在上游工作树手动选择。选择上游仅表示阅读参考。在 Kata 的调用点用「关联定义」复用已归档的方法，注明实际依赖版本。
 
@@ -820,7 +820,7 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 
 ### 本机联动与草稿
 
-正式归档唯一、固定提交与已有节点匹配时，其他混排笔记里的同范围记录不会阻止简注追加。插件保留混排原文。多个合法归档、共享分析冲突、同行 Rust 方法无法区分或源码离线时，草稿保留待确认。
+**从 1.17.x 或更早版本升级**　先退出所有仍运行旧插件的 Obsidian 实例，旧实例仍可能自动处理旧队列。先更新 Obsidian 的三个安装文件并重载，再从 `main` 同步 `editors/` 与整个 `lua/code_outline/`，重启编辑器。旧简注命令及后台归档已移除。传统 Vim 释放 `<leader>cn`，仍可预览、跳转、送审关联或用 `:CodeOutlineRecord` 手动打开归档。已有笔记、简注字段和历史文件原样保留。
 
 1. 在目标笔记库运行「启用本机 Vim 联动并复制目录」。每个库分别配置，目录只给受信任的本机编辑器使用。
 2. 在 Neovim 插件的 `opts` 中增加 `local_dir = "/复制的完整目录"` 和 `vault = "笔记库名称"`。传统 Vim 在 `source` 前设置 `let g:code_outline_dir = '/复制的完整目录'` 和 `let g:code_outline_vault = '笔记库名称'`。
@@ -828,14 +828,41 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 
 | 默认空闲键位 | 命令 | 效果 |
 | --- | --- | --- |
-| `<leader>cn` | `:CodeOutlineQuickNote` | 输入简注，Enter 加入本机队列，Esc 取消 |
+| `<leader>cn` | `:CodeOutlineAnnotate` | 仅 Neovim。普通模式批注当前行，Visual 模式批注选区，Enter 保存，Esc 取消 |
 | `<leader>cp` | `:CodeOutlinePreview` | 浮窗查看分析、批注和其他版本候选 |
 | `<leader>co` | `:CodeOutlineJump` | 打开 Obsidian 中的对应分析 |
 | `<leader>cr` | `:CodeOutlineReferences` | 查看哪些笔记引用了它 |
 
 行号旁的 ✓ 表示已理解，? 表示有疑问，● 表示其他笔记，◇ 表示其他版本有同名函数。修改源码后标记会清除。要停用新增映射，可设 `local_keys = false` 或 `let g:code_outline_keys = 0`。
 
-联动目录 `~/.cache/code-outline/<随机目录>/` 中的索引和草稿是**明文**，包括标题、路径、简注、详情和行批注。Obsidian 关闭时仍可查上次快照或排队记录。运行时插件约每两秒检查队列，按需获取固定版本源码并尝试归档。在原位置执行 `:CodeOutlinePreview` 可见「已排队」「已归档」「待确认」。中断的 `.working` 会在重启后继续处理。归属不明、映射失效或写入冲突的 `.review` 通过「处理 Vim 草稿」确认。新版编辑器的 `.done` 是本机回执，重复投递同一草稿不会再次追加。停用联动会清除索引，保留草稿和回执。升级插件时请一起更新编辑器脚本。
+### 用 Neovim 读完一轮
+
+首次绑定后可关闭 Obsidian。用 `:CodeOutlineRead start 路径查找的两次校验` 开始。省略主题时用项目名和时间。直接按 `<leader>cn` 也行，第一次保存才创建轮次，空输入取消。同一行可以反复写，跨项目、跨提交仍按记录顺序排列。
+
+| 操作 | 用法 |
+| --- | --- |
+| 批注、疑问、重点 | 输入一句话，前缀 `? ` 或 `？ ` 表示疑问，`! ` 或 `！ ` 表示重点。也可执行 `:12,16CodeOutlineAnnotate ? 为什么要重试` |
+| 查看、改写、撤回 | `<leader>cp` 在选区任意行看本轮及正式注释。`Tab` 切换条目，`e` 改写含类型前缀的文字，`d` 撤回，`u` 恢复。正式注释只读 |
+| 跨文件回顾 | `:CodeOutlineRead list` 打开独立列表。`/` 搜索，`f` 当前文件，`?` 疑问，`!` 重点，`x` 已撤回，`a` 重置。Enter 定位，`q` 返回，支持 `e/d/u`。不改变 quickfix |
+| 暂停、续读 | `:CodeOutlineRead pause`、`:CodeOutlineRead resume`。重启后也可在首次批注时选择继续或新开。`:CodeOutlineRead last` 回到最后一条，`:CodeOutlineRead rounds` 切换轮次 |
+| 结束 | `:CodeOutlineRead finish` 冻结原稿，不唤起 Obsidian，不写笔记。已结束的轮次仍可查看 |
+| 存储故障 | 输入暂留在当前进程。修复权限或空间问题后，退出前用 `:CodeOutlineRead retry` 重试 |
+
+`✎` 表示本轮批注，区间只在首行绘制，同行用 `+N` 提示其他内容。版本变化时优先回看原提交只读快照。缓冲区、磁盘、提交不一致或无法确认远端时，文字和位置线索保存为「待定位」。确认源码恢复一致后，将光标放在目标起始行，在列表选中该项按 `r` 核对并关联。已结束的轮次可在收件箱粘贴永久链接人工核对。无法取回源码时仍可在列表读原文。
+
+同一轮同时只允许一个写入实例。其他实例可只读查看或另开一轮，异常退出后确认恢复占用。默认状态栏显示主题和条数，`reading_status = false` 可关闭。使用 `%!` 自定义状态栏或 lualine 时，将 `require("code_outline.reading").status` 加入组件列表。
+
+### 回到 Obsidian 整理
+
+1. 运行「整理 Neovim 批注」，点轮次标题。进行中、暂停的轮次只读。若忘了结束，先关闭对应 Neovim 写入会话，再在轮次列表点「结束阅读」并确认。
+2. 按阅读顺序回顾，或切到「按函数归组」。左侧搜索或筛选，用方向键移动、空格勾选。中栏核对固定提交源码、原稿和已有笔记。右栏选目标笔记、归属节点与写入方式，或暂留、忽略。整理稿和筛选进度仅保存在本机。
+3. 首次打开默认全不选。「选中无冲突项」作用于当前筛选结果。函数内的短句优先成为行批注，唯一完整定义可合建一个函数。同行多条可点「合并同一位置」，同一版本同一文件的多条可「合并所选」。已有行批注追加时保留原文；也可补入详情、简注或新建代码块。共享版本、多个目标或缺少源码的项目需单独核对。
+4. 点「预览差异」，检查列出的笔记和修改，再点「写入所选」。每篇独立核对和保存，外部改动会拦截该篇。改选、改写或重开后要重新预览。中断后重开，全文吻合只补回执，不一致时先「人工核对」，已写入的请忽略。撤销正式笔记不会触发重写。
+5. 可另点「预览阅读记录」和「新建阅读记录」。按原序输出未撤回的原稿、永久链接和可用的块双链到库根目录，包含未归档项。此操作不改来源笔记或收件箱状态。
+
+**找回旧草稿**　在轮次列表点「查看旧草稿」，核对文件与状态，勾选后点「导入本机收件箱」。待处理和 `.review` 可复制到「历史草稿」轮次。`.working` 可能已写入，须核对并手工勾选。`.done` 只供核对。相同投递合并，冲突单列，损坏文件显示路径。重复导入不会增加副本，旧文件始终保留。
+
+**数据位置**　`~/.cache/code-outline/<库标识>/` 存放明文索引等联动数据。原稿、进度与回执在 `~/.local/share/code-outline/reading/<库标识>/`，含源码路径与批注正文。请勿同步这两个目录。停用联动或清索引不会删除原稿。收件箱可复制目录，按轮导出本机 JSON，明确确认后清理已结束轮次。请另行备份导出文件。库迁移或改名时保留原联动标识和原稿目录。
 
 ### Neovim 虚拟注释与详情浮窗
 
@@ -853,7 +880,7 @@ fn do_open(path: &Path) -> Result<File> {    // ✓ 文件打开的核心入口 
 
 | 操作 | 效果 |
 | --- | --- |
-| `<leader>cp` 或 `:CodeOutlinePreview!` | 在当前行、函数内部或选区打开详情。浮窗按行批注、包含选区的节点和历史候选排列，保留草稿回执。去掉 `!` 可预览并保留源码焦点 |
+| `<leader>cp` 或 `:CodeOutlinePreview!` | 在当前行、函数内部或选区打开详情。浮窗先列本轮批注，再列正式行批注、包含选区的节点和历史候选。去掉 `!` 可预览并保留源码焦点 |
 | 浮窗内 `j` / `k`、`Tab` / `Shift-Tab` | 按屏幕行滚动、切换到下一条或上一条笔记 |
 | 浮窗内 `o`、`q` / `Esc` | 打开光标所在笔记的 Obsidian 文件、关闭浮窗。多库环境请设置 `vault` |
 | `]n` / `[n` 或 `:CodeOutlineNext` / `:CodeOutlinePrev` | 在当前文件有批注或简述的位置间循环跳转 |
@@ -866,7 +893,7 @@ fn do_open(path: &Path) -> Result<File> {    // ✓ 文件打开的核心入口 
 annotations = "eol",  -- eol、above 或 off
 annotation_width = 52, -- 正文最多占用的屏幕列数
 annotation_keys = {
-  preview = "<leader>cp", toggle = "<leader>ct",
+  annotate = "<leader>cn", preview = "<leader>cp", toggle = "<leader>ct",
   next = "]n", prev = "[n",
 },
 ```
@@ -910,6 +937,7 @@ annotation_keys = {
 | --- | --- | --- |
 | 永久链接、层级、样式、简注、详情、行批注、分析状态、调用与字段关系 | 来源 Markdown 笔记 | 随笔记同步 |
 | 调用树展开、结构图布局 | 当前窗口 | 关闭后清空 |
+| 阅读轮次、原稿、整理进度与归档回执 | 本机独立数据目录 | 不随库同步 |
 | 候选与分项回执 | 本机联动目录 | 不同步，明确保存的关系写入来源笔记 |
 | 引用顺序、引言、每次引用的注解和对象记录 | 总结 Markdown 笔记 | 同步时需同时保留来源笔记，才能解析引用 |
 | 白板卡片和连线 | 独立 `.canvas` 文件 | 随该文件同步 |
@@ -967,7 +995,7 @@ python3 -B tests/permalink_test.py
 
 | 场景 | 命令 |
 | --- | --- |
-| Vim 与 Neovim | `python3 -B tests/vim_archive_test.py`、`nvim --headless -u NONE -i NONE -l tests/nvim_permalinks.lua` |
+| Vim 与 Neovim | `python3 -B tests/vim_archive_test.py`、`nvim --headless -u NONE -i NONE -l tests/nvim_permalinks.lua`、`nvim --headless -u NONE -i NONE -n -l tests/nvim_reading.lua` |
 | 示例调用链、选行、批注和撤销 | `node tests/vfs.cjs < /path/to/linux/fs/namei.c`，需使用示例中 `adc21867` 对应提交的文件 |
 | 长片段与全库索引性能 | `node tests/performance.cjs`、`node tests/vault-performance.cjs` |
 | 本地内核归档与字段访问 | `node tests/kernel-archive.cjs /path/to/linux`、`node tests/kernel-access.cjs /path/to/linux` |

@@ -51,14 +51,25 @@ export function enclosing(lines:string[],ref:Ref,parsed?:ReturnType<typeof scanC
 }
 
 export type ArchiveChoice={parent?:string;duplicate?:string;group?:string;alias?:string;member?:string;bind?:{text:string;id:string};manual?:Declaration;inbox?:boolean};
-export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:ReadonlySet<string>,ownerId?:string) {
-  if(lines && ref.end>lines.length)throw Error("选区超出文件行数。");
+// Batch review may inspect hundreds of ranges in the same pinned source.
+export function archiveSource(lines:string[],ref:Ref){
+  return {scan:supportsStructure(ref.path)?scanSource(lines,ref.path):undefined,rust:rustSymbols(lines,ref)};
+}
+
+export function archiveTree(text:string,manual?:ReadonlySet<string>){
   for(const lines of blockIdLines(text).values()){
     if(lines.length>1)throw Error("归档笔记包含重复块 ID，请先修复。");
   }
   const tree=new OutlineTree(text,manual);
   if(tree.markers.some(m=>!m.supported)||tree.nodes.some(n=>n.entry.unsafeMetadata)||tree.nodes.length!==tree.byId.size)
     throw Error("目标含受保护格式、重复 ID 或异常元数据。");
+  return tree;
+}
+
+export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:ReadonlySet<string>,ownerId?:string,
+  parsed?:{tree?:OutlineTree;source?:ReturnType<typeof archiveSource>}) {
+  if(lines && ref.end>lines.length)throw Error("选区超出文件行数。");
+  const tree=parsed?.tree??archiveTree(text,manual);
   const roots=tree.nodes.filter(n=>!n.parent).map(n=>n.entry);
   // Removing the last outline leaves just the generated source heading.
   const content=text.trimEnd();
@@ -66,11 +77,12 @@ export function inspectArchive(text:string,ref:Ref,lines?:string[],manual?:Reado
     !roots.length)
     throw Error("目标已被其他源码或笔记占用，请更换归档目录。");
   if(!ownerId)verifyIdentity(roots,ref);
-  const scan=lines&&/\.(c|h)$/i.test(ref.path)?scanC(lines):undefined;
-  const rust=lines?rustSymbols(lines,ref):[];
+  const source=parsed?.source??(lines&&archiveSource(lines,ref));
+  const scan=/\.(c|h)$/i.test(ref.path)?source?.scan:undefined;
+  const rust=source?.rust??[];
   const rustMethods=methodEvidence(rust);
   const rustFunctions=rust.filter(s=>s.kind==="function"&&contains(s.ref,ref));
-  const fn=lines && enclosing(lines,ref,scan,rust);
+  const fn=lines && enclosing(lines,ref,source?.scan,rust);
   const result:DeclarationScan=lines&&scan&&!fn?scanDeclarations(lines,ref,scan):{declarations:[]};
   // Previously confirmed manual declarations remain discoverable even when
   // the source is offline. A stored interval alone never proves uniqueness.

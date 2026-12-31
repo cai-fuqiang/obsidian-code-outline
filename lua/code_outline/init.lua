@@ -117,7 +117,7 @@ function M.permalink(first, last, remote, action)
   local url, data, raw
   if cargo then
     if remote then fail("Cargo 缓存不支持指定远端，请使用固定分析版本或 !。") end
-    if action ~= "choose" and action ~= "current" then fail("请使用显式的复制、打开或归档命令。") end
+    if action ~= "choose" and action ~= "current" and action ~= "lookup" then fail("请使用显式的复制、打开或归档命令。") end
     local fd = assert(io.open(real, "rb"))
     raw = fd:read("*a")
     fd:close()
@@ -138,7 +138,13 @@ function M.permalink(first, last, remote, action)
   if buffer ~= data:gsub("\n$", "") or vim.bo.endofline ~= (data:sub(-1) == "\n") then
     fail(cargo and "缓冲区与 Cargo 缓存不一致。" or "当前文件与 HEAD 不一致，无法保证行号准确。")
   end
-  if cargo then return require("code_outline.rust_upstream").resolve(real,raw,first,last,action=="current") end
+  if cargo then
+    local key = require("code_outline.reading_source").cargo_key(real, raw)
+    if action == "lookup" then return key end
+    local chosen, origin = require("code_outline.rust_upstream").resolve(real,raw,first,last,action=="current")
+    origin.cargoKey = key
+    return chosen, origin
+  end
   return line_link(url, first, last)
 end
 
@@ -243,27 +249,6 @@ function M.open_note(path)
   if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
 end
 
-function M.quick(dir, link)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "cursor", row = 1, col = 0, width = math.min(64, vim.o.columns - 4), height = 1,
-    border = "rounded", title = " 简注 · Enter 保存 · Esc 取消 ", style = "minimal",
-  })
-  local function close()
-    vim.cmd.stopinsert()
-    vim.api.nvim_win_close(win, true)
-  end
-  vim.keymap.set({ "n", "i" }, "<Esc>", close, {buffer = buf})
-  vim.keymap.set({ "n", "i" }, "<CR>", function()
-    local note = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), " ")
-    local ok, result = pcall(vim.fn.CodeOutlineEnqueue, dir, link, note)
-    if not ok then vim.notify(tostring(result), vim.log.levels.WARN)
-    elseif result == 1 then close() end
-  end, {buffer = buf})
-  vim.cmd.startinsert()
-end
-
 function M.setup(opts)
   options = opts or {}
   if options.local_dir then vim.g.code_outline_dir = options.local_dir end
@@ -286,6 +271,7 @@ function M.setup(opts)
     })
   end
   require("code_outline.annotations").setup(options)
+  require("code_outline.reading").setup(options)
   if mapped_key then
     for _, mode in ipairs({ "n", "x" }) do pcall(vim.keymap.del, mode, mapped_key) end
   end

@@ -12,7 +12,11 @@ vim.fn.confirm=function(text,options)
   if during then during() end
   return answer
 end
-vim.g.code_outline_dir=vim.env.CARGO_HOME
+vim.env.HOME=vim.env.CARGO_HOME
+vim.g.code_outline_dir=vim.env.CARGO_HOME.."/"..string.rep("a",32)
+vim.fn.mkdir(vim.g.code_outline_dir,"p")
+local config=vim.g.code_outline_dir.."/rust-upstream.json"
+vim.fn.rename(vim.env.CARGO_HOME.."/rust-upstream.json",config)
 vim.cmd.source("editors/code-outline.vim")
 local file=vim.env.CARGO_HOME.."/registry/src/mirror/test-api-1.0.0/src/lib.rs"
 vim.cmd.edit(vim.fn.fnameescape(file))
@@ -40,14 +44,23 @@ assert(question:find("实现或属性变化") and buttons:find("记住上游"))
 vim.cmd("2,6CodeOutlineRecord checked")
 assert(opened:find(copied,1,true) and opened:find("upstream=1") and opened:find("dependency=test%-api@1.0.0"))
 eq(calls,1)
-vim.cmd("2,6CodeOutlineQuickNote test-note")
-local function drafts() return vim.fn.glob(vim.env.CARGO_HOME.."/note-*.json",false,true) end
-eq(#drafts(),1)
-local draft=vim.json.decode(vim.fn.readfile(drafts()[1])[1])
-eq(draft.url,copied);eq(draft.note,"test-note")
+assert(vim.fn.exists(":CodeOutlineQuickNote")==0)
+vim.cmd("2,6CodeOutlineAnnotate test-note")
+local store=require("code_outline.reading_store")
+local function items()
+  local root=store.root()
+  return store.open(root,store.rounds(root)[1]).items
+end
+local function marks()
+  return vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().CodeOutlineAnnotations, 0, -1, {})
+end
+eq(items()[1].url,copied)
+eq(items()[1].text,"test-note")
+eq(marks()[1][2],1)
 answer=3
-vim.cmd("3CodeOutlineQuickNote cancel")
-eq(#drafts(),1)
+vim.cmd("3CodeOutlineAnnotate cancel")
+eq(#items(),1)
+eq(copied,target.."#L4-L8")
 assert(question:find("选区无法逐行对应"))
 local prior=opened
 vim.cmd("7CodeOutlineRecord")
@@ -71,16 +84,18 @@ answer=2
 vim.cmd("12CodeOutlineCopy")
 eq(copied,target.."#L11")
 assert(question:find("多个方法"))
-local config=vim.env.CARGO_HOME.."/rust-upstream.json"
+
 answer=1
 during=function() vim.fn.delete(config) end
 vim.cmd("7CodeOutlineCopy")
 eq(copied,target.."#L11");assert(notice:find("已变化"))
 during=nil
+vim.cmd("doautocmd CursorHold")
+eq(#marks(),0)
 vim.cmd("7CodeOutlineCopy")
 eq(copied,original.."#L7")
 vim.api.nvim_buf_set_lines(0,0,1,false,{"edited"})
 vim.cmd("5CodeOutlineCopy")
 eq(copied,original.."#L7")
 assert(notice:find("修改"))
-print("Cargo copy, record, draft and cancellation checks passed")
+print("Cargo copy, record, annotation and cancellation checks passed")

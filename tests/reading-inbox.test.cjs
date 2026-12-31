@@ -1,0 +1,196 @@
+const {test}=require("node:test"),assert=require("node:assert/strict");
+const {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync}=require("node:fs");
+const {tmpdir}=require("node:os");
+const {setup,wait,byText}=require("./reference-fixture.cjs");
+const {api,warnings}=require("./host.cjs");
+
+const hex=n=>n.toString(16).padStart(32,"0");
+const url=n=>"co-git://test/kernel/blob/"+"a".repeat(40)+"/code.c#L"+n;
+const source=["int f(void) {"," int x = 0;"," x++;"," return x;","}"];
+const input=(el,value,event="input")=>{el.value=value;el.dispatchEvent(new window.Event(event,{bubbles:true}));};
+async function until(ready){
+  const end=Date.now()+4000;
+  while(!ready()){
+    if(Date.now()>end)assert.fail("Timed out waiting for "+ready+" · "+warnings.at(-1)+" · "+document.body.textContent.slice(-500));
+    await wait(10);
+  }
+}
+function fixture(t,status="finished"){
+  const {p,docs}=setup(t);
+  const dir=mkdtempSync(tmpdir()+"/reading-inbox-");
+  const files=new api.ReadingFiles(hex(42),dir),id=hex(77),folder=files.path(id);
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  p.store.get=async()=>source;
+  const json=(path,data)=>writeFileSync(path,JSON.stringify(data));
+  mkdirSync(folder+"/items",{recursive:true});
+  json(folder+"/round.json",{id,format:1,title:"一轮",status,createdAt:1,updatedAt:2});
+  [2,3,2,4].forEach((n,i)=>{
+    const key=hex(i+1);
+    json(folder+"/items/"+key+".json",{id:key,roundId:id,seq:i+1,createdAt:1,updatedAt:2,kind:i?"note":"question",
+      revision:1,start:n,end:n,url:i===3?undefined:url(n),reason:i===3?"工作树变化":undefined,file:"/tmp/code.c",withdrawn:false,
+      text:["为什么是 0","加一","初始化","返回"][i]});
+  });
+  const original=new Map(docs);
+  const open=()=>{
+    const session=new api.ReadingSession(p.app,p.store,p.archives,files,()=>{});
+    const modal=new api.ReadingInbox(p.app,session);
+    modal.open();
+    const root=modal.contentEl,find=text=>byText(root,text);
+    const click=text=>{const b=find(text);assert.ok(b&&!b.disabled,text+" should be enabled");b.click();};
+    const query=selector=>root.querySelector(selector);
+    const show=async()=>{
+      await until(()=>find("一轮"));click("一轮");
+      await until(()=>query(".co-round-source")&&!query(".co-round-foot").textContent.includes("核对中"));
+    };
+    return {root,find,click,query,show,close:()=>modal.close(),flush:()=>modal.view.flush()};
+  };
+  return {open,files,folder,id,json,original,docs};
+}
+
+test("real inbox previews a merge, persists review edits across reopen, never restores authority, then writes only chosen IDs",async t=>{
+  const {open,files,id,docs,original}=fixture(t);
+  const page=open();
+  await page.show();
+  assert.equal(page.query("input:checked"),null);
+  assert.ok(page.find("写入所选").disabled);
+  page.click("按函数归组");
+  assert.match(page.query(".co-round-group").textContent,/test\/kernel.*code.c.*f\(\)/);
+  page.click("选中无冲突项");
+  assert.deepEqual([...page.root.querySelectorAll("input:checked")].map(e=>e.ariaLabel),["选择第 2 条"]);
+  page.click("取消全选");
+  page.click("合并同一位置");
+  await until(()=>page.find("拆开合并")&&page.query(".co-round-source"));
+  input(page.query("textarea"),"归零后再累加");
+  page.click("预览差异");
+  await until(()=>!page.find("写入所选").disabled);
+  assert.match(page.query(".co-round-preview").textContent,/归零后再累加/);
+  assert.deepEqual(docs,original);
+  page.close();
+  const next=open();
+  await next.show();
+  assert.equal(next.query("textarea").value,"归零后再累加");
+  assert.ok(next.find("写入所选").disabled);
+  assert.deepEqual(docs,original);
+  next.click("预览差异");
+  await until(()=>!next.find("写入所选").disabled);
+  next.query("input:checked").click();
+  assert.ok(next.find("写入所选").disabled);
+  next.query('[aria-label="选择第 1 条"]').click();
+  next.click("预览差异");
+  await until(()=>!next.find("写入所选").disabled);
+  next.click("写入所选");
+  await until(()=>next.query(".co-round-right")?.textContent.includes("已写入"));
+  const data=await files.load(id);
+  assert.deepEqual(Object.keys(data.receipts),[hex(1),hex(3)]);
+  assert.equal(data.receipts[hex(1)].blockId,data.receipts[hex(3)].blockId);
+  const text=docs.get(data.receipts[hex(1)].path);
+  assert.match(text,/归零后再累加/);
+  assert.doesNotMatch(text,/加一/);
+  assert.equal(data.items[0].text,"为什么是 0");
+  next.close();
+});
+
+test("read-only rounds, manual location review and an independent reading record",async t=>{
+  const {open,docs,original}=fixture(t,"paused");
+  const page=open();
+  await page.show();
+  assert.equal(page.find("预览差异"),undefined);
+  assert.equal(page.query("textarea"),null);
+  page.click("全部轮次");
+  await until(()=>page.find("结束阅读"));
+  page.click("结束阅读");
+  page.click("确认结束");
+  await until(()=>page.root.textContent.includes("已结束"));
+  await page.show();
+  page.root.querySelectorAll(".co-round-link")[3].click();
+  input(page.query('[aria-label="源码永久链接"]'),url(4));
+  page.click("核对源码");
+  await until(()=>page.query(".co-round-source")&&page.find("忽略"));
+  page.click("暂留");page.click("恢复待整理");page.click("忽略");
+  await page.flush();
+  assert.deepEqual(docs,original);
+  page.click("预览阅读记录");
+  await until(()=>page.find("新建阅读记录"));
+  assert.match(page.query(".co-round-preview").textContent,/为什么是 0.*\n.*加一.*\n.*初始化.*\n.*返回/);
+  assert.deepEqual(docs,original);
+  page.click("新建阅读记录");
+  await until(()=>docs.size===original.size+1);
+  for(const [path,text] of original)assert.equal(docs.get(path),text);
+  page.close();
+});
+
+test("old drafts are only read on demand, done rows cannot be imported, working rows require manual review",async t=>{
+  const {open,files,docs,original,json}=fixture(t);
+  mkdirSync(files.cache,{recursive:true});
+  const file=files.cache+"/note-1.json.working";
+  json(file,{id:"1",url:url(3),note:"旧稿"});
+  json(files.cache+"/note-2.json.done",{id:"2",url:url(2),note:"完成"});
+  const before=readFileSync(file,"utf8"),page=open();
+  await until(()=>page.find("查看旧草稿"));
+  assert.doesNotMatch(page.root.textContent,/需核对/);
+  page.click("查看旧草稿");
+  await until(()=>page.find("导入本机收件箱"));
+  assert.ok(page.find("导入本机收件箱").disabled);
+  assert.equal(page.root.querySelectorAll("input:disabled").length,1);
+  page.query("input:enabled").click();page.click("导入本机收件箱");
+  await until(()=>page.find("历史草稿"));
+  page.click("历史草稿");
+  await until(()=>page.find("已核对旧稿与笔记")&&page.find("选中无冲突项").disabled);
+  assert.ok(page.query("input[type=checkbox]").disabled);
+  assert.equal(readFileSync(file,"utf8"),before);
+  assert.deepEqual(docs,original);
+  page.close();
+});
+
+test("keyboard review persists filters, interrupted writes wait for manual review, no action edits Markdown before confirmation",async t=>{
+  const {open,json,folder,docs,original}=fixture(t);
+  json(folder+"/writing.json",[{path:"Code/Changed.md",digest:"unknown",receipts:{
+    [hex(2)]:{path:"Code/Changed.md",revision:1,writtenAt:42,blockId:"co-changed"}
+  }}]);
+  const page=open();
+  await page.show();
+  const key=(el,key)=>el.dispatchEvent(new window.KeyboardEvent("keydown",{key,bubbles:true}));
+  key(page.query('[aria-current="true"]'),"ArrowDown");
+  assert.match(page.query(".co-round-right").textContent,/写入中断/);
+  assert.ok(page.query('[aria-label="选择第 2 条"]').disabled);
+  page.click("人工核对");page.click("已核对原文");
+  await until(()=>page.query('[aria-label="选择第 2 条"]:enabled')&&page.query(".co-round-source"));
+  assert.equal(page.query("input:checked"),null);
+  key(page.query('[aria-current="true"]')," ");
+  assert.ok(page.query('[aria-label="选择第 2 条"]').checked);
+  input(page.query('[aria-label="筛选批注"]'),"疑问","change");
+  input(page.query("input[type=search]"),"为什么");
+  await page.flush();
+  page.close();
+  const next=open();
+  await next.show();
+  assert.equal(next.query("input[type=search]").value,"为什么");
+  assert.equal(next.query('[aria-label="筛选批注"]').value,"疑问");
+  assert.equal(next.root.querySelectorAll(".co-round-link").length,1);
+  assert.deepEqual(docs,original);
+  next.close();
+});
+
+test("diff shows original and changed Markdown, and editing a target or mode invalidates approval",async t=>{
+  const {open,docs}=fixture(t);
+  const file="Code/kernel/code.c.md",before="- [f()]("+url("1-L5")+") 旧注释 <!-- co-type function --> ^co-original";
+  docs.set(file,before);docs.set("Other.md",before);
+  const page=open();
+  await page.show();
+  page.root.querySelectorAll(".co-round-link")[1].click();
+  input(page.query('[aria-label="目标笔记"]'),file,"change");
+  await until(()=>page.query('[aria-label="写入方式"]'));
+  input(page.query('[aria-label="写入方式"]'),"note","change");
+  page.query('[aria-label="选择第 2 条"]').click();
+  page.click("预览差异");
+  await until(()=>!page.find("写入所选").disabled);
+  assert.match(page.query(".co-round-remove").textContent,/旧注释/);
+  assert.match(page.query(".co-round-add").textContent,/旧注释 · 加一/);
+  page.click("返回整理");
+  input(page.query('[aria-label="目标笔记"]'),"Other.md","change");
+  await until(()=>page.query('[aria-label="写入方式"]'));
+  assert.ok(page.find("写入所选").disabled);
+  assert.equal(docs.get(file),before);assert.equal(docs.get("Other.md"),before);
+  await page.flush();
+  page.close();
+});

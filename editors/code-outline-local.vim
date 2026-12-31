@@ -78,6 +78,9 @@ function! CodeOutlineIndexedRepo(repos,path,sha) abort
 endfunction
 
 function! s:Current(link) abort
+  if has('nvim-0.10') && (a:link =~# '^cargo:' || !filereadable(s:Dir().'/index.json'))
+    return [[],[],0,0]
+  endif
   call s:LoadIndex()
   let l:normalized = substitute(a:link,'^co-git://','https://github.com/local:','')
   let l:m = matchlist(l:normalized, '^https://github.com/\([^/]\+/[^/]\+\)/blob/\([a-f0-9]\{40}\)/\(.*\)#L')
@@ -86,7 +89,7 @@ function! s:Current(link) abort
   let l:rows = get(s:index.files,l:key,[])
   let l:now = filter(copy(l:rows),'v:val.sha ==# l:m[2]')
   let l:old = filter(copy(l:rows),'v:val.sha !=# l:m[2] && v:val.kind ==# "function"')
-  return [l:now,l:old]
+  return [l:now,l:old,get(s:index,'updated',0),get(s:index,'failed',0)]
 endfunction
 
 " Historical ranges must never be used as coordinates in the current buffer.
@@ -126,11 +129,15 @@ function! s:Refresh(force) abort
   endif
   let l:file = s:Dir().'/index.json'
   let l:stamp = [s:IndexStamp(l:file),b:changedtick,expand("%:p"),get(b:,'code_outline_remote',get(g:,'code_outline_remote',''))]
+  if has('nvim-0.10')
+    call add(l:stamp,luaeval('require("code_outline.reading").stamp()'))
+  endif
   if !a:force && get(b:,'co_stamp',[]) ==# l:stamp | return | endif
   call s:Clear()
   try
     if a:force==1 | let s:stamp='' | endif
-    let [l:now,l:old]=s:Current(s:Link(1,1,'lookup'))
+    let l:link=s:Link(1,1,'lookup')
+    let [l:now,l:old,l:time,l:failed]=s:Current(l:link)
     let l:marks={}
     let l:symbols=s:Symbols(l:old)
     for l:line in values(l:symbols)
@@ -146,33 +153,33 @@ function! s:Refresh(force) abort
       call sign_place(0,'CodeOutline',['','CoHistory','CoNote','CoDone','CoQuestion'][l:rank],bufnr(),{'lnum':str2nr(l:line),'priority':6})
     endfor
     if has('nvim-0.10')
-      call luaeval('require("code_outline.annotations").render(_A)',l:now)
+      call luaeval('require("code_outline.annotations").render(_A[1],_A[2],_A[3])',[l:now,l:link,l:time])
     endif
     let b:co_stamp=l:stamp
   catch
+    " Recheck only after the file, Git refs, mapping or index changes.
+    if has('nvim-0.10') | let b:co_stamp=l:stamp | endif
     if a:force==1 | echohl WarningMsg | echom v:exception | echohl None | endif
   endtry
 endfunction
 
 function! CodeOutlineLocalPreview(first,last,...) abort
   let l:link=s:Link(a:first,a:last,'lookup')
-  let [l:now,l:old]=s:Current(l:link)
+  let [l:now,l:old,l:time,l:failed]=s:Current(l:link)
   call filter(l:now,'v:val.start<=a:first && v:val.end>=a:last')
   call sort(l:now,{a,b->(a.end-a.start)-(b.end-b.start)})
   let l:symbols=s:Symbols(l:old)
   let l:names=map(filter(copy(l:now),'v:val.kind==#"function"'),'v:val.title')
   call filter(l:old,'index(l:names,v:val.title)>=0 || get(l:symbols,v:val.title,0)==a:first')
-  let l:updated=strftime('%m-%d %H:%M',s:index.updated/1000)
-  let l:queue=CodeOutlineDeliveries(s:Dir(),l:link,a:first,a:last)
+  let l:updated=l:time ? strftime('%m-%d %H:%M',l:time/1000) : '本机'
   if has('nvim-0.10')
     call luaeval('require("code_outline.preview").open(_A)',{
-          \ 'now':l:now,'old':l:old,'first':a:first,'last':a:last,'queue':l:queue,
-          \ 'updated':l:updated,'failed':s:index.failed,'focus':get(a:000,0,0)})
+          \ 'now':l:now,'old':l:old,'first':a:first,'last':a:last,
+          \ 'updated':l:updated,'link':l:link,'indexTime':l:time,'failed':l:failed,'focus':get(a:000,0,0)})
     return
   endif
   let l:out=['Code Outline · '.l:updated]
   if s:index.failed | call add(l:out,'部分笔记读取失败') | endif
-  call extend(l:out,l:queue)
   for l:e in l:now
     let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问','draft':'待整理','supplement':'待补充','verify':'待验证','organized':'已整理'},l:e.status,'笔记')
     call add(l:out,printf('%s  %s  L%d–%d',l:status,l:e.title,l:e.start,l:e.end))
@@ -185,7 +192,7 @@ function! CodeOutlineLocalPreview(first,last,...) abort
   for l:e in l:old
     call add(l:out,'◇ 历史版本 · '.l:e.title.' · '.strpart(l:e.sha,0,8).'  '.l:e.note)
   endfor
-  if empty(l:queue) && empty(l:now) && empty(l:old) | call add(l:out,'该位置暂无记录') | endif
+  if empty(l:now) && empty(l:old) | call add(l:out,'该位置暂无记录') | endif
   if exists('*popup_atcursor')
     if exists('s:preview_win') && index(popup_list(),s:preview_win)>=0
       call popup_close(s:preview_win)
@@ -196,57 +203,6 @@ function! CodeOutlineLocalPreview(first,last,...) abort
   endif
 endfunction
 
-function! CodeOutlineEnqueue(dir,link,note) abort
-  if empty(trim(a:note)) | return 0 | endif
-  if strchars(a:note)>2048 || a:note =~# '[\r\n]\|<!--\s*co-'
-    throw 'Code Outline: 简注限 2048 字，不能包含换行或插件标记'
-  endif
-  if empty(a:dir) || !filereadable(a:dir.'/index.json') | throw 'Code Outline: 请先启用本机 Vim 联动' | endif
-  let l:id=printf('%d-%d-%d',localtime(),getpid(),rand())
-  let l:base=a:dir.'/note-'.l:id
-  if writefile([json_encode({'id':l:id,'url':a:link,'note':a:note})],l:base.'.tmp') || rename(l:base.'.tmp',l:base.'.json')
-    throw 'Code Outline: 无法保存本机草稿'
-  endif
-  echom 'Code Outline: 已排队，等待 Obsidian 归档'
-  return 1
-endfunction
-
-function! s:Input(id,key) abort
-  if a:key=="\<Esc>" || a:key=="\<C-C>" | call popup_close(a:id) | return 1 | endif
-  if a:key=="\<CR>"
-    try
-      if CodeOutlineEnqueue(s:input.dir,s:input.link,s:input.text) | call popup_close(a:id) | endif
-    catch
-      echoerr v:exception
-    endtry
-    return 1
-  endif
-  if a:key=="\<BS>" || a:key=="\<C-H>"
-    let s:input.text=strcharpart(s:input.text,0,max([0,strchars(s:input.text)-1]))
-  elseif a:key =~# '^[[:print:]]$'
-    let s:input.text.=a:key
-  endif
-  call popup_settext(a:id,s:input.text.'▏')
-  return 1
-endfunction
-
-function! s:Quick(first,last,note,current) abort
-  let l:link=s:Link(a:first,a:last,a:current?'current':'choose')
-  if empty(l:link) | return | endif
-  let l:dir=s:Dir()
-  if !empty(a:note)
-    call CodeOutlineEnqueue(l:dir,l:link,a:note)
-  elseif has('nvim')
-    call luaeval('require("code_outline").quick(_A[1],_A[2])',[l:dir,l:link])
-  elseif exists('*popup_create')
-    let s:input={'dir':l:dir,'link':l:link,'text':''}
-    call popup_create('▏',{'title':' 简注 · Enter 保存 · Esc 取消 ','border':[],'minwidth':40,'maxwidth':72,'filter':function('s:Input'),'mapping':0})
-  else
-    call CodeOutlineEnqueue(l:dir,l:link,input('简注：'))
-  endif
-endfunction
-
-command! -range -bang -nargs=* CodeOutlineQuickNote call <SID>Quick(<line1>,<line2>,<q-args>,<bang>0)
 command! CodeOutlineRefresh call <SID>Refresh(1)
 augroup CodeOutlineLocal
   autocmd!
@@ -255,7 +211,7 @@ augroup CodeOutlineLocal
   autocmd CursorHold * if !empty(<SID>Dir()) | call <SID>Refresh(0) | endif
   autocmd TextChanged,TextChangedI * if exists('b:co_stamp') | call <SID>Clear() | endif
 augroup END
-for [s:key,s:command] in items({'cn':'QuickNote','co':'Jump','cp':'Preview','cr':'References'})
+for [s:key,s:command] in items({'co':'Jump','cp':'Preview','cr':'References'})
   if has('nvim-0.10') && s:command ==# 'Preview' | continue | endif
   for s:mode in ['n','x']
     if !empty(s:Dir()) && get(g:,'code_outline_keys',1) && empty(maparg('<leader>'.s:key,s:mode))
@@ -263,23 +219,6 @@ for [s:key,s:command] in items({'cn':'QuickNote','co':'Jump','cp':'Preview','cr'
     endif
   endfor
 endfor
-
-function! CodeOutlineDeliveries(dir,link,first,last) abort
-  let l:out=[]
-  let l:prefix=split(a:link,'#')[0]
-  for l:name in reverse(sort(readdir(a:dir, 'v:val =~# "^note-.*\\.json\\%(\\.working\\|\\.done\\|\\.review\\)\\?$"')))
-    try
-      let l:data=json_decode(join(readfile(a:dir.'/'.l:name),"\n"))
-      let l:range=matchlist(l:data.url,'^\(.*\)#L\(\d\+\)\%(-L\(\d\+\)\)\?$')
-      if empty(l:range) || l:range[1]!=#l:prefix || str2nr(l:range[2])>a:last || str2nr(empty(l:range[3])?l:range[2]:l:range[3])<a:first | continue | endif
-      let l:state=l:name =~# '\.done$'?'已归档':l:name =~# '\.review$'?'待确认 · 处理 Vim 草稿':'已排队'
-      call add(l:out,l:state.'  L'.l:range[2].'  '.l:data.note)
-    catch
-      " A claim or receipt can be renamed between listing and reading.
-    endtry
-  endfor
-  return l:out
-endfunction
 
 " Only a named, opt-in session consumes requests. No Ex commands come from the queue.
 function! s:OpenSource(req) abort

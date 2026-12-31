@@ -26,7 +26,7 @@
 | 复制或移动当前源码子树到其他笔记、恢复上次跨笔记转移 | [14 复制与恢复](14-repair-transfer.md#复制一份)，光标放根节点，恢复限同会话 |
 | 对比源码版本并迁移分析、按源码文件批量迁移分析 | [15 单函数](15-versions.md#单个函数换版本)选节点，[批量](15-versions.md#按文件处理)在来源笔记 |
 | 配置本机 Git 仓库与编辑器、清除源码缓存 | [16 本地设置](16-local-git.md#绑定内部仓库)与[缓存](16-local-git.md#缓存和隐私) |
-| 启用本机 Vim 联动并复制目录、处理 Vim 草稿、停用本机 Vim 联动并清除索引 | 在目标库操作，[17 可选联动](17-editors.md#可选联动) |
+| 启用本机 Vim 联动并复制目录、整理 Neovim 批注、停用本机 Vim 联动并清除索引 | 在目标库操作，[17 可选联动](17-editors.md#可选联动) |
 | 审核编辑器候选 | [18 审核与保存](18-candidates.md#审核与保存)，先送审 |
 
 ## 节点右键菜单
@@ -86,5 +86,5 @@
 ### 两种编辑器共用的命令
 
 - [URI 查询](../../README.zh-CN.md#通过-obsidian-打开查询和记录)用 `:CodeOutlineFind` 查位置、`:CodeOutlinePreview` 预览、`:CodeOutlineFunction` 限所属函数、`:CodeOutlineFile` 限文件、`:CodeOutlineJump` 跳分析、`:CodeOutlineReferences` 查引用、`:CodeOutlineLink` 复制块双链、`:CodeOutlineRecord` 归档预览。
-- [本机联动](17-editors.md#可选联动)用 `:CodeOutlineQuickNote` 排队、`:CodeOutlineRefresh` 刷新、`:CodeOutlineListen` 监听。空闲映射 `<leader>cn / cp / co / cr` 对应草稿、预览、跳转、引用。
+- [本机联动](17-editors.md#可选联动)用 Neovim 的 `:CodeOutlineAnnotate` 保存本轮批注、`:CodeOutlineRefresh` 刷新、`:CodeOutlineListen` 监听。空闲映射 `<leader>cn / cp / co / cr` 对应 Neovim 本轮批注、预览、跳转、引用。
 - [送审](18-candidates.md#手动选区)用 `:CodeOutlineRelationStart`（show / clear）及 `:CodeOutlineCandidates`（selection / quickfix / send / status）。definition 和 implementation 只适用于有相应语言服务的 Neovim。
