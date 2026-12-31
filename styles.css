@@ -567,7 +567,7 @@
   padding:.55em .7em;background:var(--co-bg);border-top:1px solid var(--co-line);font-size:.9em;
 }
 .co-preview .co-selection:empty {display:none}
-.co-selection .co-group-button[aria-expanded=true] {background:var(--co-tint);color:var(--co-purple)}
+.co-preview .co-append-range[aria-pressed=true],.co-selection .co-group-button[aria-expanded=true] {background:var(--co-tint);color:var(--co-purple)}
 .co-selection .co-tool-choices:not([hidden]) {
   display:flex;align-items:center;gap:.45em;flex-wrap:wrap;order:1;flex-basis:100%;
   padding-top:.4em;border-top:1px solid var(--co-line);color:var(--co-soft);overflow-wrap:anywhere;
