@@ -1,3 +1,4 @@
+import type {DraftResult} from "./node-draft";
 import type {App} from "obsidian";
 import type {ArchiveService} from "./archive-service";
 import {ReadingArchive} from "./reading-archive";
@@ -50,7 +51,7 @@ export class ReadingSession {
   private closed=false;
   private links=new Map<string,{path:string;blockId:string}>();
   private versions=new WeakMap<RoundData,string>();
-  constructor(private app:App,readonly store:SourceStore,private service:ArchiveService,
+  constructor(readonly app:App,readonly store:SourceStore,private service:ArchiveService,
     private files:ReadingFiles,private changed:()=>void){
     this.archive=new ReadingArchive(service);
   }
@@ -155,6 +156,25 @@ export class ReadingSession {
     this.previews={data,key,patches:[...patches],writer};
     return {patches,errors};
   }
+  async workbench(data:RoundData){
+    const {errors}=await this.preview(data),initial=this.previews;
+    if(!initial)throw Error("选择已变化，请重新审核。");
+    this.invalidate();
+    const sourceKey=()=>JSON.stringify([data.round,data.items,{...data.progress,drafts:undefined},data.receipts,data.blocked]);
+    const key=sourceKey();
+    return {errors,seeds:initial.patches.map(p=>initial.writer.seed(p)),
+      prepare:(shown:DraftResult[])=>{
+        this.invalidate();
+        if(this.closed||key!==sourceKey())throw Error("原稿或选择已变化，请重新整理。");
+        if(!shown.length||new Set(shown.map(r=>r.path)).size!==shown.length)throw Error("请检查目标笔记是否重复。");
+        const patches=shown.map(r=>{
+          const base=initial.patches.find(p=>p.path===r.path);
+          if(!base)throw Error("请重新核对目标笔记。");
+          return initial.writer.reviewed(base,data.progress.drafts?.[r.path],r);
+        });
+        this.previews={data,key:signature(data),patches,writer:initial.writer};
+      }};
+  }
   async confirm(data:RoundData){
     const preview=this.previews;
     this.invalidate();
@@ -165,18 +185,24 @@ export class ReadingSession {
       await (await ReadingLedger.open(this.app,this.files,fresh)).reconcile();
       if(signature(fresh)!==preview.key)throw Error("原稿、进度或回执已变化，请重新打开。");
       const results:string[]=[],ledger=await ReadingLedger.open(this.app,this.files,fresh);
+      const written:string[]=[];
       for(const patch of preview.patches){
         if(this.closed||signature(data)!==preview.key)break;
         try{
           let intent;
           await preview.writer.write(patch,async()=>{
             if(this.closed||signature(data)!==preview.key)throw Error("确认已失效。");
-            intent=await ledger.begin(patch);
+            if(Object.keys(patch.blocks).length)intent=await ledger.begin(patch);
           });
-          if(!intent)throw Error("未记录写入状态。");
-          await ledger.complete(intent);
+          if(intent)await ledger.complete(intent);
+          written.push(patch.path);
           this.changed();results.push("已写入 "+patch.path);
         }catch(e){results.push(patch.path+" · "+String(e));}
+      }
+      if(written.length&&data.progress.drafts&&signature(data)===preview.key){
+        for(const path of written)delete data.progress.drafts[path];
+        await atomic(this.files.path(data.round.id)+"/progress.json",data.progress);
+        this.versions.set(data,JSON.stringify(data.progress));
       }
       return results;
     });

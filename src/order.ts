@@ -46,24 +46,31 @@ export class OrderControls {
     return prefs;
   }
 
-  private save(view:EditorView) {
-    const scope=this.scope(view),prefs=this.settings(scope);
+  private save(scope:string) {
+    const prefs=this.settings(scope);
     if(scope) try {
       writeState(window.localStorage,"order:"+scope,JSON.stringify({numbered:prefs.numbered,manual:[...prefs.manual]}));
     } catch { /* Session only. */ }
+  }
+
+  remember(path:string,ids:readonly string[]){
+    if(!ids.length)return;
+    const scope=noteScope(this.app,path);
+    for(const id of ids)this.settings(scope).manual.add(id);
+    this.save(scope);
   }
 
   manual(view:EditorView,id:string,enabled=true) {
     if(!id)return;
     const prefs=this.settings(this.scope(view));
     if(enabled)prefs.manual.add(id);else prefs.manual.delete(id);
-    this.save(view);
+    this.save(this.scope(view));
   }
 
   toggleNumbers(view:EditorView) {
     const prefs=this.settings(this.scope(view));
     prefs.numbered=!prefs.numbered;
-    this.save(view);
+    this.save(this.scope(view));
     view.dispatch({effects:orderChanged.of(null)});
   }
 

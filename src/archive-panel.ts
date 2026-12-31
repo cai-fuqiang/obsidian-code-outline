@@ -2,7 +2,10 @@ import {definitionTitle} from "./vault-index";
 import {methodHelp,sourceDefinitions,uniqueRustDefinition} from "./definition-search";
 import {Notice} from "obsidian";
 import {declaration,type Declaration} from "./declarations";
-import {groupId} from "./archive";
+import {DraftWorkbench,type DraftCache} from "./draft-workbench";
+import type {App} from "obsidian";
+import type {SourceStore} from "./source";
+import {archiveEdit,groupId} from "./archive";
 import {declarationPicker} from "./declaration-picker";
 import type {ArchiveContext,DestinationPlan} from "./archive-service";
 import type {FormValue} from "./modal";
@@ -10,7 +13,7 @@ import {label} from "./ranges";
 import type {Ref} from "./source";
 
 export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|null,
-  local:HTMLElement[],canLink:boolean,close:()=>void,suggest:(name?:string,selected?:Declaration)=>void) {
+  local:HTMLElement[],canLink:boolean,close:()=>void,suggest:(name?:string,selected?:Declaration)=>void,review?:{app:App;store:SourceStore;cache:DraftCache}) {
   const {service,source}=ctx;
   const panel=form.createDiv({cls:"co-archive"});
   const mode=panel.createEl("select",{cls:"co-archive-mode",attr:{"aria-label":"保存位置"}});
@@ -138,8 +141,24 @@ export function archivePanel(form:HTMLElement,ctx:ArchiveContext,ref:()=>Ref|nul
       if(other && (value.note||value.detail||value.lineNotes.size||value.fields?.length))
         throw Error("仅复用不会写入新注释或字段。请改选继续归档，或清空注释和字段再复用。");
       const generation=token;
-      const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,
-        {bind:plan.path===ctx.origin?ctx.bind:undefined,parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice});
+      const options={bind:plan.path===ctx.origin?ctx.bind:undefined,parent:choice("parent"),duplicate:choice("duplicate"),group:choice("group"),alias:alias.value,...pick?.().choice};
+      if(review&&value.classMembers?.length){
+        const target=plan,base=target.analysis.tree,result=archiveEdit(target.analysis,value,options);
+        const root=result.entry.id;
+        let saved:Awaited<ReturnType<typeof service.saveClass>>;
+        new DraftWorkbench(review.app,review.store,{
+          seeds:[{path:target.path,exists:target.exists,before:base.text,after:result.text,root,blocks:{},manual:base.manual}],
+          cache:review.cache,
+          write:async([patch])=>{
+            if(generation!==token||ref()?.url!==value.ref.url)throw Error("归档选区已变化，请重新核对。");
+            ctx.check?.(link);
+            saved=await service.saveClass(target,root,patch,source);
+          },
+          done:()=>{for(const key of Object.keys(review.cache))delete review.cache[key];close();ctx.done(saved,link,again,false,localNote);}
+        }).open();
+        return;
+      }
+      const node=other?await service.reuse(plan.other[Number(other)]):await service.save(plan,value,options);
       if(other&&(generation!==token||ref()?.url!==value.ref.url))return;
       const reopen=!link&&!again&&!!declaration(node.entry)&&plan.analysis.tree.byId.has(node.entry.id);
       close();ctx.done(node,link,again,reopen,localNote);

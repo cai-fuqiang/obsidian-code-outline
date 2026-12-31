@@ -121,3 +121,46 @@ test("real Git and headless Neovim originals feed the Obsidian review session of
   assert.match(raw,/why；double-check/);
   assert.equal(git("status","--porcelain"),"");
 });
+
+test("workbench keeps failed drafts, skips excluded originals, and consumes each approved snapshot only once",async t=>{
+  const {files,open,docs}=await setup(t),s=open(),[id]=await files.ids();
+  const data=await s.load(id),[a,b,c]=data.items;
+  data.progress.selected=[a.id,b.id,c.id];await s.save(data);
+  const review=await s.workbench(data),books=review.seeds.map(seed=>new api.NodeDraft(seed));
+  const drafts=data.progress.drafts={};
+  for(const book of books){
+    const block=Object.values(book.seed.blocks)[0];
+    book.edit(block,{note:"说明"});
+    drafts[book.seed.path]=book.save();
+  }
+  await s.save(data);
+  const results=books.map(b=>b.result());
+  assert.throws(()=>review.prepare([{...results[0],after:"tampered"}]),/重新预览/);
+  review.prepare(results);
+  docs.set(results[0].path,"outside");
+  const messages=await s.confirm(data);
+  assert.match(messages[1],/已写入/);assert.equal(docs.get(results[0].path),"outside");
+  await assert.rejects(s.confirm(data));
+  const next=await open().load(id);
+  assert.equal(next.receipts[b.id].blockId,next.receipts[c.id].blockId);
+  assert.equal(next.receipts[a.id],undefined);
+  assert.deepEqual(Object.keys(next.progress.drafts),[results[0].path]);
+  assert.deepEqual(next.progress.selected,[a.id]);
+});
+test("a manual child can be saved with its original parent update excluded and no fake receipt",async t=>{
+  const {files,open,docs}=await setup(t),s=open(),[id]=await files.ids();
+  const data=await s.load(id),item=data.items[0];
+  data.progress.selected=[item.id];await s.save(data);
+  const {patches:[p]}=await s.preview(data);
+  docs.set(p.path,p.after.replace("item 0","earlier"));
+  const review=await s.workbench(data),book=new api.NodeDraft(review.seeds[0]);
+  const parent=book.seed.blocks[item.id];
+  book.add(parent,api.parseRef(item.url),"call","manual");
+  book.apply({type:"toggle",id:parent});
+  data.progress.drafts={[p.path]:book.save()};await s.save(data);
+  review.prepare([book.result()]);assert.match((await s.confirm(data))[0],/已写入/);
+  assert.match(docs.get(p.path),/manual/);assert.doesNotMatch(docs.get(p.path),/item 0/);
+  const fresh=await open().load(id);
+  assert.deepEqual(fresh.receipts,{});assert.deepEqual(fresh.progress.selected,[item.id]);
+  assert.deepEqual(fresh.progress.drafts,{});
+});

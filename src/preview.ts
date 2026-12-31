@@ -55,6 +55,9 @@ type LineEditor = {
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
   ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition,lines:string[])=>void;
   onJump?: (line:number)=>void;
+  draftRange?: (next:Ref)=>void;
+  pending?:{line:number;draft:string};
+  onPending?:(item?:{line:number;draft:string})=>void;
   selectRange?: (next: Ref,whole?:boolean) => boolean;
   save: (line:number, text:string, position:PreviewPosition, owner?:Entry) => boolean;
 };
@@ -66,7 +69,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
   let source="",sourceWarning="";
   let before = annotations?.position?.before || 0, after = annotations?.position?.after || 0;
   const suggest=()=>onTitle?.(suggestTitle(lines,ref),snippet(lines,ref),lines);
-  const choose = annotations?.selectRange;
+  const choose = annotations?.selectRange??(annotations?.draftRange?()=>false:undefined);
   const ranges = annotations?.ranges;
   const symbols=ranges?.symbol?lineSymbols(ranges.entry,ranges.children):undefined;
   const accessLines=ranges?lineAccesses(ranges.entry,ranges.children):annotations?.fieldEntry&&lineAccesses(annotations.fieldEntry,[]);
@@ -108,7 +111,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     linkedNotes.set(line,sources);
   }
   const noteAt = (line:number,owner?:Entry) => (owner?.lineNotes || notes).get(line);
-  let editing: { line: number; owner?:Entry; draft: string; confirm: boolean; error?: string } | null = null;
+  let editing: { line: number; owner?:Entry; draft: string; confirm: boolean; error?: string } | null = annotations?.pending?{...annotations.pending,confirm:false}:null;
 
   const button = (parent: HTMLElement, label: string, action: () => void) => {
     const el = createEl("button");
@@ -156,7 +159,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       return;
     }
     if (!editing.owner) { if (text) notes.set(line, text); else notes.delete(line); }
-    editing = null;
+    editing = null; annotations?.onPending?.();
     render();
   }
 
@@ -172,7 +175,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       e.stopPropagation();
       if (e.key === "Escape" && !e.isComposing && editing?.line === line) {
         e.preventDefault();
-        editing = null;
+        editing = null; annotations?.onPending?.();
         render();
       }
     });
@@ -209,7 +212,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       el.className = "co-line-control";
       return el;
     };
-    const cancel = () => { editing = null; render(); };
+    const cancel = () => { editing = null; annotations?.onPending?.(); render(); };
     if (state.confirm) {
       const prompt = createSpan();
       prompt.textContent = "删除此批注？";
@@ -236,7 +239,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
         };
       }
       input.value = state.draft.replace(/[\r\n]+/g, " ");
-      input.addEventListener("input", () => { state.draft = input.value; });
+      input.addEventListener("input", () => { state.draft = input.value; annotations?.onPending?.({line,draft:input.value}); });
       input.addEventListener("keydown", e => {
         e.stopPropagation();
         if (e.isComposing || e.key === "Process") return;
@@ -266,6 +269,15 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     }
     const lo = Math.min(start,end), hi = Math.max(start,end);
     const next = parseRef(ref.url.split("#")[0] + "#L" + lo + (hi === lo ? "" : "-L" + hi));
+    if(next&&annotations?.draftRange){
+      anchor=start;
+      annotations.draftRange(next);
+      root.querySelectorAll<HTMLElement>(".co-preview-row").forEach(row=>{
+        const n=Number(row.dataset.line);
+        row.classList.toggle("co-picked",n>=lo&&n<=hi);
+      });
+      return;
+    }
     if (!next || !choose(next,whole)) return;
     // Keep the current viewport stable while changing either boundary.
     before = Math.max(0,before + lo - ref.start);
@@ -289,15 +301,24 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     root.appendChild(bar);
     const name = createEl("a");
     name.className = "co-file";
-    name.href = ref.url;
     name.textContent = ref.path;
-    name.title = "打开 GitHub · " + ref.repo;
-    if(ref.repo.startsWith("local:")){
+    const internal=ref.repo.startsWith("local:");
+    // Obsidian intercepts custom protocol anchors before the local click
+    // handler. Keep internal navigation entirely within the editor bridge.
+    if(internal){
       name.title="在编辑器中打开";
-      name.onclick=e=>{e.preventDefault();store.openEditor?.(ref);};
+      name.tabIndex=0;
+      name.setAttribute("role","button");
+      name.onclick=e=>{e.preventDefault();e.stopPropagation();store.openEditor?.(ref);};
+      name.onkeydown=e=>{
+        if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();name.click();}
+      };
+    }else{
+      name.href=ref.url;
+      name.title="打开 GitHub · "+ref.repo;
+      name.target="_blank";
+      name.rel="noopener noreferrer";
     }
-    name.target = "_blank";
-    name.rel = "noopener noreferrer";
     bar.appendChild(name);
     const sha = createSpan();
     sha.className = "co-sha";
@@ -355,7 +376,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const range = picker.createSpan({cls:"co-selected-range"});
       range.setAttribute("aria-live","polite");
       range.textContent = "L" + ref.start + (ref.start === ref.end ? "" : "–" + ref.end);
-      picker.createSpan({text:"点击结束行 · 拖动行号或 Shift 扩选"});
+      picker.createSpan({text:annotations?.draftRange?"拖动行号或 Shift 扩选":"点击结束行 · 拖动行号或 Shift 扩选"});
       if (supportsStructure(ref.path)) {
         button(picker,"选择当前函数",()=>{
           const fn=scanSource(lines,ref.path).functionAt(ref.start);
@@ -486,7 +507,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
             dragged = true;
             picker.select(span.start,span.end);
           } else {
-            paint(ref.start,ref.end);
+            dragged=true;paint(ref.start,ref.end);
             select(span.start,span.end);
           }
         }
@@ -517,18 +538,30 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
       const number = createEl("a");
       number.className = "co-preview-number";
       number.textContent = String(n);
-      number.href = ref.url.split("#")[0] + "#L" + n;
-      if(ref.repo.startsWith("local:"))number.addEventListener("click",e=>{
-        e.preventDefault();
-        if((!choose&&!picker)||e.metaKey||e.ctrlKey)store.openEditor?.(fileRange(ref,n,n));
-      });
-      number.target = "_blank";
-      number.rel = "noopener noreferrer";
+      if(internal){
+        number.tabIndex=0;
+        number.setAttribute("role","button");
+        number.addEventListener("click",e=>{
+          e.preventDefault();
+          e.stopPropagation();
+          if((!choose&&!picker)||e.metaKey||e.ctrlKey){
+            e.stopImmediatePropagation();
+            store.openEditor?.(fileRange(ref,n,n));
+          }
+        });
+        number.onkeydown=e=>{
+          if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();number.click();}
+        };
+      }else{
+        number.href=ref.url.split("#")[0]+"#L"+n;
+        number.target="_blank";
+        number.rel="noopener noreferrer";
+      }
       if (choose || picker) {
         const pick = (shift:boolean) => {
           if (editing) {new obsidian.Notice("请先保存或取消行批注。");return;}
           if (picker) picker.click(n,shift);
-          else select(shift || ref.start === ref.end ? anchor : n,n);
+          else select(shift || !annotations?.draftRange&&ref.start === ref.end ? anchor : n,n);
         };
         number.draggable = false;
         number.title = (picker && !selected ? "上下文 · " : "") + "选择第 " + n + " 行" + (picker ? " · Shift 扩选 · Ctrl/⌘ 打开"+(ref.repo.startsWith("local:")?"编辑器":" GitHub") : "");

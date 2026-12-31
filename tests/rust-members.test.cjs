@@ -38,7 +38,7 @@ test("expanded existing class cannot add a different receiver",async t=>{
   const {p,v,tree}=fixture(t,doc);
   p.edit(v,tree().nodes[0].entry);await wait();q(".co-class-split").click();
   assert.equal(q(".co-class-picker").options.length,1);assert.doesNotMatch(q(".co-class-members").textContent,/Other|wrong/);
-  q(".co-node-editor .mod-cta").click();await wait();
+  q(".co-node-editor .mod-cta").click();await require("./host.cjs").confirmDraft();
   assert.deepEqual(tree().nodes.map(n=>n.entry.title),[name,name+"::new()","struct "+name]);
   assert(undo(v));assert.equal(tree().text,doc);
 });

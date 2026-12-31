@@ -83,7 +83,7 @@ export function editor(box:HTMLElement,model:ReadingRows,row:Row,actions:Actions
   const same=peers.filter(r=>r.ids.length===1&&model.state(r)==="未处理");
   if(ids.length>1){
     action(bar,"拆开合并",actions.split);
-    box.createDiv({text:"已合并为一份整理稿。核对后点「预览差异」，确认后再写入。",cls:"co-round-meta"});
+    box.createDiv({text:"已合并为一份整理稿。可先点「审核节点」微调，预览差异后确认写入。",cls:"co-round-meta"});
   }else if(same.length>1){
     const button=action(bar,"合并同一位置",()=>actions.merge(same));
     const reason=model.mergeReason(same);

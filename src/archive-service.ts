@@ -47,7 +47,8 @@ function destinations(nodes:IndexedNode[],ref:Ref,base:string){
 export class ArchiveService {
   private tail=Promise.resolve();
   constructor(private app:App,private store:SourceStore,private index:VaultIndex,
-    private manual:(path:string)=>ReadonlySet<string>){}
+    private manual:(path:string)=>ReadonlySet<string>,
+    readonly remember:(path:string,ids:string[])=>void=()=>{}){}
   pref(key:string,next?:string) {
     try{
       const name="archive:"+noteScope(this.app,key);
@@ -165,6 +166,22 @@ export class ArchiveService {
     await this.commit(path,plan.exists,before,result);
     if(plan.folder&&!plan.paths.length)this.pref(value.ref.repo.toLowerCase(),plan.folder);
     return {path,entry:result.entry};
+  }
+  saveClass(plan:DestinationPlan,root:string,result:import("./node-draft").DraftResult,source?:EditorView){
+    return this.enqueue(async()=>{
+      const {path,analysis}=plan;
+      const fresh=await this.prepare(analysis.ref,source,plan.folder,path);
+      if(fresh.path!==path||fresh.exists!==plan.exists||fresh.analysis.tree.text!==result.before||
+        fresh.paths.length!==plan.paths.length||fresh.paths.some(p=>!plan.paths.includes(p))||
+        !fresh.analysis.lines||!analysis.lines||fresh.analysis.lines.length!==analysis.lines.length||
+        fresh.analysis.lines.some((l,i)=>l!==analysis.lines![i]))throw Error("源码或目标笔记已变化，请返回并刷新预览。");
+      const entry=archiveTree(result.after).byId.get(root)?.entry;
+      if(!entry||entry.kind!=="class"||entry.ref.url!==analysis.ref.url)throw Error("请重新核对 Class。");
+      await this.commit(path,plan.exists,result.before,{text:result.after,changes:[{from:0,to:result.before.length,insert:result.after}]});
+      this.remember(path,result.manual);
+      if(plan.folder&&!plan.paths.length)this.pref(analysis.ref.repo.toLowerCase(),plan.folder);
+      return {path,entry};
+    });
   }
   saveReading({path,exists,before,after}:Patch,verify:()=>Promise<void>,beforeWrite?:()=>Promise<void>){
     return this.enqueue(async()=>{

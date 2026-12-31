@@ -110,6 +110,12 @@ async function flowArchive(t){
    const form=document.querySelector(".co-node-editor"),url=form.querySelector(".co-editor-source input");
    url.value=ref(n).url;url.dispatchEvent(new window.Event("input"));form.querySelector(".co-archive-refresh").click();await wait();
    byText(form,again?"保存并继续":"保存").click();await wait();
+   if(again){
+     // The continuation opens on the next event-loop turn after the archive write.
+     const end=Date.now()+3000;
+     while(!document.querySelector(".co-node-editor")&&Date.now()<end)await wait(10);
+     assert.ok(document.querySelector(".co-node-editor"),String(warnings.at(-1)));
+   }
  };
  await save(2,true);
  return {v,docs,path,save};

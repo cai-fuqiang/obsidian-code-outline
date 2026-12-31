@@ -75,7 +75,7 @@ test("permalink modal saves a reviewed class, typed fields and methods in one un
   assert.equal(q(".co-class-picker").options.length,2);
   assert.equal(q(".co-class-split").checked,true);
   assert.equal(tree().nodes.length,0);
-  save();await tick();
+  save();await require("./host.cjs").confirmDraft();
   assert.deepEqual(tree().nodes.map(n=>[n.depth,n.entry.title,n.entry.kind]),[
     [0,"crate::Vm","class"],[1,"struct crate::Vm","struct"],[2,"crate::Vm.id","block"],[2,"crate::Vm.data","block"],
     [1,"crate::Vm::N","global"],[1,"crate::Vm::run()","function"],[1,"<crate::Vm as Default>::default()","function"]
@@ -108,7 +108,7 @@ test("quick class selection previews before writing, respects target and checked
   assert.equal(document.querySelectorAll(".co-class-members input").length,1);
   q(".co-class-members input").click();save();
   assert.equal(tree().text,doc);
-  q(".co-class-members input").click();save();await tick();
+  q(".co-class-members input").click();save();await require("./host.cjs").confirmDraft();
   assert.deepEqual(tree().nodes.map(n=>n.entry.title),["source","crate::Other","crate::Other::run()"],String(warnings.at(-1)));
   assert.equal(tree().nodes[2].depth,1);
   assert(undo(view));assert.equal(tree().text,doc);
@@ -121,7 +121,7 @@ test("changing type on an existing node keeps user title, notes, descendants and
   change(".co-type","class");
   assert.equal(q(title).value,"虚拟机");
   q(".co-class-members input").click();
-  save();await tick();
+  save();await require("./host.cjs").confirmDraft();
   assert.equal(tree().nodes.length,5,String(warnings.at(-1)));
   assert.equal(tree().byId.get("co-vm").entry.note,"已核对");
   assert.equal(tree().byId.get("co-child").parent.entry.id,"co-vm");
@@ -311,7 +311,7 @@ test("MachineState titles keep module and receiver in storage and use the matchi
   const {p,view,tree}=setup(t,"",vmRef(1).url);
   host.requestUrl=async()=>({status:200,text:vmSource.join("\n")});
   p.add(view,undefined,vmRef("1-L13").url);
-  change(".co-type","class");await tick();save();await tick();
+  change(".co-type","class");await tick();save();await require("./host.cjs").confirmDraft();
   assert.deepEqual(tree().nodes.map(n=>n.entry.title),[full,"struct "+full,full+".cpu",full+"::LIMIT",
     full+"::save()",full+"::flush()","<"+full+" as Default>::default()"]);
   const buttons=[...view.dom.querySelectorAll(".co-title")];
@@ -442,7 +442,7 @@ for(const [source,names] of [[traitPair,pairNames],
     const {tree,view,boxes}=await pairForm(t,source);
     assert.deepEqual(boxes.map(b=>b.nextElementSibling.textContent),["struct crate::Vm",...names]);
     assert(boxes.every(b=>b.checked));
-    save();await tick();
+    save();await require("./host.cjs").confirmDraft();
     const saved=tree(),[root,,a,b]=saved.nodes;
     assert.equal(saved.nodes.length,4,String(warnings.at(-1)));
     assert.equal(root.entry.kind,"class");
@@ -460,7 +460,7 @@ for(const [source,names] of [[traitPair,pairNames],
 
 test("same-line Rust reopens, adds B after renamed A and retains independent notes and links",async t=>{
   const first=await pairForm(t);
-  first.boxes[2].click();save();await tick();
+  first.boxes[2].click();save();await require("./host.cjs").confirmDraft();
   const a=first.tree().nodes[2].entry;
   first.p.edit(first.view,a);await tick();
   q(title).value=pairNames[1];q(title).dispatchEvent(new window.Event("input"));
@@ -471,7 +471,7 @@ test("same-line Rust reopens, adds B after renamed A and retains independent not
   const second=await pairForm(t,traitPair,old);
   assert.deepEqual(second.boxes.map(b=>b.disabled),[true,true,false]);
   assert.deepEqual(second.boxes.map(b=>b.checked),[false,false,true]);
-  save();await tick();
+  save();await require("./host.cjs").confirmDraft();
   const methods=second.tree().nodes.filter(n=>n.entry.kind==="function");
   assert.equal(methods.length,2,String(warnings.at(-1)));
   const b=methods.find(n=>n.entry.id!==a.id).entry;
@@ -494,7 +494,7 @@ test("same-line Rust reopens, adds B after renamed A and retains independent not
 
 test("same-line Rust permalink cannot append to the only recorded member, even under its other title",async t=>{
   const {tree,p,boxes}=await pairForm(t);
-  boxes[2].click();save();await tick();
+  boxes[2].click();save();await require("./host.cjs").confirmDraft();
   const text=tree().text,r=ref(4);
   const value={title:pairNames[1],ref:r,note:"for B",detail:"",lineNotes:new Map(),kind:"function",parentId:""};
   for(const lines of [traitPair,undefined,["","","","impl Vm { fn broken("]]){
@@ -526,7 +526,7 @@ test("same-line Rust conversion verifies existing evidence before adding missing
 
 test("same-line Rust missing or unverified identities never authorize a second definition",async t=>{
   const {tree,boxes}=await pairForm(t);
-  boxes[2].click();save();await tick();
+  boxes[2].click();save();await require("./host.cjs").confirmDraft();
   const doc=tree().text.replace(/ <!-- co-rust-method \S+ -->/,"");
   const entry=new api.OutlineTree(doc).nodes[2].entry;
   assert.equal(entry.rustMethod,undefined);
@@ -564,7 +564,7 @@ async function linkPair(t,{both=false,rename=false,none=false}={}){
   const first=await pairForm(t,linkLines,"",4);
   if(!both)first.boxes[2].click();
   if(none)first.boxes[1].click();
-  save();await tick();
+  save();await require("./host.cjs").confirmDraft();
   const a=first.tree().nodes[2]?.entry;
   if(!none)assert.equal(a.rustMethod,pairNames[0]);
   if(rename){
@@ -678,7 +678,7 @@ test("a partial Rust selection can preview one impl, then all parts without incl
   assert.deepEqual([...document.querySelectorAll(".co-class-part")].map(h=>h.textContent),[
     "struct VirtSandbox · L2","impl VirtSandbox · L4–6","impl Sandbox for VirtSandbox · L8–10"]);
   assert.equal(tree().nodes.length,0);
-  save();await tick();
+  save();await require("./host.cjs").confirmDraft();
   assert.deepEqual(tree().nodes.map(n=>[n.entry.title,n.entry.ref.start,n.entry.ref.end]),[
     ["crate::VirtSandbox",2,10],["struct crate::VirtSandbox",2,2],["crate::VirtSandbox.sid",2,2],
     ["crate::VirtSandbox::new()",5,5],["<crate::VirtSandbox as Sandbox>::start()",9,9]]);
@@ -735,4 +735,27 @@ test("Rust class search runs only on request and exposes pinned impl links witho
   assert.ok(q(".co-class-results button").title.endsWith(ref("3-L5",sibling).url));
   assert.equal(q(".co-editor-source input").value,base.url);
   assert.equal(tree().nodes.length,0);
+});
+
+test("review class edits field and method annotations before a single editor transaction",async t=>{
+  const {p,tree,view}=setup(t);
+  p.add(view,undefined,whole.url);change(".co-type","class");await tick();save();await tick();
+  const root=q(".co-workbench");
+  const pick=async name=>{
+    [...root.querySelectorAll(".co-draft-name")].find(b=>b.querySelector("span").textContent===name).click();await tick();
+  };
+  const write=(input,text)=>{input.value=text;input.dispatchEvent(new window.Event("input"));};
+  await pick("id");
+  write(root.querySelectorAll(".co-editor-fields input[type=text]")[1],"序号");
+  await pick("run()");
+  write(root.querySelector(".co-editor-fields textarea"),"**运行**");
+  root.querySelector('[data-line="14"] .co-line-add').click();
+  write(root.querySelector(".co-line-input"),"检查原始字符串");
+  root.querySelector(".co-line-input").dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter"}));
+  await pick("id");assert.equal(tree().text,"");
+  await require("./host.cjs").confirmDraft();
+  const entries=tree().nodes.map(n=>n.entry);
+  assert.equal(entries[2].note,"序号");assert.equal(entries[2].fieldType,"u32");
+  assert.equal(entries[5].detail,"**运行**");assert.equal(entries[5].lineNotes.get(14),"检查原始字符串");
+  assert(undo(view));assert.equal(tree().text,"");
 });

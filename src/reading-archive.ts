@@ -1,3 +1,4 @@
+import {NodeDraft,type SavedDraft,type DraftSeed,type DraftResult} from "./node-draft";
 import {matchDeclaration} from "./archive";
 import type {ArchiveService,DestinationPlan} from "./archive-service";
 import {accessDetail} from "./field-access";
@@ -109,6 +110,7 @@ async function resolve(prepare:Prepare,p:Proposal):Promise<Destination>{
 // from this instance can enter the serialized archive writer, at most once.
 export class ReadingArchive {
   private readonly suggestions:Prepare;
+  private readonly seeds=new WeakMap<Patch,DraftSeed>();
   private readonly previews=new WeakMap<Patch,()=>Promise<void>>();
   constructor(private service:ArchiveService){
     this.suggestions=service.prepareBatch(undefined,true);
@@ -129,6 +131,8 @@ export class ReadingArchive {
     const rows=await Promise.all(group.map(p=>resolve(prepare,p)));
     if(approved!==JSON.stringify(group))throw Error("选择已变化，请重新预览。");
     const patch=composeReading(rows);
+    this.seeds.set(patch,{...patch,manual:rows[0].plan.analysis.tree.manual,
+      restricted:rows.some(r=>!!r.plan.existingOnly.length)});
     Object.freeze(patch.blocks);Object.freeze(patch);
     this.previews.set(patch,async()=>{
       if(approved!==JSON.stringify(group))throw Error("选择已变化，请重新预览。");
@@ -150,10 +154,28 @@ export class ReadingArchive {
     });
     return patch;
   }
+  seed(patch:Patch){
+    const seed=this.seeds.get(patch);
+    if(!seed)throw Error("请重新生成草稿。");
+    return seed;
+  }
+  // Rebuild from the approved proposal and saved actions, never accept a
+  // replacement Markdown document from the UI or progress file.
+  reviewed(base:Patch,saved:SavedDraft|undefined,shown:DraftResult){
+    const draft=new NodeDraft(this.seed(base)),verify=this.previews.get(base);
+    if(!verify||saved&&draft.resume(saved).length)throw Error("请重新核对未匹配的草稿。");
+    const patch=draft.result();
+    if(!patch||JSON.stringify(patch)!==JSON.stringify(shown))throw Error("节点草稿已变化，请重新预览。");
+    // Editing invalidates the reviewed patch in ReadingSession. The base may be previewed again.
+    Object.freeze(patch.blocks);Object.freeze(patch.manual);Object.freeze(patch);
+    this.previews.set(patch,verify);
+    return patch;
+  }
   async write(patch:Patch,beforeWrite?:()=>Promise<void>){
     const verify=this.previews.get(patch);
     if(!verify)throw Error("确认已失效，请重新预览。");
     this.previews.delete(patch);
     await this.service.saveReading(patch,verify,beforeWrite);
+    if("manual" in patch)this.service.remember(patch.path,(patch as DraftResult).manual);
   }
 }

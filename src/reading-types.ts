@@ -21,6 +21,7 @@ export type Edit = {
   state?:"later"|"ignored"; reviewed?:boolean;
 };
 export type Progress = {
+  drafts?:Record<string,import("./node-draft").SavedDraft>;
   selected:string[]; edits:Record<string,Edit>; merges:string[][];
   filter?:string; query?:string; grouped?:boolean; current?:string;
 };

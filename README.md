@@ -1,8 +1,12 @@
-# Code Outline 1.19.0
+# Code Outline 1.20.0
 
 Code Outline helps you read source code and write notes alongside it in Obsidian. Paste a GitHub permalink to see the exact lines from a specific commit. Group related ranges into a collapsible outline, annotate a branch, and follow a call to its definition. Your notes stay in Markdown.
 
 [中文使用指南](README.zh-CN.md) · [中文安装说明](README.zh-CN.md#安装与更新) · [Four-file example](#trace-two-scenarios-through-one-source-file)
+
+## Review a batch before writing
+
+Choose **审核节点** in a finished Neovim round or when splitting a Rust class. The left pane shows the resulting outline. Select lines to add a block or call, edit notes and Markdown, or drag a subtree. Hold Shift to change parents. Undo and redo stay in the workbench until you choose **预览差异** and **确认写入**. See the [workbench guide](README.zh-CN.md#节点草稿工作台).
 
 ## Quick start
 

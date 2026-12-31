@@ -1,3 +1,4 @@
+import {DraftWorkbench} from "./draft-workbench";
 import {Notice} from "obsidian";
 import {context,editor} from "./reading-ui-editor";
 import {action,choices,diff} from "./reading-ui-parts";
@@ -16,6 +17,7 @@ export class ReadingReview {
   private status=this.footer.createSpan({cls:"co-round-grow",attr:{"aria-live":"polite"}});
   private combine?:HTMLButtonElement;
   private inspect?:HTMLButtonElement;
+  private reviewNodes?:HTMLButtonElement;
   private write?:HTMLButtonElement;
   private safe?:HTMLButtonElement;
   private report?:HTMLButtonElement;
@@ -51,7 +53,8 @@ export class ReadingReview {
       this.safe.title="添加当前筛选结果中无需人工核对的条目";
       action(this.footer,"取消全选",()=>{p.selected=[];this.changed();});
       this.combine=action(this.footer,"合并所选",()=>this.merge(this.model.rows.filter(r=>this.model.selected(r))));
-      this.inspect=action(this.footer,"预览差异",()=>this.run(()=>this.compare()));
+      this.reviewNodes=action(this.footer,"审核节点",()=>this.run(()=>this.workbench()),"mod-cta");
+      this.inspect=action(this.footer,"预览差异",()=>this.run(()=>Object.keys(this.model.p.drafts||{}).length?this.workbench():this.compare()));
       this.write=action(this.footer,"写入所选",()=>this.run(()=>this.commit()),"mod-cta");
       this.write.disabled=true;
     }
@@ -239,7 +242,11 @@ export class ReadingReview {
     }
     this.status.textContent=visible.length+"/"+model.rows.length+" 条"+(this.writable?
       " · 已选 "+selected.length+" 条"+(merged?"（已合并为 1 组）":"")+" · "+paths.size+" 篇 · 待确认 "+count:" · 只读")+(this.pending?" · 核对中":"");
-    if(this.inspect)this.inspect.disabled=!selected.length;
+    if(this.inspect){
+      this.inspect.disabled=!selected.length;
+      this.inspect.hidden=!!Object.keys(this.model.p.drafts||{}).length;
+    }
+    if(this.reviewNodes)this.reviewNodes.disabled=!selected.length;
     if(this.report)this.report.disabled=!!this.pending;
     if(this.safe)this.safe.disabled=!!this.pending||!visible.some(r=>model.safe(r));
   }
@@ -251,6 +258,25 @@ export class ReadingReview {
       this.closePreview();
       if(this.focused)this.detail(this.focused);
     });
+  }
+  private async workbench(){
+    this.closePreview();
+    const review=await this.session.workbench(this.data);
+    if(!this.root.isConnected)return;
+    if(!review.seeds.length)throw Error(review.errors.join("\n")||"请先选择可归档的批注。");
+    const cache=this.data.progress.drafts??{};
+    const sources=new Map(this.data.items.map(item=>[item.id,"#"+item.seq+" · "+item.text]));
+    new DraftWorkbench(this.session.app,this.session.store,{
+      seeds:review.seeds,warnings:review.errors,cache,sources,
+      persist:()=>{
+        this.data.progress.drafts=cache;
+        this.persist();
+        this.summary(this.model.visible());
+      },
+      prepare:async results=>{await this.flush();review.prepare(results);},
+      write:async()=>{const messages=await this.session.confirm(this.data);new Notice(messages.join("\n"),10000);},
+      done:()=>this.run(()=>this.reload())
+    }).open();
   }
   private async compare(){
     this.closePreview();

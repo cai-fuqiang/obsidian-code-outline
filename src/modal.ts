@@ -1,3 +1,6 @@
+import {ask} from "./reading-ui-parts";
+import {DraftWorkbench,type DraftCache} from "./draft-workbench";
+import type {DraftSeed,DraftResult} from "./node-draft";
 import {definitionName} from "./symbols";
 import type {EditorView} from "@codemirror/view";
 import type {WorkspaceLeaf} from "obsidian";
@@ -22,7 +25,8 @@ import type { Placement } from "./tree";
 import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
 import { contains, label } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes, sameNotes } from "./annotations";
-import { colors, icons, Style } from "./style";
+import type {Style} from "./style";
+import {nodeTextFields,styleControls} from "./node-controls";
 import { Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
@@ -43,7 +47,10 @@ export class OutlineModal extends CodeOutlineModal {
   private detached?:WorkspaceLeaf;
   private details?:ReturnType<typeof detailEditor>;
   private convert?: (done:()=>void)=>void;
-  openFor(view?:EditorView,convert?:(done:()=>void)=>void){
+  private drafts:DraftCache={};
+  private reviewClass?:(value:FormValue)=>{seed:DraftSeed;write:(result:DraftResult)=>Promise<void>};
+  openFor(view?:EditorView,convert?:(done:()=>void)=>void,reviewClass?:OutlineModal["reviewClass"]){
+    this.reviewClass=reviewClass;
     this.convert=convert;
     this.origin=view;
     this.path=view?filePath(view):"";
@@ -56,6 +63,14 @@ export class OutlineModal extends CodeOutlineModal {
     return false;
   }
 
+  close(){
+    if(!this.detached&&Object.keys(this.drafts).length){
+      const host=this.contentEl.querySelector<HTMLElement>(".co-form-actions")||this.contentEl;
+      ask(host,"关闭将放弃工作台中的修改。","放弃草稿",()=>super.close());
+      return;
+    }
+    super.close();
+  }
   private finish(){
     if(this.detached)this.detached.detach();
     else this.close();
@@ -102,14 +117,9 @@ export class OutlineModal extends CodeOutlineModal {
       updatePreview();
     });
     const preview = source.createDiv({ cls: "co-form-preview" });
-    const title = field(this.newBlock ? "节点标题" : "标题").createEl("input", { type: "text" });
-    title.value = this.initial.title || "";
-    this.manualTitle = !!title.value;
-    title.placeholder = "根据源码自动建议";
-    const note = field("简注").createEl("input", { type: "text" });
-    note.value = this.initial.note || "";
-    note.placeholder = "支持 **重点**、行内代码和 [[双向链接]]";
-    const details=this.details=detailEditor(fields,this.app,this.initial.detail||"",()=>this.routing?.destination()||this.path);
+    const {title,note,details}=nodeTextFields(fields,this.app,this.initial,()=>this.routing?.destination()||this.path,this.newBlock);
+    this.manualTitle=!!title.value;
+    this.details=details;
     const detail=details.input;
     const writing=(active:boolean)=>{
       root.classList.toggle("co-writing",active);
@@ -206,22 +216,7 @@ export class OutlineModal extends CodeOutlineModal {
       updateKind(type.value as Kind || undefined);
       refreshTitle();
     };
-    const controls = fields.createDiv({cls:"co-style-controls"});
-    for (const kind of ["color","icon"] as const) {
-      const group = controls.createDiv({cls:"co-choice"});
-      group.createSpan({text:kind === "color" ? "颜色" : "图标"});
-      for (const [key,label] of Object.entries(kind === "color" ? colors : icons)) {
-        const option = group.createEl("button",{type:"button",attr:{title:label,"aria-label":label}});
-        option.dataset.choice=key;option.dataset.group=kind;
-        option.setAttribute("aria-pressed",String(style[kind] === key));
-        if (kind === "color") option.createSpan({cls:"co-swatch"}).dataset.color = key;
-        else setIcon(option,key === "none" ? "minus" : key);
-        option.onclick = () => {
-          Object.assign(style,{[kind]:key});
-          group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",String(b === option)));
-        };
-      }
-    }
+    const controls=styleControls(fields,style);
     updateKind(kind);
     let search: HTMLInputElement | undefined;
     if (this.parents.length > 12) {
@@ -346,7 +341,7 @@ export class OutlineModal extends CodeOutlineModal {
         updateStructure();
         declarationTitle=name;
         refreshTitle();
-      });
+      },{app:this.app,store:this.store,cache:this.drafts});
     }
     const applyBounds=()=>{
       if(!bound||!bounds)return true;
@@ -447,6 +442,11 @@ export class OutlineModal extends CodeOutlineModal {
       next.onclick = () => submit(true);
     }
     const save=actions.createEl("button", { text: "保存", type: "submit", cls: "mod-cta" });
+    const splitMembers=rust.panel.querySelector<HTMLInputElement>(".co-class-split")!;
+    const captionSave=()=>save.textContent=kind==="class"&&splitMembers.checked?"审核节点":"保存";
+    splitMembers.addEventListener("change",captionSave);
+    type.addEventListener("change",captionSave);
+    captionSave();
     const submit = (again: boolean,convert=false) => {
       if(!applyBounds())return;
       if(root.classList.contains("co-writing"))writing(false);
@@ -484,7 +484,28 @@ export class OutlineModal extends CodeOutlineModal {
         }
         this.convert(()=>this.finish());return;
       }
+      if(Object.keys(this.drafts).length&&!value.classMembers?.length){
+        ask(actions,"不拆分将放弃工作台中的修改。","放弃并继续",()=>{
+          for(const key of Object.keys(this.drafts))delete this.drafts[key];
+          submit(again,convert);
+        });
+        return;
+      }
       if(this.routing?.active()){void this.routing.save(value,again);return;}
+      if(value.classMembers?.length&&this.reviewClass){
+        try{
+          const review=this.reviewClass(value);
+          new DraftWorkbench(this.app,this.store,{seeds:[review.seed],cache:this.drafts,
+            write:async([result])=>{
+              if(!this.alive||!this.sameNote())throw Error("原编辑窗口已变化。");
+              const fresh=await this.store.get(value.ref,false);
+              if(!sourceLines||fresh.length!==sourceLines.length||fresh.some((l,i)=>l!==sourceLines![i]))
+                throw Error("源码已变化，请重新选择。");
+              await review.write(result);
+            },done:()=>{this.drafts={};this.finish();}}).open();
+        }catch(error){new Notice(String(error));}
+        return;
+      }
       if (this.saveValue(value, again)) this.finish();
     };
     form.addEventListener("submit", event => { event.preventDefault(); if(!event.submitter||event.submitter===save)submit(false); });

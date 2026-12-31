@@ -266,3 +266,28 @@ test("merge controls explain incompatible versions and unreviewed legacy peers b
   await page.flush();
   page.close();
 });
+
+test("review a merged function, return, reload and write the reviewed fields with the original receipts",async t=>{
+  const {open,files,id,docs,original}=fixture(t);
+  const page=open();await page.show();
+  page.click("合并同一位置");
+  await until(()=>page.find("拆开合并")&&page.query(".co-round-source"));
+  page.click("审核节点");
+  const form=()=>document.querySelector(".co-workbench");
+  await until(form);
+  const note=()=>form().querySelectorAll(".co-editor-fields input[type=text]")[1];
+  assert.equal(form().querySelectorAll(".co-draft-name").length,1);
+  input(note(),"归并后的函数说明");
+  byText(form(),"返回").click();await page.flush();page.close();
+  assert.deepEqual(docs,original);
+  const next=open();await next.show();next.click("审核节点");
+  await until(form);assert.equal(note().value,"归并后的函数说明");
+  byText(form(),"预览差异").click();await until(()=>!byText(form(),"确认写入").disabled);
+  assert.deepEqual(docs,original);
+  byText(form(),"确认写入").click();await until(()=>!form());
+  const data=await files.load(id),a=data.receipts[hex(1)],b=data.receipts[hex(3)];
+  assert.equal(a.blockId,b.blockId);
+  assert.equal(new api.OutlineTree(docs.get(a.path)).byId.get(a.blockId).entry.note,"归并后的函数说明");
+  assert.deepEqual(data.progress.drafts,{});
+  next.close();
+});
