@@ -1504,6 +1504,8 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-draft-notice{max-height:20vh;color:var(--text-warning);overflow-wrap:anywhere}
 .co-draft-notice:empty{display:none}
 .co-draft-foot{border-top:1px solid var(--co-line);padding-top:10px}
+.co-draft-foot>.co-draft-save{margin:0;font-size:var(--font-ui-small);color:var(--text-muted)}
+.co-draft-foot>.co-draft-save.is-error{color:var(--text-error)}
 .co-draft-position{color:var(--text-muted);font-size:var(--font-ui-small);font-variant-numeric:tabular-nums;padding-inline:4px}
 .co-workbench .co-preview-code{max-height:58vh}
 .co-workbench .co-preview-row.co-picked{background:var(--background-modifier-active-hover);box-shadow:inset 3px 0 var(--co-purple)}
@@ -1543,6 +1545,10 @@ body .co-modal.co-node-editor [hidden] {display:none}
   .co-workbench .co-draft-path{padding:.25em}
   .co-workbench input[type=search]{padding:4px 6px}
 }
+.co-inbox.co-draft-box{height:auto;max-height:78vh}
+.co-draft-box .co-round-card{display:flex;flex-direction:column;gap:.55em}
+.co-draft-box .co-round-card>.co-round-bar:last-child{justify-content:flex-end}
+.co-draft-box .co-round-card summary{cursor:pointer;color:var(--text-muted)}
 
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal.co-dialog-reader {
