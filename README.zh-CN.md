@@ -1,4 +1,4 @@
-# Code Outline 1.17.2 中文指南
+# Code Outline 1.17.3 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -768,7 +768,7 @@ return {
 
 - 普通模式下按 `<leader>gy` 复制当前行，Visual 模式下复制整个选区。也可以用 `:CodeOutlineCopy`，或 `:12,20CodeOutlineCopy upstream` 指定行号和远端。`:CodeOutlineOpen` 在浏览器打开相同位置。`opts.key = false` 可关闭默认复制快捷键。
 - 默认依次选择 GitHub 的 `origin`、`upstream` 或唯一的其他 GitHub 远端。要手动指定，优先级依次为命令参数、`vim.b.code_outline_remote`、`opts.remote`、`vim.g.code_outline_remote`。
-- 若上述规则无法在多个 GitHub 远端间做出选择，Neovim 的虚拟注释和本地预览会查询笔记索引。优先匹配当前文件和提交，其次匹配同路径的历史记录，最后检查是否只有一个仓库出现在索引中。同级仍有多个仓库时，可运行 `:let b:code_outline_remote = 'github_upstream'`（替换成实际远端名），再执行 `:CodeOutlineRefresh`。手动设置适用于当前缓冲区的所有联动命令。索引推断只用于本地查看，不影响复制或归档。
+- 若上述规则无法在多个 GitHub 远端间做出选择，Neovim 的所有源码链接命令都会查询本机笔记索引，包括复制、打开、跳转、查询、归档、简注、预览和关联送审。优先匹配当前文件和提交，其次匹配同路径的历史记录，最后检查是否只有一个仓库出现在索引中。同级仍有多个仓库时，可运行 `:let b:code_outline_remote = 'github_upstream'`（替换成实际远端名），再执行 `:CodeOutlineRefresh`。手动设置适用于当前缓冲区的所有联动命令。quickfix 和 LSP 候选按各自的文件路径匹配，送审前会再次核对仓库和提交。
 
 ### Neovim 中按固定上游版本读 Rust 依赖
 

@@ -31,7 +31,7 @@ local function github(url)
   end
 end
 
-local function repository(dir, requested, lookup)
+local function repository(dir, requested, path, sha)
   local output = git(dir, { "remote", "-v" }, "无法读取 Git 远端。")
   local remotes = {}
   for line in output:gmatch("[^\n]+") do
@@ -45,15 +45,23 @@ local function repository(dir, requested, lookup)
     return remotes.origin or remotes.upstream
   end
   local names = vim.tbl_keys(remotes)
-  if #names == 1 then return remotes[names[1]] end
-  if #names > 1 and lookup then
-    local repo = vim.fn.CodeOutlineIndexedRepo(vim.tbl_values(remotes), lookup.path, lookup.sha)
-    if repo ~= "" then return repo end
-    table.sort(names)
-    fail("请用 :let b:code_outline_remote = '远端名' 指定当前文件的 GitHub 远端。\n可选 " .. table.concat(names, "、"))
+  if #names == 0 then fail("未找到指向 github.com 的 GitHub 远端。") end
+  -- Multiple aliases of one repository should produce the same URL for every
+  -- command, including candidates resolved without opening their buffers.
+  table.sort(names)
+  local unique = {}
+  for _, name in ipairs(names) do
+    local repo = remotes[name]
+    unique[repo:lower()] = unique[repo:lower()] or repo
   end
-  if #names > 1 then fail("存在多个 GitHub 远端，请用 :CodeOutlineCopy 远端名 指定一个。") end
-  fail("未找到指向 github.com 的 GitHub 远端。")
+  local repos = vim.tbl_values(unique)
+  if #repos == 1 then return repos[1] end
+  -- The bridge is optional. Missing or unreadable snapshots cannot break ties.
+  if (vim.b.code_outline_dir or vim.g.code_outline_dir or "") ~= "" then
+    local ok, repo = pcall(vim.fn.CodeOutlineIndexedRepo, repos, path, sha)
+    if ok and repo ~= "" then return repo end
+  end
+  fail("存在多个 GitHub 远端，请用 :let b:code_outline_remote = '远端名' 指定。\n可选 " .. table.concat(names, "、"))
 end
 
 local function encode(path)
@@ -62,18 +70,18 @@ local function encode(path)
   end))
 end
 
-local function committed_file(file, remote, lookup)
+local function committed_file(file, remote)
   file = vim.uv.fs_realpath(file) or fail("当前文件不存在。")
   local dir = vim.fs.dirname(file)
   local head = git(dir, { "rev-parse", "--show-prefix", "HEAD" }, "当前文件不在已有提交的 Git 仓库中。")
   local prefix, sha = head:match("^([^\n]*)\n(%x+)\n?$")
   if not sha or #sha ~= 40 then fail("未找到 40 位 Git 提交 SHA。") end
   local path = prefix .. vim.fs.basename(file)
+  local encoded = encode(path)
   local id = vim.system({ "git", "-C", dir, "config", "--local", "--get", "codeoutline.id" }, { text = true }):wait(5000)
   local base
   if id.code == 1 then
-    base = "https://github.com/" .. repository(dir, remote or options.remote or vim.g.code_outline_remote,
-      lookup and { path = encode(path), sha = sha })
+    base = "https://github.com/" .. repository(dir, remote or options.remote or vim.g.code_outline_remote, encoded, sha)
   else
     local name = vim.trim(id.stdout or "")
     if id.code ~= 0 or not name:match("^[%w_.%-]+/[%w_.%-]+$") or not github("https://github.com/" .. name) then
@@ -89,7 +97,7 @@ local function committed_file(file, remote, lookup)
   local data = fd:read("*a")
   fd:close()
   if data ~= result.stdout then fail("磁盘文件与 HEAD 不一致") end
-  return base .. "/blob/" .. sha .. "/" .. encode(path), data
+  return base .. "/blob/" .. sha .. "/" .. encoded, data
 end
 
 local function line_link(url, first, last)
@@ -116,7 +124,7 @@ function M.permalink(first, last, remote, action)
     data = raw
   else
     if vim.fn.executable("git") ~= 1 then fail("找不到 Git。") end
-    url, data = committed_file(file, remote or vim.b.code_outline_remote, action == "lookup")
+    url, data = committed_file(file, remote or vim.b.code_outline_remote)
   end
   data = data:gsub("\r\n","\n")
   first = first or vim.api.nvim_win_get_cursor(0)[1]

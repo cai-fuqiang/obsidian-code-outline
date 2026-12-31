@@ -2,8 +2,14 @@
 local api = vim.api
 local repo = vim.fn.tempname() .. " note UI"
 local file = repo .. "/demo.rs"
-local opened
+local opened, copied
 vim.ui.open = function(uri) opened = uri; return {} end
+local function copy(lines) copied = lines[1] end
+local function paste() return { { copied or "" }, "v" } end
+vim.g.clipboard = {
+  name = "test", copy = { ["+"] = copy, ["*"] = copy },
+  paste = { ["+"] = paste, ["*"] = paste }, cache_enabled = 0,
+}
 vim.g.mapleader = ","
 vim.opt.rtp:prepend(vim.fn.getcwd())
 
@@ -37,7 +43,9 @@ local function test()
   vim.fn.writefile({ "fn read() {", "    fetch();", "    check();", "}", "fn next() {}", "fn old() {}" }, file)
   git("init", "-q")
   git("remote", "add", "origin", "https://github.com/test/kernel")
-  git("add", "demo.rs")
+  local target = repo .. "/lib #.rs"
+  vim.fn.writefile({ "fn fetch() {}" }, target)
+  git("add", "demo.rs", "lib #.rs")
   local sha = commit()
   local entries = {
     { title = "read()", start = 1, ["end"] = 4, kind = "function", status = "done", sha = sha,
@@ -138,7 +146,7 @@ local function test()
   vim.cmd("edit!")
   assert(#marks() == 3)
 
-  -- A non-GitHub origin and several forks must not block a unique local match.
+  -- A non-GitHub origin and several forks must not block a unique indexed match.
   git("remote", "rename", "origin", "github_upstream")
   git("remote", "add", "origin", "git@example.org:internal/kernel.git")
   git("remote", "add", "other", "git@github.com:Other/kernel.git")
@@ -149,17 +157,59 @@ local function test()
   assert(api.nvim_get_current_win() ~= source)
   contains(vim.fn.getline(1), "read()")
   keys("q")
-  assert(not pcall(co.permalink, 1, 1), "local lookup must not select a remote for copying")
+  local base = "https://github.com/test/kernel/blob/" .. sha .. "/"
+  local url = base .. "demo.rs#L2-L3"
+  local other = url:gsub("test/kernel", "Other/kernel")
+  vim.cmd("2,3CodeOutlineCopy")
+  assert(copied == url, copied)
+  vim.cmd("2,3CodeOutlineOpen")
+  assert(opened == url)
+  vim.cmd("2,3CodeOutlineCopy other")
+  assert(copied == other)
+  for cmd, mode in pairs({
+    Jump="jump", Find="find", Function="function", File="file",
+    References="references", Link="copy", Record="record",
+  }) do
+    opened = nil
+    vim.cmd("2,3CodeOutline" .. cmd)
+    contains(opened, "mode=" .. mode .. "&")
+    assert(vim.uri_decode(opened:match("&url=([^&]+)")) == url, cmd)
+  end
+  vim.cmd("2,3CodeOutlineQuickNote check")
+  local function deliveries(kind) return vim.fn.glob(repo .. "/" .. kind .. "-*.json", false, true) end
+  local function read(path) return vim.json.decode(vim.fn.readfile(path)[1]) end
+  assert(read(deliveries("note")[1]).url == url)
+
+  -- Candidates in files without notes use the unique indexed repository.
+  local definition = base .. "lib%20%23.rs#L1"
+  vim.cmd("2,3CodeOutlineRelationStart")
+  vim.fn.setqflist({ { filename = target, lnum = 1 } })
+  vim.cmd("CodeOutlineCandidates quickfix d")
+  local batch = read(deliveries("relation")[1])
+  assert(batch.source == url and batch.items[1].url == definition)
+  local locations = co.lsp_locations
+  co.lsp_locations = function() return { { filename = target, lnum = 1 } } end
+  vim.cmd("CodeOutlineCandidates definition d")
+  co.lsp_locations = locations
+  assert(#deliveries("relation") == 2)
+  for _, path in ipairs(deliveries("relation")) do
+    assert(read(path).items[1].url == definition)
+  end
   local fork = vim.deepcopy(entries[2])
   fork.title, fork.sha = "分支", string.rep("b", 40)
   files["other/kernel/demo.rs"] = { fork }
   publish()
   vim.cmd("doautocmd CursorHold")
   assert(#marks() == 3, "prefer matching commit over historical fork")
+  assert(co.permalink(2, 3) == url)
   fork.sha = sha
   publish()
   vim.cmd("doautocmd CursorHold")
   assert(#marks() == 0, "never pick an arbitrary fork when both match")
+  assert(not pcall(co.permalink, 2, 3))
+  assert(not pcall(co.file_link, file, 2, 3))
+  assert(not pcall(vim.cmd, "2,3CodeOutlineQuickNote ambiguous"))
+  assert(#deliveries("note") == 1)
   local notify, warning = vim.notify
   vim.notify = function(message) warning = message end
   keys(",cp")
@@ -168,6 +218,8 @@ local function test()
   contains(warning, "github_upstream")
   assert(not warning:find("CodeOutlineLocalPreview") and not warning:find("SNR"))
   vim.b.code_outline_remote = "other"
+  assert(co.permalink(2, 3) == other)
+  assert(co.permalink(2, 3, "github_upstream") == url)
   vim.cmd("doautocmd CursorHold")
   assert(#marks() == 1)
   contains(text(marks()[1][4].virt_lines[1]), "分支")
@@ -179,7 +231,19 @@ local function test()
   vim.fn.delete(repo .. "/index.json")
   vim.cmd("doautocmd CursorHold")
   assert(#marks() == 0)
-  co.setup({ local_dir = repo, annotation_keys = { preview = ",xx", toggle = false } })
+  assert(not pcall(co.permalink, 2, 3))
+  assert(co.permalink(2, 3, "github_upstream") == url)
+  publish()
+  vim.g.code_outline_remote = "other"
+  co.setup({ local_dir = repo, remote = "github_upstream", annotation_keys = { preview = ",xx", toggle = false } })
+  assert(co.permalink(2, 3) == url)
+  vim.cmd("2,3CodeOutlineRelationStart")
+  vim.cmd("CodeOutlineCandidates quickfix d")
+  assert(#deliveries("relation") == 3)
+  for _, path in ipairs(deliveries("relation")) do
+    local item = read(path)
+    assert(item.source == url and item.items[1].url == definition)
+  end
   assert(vim.fn.maparg(",ct", "n") == "" and vim.fn.maparg(",cp", "n") == "")
   contains(vim.fn.maparg(",xx", "n"), "CodeOutlinePreview!")
   print("Neovim annotations and detail window checks passed")

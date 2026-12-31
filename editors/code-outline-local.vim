@@ -50,7 +50,7 @@ function! s:LoadIndex() abort
   endif
 endfunction
 
-" Called only for local reads with multiple otherwise ambiguous GitHub remotes.
+" Shared by all Neovim commands with otherwise ambiguous GitHub remotes.
 " Never choose between forks that have equally strong evidence in the snapshot.
 function! CodeOutlineIndexedRepo(repos,path,sha) abort
   call s:LoadIndex()
@@ -371,7 +371,8 @@ function! s:CandidateLink(row) abort
   if l:first<1 || l:last<l:first || !filereadable(l:path)
     throw '无本地文件或范围无效'
   endif
-  let l:remote=get(g:,'code_outline_remote','')
+  " Neovim applies opts.remote before the global default in committed_file().
+  let l:remote=has('nvim') ? '' : get(g:,'code_outline_remote','')
   for l:b in getbufinfo({'bufloaded':1})
     if empty(l:b.name) || resolve(l:b.name)!=#l:path | continue | endif
     if l:b.changed || getbufvar(l:b.bufnr,'&buftype')!=#'' || getbufline(l:b.bufnr,1,'$')!=#readfile(l:path) ||
