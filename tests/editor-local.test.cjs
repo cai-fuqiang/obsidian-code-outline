@@ -2,6 +2,14 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const {api}=require('./host.cjs');
+test('Neovim virtual annotations and interactive preview', t => {
+  let version;
+  try { version=execFileSync('nvim',['--version'],{encoding:'utf8'}); }
+  catch { t.skip('Neovim not installed'); return; }
+  if (/NVIM v0\.[0-9]\./.test(version)) { t.skip('requires Neovim 0.10+'); return; }
+  execFileSync('nvim',['--headless','-u','NONE','-i','NONE','-n','-l',path.resolve('tests/nvim_annotations.lua')],
+    {cwd:path.resolve(__dirname,'..'),timeout:15000});
+});
 const link=(sha,range)=>'https://github.com/demo/linux/blob/'+sha+'/fs/overlayfs/namei.c#L'+range;
 function fixture(sha){
   const old='a'.repeat(40);

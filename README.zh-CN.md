@@ -1,4 +1,4 @@
-# Code Outline 1.16.0 中文指南
+# Code Outline 1.17.0 中文指南
 
 [English](README.md) · [安装与更新](#安装与更新) · [使用指南](#使用指南)
 
@@ -835,6 +835,42 @@ xnoremap <silent> <leader>cl :CodeOutlineCopy<CR>
 行号旁的 ✓ 表示已理解，? 表示有疑问，● 表示其他笔记，◇ 表示其他版本有同名函数。修改源码后标记会清除。要停用新增映射，可设 `local_keys = false` 或 `let g:code_outline_keys = 0`。
 
 联动目录 `~/.cache/code-outline/<随机目录>/` 中的索引和草稿是**明文**，包括标题、路径、简注、详情和行批注。Obsidian 关闭时仍可查上次快照或排队记录。运行时插件约每两秒检查队列，按需获取固定版本源码并尝试归档。在原位置执行 `:CodeOutlinePreview` 可见「已排队」「已归档」「待确认」。中断的 `.working` 会在重启后继续处理。归属不明、映射失效或写入冲突的 `.review` 通过「处理 Vim 草稿」确认。新版编辑器的 `.done` 是本机回执，重复投递同一草稿不会再次追加。停用联动会清除索引，保留草稿和回执。升级插件时请一起更新编辑器脚本。
+
+### Neovim 虚拟注释与详情浮窗
+
+使用 Neovim 0.10+，从 `main` 同步更新 `editors/` 和整个 `lua/code_outline/`，重启后按上节配置 `local_dir` 和 `vault`。只更新 Obsidian 的三个安装文件不会更新 Neovim 脚本。
+
+打开已提交的源码，函数或代码块的起始行会显示简述，简述为空时显示标题。逐行批注优先，同一行还有其他内容时会出现 `+N`。下例中的注释由 Neovim 绘制，复制、保存和 Git diff 都不包含它们。
+
+```rust
+fn do_open(path: &Path) -> Result<File> {    // ✓ 文件打开的核心入口
+    let target = resolve_path(path)?;        // 路径解析，处理符号链接
+    check_permission(&target)?;              // 核对重试时的权限  +1
+    File::open(target)
+}
+```
+
+| 操作 | 效果 |
+| --- | --- |
+| `<leader>cp` 或 `:CodeOutlinePreview!` | 在当前行、函数内部或选区打开详情。浮窗按行批注、包含选区的节点和历史候选排列，保留草稿回执。去掉 `!` 可预览并保留源码焦点 |
+| 浮窗内 `j` / `k`、`Tab` / `Shift-Tab` | 按屏幕行滚动、切换到下一条或上一条笔记 |
+| 浮窗内 `o`、`q` / `Esc` | 打开光标所在笔记的 Obsidian 文件、关闭浮窗。多库环境请设置 `vault` |
+| `]n` / `[n` 或 `:CodeOutlineNext` / `:CodeOutlinePrev` | 在当前文件有批注或简述的位置间循环跳转 |
+| `<leader>ct` 或 `:CodeOutlineAnnotations` | 在当前缓冲区隐藏或恢复虚拟注释，保留行号标记 |
+| `:CodeOutlineAnnotations eol` / `above` / `off` | 显示在行尾、显示在代码上方、关闭。行尾空间不足时会截断或省略，长行可切到 `above` |
+
+可在 Neovim 插件的 `opts` 中加入以下配置。默认仅使用空闲键位，单个映射可设为 `false`，也可用 `local_keys = false` 关闭本机联动映射。
+
+```lua
+annotations = "eol",  -- eol、above 或 off
+annotation_width = 52, -- 正文最多占用的屏幕列数
+annotation_keys = {
+  preview = "<leader>cp", toggle = "<leader>ct",
+  next = "]n", prev = "[n",
+},
+```
+
+注释跟随配色方案，可覆盖 `CoComment`、`CoCount`、`CoTitle`、`CoSummary`、`CoLineNote` 和 `CoMeta` 高亮组。详情使用 Neovim 的 Markdown Tree-sitter 高亮，缺少解析器时回退到内置语法。只有当前提交的记录会显示虚拟注释。历史候选的行号只在浮窗中作为旧版本信息展示。
 
 ### 送审定义和赋值依据
 

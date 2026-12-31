@@ -25,6 +25,14 @@ function! s:Link(first,last,...) abort
   return CodeOutlineLocalLink(a:first,a:last)
 endfunction
 
+" Obsidian replaces the snapshot atomically. Same-size edits can share a second.
+function! s:IndexStamp(path) abort
+  if has('nvim-0.10')
+    return luaeval('require("code_outline.annotations").stamp(_A)',a:path)
+  endif
+  return a:path.':'.getftime(a:path).':'.getfsize(a:path)
+endfunction
+
 function! s:Current(link) abort
   let l:dir = s:Dir()
   let l:path = l:dir.'/index.json'
@@ -32,7 +40,7 @@ function! s:Current(link) abort
     let s:index={} | let s:stamp=""
     throw 'Code Outline: 请先启用本机 Vim 联动并设置 g:code_outline_dir'
   endif
-  let l:stamp = l:path.':'.getftime(l:path).':'.getfsize(l:path)
+  let l:stamp = s:IndexStamp(l:path)
   if l:stamp !=# s:stamp
     let l:data = json_decode(join(readfile(l:path), "\n"))
     if get(l:data, 'format', 0) != 1 | throw 'Code Outline: 索引格式不支持' | endif
@@ -73,6 +81,9 @@ endfunction
 
 function! s:Clear() abort
   call sign_unplace('CodeOutline',{'buffer':bufnr()})
+  if has('nvim-0.10')
+    lua require("code_outline.annotations").clear()
+  endif
   unlet! b:co_stamp
 endfunction
 
@@ -82,11 +93,11 @@ function! s:Refresh(force) abort
     return
   endif
   let l:file = s:Dir().'/index.json'
-  let l:stamp = [l:file,getftime(l:file),getfsize(l:file),b:changedtick,expand("%:p")]
+  let l:stamp = [s:IndexStamp(l:file),b:changedtick,expand("%:p")]
   if !a:force && get(b:,'co_stamp',[]) ==# l:stamp | return | endif
   call s:Clear()
   try
-    if a:force | let s:stamp='' | endif
+    if a:force==1 | let s:stamp='' | endif
     let [l:now,l:old]=s:Current(s:Link(1,1))
     let l:marks={}
     let l:symbols=s:Symbols(l:old)
@@ -102,13 +113,16 @@ function! s:Refresh(force) abort
     for [l:line,l:rank] in items(l:marks)
       call sign_place(0,'CodeOutline',['','CoHistory','CoNote','CoDone','CoQuestion'][l:rank],bufnr(),{'lnum':str2nr(l:line),'priority':6})
     endfor
+    if has('nvim-0.10')
+      call luaeval('require("code_outline.annotations").render(_A)',l:now)
+    endif
     let b:co_stamp=l:stamp
   catch
-    if a:force | echohl WarningMsg | echom v:exception | echohl None | endif
+    if a:force==1 | echohl WarningMsg | echom v:exception | echohl None | endif
   endtry
 endfunction
 
-function! CodeOutlineLocalPreview(first,last) abort
+function! CodeOutlineLocalPreview(first,last,...) abort
   let l:link=s:Link(a:first,a:last)
   let [l:now,l:old]=s:Current(l:link)
   call filter(l:now,'v:val.start<=a:first && v:val.end>=a:last')
@@ -116,9 +130,16 @@ function! CodeOutlineLocalPreview(first,last) abort
   let l:symbols=s:Symbols(l:old)
   let l:names=map(filter(copy(l:now),'v:val.kind==#"function"'),'v:val.title')
   call filter(l:old,'index(l:names,v:val.title)>=0 || get(l:symbols,v:val.title,0)==a:first')
-  let l:out=['Code Outline · '.strftime('%m-%d %H:%M',s:index.updated/1000)]
-  if s:index.failed | call add(l:out,'部分笔记读取失败') | endif
+  let l:updated=strftime('%m-%d %H:%M',s:index.updated/1000)
   let l:queue=CodeOutlineDeliveries(s:Dir(),l:link,a:first,a:last)
+  if has('nvim-0.10')
+    call luaeval('require("code_outline.preview").open(_A)',{
+          \ 'now':l:now,'old':l:old,'first':a:first,'last':a:last,'queue':l:queue,
+          \ 'updated':l:updated,'failed':s:index.failed,'focus':get(a:000,0,0)})
+    return
+  endif
+  let l:out=['Code Outline · '.l:updated]
+  if s:index.failed | call add(l:out,'部分笔记读取失败') | endif
   call extend(l:out,l:queue)
   for l:e in l:now
     let l:status=get({'done':'已理解','todo':'待分析','review':'待复审','doing':'分析中','question':'有疑问','draft':'待整理','supplement':'待补充','verify':'待验证','organized':'已整理'},l:e.status,'笔记')
@@ -133,9 +154,7 @@ function! CodeOutlineLocalPreview(first,last) abort
     call add(l:out,'◇ 历史版本 · '.l:e.title.' · '.strpart(l:e.sha,0,8).'  '.l:e.note)
   endfor
   if empty(l:queue) && empty(l:now) && empty(l:old) | call add(l:out,'该位置暂无记录') | endif
-  if has('nvim')
-    call luaeval('require("code_outline").preview(_A)',l:out)
-  elseif exists('*popup_atcursor')
+  if exists('*popup_atcursor')
     if exists('s:preview_win') && index(popup_list(),s:preview_win)>=0
       call popup_close(s:preview_win)
     endif
@@ -199,11 +218,13 @@ command! -range -bang -nargs=* CodeOutlineQuickNote call <SID>Quick(<line1>,<lin
 command! CodeOutlineRefresh call <SID>Refresh(1)
 augroup CodeOutlineLocal
   autocmd!
-  autocmd BufEnter,BufWritePost,FocusGained * if !empty(<SID>Dir()) | call <SID>Refresh(0) | endif
+  autocmd BufEnter,BufWritePost * if !empty(<SID>Dir()) | call <SID>Refresh(0) | endif
+  autocmd FocusGained * if !empty(<SID>Dir()) | call <SID>Refresh(has('nvim-0.10') ? 2 : 0) | endif
   autocmd CursorHold * if !empty(<SID>Dir()) | call <SID>Refresh(0) | endif
   autocmd TextChanged,TextChangedI * if exists('b:co_stamp') | call <SID>Clear() | endif
 augroup END
 for [s:key,s:command] in items({'cn':'QuickNote','co':'Jump','cp':'Preview','cr':'References'})
+  if has('nvim-0.10') && s:command ==# 'Preview' | continue | endif
   for s:mode in ['n','x']
     if !empty(s:Dir()) && get(g:,'code_outline_keys',1) && empty(maparg('<leader>'.s:key,s:mode))
       execute s:mode.'noremap <silent> <leader>'.s:key.' :CodeOutline'.s:command.'<CR>'

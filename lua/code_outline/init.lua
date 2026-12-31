@@ -195,7 +195,7 @@ end
 -- Obsidian owns both the index and the write. A URI can only open a preview.
 function M.note(mode, first, last, note, current)
   if mode == "preview" and (vim.b.code_outline_dir or vim.g.code_outline_dir or "") ~= "" then
-    local ok, err = pcall(vim.fn.CodeOutlineLocalPreview, first, last)
+    local ok, err = pcall(vim.fn.CodeOutlineLocalPreview, first, last, current and 1 or 0)
     if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
     return
   end
@@ -217,28 +217,12 @@ function M.note(mode, first, last, note, current)
   if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
 end
 
-local preview_win
-function M.preview(lines)
-  local group = vim.api.nvim_create_augroup("CodeOutlinePreview", {clear = true})
-  if preview_win and vim.api.nvim_win_is_valid(preview_win) then
-    vim.api.nvim_win_close(preview_win, true)
-  end
-  local buf = vim.api.nvim_create_buf(false, true)
-  local source = vim.api.nvim_get_current_buf()
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].modifiable = false
-  local win = vim.api.nvim_open_win(buf, false, {
-    relative = "cursor", row = 1, col = 0, width = math.min(78, vim.o.columns - 4),
-    height = math.min(18, vim.o.lines - 4, #lines + 1), border = "rounded", style = "minimal",
-  })
-  preview_win = win
-  vim.wo[win].wrap = true
-  vim.api.nvim_create_autocmd({ "CursorMoved", "BufLeave", "InsertEnter", "TextChanged" }, {
-    group = group, buffer = source, once = true, callback = function()
-      if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
-    end,
-  })
+function M.open_note(path)
+  local uri = "obsidian://open?file=" .. encode(path):gsub("/", "%%2F")
+  local vault = options.vault or vim.g.code_outline_vault
+  if vault and vault ~= "" then uri = uri .. "&vault=" .. encode(vault):gsub("/", "%%2F") end
+  local _, err = vim.ui.open(uri)
+  if err then vim.notify(tostring(err), vim.log.levels.ERROR) end
 end
 
 function M.quick(dir, link)
@@ -274,7 +258,7 @@ function M.setup(opts)
   }) do
     vim.api.nvim_create_user_command("CodeOutline" .. suffix, function(args)
       M.note(mode, args.line1, args.line2, args.args, args.bang)
-    end, { range = true, bang = mode == "record", nargs = mode == "record" and "*" or 0, force = true })
+    end, { range = true, bang = mode == "record" or mode == "preview", nargs = mode == "record" and "*" or 0, force = true })
   end
   for _, name in ipairs({ "CodeOutlineCopy", "CodeOutlineOpen" }) do
     local open = name == "CodeOutlineOpen"
@@ -283,6 +267,7 @@ function M.setup(opts)
       desc = (open and "打开" or "复制") .. " GitHub Permalink",
     })
   end
+  require("code_outline.annotations").setup(options)
   if mapped_key then
     for _, mode in ipairs({ "n", "x" }) do pcall(vim.keymap.del, mode, mapped_key) end
   end

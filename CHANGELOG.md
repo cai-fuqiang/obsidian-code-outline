@@ -2,6 +2,11 @@
 
 [安装和使用指南](README.zh-CN.md) · [笔记格式](docs/markdown-format.md)
 
+## 1.17.0
+
+- Neovim 本机联动可在行尾或代码上方显示简述、标题和逐行批注。`<leader>ct` 切换显示，`]n` 和 `[n` 跳转笔记。
+- 用 `<leader>cp` 打开可滚动的 Markdown 详情浮窗，`Tab` 切换笔记，`o` 在 Obsidian 打开，`q` 关闭。请从 main 同步更新 editors 和 lua/code_outline 两个目录。
+
 ## 1.16.0
 
 - Neovim 支持从 Cargo registry 的 Rust 源码复制发布提交链接、打开定义、归档和记录简注。需要 Python 3.11+，请同步更新 main 分支的编辑器脚本。
