@@ -1393,6 +1393,11 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-card-choices code {color:var(--text-muted)}
 .co-card-picker > .co-flex {justify-content:flex-end}
 
+.co-rust-settings { margin: 6px 0 14px; overflow-wrap: anywhere; }
+.co-rust-settings summary { cursor: pointer; color: var(--text-accent); }
+.co-rust-settings :is(input,textarea) { width: 100%; margin: 5px 0; font-family: var(--font-monospace); }
+.co-rust-settings button { margin: 4px 6px 0 0; }
+
 /* The reader uses an Obsidian modal, with independently scrollable code panes. */
 .modal.co-dialog-reader {
   width:min(96vw,1900px);max-width:none;height:92vh;max-height:none;

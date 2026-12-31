@@ -1075,8 +1075,53 @@ async function gitSource(ref, map) {
   if (data.includes("\0")) throw Error("不支持二进制源码。");
   return { root: root2, data };
 }
+function validateRules(rules) {
+  if (!Array.isArray(rules) || !rules.length || rules.length > 128) throw Error("请填写 1 至 128 条 crate 规则。");
+  for (const r of rules) {
+    if (!r || typeof r.source !== "string" || !/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(r.source) || typeof r.crate !== "string" || !/^[\w-]+$/.test(r.crate) || typeof r.dir !== "string" || r.dir !== "" && r.dir.split("/").some((p) => !/^[-\w.]+$/.test(p) || p === "." || p === ".."))
+      throw Error("每行填写来源 owner/repo、crate 名、目标相对目录（根目录填 .）。");
+  }
+}
+function rustRules(repos) {
+  const seen = /* @__PURE__ */ new Set();
+  return Object.entries(repos).flatMap(([repo, map]) => {
+    if (!map.analysis) return [];
+    const { sha, rules } = map.analysis;
+    if (repo.startsWith("local:") || !/^([0-9a-f]{40})$/.test(sha)) throw Error("无效的 Rust 分析版本。");
+    validateRules(rules);
+    return rules.map(({ source, crate, dir }) => {
+      const key3 = source.toLowerCase() + " " + crate;
+      if (seen.has(key3)) throw Error("重复的 Rust 依赖映射：" + key3);
+      seen.add(key3);
+      const sourceRoot = repos[source.toLowerCase()]?.root;
+      return { source, crate, dir, repo, root: map.root, sha, ...sourceRoot ? { sourceRoot } : {} };
+    });
+  });
+}
+async function resolveAnalysis(repo, root2, revision2, text) {
+  if (repo.startsWith("local:") || !/^[\w][\w./-]*$/.test(revision2)) throw Error("请填写 GitHub 仓库的提交、分支或标签。");
+  const rules = text.trim().split(/\r?\n/).filter((s) => s.trim()).map((line2) => {
+    const fields = line2.trim().split(/\s+/);
+    if (fields.length !== 3) throw Error("每条规则需要三个字段，请用空格分隔。");
+    const [source, crate, dir2] = fields;
+    return { source: source.toLowerCase(), crate, dir: dir2 === "." ? "" : dir2 };
+  });
+  validateRules(rules);
+  const dir = await verifyRepo(repo, root2);
+  const sha = (await git(dir, ["rev-parse", "--verify", "--end-of-options", revision2 + "^{commit}"], "无法解析分析提交")).trim();
+  const analysis = { sha, rules };
+  rustRules({ [repo]: { root: dir, fallback: false, analysis } });
+  for (const rule of rules) {
+    const file2 = (rule.dir ? rule.dir + "/" : "") + "Cargo.toml";
+    const manifest = await git(dir, ["cat-file", "blob", sha + ":" + file2], "未找到 " + file2);
+    const pkg = manifest.split(/^\s*\[package\]\s*(?:#.*)?$/m)[1]?.split(/^\s*\[/m)[0];
+    if (pkg?.match(/^\s*name\s*=\s*["']([\w-]+)["']/m)?.[1] !== rule.crate) throw Error(file2 + " 包名与 " + rule.crate + " 不匹配。");
+  }
+  return analysis;
+}
 var LocalGit = class {
-  constructor(app) {
+  constructor(app, changed2) {
+    this.changed = changed2;
     this.remotes = /* @__PURE__ */ new Map();
     this.key = "git:" + noteScope(app, "repos");
   }
@@ -1093,15 +1138,19 @@ var LocalGit = class {
     return config;
   }
   save(config) {
+    rustRules(config.repos);
     writeState(window.localStorage, this.key, JSON.stringify(config));
     this.remotes.clear();
+    this.changed?.();
   }
   async bind(repo, dir, fallback2, active = () => true) {
     const name3 = repo.trim().toLowerCase();
     const root2 = await verifyRepo(name3, dir.trim());
     if (!active()) return false;
     const config = this.config();
-    config.repos[name3] = { root: root2, fallback: fallback2 && !name3.startsWith("local:") };
+    const old = config.repos[name3];
+    if (old?.analysis && old.root !== root2) throw Error("请先清除固定分析版本，再更换本地仓库。");
+    config.repos[name3] = { ...old, root: root2, fallback: fallback2 && !name3.startsWith("local:") };
     this.save(config);
     return true;
   }
@@ -1163,8 +1212,7 @@ var GitSettings = class extends CodeOutlineModal {
     };
     action(el, "保存会话", async () => {
       if (!/^[\w-]{0,48}$/.test(session.value)) throw Error("会话名限 48 位英文、数字、下划线和连字符。");
-      config.session = session.value;
-      this.local.save(config);
+      this.local.save({ ...this.local.config(), session: session.value });
       new import_obsidian3.Notice("已保存本机编辑器会话。");
     });
     const repo = input("仓库", "torvalds/linux 或 local:team/project");
@@ -1177,6 +1225,50 @@ var GitSettings = class extends CodeOutlineModal {
     for (const [name3, map] of Object.entries(config.repos)) {
       const row = el.createDiv("co-git-row");
       row.createDiv({ text: name3 + " · " + (map.fallback ? "允许 GitHub 回退" : "仅本地") + " · " + map.root });
+      if (!name3.startsWith("local:")) {
+        const details = el.createEl("details", { cls: "co-rust-settings" });
+        details.createEl("summary", { text: "Rust 固定分析版本 · " + (map.analysis?.sha.slice(0, 12) ?? "未配置") });
+        details.createDiv({ cls: "co-parent-help", text: "启用本机 Vim 联动后供 Neovim 使用。每行填来源 GitHub 仓库、crate 名、目标目录，根目录填 ." });
+        const rev = details.createEl("input", { type: "text", attr: { placeholder: "提交、分支或标签", "aria-label": "分析版本" } });
+        rev.value = map.analysis?.sha ?? "";
+        const rules = details.createEl("textarea", { attr: { rows: "4", placeholder: "rust-vmm/kvm-ioctls kvm-ioctls kvm/kvm-ioctls\nrust-vmm/vm-memory vm-memory vm-memory", "aria-label": "crate 映射" } });
+        rules.value = map.analysis?.rules.map((r) => [r.source, r.crate, r.dir || "."].join(" ")).join("\n") ?? "";
+        const info = details.createDiv({ cls: "co-parent-help", attr: { role: "status" } });
+        const persist = (analysis) => {
+          const latest = this.local.config(), target = latest.repos[name3];
+          if (!target || target.root !== map.root || JSON.stringify(target.analysis) !== JSON.stringify(map.analysis))
+            throw Error("绑定已变化，请重新打开设置。");
+          if (analysis) target.analysis = analysis;
+          else delete target.analysis;
+          this.local.save(latest);
+          this.onOpen();
+        };
+        let checked, token = 0;
+        rev.oninput = rules.oninput = () => {
+          token++;
+          checked = void 0;
+          info.textContent = "";
+        };
+        action(details, "验证版本", async () => {
+          const id = ++token;
+          checked = void 0;
+          info.textContent = "正在验证…";
+          try {
+            const result = await resolveAnalysis(name3, map.root, rev.value.trim(), rules.value);
+            if (id !== token) return;
+            checked = result;
+            rev.value = result.sha;
+            info.textContent = "将固定到 " + result.sha + " · " + result.rules.length + " 条映射";
+          } catch (e) {
+            if (id === token) info.textContent = String(e);
+          }
+        });
+        action(details, "保存分析版本", async () => {
+          if (!checked) throw Error("请先验证版本并核对完整提交。");
+          persist(checked);
+        });
+        if (map.analysis) action(details, "清除分析版本", async () => persist());
+      }
       action(row, "检查映射", async () => {
         await verifyRepo(name3, map.root);
         new import_obsidian3.Notice(name3 + " 映射有效");
@@ -1187,8 +1279,9 @@ var GitSettings = class extends CodeOutlineModal {
         fallback2.checked = map.fallback;
       });
       action(row, "解除绑定", async () => {
-        delete config.repos[name3];
-        this.local.save(config);
+        const latest = this.local.config();
+        delete latest.repos[name3];
+        this.local.save(latest);
         this.onOpen();
       });
     }
@@ -16389,6 +16482,7 @@ var EditorBridge = class {
     if (this.disabled) return;
     this.folder = dir;
     this.lastFolder = dir;
+    this.publishAnalysis();
     this.dirty = true;
     if (this.timer === void 0) this.timer = window.setInterval(() => void this.tick(), 1800);
     await this.tick();
@@ -16412,6 +16506,33 @@ var EditorBridge = class {
       new import_obsidian22.Notice("Vim 联动目录：" + this.folder, 15e3);
     }
   }
+  // A small per-vault snapshot, independent of the note index. Never put Git
+  // remote URLs (which may contain credentials) or user notes in this file.
+  publishAnalysis() {
+    if (!this.folder || !this.local) return;
+    const fs = require("fs"), file2 = this.folder + "/rust-upstream.json", generation = crypto.randomUUID();
+    const tmp = file2 + "." + generation;
+    const remove = (path) => {
+      try {
+        fs.unlinkSync(path);
+      } catch (e) {
+        if (!missing(e)) throw e;
+      }
+    };
+    try {
+      const rules = rustRules(this.local.config().repos);
+      if (!rules.length) {
+        remove(file2);
+        return;
+      }
+      fs.writeFileSync(tmp, JSON.stringify({ format: 1, generation, rules }), { mode: 384, flag: "wx" });
+      fs.renameSync(tmp, file2);
+    } catch (e) {
+      remove(file2);
+      remove(tmp);
+      new import_obsidian22.Notice("无法同步 Neovim 固定分析版本。" + String(e));
+    }
+  }
   changed() {
     this.dirty = true;
   }
@@ -16427,7 +16548,7 @@ var EditorBridge = class {
     const id = readState(window.localStorage, this.key);
     if (id) writeState(window.localStorage, this.key + "-previous", id);
     writeState(window.localStorage, this.key, "");
-    if (dir) await this.fs.unlink(dir + "/index.json").catch((e) => {
+    if (dir) for (const name3 of ["rust-upstream.json", "index.json"]) await this.fs.unlink(dir + "/" + name3).catch((e) => {
       if (!missing(e)) throw e;
     });
     new import_obsidian22.Notice("已停止 Vim 联动。未处理的草稿保留在 " + dir);
@@ -24472,6 +24593,7 @@ var OutlineModal = class extends CodeOutlineModal {
     const url = field("源码永久链接 · 从一行开始", source).createEl("input", { type: "text" });
     url.placeholder = "https://github.com/…/blob/提交 SHA/文件#L1666";
     url.value = this.initial.ref?.url || "";
+    const hint = this.initial.originHint ? source.createDiv({ cls: "co-parent-help", text: this.initial.originHint }) : void 0;
     const repo = () => parseRef(url.value.trim())?.repo;
     const binding = this.store.local && gitBinding(source, this.store.local, repo, () => {
       if (!this.alive || form.inert) return false;
@@ -24767,6 +24889,7 @@ var OutlineModal = class extends CodeOutlineModal {
     const updatePreview = () => {
       if (!this.alive) return;
       const ref = parseRef(url.value.trim());
+      if (hint) hint.hidden = ref?.url !== this.initial.ref?.url;
       void binding?.(ref?.repo);
       checkDuplicates();
       review(ref);
@@ -30170,7 +30293,7 @@ var CandidateReview = class extends CodeOutlineModal {
 // src/plugin/external-editor.ts
 function createExternalEditor(ctx) {
   function register() {
-    const local = ctx.store.local = new LocalGit(ctx.app);
+    const local = ctx.bridge.local = ctx.store.local = new LocalGit(ctx.app, () => ctx.bridge.publishAnalysis());
     ctx.addCommand({ id: "local-git", name: "配置本机 Git 仓库与编辑器", callback: () => new GitSettings(ctx.app, local).open() });
     ctx.store.openEditor = (ref) => void ctx.bridge.jump(local, ref).then((result) => new import_obsidian61.Notice(result), (error) => {
       const message5 = createFragment();
@@ -30208,8 +30331,11 @@ function createExternalEditor(ctx) {
         new import_obsidian61.Notice("请输入带提交 SHA 和行号的源码永久链接。");
         return;
       }
-      if (data.mode === "record") ctx.archiveOnly(void 0, { ref, note: (data.note || "").replace(/[\r\n]/g, " ") });
-      else if (data.mode === "jump") void jumpSource(ref).catch((e) => new import_obsidian61.Notice(String(e)));
+      if (data.mode === "record") {
+        const dependency = /^[\w-]+@[\w.+-]{1,80}$/.test(data.dependency || "") ? data.dependency : "";
+        const originHint = dependency ? (data.upstream === "1" ? "上游参考 · 来源 " : "当前依赖 · ") + dependency + " → " + ref.repo + " @ " + ref.sha.slice(0, 12) : void 0;
+        ctx.archiveOnly(void 0, { ref, originHint, note: (data.note || "").replace(/[\r\n]/g, " ") });
+      } else if (data.mode === "jump") void jumpSource(ref).catch((e) => new import_obsidian61.Notice(String(e)));
       else lookupSource(ref, data.mode);
     });
   }
