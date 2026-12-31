@@ -30147,13 +30147,30 @@ var ReadingRows = class {
     if (this.p.grouped) rows.sort((a4, b) => group(this.head(a4)).localeCompare(group(this.head(b))) || (a4.ref?.start ?? a4.item.start) - (b.ref?.start ?? b.item.start) || (a4.ref?.end ?? a4.item.end) - (b.ref?.end ?? b.item.end) || a4.item.seq - b.item.seq);
     return rows;
   }
-  span(rows) {
+  sharedFile(rows) {
     const ref = rows[0]?.ref;
-    if (!ref || !rows.every((r) => r.ref && sameFile(ref, r.ref))) return;
+    return ref && rows.every((r) => r.ref && sameFile(ref, r.ref)) ? ref : void 0;
+  }
+  span(rows) {
+    const ref = this.sharedFile(rows);
+    if (!ref) return;
     return fileRange(ref, Math.min(...rows.map((r) => r.ref.start)), Math.max(...rows.map((r) => r.ref.end)));
   }
+  singleMerge(rows) {
+    const ids2 = rows[0]?.ids;
+    return rows.length > 1 && rows.length === ids2.length && rows.every((r) => r.ids === ids2);
+  }
+  mergeReason(rows) {
+    if (rows.length < 2) return "请至少勾选两条批注。";
+    if (this.singleMerge(rows)) return "所选批注已合并，无需再次合并。";
+    if (rows.some((r) => r.ids.length > 1)) return "所选批注包含合并组。如需重新组合，请先拆开合并。";
+    if (rows.some((r) => this.state(r) !== "未处理")) return "只能合并未处理的批注。";
+    if (rows.some((r) => this.check(r))) return "请先核对旧稿与笔记。";
+    if (!this.sharedFile(rows)) return "只能合并同一文件、同一提交的批注。";
+    return "";
+  }
   combine(rows) {
-    if (rows.length < 2 || rows.some((r) => r.ids.length !== 1 || this.state(r) !== "未处理" || this.check(r)) || !this.span(rows)) return false;
+    if (this.mergeReason(rows)) return false;
     rows.sort((a4, b) => a4.item.seq - b.item.seq);
     const ids2 = rows.map((r) => r.item.id), edit = this.edit(rows[0]);
     this.p.merges.push(ids2);
@@ -30194,7 +30211,7 @@ function context(box, model, current) {
       ref && label(ref),
       kinds2[item.kind],
       status !== "未处理" && status,
-      head.ids.length > 1 && head.ids.includes(item.id) && "合并中"
+      head.ids.length > 1 && head.ids.includes(item.id) && "已合并"
     ].filter(Boolean);
     part.createDiv({ text: title.join(" · "), cls: "co-round-meta" });
     part.createDiv({ text: item.text, cls: "co-round-text" });
@@ -30243,8 +30260,15 @@ function editor(box, model, row, actions) {
   action(bar, "暂留", () => actions.update({ state: "later" }));
   action(bar, "忽略", () => actions.update({ state: "ignored" }));
   const same = peers.filter((r) => r.ids.length === 1 && model.state(r) === "未处理");
-  if (ids2.length > 1) action(bar, "拆开合并", actions.split);
-  else if (same.length > 1) action(bar, "合并同一位置", () => actions.merge(same));
+  if (ids2.length > 1) {
+    action(bar, "拆开合并", actions.split);
+    box.createDiv({ text: "已合并为一份整理稿。核对后点「预览差异」，确认后再写入。", cls: "co-round-meta" });
+  } else if (same.length > 1) {
+    const button6 = action(bar, "合并同一位置", () => actions.merge(same));
+    const reason = model.mergeReason(same);
+    button6.disabled = !!reason;
+    button6.title = reason || "合并此位置的未处理批注";
+  }
   const warning = model.warning(row);
   if (warning) box.createDiv({ text: warning, cls: "co-round-warning" });
   if (model.check(row)) action(box, "已核对旧稿与笔记", actions.review);
@@ -30362,7 +30386,7 @@ var ReadingReview = class {
         p.selected = [];
         this.changed();
       });
-      action(this.footer, "合并所选", () => this.merge(this.model.rows.filter((r) => this.model.selected(r))));
+      this.combine = action(this.footer, "合并所选", () => this.merge(this.model.rows.filter((r) => this.model.selected(r))));
       this.inspect = action(this.footer, "预览差异", () => this.run(() => this.compare()));
       this.write = action(this.footer, "写入所选", () => this.run(() => this.commit()), "mod-cta");
       this.write.disabled = true;
@@ -30443,11 +30467,7 @@ var ReadingReview = class {
     this.collect();
   }
   merge(rows) {
-    if (!this.model.combine(rows)) {
-      new import_obsidian61.Notice("请勾选同一文件、同一提交的多条未处理原稿。旧稿需先核对，已合并的组请先拆开。");
-      return;
-    }
-    this.rebuild(rows.map((row) => row.item.id));
+    if (this.model.combine(rows)) this.rebuild(rows.map((row) => row.item.id));
   }
   detail(row) {
     const model = this.model, { p } = model;
@@ -30564,7 +30584,13 @@ var ReadingReview = class {
     const selected = model.rows.filter((r) => model.selected(r));
     const paths = new Set(selected.map((r) => model.head(r).result?.path).filter(Boolean));
     const count = model.rows.filter((r) => model.state(r) === "写入中断" || model.state(r) === "未处理" && model.warning(r)).length;
-    this.status.textContent = visible.length + "/" + model.rows.length + " 条" + (this.writable ? " · 已选 " + selected.length + " 条 · " + paths.size + " 篇 · 待确认 " + count : " · 只读") + (this.pending ? " · 核对中" : "");
+    const merged = model.singleMerge(selected);
+    if (this.combine) {
+      const reason = model.mergeReason(selected);
+      this.combine.disabled = !!reason;
+      this.combine.title = reason || "按阅读顺序合成一份整理稿，保留原始批注。";
+    }
+    this.status.textContent = visible.length + "/" + model.rows.length + " 条" + (this.writable ? " · 已选 " + selected.length + " 条" + (merged ? "（已合并为 1 组）" : "") + " · " + paths.size + " 篇 · 待确认 " + count : " · 只读") + (this.pending ? " · 核对中" : "");
     if (this.inspect) this.inspect.disabled = !selected.length;
     if (this.report) this.report.disabled = !!this.pending;
     if (this.safe) this.safe.disabled = !!this.pending || !visible.some((r) => model.safe(r));
