@@ -246,6 +246,9 @@ export function composeReading(rows:BatchInput[]):Patch{
       JSON.stringify(actual.unknownMetadata)!==JSON.stringify(e.unknownMetadata))
       throw Error("无法完整保留原分析，请检查批注格式。");
   }
-  const lines=Object.fromEntries(rows.filter(r=>r.mode==="line").flatMap(r=>r.p.ids.map(id=>[id,r.p.ref.start])));
+  const lines=Object.fromEntries(rows.flatMap(({mode,p})=>{
+    const line=mode==="line"?p.ref.start:mode==="update"?p.node?.line:undefined;
+    return line?p.ids.map(id=>[id,line]):[];
+  }));
   return {before,after,path,exists,blocks,...(Object.keys(lines).length?{lines}:{})};
 }

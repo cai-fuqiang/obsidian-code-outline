@@ -355,3 +355,37 @@ test("single preview accepts only one decision and keeps a merged group's explic
   assert.equal(p.blocks.A,p.blocks.B);
   assert.equal(new api.OutlineTree(p.after).byId.get(p.blocks.A).entry.ref.url,ref(4,5).url);
 });
+
+test("each receipt requires its reviewed line or field, even when the block still has other contributions",async()=>{
+  for(const mode of ["line","detail","update"]){
+    const {add,session,data,docs}=setup();
+    if(mode==="update"){
+      docs.set(destination,root);
+      const base={title:"f()",note:"",detail:"",status:""};
+      for(const [id,fields] of [["A",{note:"first"}],["B",{detail:"second"}]])
+        add(id,ref(1,12),{kind:"function",base,...base,...fields},{mode,path:destination,target:"co-f"});
+    }else{
+      add("A",ref(2),{title:"",note:"first"},{mode:mode==="line"?"line":"note",text:"first",node:undefined});
+      add("B",ref(3),{title:"",note:"second"},{mode,text:"second",node:undefined});
+    }
+    const w=await session.workbench(data,["A","B"]),book=new api.NodeDraft(w.seeds[0]);
+    assert.equal(book.seed.blocks.A,book.seed.blocks.B);
+    book.edit(book.seed.blocks.A,mode==="line"?{notes:[[2,"first"]]}:{detail:""});
+    w.cache[book.seed.path]=book.save();w.sync();
+    assert.throws(()=>w.prepare([book.result()]),/来源|行批注/);
+    book.edit(book.seed.blocks.A,mode==="line"?{notes:[[2,"first"],[3,"edited"]]}:{detail:"edited"});
+    w.cache[book.seed.path]=book.save();w.sync();
+    assert.doesNotThrow(()=>w.prepare([book.result()]));
+  }
+});
+
+for(const [mode,text] of [["note","second"],["note","second · part"],["detail","second\n\npart"]])
+test("removing only one independent append cannot issue both receipts · "+JSON.stringify(text),async()=>{
+  const {add,session,data}=setup();
+  add("A",ref(2),{},{mode,text:"first",node:undefined});
+  add("B",ref(3),{},{mode,text,node:undefined});
+  const w=await session.workbench(data,["A","B"]),book=new api.NodeDraft(w.seeds[0]);
+  book.edit(book.seed.blocks.A,{[mode]:"first"});
+  w.cache[book.seed.path]=book.save();w.sync();
+  assert.throws(()=>w.prepare([book.result()]),/来源/);
+});

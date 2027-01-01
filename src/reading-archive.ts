@@ -122,6 +122,7 @@ async function resolve(prepare:Prepare,p:Proposal):Promise<Destination>{
 // from this instance can enter the serialized archive writer, at most once.
 export class ReadingArchive {
   private readonly suggestions:Prepare;
+  private readonly contributions=new WeakMap<Patch,Destination[]>();
   private readonly seeds=new WeakMap<Patch,DraftSeed>();
   private readonly previews=new WeakMap<Patch,()=>Promise<void>>();
   constructor(private service:ArchiveService){
@@ -155,6 +156,7 @@ export class ReadingArchive {
     if(!rows.length)throw Error("本篇没有独立可写入的项目。");
     const patch=batch?.patch??composeReading(rows);
     const itemRefs=Object.fromEntries(rows.flatMap(({p})=>p.ids.map(id=>[id,p.ref])));
+    this.contributions.set(patch,rows);
     this.seeds.set(patch,{...patch,itemRefs,manual:rows[0].plan.analysis.tree.manual,
       restricted:rows.some(r=>!!r.plan.existingOnly.length)});
     if(patch.lines)Object.freeze(patch.lines);
@@ -199,6 +201,33 @@ export class ReadingArchive {
     // to retain only operations on excluded nodes. They can be resumed later
     // without reapplying an already committed manual addition.
     const after=new OutlineTree(patch.after);
+    // A recipient can combine independent sources. Keeping one line of a
+    // block must not acknowledge a different line erased in the workbench.
+    for(const {p,mode} of this.contributions.get(base)??[]){
+      const source=p.ids[0],id=patch.blocks[source];
+      if(!id)continue;
+      const line=patch.lines?.[source];
+      const old=draft.before.byId.get(id)?.entry;
+      const planned=fields(draft.base.byId.get(id)!.entry,line);
+      const current=fields(after.byId.get(id)!.entry,line);
+      const contributed=line?["note"] as const:mode==="note"||mode==="detail"?[mode] as const:
+        mode==="update"?keys.filter(k=>p.node?.base&&p.node[k]!==p.node.base[k]):[];
+      const before=old&&fields(old,line);
+      const changed=contributed.filter(k=>planned[k]!==(before?.[k]??""));
+      // A shared paragraph may still have text from other appenders.
+      // Detect the exact undo of one append without requiring verbatim
+      // retention of prose that the reviewer intentionally rewrote.
+      const removed=(mode==="detail"||mode==="note")&&(()=>{
+        const separator=mode==="detail"?"\n\n":" · ";
+        const whole=separator+planned[mode]+separator;
+        const contribution=separator+p.text.trim();
+        const index=whole.lastIndexOf(contribution+separator);
+        return index>=0&&whole.slice(0,index)+whole.slice(index+contribution.length)===
+          separator+current[mode]+separator;
+      })();
+      if(removed||changed.length&&changed.every(k=>current[k]===(before?.[k]??"")||!!planned[k]&&!current[k]))
+        throw Error((line?"行批注 L"+line:"来源的新增字段")+" 已清空，请恢复内容或返回列表调整选择。");
+    }
     const leftover=draft.save();
     leftover.ops=leftover.ops.filter(op=>{
       const n=draft.tree.byId.get(op.id);

@@ -286,14 +286,21 @@ export class ReadingSession {
     return this.files.locked(async()=>{
       const fresh=await this.read(data.round.id);
       await (await ReadingLedger.open(this.app,this.files,fresh)).reconcile();
-      const stale=(patch:Patch)=>Object.keys(patch.blocks).some(id=>{
+      // A manual-only patch has no receipt IDs. The original review must
+      // still be current, even when every source was toggled off.
+      const changed=signature(fresh)!==preview.key;
+      const staleSource=(id:string)=>{
         const prior=data.items.find(a=>a.id===id),now=fresh.items.find(a=>a.id===id);
         return !now||!prior||!available(fresh,now)||prior.revision!==now.revision||
           fresh.progress.selected.includes(id)!==data.progress.selected.includes(id)||
           JSON.stringify([prior.record,data.progress.edits[id],data.progress.merges.find(g=>g.includes(id))])!==
           JSON.stringify([now.record,fresh.progress.edits[id],fresh.progress.merges.find(g=>g.includes(id))]);
-      });
-      if(signature(fresh)!==preview.key&&(data.round.id!==queue||preview.patches.every(stale)||
+      };
+      const stale=(patch:Patch)=>{
+        const ids=Object.keys(patch.blocks);
+        return ids.length?ids.some(staleSource):changed;
+      };
+      if(changed&&(data.round.id!==queue||preview.patches.every(stale)||
         JSON.stringify(fresh.progress.drafts)!==JSON.stringify(data.progress.drafts)))
         throw Error("原稿、进度或回执已变化，请重新打开。");
       const results:string[]=[],ledger=await ReadingLedger.open(this.app,this.files,fresh);

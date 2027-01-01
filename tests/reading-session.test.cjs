@@ -401,3 +401,24 @@ test("v2 revoking selection in another window cancels the pending confirmation",
   await assert.rejects(s.confirm(data),/已变化/);
   assert.equal(docs.size,0);
 });
+
+test("a manual-only patch still expires when the original selection is revoked",async t=>{
+  const ctx=await linked(t);
+  if(!ctx)return t.skip("requires Neovim 0.10+");
+  const {open,nvim,docs}=ctx;
+  nvim('vim.cmd("2CodeOutlineAnnotate 核对");vim.cmd("CodeOutlineRead finish")');
+  const s=open(),d=await s.load("queue"),id=d.items[0].id;
+  d.progress.selected=[id];await s.save(d);
+  const {patches:[p]}=await s.preview(d);
+  docs.set(p.path,p.after.replace("核对","earlier"));
+  const w=await s.workbench(d),book=new api.NodeDraft(w.seeds[0]);
+  book.add(book.seed.blocks[id],api.parseRef(d.items[0].url),"call","manual");
+  book.apply({type:"toggle",id:book.seed.blocks[id]});
+  w.cache[p.path]=book.save();w.sync();await s.save(d);
+  const result=book.result();
+  assert.deepEqual(result.blocks,{});w.prepare([result]);
+  const other=open(),changed=await other.load("queue");
+  changed.progress.selected=[];await other.save(changed);
+  await assert.rejects(s.confirm(d),/已变化/);
+  assert.doesNotMatch(docs.get(p.path),/manual/);
+});

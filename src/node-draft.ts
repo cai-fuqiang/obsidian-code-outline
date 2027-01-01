@@ -395,7 +395,7 @@ export class NodeDraft {
       else if(!off&&this.editable(id))updated++;
       if(s.moved.has(id))moved++;
       if(e===n.entry)continue;
-      if(!off&&recipients.has(id)&&e.note.trim()===(old?.entry.note??"")&&
+      if(!off&&recipients.has(id)&&(!old||e.title===old.entry.title&&e.status===old.entry.status)&&e.note.trim()===(old?.entry.note??"")&&
         e.detail===(old?.entry.detail??"")&&sameNotes(e.lineNotes,old?.entry.lineNotes??new Map()))
         throw Error("已清空全部新增批注，请取消勾选或补充内容 · "+e.title);
       if(!e.title.trim()||/[\r\n\0]/.test(e.title+e.note)||/<!--\s*\/?co-/.test(e.note)||

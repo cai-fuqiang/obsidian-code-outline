@@ -6,7 +6,7 @@ Code Outline helps you read source code and write notes alongside it in Obsidian
 
 ## Read offline and review in Obsidian
 
-Use `<leader>ce` to edit a node in a Markdown buffer and `<leader>cb` to browse drafts across reading rounds. In Obsidian, open **整理 Neovim 批注** and click an entry to edit it directly, or preview all unambiguous items in the filtered list. [Full guide in Chinese](docs/neovim-reading.md).
+Use `<leader>ce` to edit a node in a Markdown buffer and `<leader>cb` to browse drafts across reading rounds. In Obsidian, open **整理 Neovim 批注** and click an entry to edit it directly, or preview all unambiguous items in the filtered list. The local tree shows the projected Markdown hierarchy. **仅预览本条** includes the current source and required parents. Other selections and saved edits stay in the queue. In the Neovim sidebar, use `]q` and `[q` to visit unresolved questions and `gs` to filter by status. [Full guide in Chinese](docs/neovim-reading.md).
 
 ## Browse Rust traits across files
 
