@@ -387,3 +387,17 @@ test("old shared snapshots and pending lines stay recoverable outside a single s
   assert.match(JSON.stringify(fresh.progress.drafts),/联合编辑/);
   assert.doesNotMatch(docs.get(book.seed.path),/联合编辑|暂时保留|item 2/);
 });
+
+test("v2 revoking selection in another window cancels the pending confirmation",async t=>{
+  const ctx=await linked(t);
+  if(!ctx)return t.skip("requires Neovim 0.10+");
+  const {open,nvim,docs}=ctx;
+  nvim('vim.cmd("2CodeOutlineAnnotate 核对");vim.cmd("CodeOutlineRead finish")');
+  const s=open(),data=await s.load("queue");
+  data.progress.selected=[data.items[0].id];await s.save(data);
+  assert.equal((await s.preview(data)).patches.length,1);
+  const other=open(),changed=await other.load("queue");
+  changed.progress.selected=[];await other.save(changed);
+  await assert.rejects(s.confirm(data),/已变化/);
+  assert.equal(docs.size,0);
+});

@@ -74,7 +74,7 @@ function options(plan:DestinationPlan,p:Proposal):Suggestion {
       else if(a.symbol)targets.push({id:"@symbol",title:"新建 "+a.title,existing:""});
       else {
         targets.push({id:"@pending",title:"待归类 · "+label(ref),existing:""});
-        reasons.push("未识别完整定义，仅可保留为待归类代码块");
+        reasons.push(p.node?.kind==="function"?"请单独核对人工指定的完整函数范围":"未识别完整定义，仅可保留为待归类代码块");
       }
     }
   }

@@ -90,5 +90,11 @@ export function rebase(next:Edit,old:Edit,prior:Revision,current:Revision){
     next.node=node;
     if(!next.mode)next.mode=old.mode==="line"?"line":"block";
   }else next.node=merged;
-  if(next.mode==="line")next.text=next.node.note;
+  if(next.mode==="line"){
+    if(next.node.title||next.node.detail){
+      next.mode="block";
+      next.prior=old;
+      next.recheck="新版含标题或详情，行批注无法容纳。请核对节点内容和归属。";
+    }else next.text=next.node.note;
+  }
 }

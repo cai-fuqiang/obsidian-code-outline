@@ -7,7 +7,7 @@ export type Round = {
 export type Item = {
   id:string; roundId:string; seq:number; revision:number; createdAt:number; updatedAt:number;
   kind:"note"|"question"|"important"; text:string; file:string; start:number; end:number;
-  record?:import("./reading-v2").Revision; topic?:string; history?:string[]; unavailable?:string;
+  record?:import("./reading-v2").Revision; topic?:string; history?:string[]; readHistory?:()=>Promise<string[]>; unavailable?:string;
   url?:string; reason?:string; withdrawn:boolean; legacyKey?:string; needsReview?:boolean; recovery?:string;
 };
 export type Mode = "line"|"detail"|"block"|"note"|"update";
@@ -18,7 +18,7 @@ export type NodeInput=TextFields & {
   placement?:import("./tree").Placement;
   middle?:{url:string;title:string;kind:"flow"|"block"};
   middles?:NonNullable<NodeInput["middle"]>[];
-  functionTitle?:string;
+  functionTitle?:string; manualDefinition?:string;
   wrap?:string[];
   structure?:string; base?:TextFields;
   line?:number;

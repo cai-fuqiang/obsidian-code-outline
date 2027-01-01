@@ -534,3 +534,38 @@ test("identical supplement retains an unset status and acknowledges without any 
   assert.equal(JSON.parse(readFileSync(dir+"/receipts/"+file)).receipts[hex(2)].blockId,"co-first");
   page.close();
 });
+
+test("single review stacks two middle parents, restores them and matches actual Markdown, preserving long input",async t=>{
+  const {open,files,id,docs}=fixture(t),page=open();await page.show();
+  page.query(".co-round-link").click();
+  const q=sel=>page.query(".co-single "+sel);
+  await until(()=>q('[aria-label="父节点"]')&&q('[data-line="4"]'));
+  input(q('[aria-label="节点标题"]'),"当前子项");
+  const detail="**中文推理**\n\n"+"- 保留 Markdown 解释\n".repeat(70).trimEnd();
+  input(q('textarea'),detail);
+  for(const line of [3,4]){
+    page.click("插入中间父节点");
+    q('[data-line="'+line+'"] .co-preview-number').click();
+    input(q('[aria-label="中间父级标题"]'),"中间层"+line);
+  }
+  assert.equal(q("textarea").value,detail);
+  assert.equal(q(".co-plan-row [aria-current=true]").textContent.includes("当前子项"),true);
+  const names=()=>[...page.root.querySelectorAll(".co-plan-row summary")].map(s=>s.children[1].textContent);
+  assert.deepEqual(names(),["f()","中间层4","中间层3","当前子项"]);
+  page.click("撤销层级");assert.deepEqual(names(),["f()","中间层3","当前子项"]);
+  page.click("重做层级");const expected=names();assert.equal(expected.length,4);
+  q('textarea').focus();q('textarea').setSelectionRange(10,18);
+  page.click("逻辑块");
+  assert.equal(document.activeElement,q('textarea'));
+  assert.equal(q('textarea').selectionStart,10);
+  assert.equal(q('textarea').selectionEnd,18);
+  page.click("仅预览本条");
+  await until(()=>!page.find("写入所选").disabled);page.click("写入所选");
+  await until(()=>page.query(".co-round-right")?.textContent.includes("已写入"));
+  const a=(await files.load(id)).receipts[hex(1)];
+  const tree=new api.OutlineTree(docs.get(a.path));
+  assert.deepEqual(tree.nodes.map(n=>n.entry.title),expected);
+  assert.deepEqual(tree.nodes.map(n=>n.depth),[0,1,2,3]);
+  assert.equal(tree.byId.get(a.blockId).entry.detail,detail);
+  page.close();
+});

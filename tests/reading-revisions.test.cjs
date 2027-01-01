@@ -218,3 +218,99 @@ test("an archived line receipt must never promote its owner to an implicit paren
   assert.equal(e.node.parentRecord,id);
   assert.equal(e.target,undefined);
 });
+
+test("queue refresh checks heads but leaves historical Markdown out of previews until a history is opened",async t=>{
+  const {root,load}=await queue(t);
+  const detail="**证据** long Markdown details\n".repeat(512);
+  const recordCount=20,revisions=25,topics=5;
+  for(let i=0;i<topics;i++){
+    const round=i.toString(16).padStart(32,"0");
+    await api.atomic(root+"/rounds/"+round+".json",{format:2,vaultId,id:round,title:"轮次 "+i,status:"finished",createdAt:1,updatedAt:2});
+  }
+  for(let i=0;i<recordCount;i++){
+    const id=(i+100).toString(16).padStart(32,"0"),dir=root+"/records/"+id;
+    await api.directory(dir);
+    for(let rev=1;rev<=revisions;rev++){
+      const roundId=(rev%topics).toString(16).padStart(32,"0");
+      const doc={...valid,id,rev,prevRev:rev===1?undefined:rev-1,roundId,seq:i*revisions+rev,
+        targetRef:{...valid.targetRef,line:undefined,blockId:"co-"+i},
+        changedFields:["note","detail"],content:{...valid.content,detail:rev+" "+detail}};
+      fs.writeFileSync(dir+"/"+rev+".json",JSON.stringify(doc));
+    }
+  }
+  let reads=0;
+  const read=fs.promises.readFile;
+  t.mock.method(fs.promises,"readFile",async(...args)=>{
+    if(String(args[0]).startsWith(root+"/records/"))reads++;
+    return read(...args);
+  });
+  const start=performance.now(),cold=await load(),middle=performance.now(),coldReads=reads;
+  reads=0;
+  const warm=await load(),end=performance.now();
+  t.diagnostic("500 revisions / 20 formal edits / 5 rounds · cold "+Math.round(middle-start)+" ms "+coldReads+
+    " reads · refresh "+Math.round(end-middle)+" ms "+reads+" reads · serialized "+JSON.stringify(warm.items).length+" chars");
+  assert.equal(cold.items.length,recordCount);
+  assert.equal(warm.issues.length,0);
+  assert.equal(reads,recordCount);
+  const rows=await warm.items[0].readHistory();
+  assert.equal(rows.length,revisions);
+  assert.match(rows[0],/轮次 1/);
+  assert.ok(rows[0].includes(detail));
+  assert.ok(!JSON.stringify(warm.items[0]).includes("24 **证据**"));
+  // Historical files are immutable in normal use, but a restored file must
+  // invalidate cached metadata, and a changed head is always re-read.
+  fs.writeFileSync(root+"/records/"+warm.items[0].id+"/4.json","damaged");
+  fs.writeFileSync(root+"/records/"+warm.items[1].id+"/25.json","damaged");
+  const damaged=await load();
+  assert.match(damaged.issues.join("\n"),/4\.json/);
+  assert.match(damaged.issues.join("\n"),/25\.json/);
+  assert.equal(damaged.items.length,recordCount-1);
+});
+
+test("a previously accepted one-line capture cannot discard new node fields on promotion",async t=>{
+  const {append,load}=await staged(t,quick,{revision:1,mode:"line",adopted:true,text:quick.content.note,node:quick.content});
+  await append({...quick,form:"node",intent:"child",content:{...quick.content,title:"新标题",detail:"新的正文"}},2);
+  const e=(await load()).progress.edits[id];
+  assert.equal(e.mode,"block");
+  assert.equal(e.node.detail,"新的正文");
+  assert.match(e.recheck,/行批注/);
+  assert.equal(e.prior.mode,"line");
+});
+
+test("a pending child must review a changed archive destination when its parent is written separately",async t=>{
+  const {append,root,open}=await queue(t);
+  await append(quick);
+  const dir=root+"/records/"+parent;
+  await api.directory(dir);
+  await api.atomic(dir+"/1.json",{...quick,seq:2,id:parent,form:"node",intent:"child",parentRef:{id}});
+  const s=open(),d=await s.load("queue");
+  d.progress.edits[parent].path="Code/Old.md";
+  d.progress.selected=[parent];
+  await s.save(d);
+  const writeId=api.newId(),path="Code/Other.md";
+  await api.directory(root+"/receipts");
+  await api.atomic(root+"/receipts/"+writeId+".json",{format:2,vaultId,writeId,path,before:"before",digest:"after",
+    receipts:{[id]:{revision:1,path,blockId:"co-new",writeId,writtenAt:3}}});
+  const after=await s.load("queue"),edit=after.progress.edits[parent];
+  assert.deepEqual(after.progress.selected,[]);
+  assert.match(edit.recheck,/归属/);
+  assert.equal(edit.prior.path,"Code/Old.md");
+  assert.equal(edit.path,path);
+});
+
+test("a changed proposed ancestor invalidates its selected descendant without erasing the descendant's review",async t=>{
+  const {append,root,open}=await queue(t);
+  const record={...quick,form:"node",intent:"child"};
+  await append(record);
+  const dir=root+"/records/"+parent;
+  await api.directory(dir);
+  await api.atomic(dir+"/1.json",{...record,seq:3,id:parent,parentRef:{id}});
+  const s=open(),d=await s.load("queue");
+  d.progress.edits[parent].node.title="保留子项的标题";
+  d.progress.selected=[parent];
+  await s.save(d);
+  await append({...record,content:{...record.content,title:"父项新标题"}},2);
+  const after=await s.load("queue");
+  assert.deepEqual(after.progress.selected,[]);
+  assert.equal(after.progress.edits[parent].node.title,"保留子项的标题");
+});

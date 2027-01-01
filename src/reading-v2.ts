@@ -12,6 +12,7 @@ export type Snapshot=TextFields & {prose?:string;id:string;path:string;url:strin
 export type Revision={
   format:2;vaultId:string;id:string;rev:number;prevRev?:number;roundId:string;seq:number;createdAt:number;savedAt:number;
   form:"quick"|"node";intent:"decide"|"child"|"definition"|"line"|"update";visibility:"local"|"review";action:"save"|"withdraw"|"restore";
+  manualDefinition?:string;
   withdrawal?:"empty"|"manual";
   localHint:{file:string;start:number;end:number;reason?:string};source?:Anchor;
   content:TextFields & {kind:NodeInput["kind"];important:boolean;raw?:string};
@@ -78,9 +79,7 @@ function validate(v:Revision,f:ReadingFiles,id:string,rev:number){
 }
 // 1.25.0 allowed 's' on a pending formal line. Quarantine exactly this
 // shape, retaining its identity. Never promote an earlier revision to head.
-async function revision(f:ReadingFiles,id:string,rev:number){
-  const path=root(f)+"/records/"+id+"/"+rev+".json";
-  const v=await readJson<Revision>(path);
+function checked(v:Revision,f:ReadingFiles,id:string,rev:number,path:string){
   if(v?.targetRef?.line&&v.base?.fields?.status===""&&typeof v.content?.status==="string"&&isAnalysisStatus(v.content.status)&&
     Array.isArray(v.changedFields)&&v.changedFields.length===2&&v.changedFields.includes("status")&&v.changedFields.includes("note")){
     const repaired:Revision={...v,content:{...v.content,status:""},changedFields:["note"]};
@@ -90,11 +89,45 @@ async function revision(f:ReadingFiles,id:string,rev:number){
   validate(v,f,id,rev);
   return {value:v};
 }
+async function revision(f:ReadingFiles,id:string,rev:number){
+  const path=root(f)+"/records/"+id+"/"+rev+".json";
+  return checked(await readJson<Revision>(path),f,id,rev,path);
+}
+async function readHistory(f:ReadingFiles,id:string,head:number,rounds:Map<string,Round>){
+  const history:string[]=[];
+  for(let n=1;n<=head;n++){
+    try{
+      const {value:v,recovery}=await revision(f,id,n);
+      const c=v.content;
+      history.push("#"+v.rev+" · "+(rounds.get(v.roundId)?.title??v.roundId)+" · "+
+        [c.title,c.note,c.detail,recovery].filter(Boolean).join("\n"));
+    }catch(e){history.push("#"+n+" · "+String(e));}
+  }
+  return history;
+}
+
+// Keep only validated sequence numbers for historical snapshots. The map
+// covers the most recent scan and is disposable. Always re-read actual heads,
+// the prior review base and the full text requested by the history viewer.
+type Summary={stamp:string;key:string;recovery?:string};
+let previousScan=new Map<string,Summary>();
+async function historical(f:ReadingFiles,id:string,rev:number,path:string,cache:Map<string,Summary>){
+  const stat=await disk().lstat(path);
+  if(!stat.isFile())throw Error("无效的本机文件 "+path);
+  const stamp="ino" in stat&&"mtimeMs" in stat&&"ctimeMs" in stat?
+    [stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join(":"):"";
+  const prior=cache.get(path);
+  if(stamp&&prior?.stamp===stamp)return prior;
+  const raw=JSON.parse(await disk().readFile(path,"utf8")) as Revision;
+  const {value:v,recovery}=checked(raw,f,id,rev,path);
+  return {stamp,key:v.roundId+":"+v.seq,recovery};
+}
 export function initial(v:Revision,receipts:Record<string,Written>):Edit{
   const {content:c,targetRef:t,parentRef:p}=v;
   const edit:Edit={revision:v.rev};
   if(v.form==="node"){
     const node:NodeInput={title:c.title,note:c.note,detail:c.detail,status:c.status,kind:c.kind};
+    if(c.kind==="function"&&v.manualDefinition&&v.manualDefinition===v.source?.url)node.manualDefinition=v.manualDefinition;
     edit.node=node;edit.mode=t?"update":v.intent==="line"?"line":"block";
     if(t){
       edit.path=t.path;edit.target=t.blockId;node.structure=v.base!.structure;node.base=v.base!.fields;node.line=t.line;
@@ -134,7 +167,7 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     if(!receipts[id]||receipts[id].revision<r.revision)receipts[id]=r;
   }
   const ids=await names(dir+"/records");
-  const previous=new Map<string,Revision>();
+  const cached=previousScan,scan=new Map<string,Summary>();
   const seen=new Set<string>(),duplicate=new Set<string>();
   for(let i=0;i<ids.length;i+=32)await Promise.all(ids.slice(i,i+32).map(async id=>{
     const path=dir+"/records/"+id;
@@ -142,36 +175,42 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
       if(!valid(id)||!(await disk().lstat(path)).isDirectory())throw Error("无效记录目录");
       const list=(await names(path)).filter(file=>file.endsWith(".json")).sort((a,b)=>parseInt(a)-parseInt(b));
       if(!list.length)return;
-      const history:string[]=[];
       let latest:Revision|undefined,recovery:string|undefined;
       for(const [i,file] of list.entries()){
         if(file!==(i+1)+".json")throw Error("缺失或未知修订 "+file);
-        const result=await revision(f,id,i+1).catch(e=>{
-          const issue=path+"/"+file+" · "+String(e);
-          issues.push(issue);history.push(issue);
-        });
-        if(!result)continue;
-        const {value:v}=result;
-        recovery=result.recovery;
-        if(recovery){issues.push(recovery);history.push(recovery);}
-        const key=v.roundId+":"+v.seq;
-        if(seen.has(key))duplicate.add(key);
-        seen.add(key);
-        const c=v.content;
-        history.push("#"+v.rev+" · "+(rounds.get(v.roundId)?.title??v.roundId)+" · "+[c.title,c.note,c.detail].filter(Boolean).join("\n"));
-        if(latest)previous.set(id,latest);
-        latest=v;
+        const full=path+"/"+file;
+        try{
+          let key:string;
+          if(i+1===list.length){
+            const result=await revision(f,id,i+1);
+            latest=result.value;
+            recovery=result.recovery;
+            if(recovery)issues.push(recovery);
+            key=latest.roundId+":"+latest.seq;
+          }else{
+            const summary=await historical(f,id,i+1,full,cached);
+            scan.set(full,summary);
+            if(summary.recovery)issues.push(summary.recovery);
+            key=summary.key;
+          }
+          if(seen.has(key))duplicate.add(key);
+          seen.add(key);
+        }catch(e){issues.push(full+" · "+String(e));}
       }
-      if(!latest||latest.rev!==list.length)return;
+      if(!latest)return;
       const v=latest,r=rounds.get(v.roundId),c=v.content,a=v.source;
       const unavailable=!r?"缺失轮次":v.visibility==="local"?"仅本机":r.status!=="finished"?"阅读未结束":undefined;
-      items.push({id,record:v,topic:r?.title,history,roundId:v.roundId,seq:0,revision:v.rev,createdAt:v.createdAt,updatedAt:v.savedAt,
+      const item:Item={id,record:v,topic:r?.title,roundId:v.roundId,seq:0,revision:v.rev,createdAt:v.createdAt,updatedAt:v.savedAt,
         kind:c.status==="question"?"question":c.important?"important":"note",text:c.note||c.title||c.detail||"位置书签",
         file:v.localHint.file,start:a?.ranges[0].start??v.localHint.start,end:a?.ranges.at(-1)?.end??v.localHint.end,
         url:a?.url,reason:v.localHint.reason,withdrawn:v.action==="withdraw",unavailable,
-        needsReview:recovery?true:undefined,recovery});
+        needsReview:recovery?true:undefined,recovery};
+      // Keep host callbacks out of structured clones and preview signatures.
+      Object.defineProperty(item,"readHistory",{value:()=>readHistory(f,id,v.rev,rounds)});
+      items.push(item);
     }catch(e){issues.push(path+" · "+String(e));}
   }));
+  previousScan=scan;
   items.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
   const archived=new Set(Object.keys(receipts)),mapped:Record<string,Written>={};
   for(const [i,item] of items.entries()){
@@ -219,8 +258,7 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
       const current=item.record!,next=initial(current,mapped);
       p.edits[item.id]=next;
       if(!old?.revision||!positive(old.revision))continue;
-      const prior=previous.get(item.id);
-      const v=prior?.rev===old.revision?prior:(await revision(f,item.id,old.revision).catch(()=>undefined))?.value;
+      const v=(await revision(f,item.id,old.revision).catch(()=>undefined))?.value;
       if(!v){
         next.prior=old;next.recheck="旧审核稿对应的原稿损坏，请核对归属和内容。";
         continue;
@@ -229,6 +267,10 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     }
     const edit=p.edits[item.id],parent=edit.node?.parentRecord;
     if(parent&&mapped[parent]&&!mapped[parent].line){
+      if(edit.path&&edit.path!==mapped[parent].path){
+        edit.prior=structuredClone(edit);
+        edit.recheck="父级归档到另一篇笔记，请核对新归属。";
+      }
       edit.path=mapped[parent].path;edit.target=mapped[parent].blockId;
       delete edit.node!.parentRecord;
     }
@@ -238,8 +280,20 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     current.prior=combined;
     current.recheck="合并来源已变化，已拆回各原稿。请核对原合并内容和归属。";
   }
-  p.selected=p.selected.filter(id=>validIds.has(id)&&!receipts[id]);
+  p.selected=p.selected.filter(id=>{
+    // A selected child's dependencies must still refer to the reviewed
+    // versions. Archived parents were resolved to real blocks above.
+    const seen=new Set<string>();
+    for(let key:string|undefined=id;key;key=p.edits[key]?.node?.parentRecord){
+      if(seen.has(key)||!validIds.has(key)||receipts[key]||p.edits[key]?.recheck)return false;
+      seen.add(key);
+    }
+    return true;
+  });
   p.merges=p.merges.filter(ids=>ids.every(id=>validIds.has(id)));
+  const selected=new Set(p.selected);
+  for(const group of p.merges)if(!group.every(id=>selected.has(id)))for(const id of group)selected.delete(id);
+  p.selected=[...selected];
   return {round:{format:2,id:queue,title:"全部阅读笔记",status:"finished",createdAt:0,updatedAt:0},
     rounds:[...rounds.values()],items,issues,receipts,progress:p,blocked:[]};
 }

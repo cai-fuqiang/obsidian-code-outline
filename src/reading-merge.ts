@@ -168,7 +168,10 @@ export function composeReading(rows:BatchInput[]):Patch{
       created.set(key,id);
     }
     if(input&&mode==="block"&&input.kind==="function"){
-      if(!fn||!identicalRange(fn.ref,p.ref)||target!=="@function"||input.parentRecord)
+      if(!fn&&target==="@pending"&&input.manualDefinition===p.ref.url&&!input.parentRecord&&
+         !middleChain(input).length&&!sameRange.length&&!plan.analysis.parents.length){
+        id=create(row,p.ref,{},"function",input.title);
+      }else if(!fn||!identicalRange(fn.ref,p.ref)||target!=="@function"||input.parentRecord)
         throw Error("请选取尚未归档的完整函数。");
     }else if(target==="@pending"&&!input?.parentRecord){
       if(mode!=="block")throw Error("待归类片段只能新建代码块。");

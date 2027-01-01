@@ -264,3 +264,48 @@ test("a shared explicit function never erases an earlier append and a line can r
   assert.equal(middle,tree.byId.get(p.blocks.child).parent);
   assert.equal(middle.entry.lineNotes.get(6),"行批注");
 });
+
+test("an unrecognized definition requires explicit manual review at the exact pinned range",async()=>{
+  const {add,collect,preview,lines}=setup();
+  lines.splice(0,lines.length,"custom function","  body","end");
+  const r=ref(1,3,"a","example.unknown");
+  const a=add("人工定义",r,{kind:"function"});
+  assert.equal((await preview([a.id])).patches.length,0);
+  a.record.content.manualDefinition=r.url;
+  assert.deepEqual(safe(await collect()),[]);
+  const {patches:[patch],errors}=await preview([a.id]);
+  assert.ok(patch,errors.join("\n"));
+  assert.equal(new api.OutlineTree(patch.after).nodes[0].entry.kind,"function");
+});
+
+test("single scope retains historical manual nodes but accepts newly edited automatic parents",async()=>{
+  const {add,session,data}=setup();
+  add("A",ref(2));
+  const scope={kind:"single",ids:["A"]};
+  const first=await session.workbench(data,scope),seed=first.seeds[0];
+  const old=new api.NodeDraft(seed);
+  old.add(old.tree.nodes[0].entry.id,ref(4),"call","manual");
+  data.progress.drafts={[seed.path]:old.save()};
+  const review=await session.workbench(data,scope);
+  assert.deepEqual(review.retained,[seed.path]);
+  assert.equal(review.cache[seed.path],undefined);
+  const book=new api.NodeDraft(review.seeds[0]);
+  book.edit(book.tree.nodes[0].entry.id,{title:"edited",detail:"父级说明"});
+  review.cache[seed.path]=book.save();
+  review.sync();
+  assert.doesNotThrow(()=>review.prepare([book.result()]));
+  assert.doesNotMatch(book.result().after,/manual/);
+  assert.equal(data.progress.drafts[seed.path].ops.length,2);
+});
+
+test("combining records cannot bypass unresolved decisions, even with an old merged draft",async()=>{
+  for(const pending of [{incoming:{detail:"新内容"}},{recheck:"请核对位置"},{adopted:false}]){
+    const {add,collect,data,preview}=setup();
+    add("A",ref(2),{},pending);add("B",ref(3));
+    const model=await collect();
+    assert.equal(model.combine(model.rows),false);
+    data.progress.merges=[["A","B"]];
+    data.progress.edits.A={text:"旧内容",prior:data.progress.edits.A};
+    assert.equal((await preview(["A","B"])).patches.length,0);
+  }
+});

@@ -10,6 +10,7 @@ import type {Edit,RoundData} from "./reading-types";
 import type {ReadingSession} from "./reading-session";
 
 export class ReadingReview {
+  private sourceContext=new Map<string,{ref:import("./source").Ref;position:import("./preview").PreviewPosition}>();
   private model=new ReadingRows(this.data);
   private readonly writable=this.data.round.status==="finished";
   private list=this.root.createDiv("co-round-list");
@@ -30,22 +31,28 @@ export class ReadingReview {
   private failure="";
   private pending=0;
   private focused?:Row;
+  private listTop=0;
   private disposePage?:()=>void;
   dispose(){
+    if(!this.disposePage)return;
     this.disposePage?.();this.disposePage=undefined;
     this.root.classList.remove("co-single-open");
+    this.list.scrollTop=this.listTop;
   }
   private open(row:Row){
     const model=this.model;
+    this.listTop=this.list.scrollTop;
     row=model.head(row);
     if(!this.writable||model.state(row)!=="未处理")return;
     this.dispose();this.closePreview();
     model.p.current=row.item.id;
     this.root.classList.add("co-single-open");
+    const queue=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
+    if(!queue.includes(row))queue.unshift(row);
     this.disposePage=singleReview(this.root,this.session,model,row,{
+      context:this.sourceContext,queue,
       persist:()=>{this.persist(false);return this.flush();},
       leave:op=>{
-        const queue=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
         const index=queue.indexOf(row);
         if(["advance","add"].includes(op))model.select([row],true);
         if(["later","ignore"].includes(op))model.select([row],false);
@@ -56,7 +63,10 @@ export class ReadingReview {
             await this.compare(op==="only"?{kind:"single",ids:row.ids}:scopeOf(this.data));
             return;
           }
-          const next=op==="advance"?queue.slice(index+1).find(r=>!model.selected(r)):
+          const rest=queue.slice(index+1);
+          const judge=(r:Row)=>!model.selected(r)&&!model.safe(r);
+          const next=op==="judge"?[...rest,...queue.slice(0,index)].find(judge):
+            op==="advance"?rest.find(judge)??rest.find(r=>!model.selected(r)):
             op==="prev"?queue[index-1]:op==="next"?queue[index+1]:undefined;
           if(next)this.open(this.model.byId.get(next.item.id)!);
         });
@@ -256,8 +266,12 @@ export class ReadingReview {
       if(v2&&!p.grouped&&section(row)!==last){
         last=section(row);
         const rows=visible.filter(r=>section(r)===last);
-        const nodes=new Set(rows.map(r=>r.result?.mode==="block"?r.item.id:r.result?.path+"#"+r.result?.target+"#"+r.result?.group));
-        const notes=new Set(rows.map(r=>r.result?.path).filter(Boolean));
+        const nodes=new Set(rows.map(r=>{
+          const receipt=this.data.receipts[r.item.id],result=model.head(r).result;
+          if(receipt)return receipt.path+"#"+receipt.blockId;
+          return !result||result.mode==="block"?r.ids[0]:result.path+"#"+result.target+"#"+result.group;
+        }));
+        const notes=new Set(rows.map(r=>r.result?.path??this.data.receipts[r.item.id]?.path).filter(Boolean));
         this.list.createDiv({cls:"co-round-group",text:last+" · "+rows.length+" 条 · "+nodes.size+" 节点 · "+notes.size+" 篇"});
       }
       if(p.grouped&&key!==last){
@@ -377,7 +391,7 @@ export class ReadingReview {
   }
   private scopeLabel(scope:ReviewScope,dependencies:string[]){
     const names=dependencies.map(id=>{const r=this.model.byId.get(id)!;return "#"+r.item.seq+" "+(this.model.edit(r).node?.title||r.item.text);});
-    return scopeName[scope.kind]+" · "+scope.ids.length+" 条"+(names.length?" · 同时加入必要父级 "+names.join("、"):"");
+    return (scope.kind==="single"&&scope.ids.length>1?"本合并组":scopeName[scope.kind])+" · "+scope.ids.length+" 条"+(names.length?" · 同时加入必要父级 "+names.join("、"):"");
   }
   async workbench(scope=scopeOf(this.data)){
     this.closePreview();

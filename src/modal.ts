@@ -4,7 +4,7 @@ import type {IndexedNode,VaultIndex} from "./vault-index";
 import {ask} from "./reading-ui-parts";
 import {DraftWorkbench,type DraftCache} from "./draft-workbench";
 import type {DraftSeed,DraftResult} from "./node-draft";
-import {definitionName} from "./symbols";
+import {typedTitle} from "./node-title";
 import type {EditorView} from "@codemirror/view";
 import type {WorkspaceLeaf} from "obsidian";
 import {filePath} from "./definitions";
@@ -17,20 +17,20 @@ import {classEditor} from "./class-editor";
 import {classPersistence} from "./class-draft";
 import {gitBinding} from "./git-binding";
 import {legacyRustName} from "./rust-titles";
-import {rustSuggestion,type ClassDraft} from "./rust-class";
+import {type ClassDraft} from "./rust-class";
 import {structureEditor} from "./structure-editor";
 import {archivePanel} from "./archive-panel";
 import {declaration,type Declaration} from "./declarations";
 import type {Entry} from "./formats";
 import {parseRange} from "./declaration-picker";
 import type {ArchiveContext} from "./archive-service";
-import { analysisStatuses, fillStatusSelect, styleStatus, type AnalysisStatus } from "./analysis-state";
+import { analysisStatuses, styleStatus, type AnalysisStatus } from "./analysis-state";
 import type { Placement } from "./tree";
-import { Kind, kindSelector, kindStyle, Semantics } from "./kinds";
+import { Kind, kindStyle, Semantics } from "./kinds";
 import { contains, label, rangeKey } from "./ranges";
 import { canAttach, encodeAnnotation, LineNotes, sameNotes } from "./annotations";
 import type {Style} from "./style";
-import {nodeTextFields,styleControls} from "./node-controls";
+import {nodeTextFields,styleControls,placementControls,nodeStatus,nodeType} from "./node-controls";
 import { Notice, App, setIcon } from "obsidian";
 import { parseRef, Ref, SourceStore } from "./source";
 import { renderPreview } from "./preview";
@@ -147,7 +147,7 @@ export class OutlineModal extends CodeOutlineModal {
     const style = {...(this.initial.style || kindStyle(kind))};
     const typeRow=fields.createDiv({cls:"co-type-row"});
     typeRow.createSpan({text:"节点类型"});
-    const type=kindSelector(typeRow,kind,"co-type");
+    const type=nodeType(typeRow,kind);
     type.disabled=!!this.defining||!!this.initial.declaration;
     const bound=this.editing?this.initial.declaration:undefined;
     let bounds:HTMLInputElement|undefined;
@@ -279,40 +279,10 @@ export class OutlineModal extends CodeOutlineModal {
     fillParents();
     let placement:()=>Placement|undefined=()=>undefined;
     if (!this.newBlock && this.parents.length) {
-      const position=field("插入位置").createEl("select",{cls:"co-insert-at"});
-      const reference=field("参考节点").createEl("select",{cls:"co-insert-ref"});
-      const choices=[
-        ["",this.editing?"保持位置，换父节点时遵循排序策略":"遵循父节点的排序策略"],
-        ["auto","按源码行号"],["first","最前面"],["last","最后面"],
-        ["before","指定节点之前"],["after","指定节点之后"],
-      ];
-      for(const [value,text] of choices) position.createEl("option",{text}).value=value;
-      const updatePlacement=()=>{
-        const siblings=this.parents.filter(n=>n.parentId===parentSelect.value);
-        for(const opt of Array.from(position.options)) {
-          opt.disabled=opt.value==="auto" ? !parentSelect.value
-            : (opt.value==="before" || opt.value==="after") && !siblings.length;
-        }
-        if (position.selectedOptions[0]?.disabled) position.value="";
-        const relative=["before","after"].includes(position.value);
-        reference.closest<HTMLElement>(".co-form-field")!.hidden=!relative;
-        const old=reference.value;
-        reference.replaceChildren();
-        if(relative) {
-          for(const n of siblings)
-            reference.createEl("option",{text:n.title+" · "+n.ref.path+" "+label(n.ref)}).value=n.id;
-          if(siblings.some(n=>n.id===old)) reference.value=old;
-        }
-      };
-      position.value=this.initial.placement?.at || "";
-      position.onchange=updatePlacement;
-      parentSelect.addEventListener("change",updatePlacement);
-      updatePlacement();
-      placement=()=>position.value?{at:position.value as Placement["at"],ref:reference.value}:undefined;
+      placement=placementControls(fields,parentSelect,this.parents,this.initial.placement,this.editing);
     }
     fields.append(typeRow,structure.panel,rustHost,rust.panel,controls);
-    const analysis=field("分析状态").createEl("select",{cls:"co-status-select"});
-    fillStatusSelect(analysis,this.initial.status);
+    const analysis=nodeStatus(field("分析状态"),this.initial.status);
     if (this.editing) fields.createDiv({ cls: "co-parent-help", text: "更改父节点时，当前节点及其子树会一起移动。" });
     const feedback = fields.createDiv({cls:"co-parent-help"});
     const diff=fields.createDiv({cls:"co-parent-help"});
@@ -340,16 +310,16 @@ export class OutlineModal extends CodeOutlineModal {
     const notes = new Map(this.initial.lineNotes);
     let noteSource = this.initial.ref?.url || "";
     const compatible = (ref: Ref) => [...notes.keys()].every(line=>canAttach(ref,line,noteSource));
-    let declarationTitle:string|undefined,sourceTitle="",selectedLines:string[]=[];
+    let declarationTitle:string|undefined,sourceTitle="";
     const refreshTitle=()=>{
       if(this.manualTitle&&(this.editing||kind!=="function"||title.value!==this.initial.title))return;
       const ref=selection();
-      const suggested=ref&&sourceLines&&rustSuggestion(sourceLines,ref,kind);
+      const suggested=ref&&sourceLines&&typedTitle(sourceLines,ref,kind);
       if(this.manualTitle){
         if(ref&&suggested&&legacyRustName(title.value,suggested,ref.path))title.value=suggested;
         return;
       }
-      const name=suggested||kind&&definitionName(kind,selectedLines);
+      const name=suggested;
       title.value=declarationTitle||rust.title()||name||sourceTitle;
     };
     if(this.archive) {
@@ -391,7 +361,7 @@ export class OutlineModal extends CodeOutlineModal {
       checkDuplicates();
       review(ref);
       if ((ref?rangeKey(ref):"") === this.previewKey) return;
-      sourceTitle="";selectedLines=[];sourceLines=undefined;
+      sourceTitle="";sourceLines=undefined;
       updateClass();
       void this.routing?.update();
       this.disposePreview?.();
@@ -410,7 +380,6 @@ export class OutlineModal extends CodeOutlineModal {
           sourceLines=lines;
           updateClass();
           sourceTitle=suggestion;
-          selectedLines=selected;
           refreshTitle();
         }
       }, undefined, {

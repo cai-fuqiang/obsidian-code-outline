@@ -1,8 +1,8 @@
 import {ask} from "./reading-ui-parts";
 import {analysisNode,fragmentKind} from "./ownership";
-import {rustSuggestion} from "./rust-class";
+import {typedTitle} from "./node-title";
 import {shortRustTitle,shortRustTitles} from "./rust-titles";
-import {definitionName,symbolName,type SymbolRelation} from "./symbols";
+import {symbolName,type SymbolRelation} from "./symbols";
 import {hasDispatch} from "./relations";
 import {proseEditor} from "./field-access";
 import {hasDeclaration} from "./declarations";
@@ -12,7 +12,7 @@ import {noteRenderer} from "./note-renderer";
 import {withDefinition} from "./annotation-definitions";
 import { inlineNote } from "./inline-note";
 import { Kind, kinds, kindSelector, kindStyle } from "./kinds";
-import { callName, flowAt, supportsStructure } from "./structure";
+import { flowAt, supportsStructure } from "./structure";
 import { Menu, Notice, setIcon } from "obsidian";
 import { appendRange, segmentedRange, contains, includesLine, label, parentChoices, relation, RangeActions, RangeMode, sections, fileRange, sameFile } from "./ranges";
 import type { Ref } from "./source";
@@ -166,21 +166,7 @@ export function selectionPanel(root:HTMLElement, code:HTMLElement, lines:string[
       let previous="";
       const suggest=()=>{
         if(title.value && title.value!==previous)return;
-        const rust=type.value&&rustSuggestion(lines,ref,type.value as Kind);
-        if(rust){title.value=previous=rust;return;}
-        if(type.value==="macro"||type.value==="global"){
-          previous=definitionName(type.value,lines.slice(ref.start-1,ref.end))||"";
-          title.value=previous;
-          return;
-        }
-        if(type.value==="struct"){
-          previous=/\b(?:struct|class|enum|union|interface)\s+([A-Za-z_]\w*)/.exec(lines[ref.start-1])?.[1]||"";
-          title.value=previous;
-          return;
-        }
-        const name=(type.value==="call"||type.value==="function") && callName(lines,ref.start,ref.end,ref.path);
-        previous=name ? name+"()" : type.value==="flow" ?
-          suggested || lines[ref.start-1].trim().replace(/\s*\{\s*$/,"").slice(0,150) : "";
+        previous=typedTitle(lines,ref,type.value as Kind,suggested);
         title.value=previous;
       };
       type.onchange=()=>{suggest();updateTitle();};suggest();

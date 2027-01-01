@@ -52,6 +52,7 @@ type LineEditor = {
   annotationRenderer?:AnnotationRenderer;
   notes: ReadonlyMap<number,string>;
   position?: PreviewPosition;
+  viewport?:(code:HTMLElement,position:()=>PreviewPosition)=>void;
   ranges?: Omit<RangeActions,"apply"> & {apply:(draft:RangeDraft,more:boolean,scroll:PreviewPosition)=>boolean};
   ready?: (nav:Navigation,code:HTMLElement,position:()=>PreviewPosition,lines:string[])=>void;
   onJump?: (line:number)=>void;
@@ -733,6 +734,7 @@ export function renderPreview(host: HTMLElement, ref: Ref, store: SourceStore, o
     const height = code.querySelector<HTMLElement>(".co-preview-row")?.offsetHeight || 0;
     code.scrollTop = scrollTop + (prevFirst > first ? (prevFirst-first)*height : 0);
     code.scrollLeft = scrollLeft;
+    annotations?.viewport?.(code,()=>({top:code.scrollTop,left:code.scrollLeft,before,after,contextOpen}));
     ready?.();
   }
 

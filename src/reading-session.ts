@@ -26,6 +26,9 @@ function proposal(data:RoundData,ids:string[]):Proposal{
   const spans=rows[0].record?.targetRef?.source.ranges;
   const ref=spans&&spans.length>1?segmentedRange(refs[0],spans):fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end)));
   const {text,mode,path,target,node}=edits[ids[0]]??{};
+  const formal=rows[0].record?.targetRef;
+  if(formal&&(ids.length!==1||mode!=="update"||path!==formal.path||target!==formal.blockId||node?.line!==formal.line))
+    throw Error("正式修改的目标已变化，请核对原稿。");
   if(node&&!node.relocated&&rows.some(item=>{
     const origin=parseRef(item.url??"");
     return origin&&!item.record?.targetRef&&!contains(ref,origin);
@@ -155,6 +158,9 @@ export class ReadingSession {
     const skip=(id:string,reason:string)=>errors.push("#"+(items.get(id)?.seq??id)+" · "+reason);
     const visit=(id:string)=>{
       const a=items.get(id);
+      const prior=edits[id]?.prior;
+      if(merges.some(group=>group[0]===id)&&(prior?.recheck||prior?.incoming||prior?.adopted===false))
+        throw Error("请先拆开合并，核对原稿。");
       if(edits[id]?.recheck)throw Error(edits[id].recheck);
       if(edits[id]?.adopted===false)throw Error("请在单条审核中确认归档方式。");
       if(edits[id]?.incoming)throw Error("请先核对新修订与审核稿的分歧。");
@@ -183,11 +189,16 @@ export class ReadingSession {
     for(const item of ordered){
       if(seen.has(item.id))continue;
       const ids=merges.find(set=>set.includes(item.id))??[item.id];
-      for(const id of ids){
-        const a=data.items.find(x=>x.id===id);
-        if(!a||!selected.includes(id)||seen.has(id)||!available(data,a)||edits[ids[0]]?.state||
-          a.needsReview&&!edits[id]?.reviewed)throw Error("请核对选中项、旧稿状态和合并组。");
-        seen.add(id);
+      const invalid=ids.some(id=>{
+        const a=items.get(id);
+        return !a||!ordered.has(a)||seen.has(id)||!available(data,a)||edits[ids[0]]?.state||
+          a.needsReview&&!edits[id]?.reviewed;
+      });
+      for(const id of ids)seen.add(id);
+      if(invalid){
+        const message="请核对选中项、旧稿状态和合并组。";
+        if(!isolate)throw Error(message);
+        skip(item.id,message);continue;
       }
       let p:Proposal;
       try{p=proposal(data,ids);}
@@ -222,6 +233,7 @@ export class ReadingSession {
     const sourceKey=()=>JSON.stringify([data.round,data.items,{...data.progress,drafts:undefined},data.receipts,data.blocked]);
     const key=sourceKey();
     const cache:Record<string,SavedDraft>={},retained=new Map<string,SavedDraft|undefined>();
+    let synced=false;
     const split=(p:Patch)=>partitionDraft(data.progress.drafts?.[p.path],new Set(Object.keys(p.blocks)),data,scope.kind==="selected");
     for(const patch of initial.patches){
       const {active,retained:rest}=split(patch);
@@ -230,6 +242,7 @@ export class ReadingSession {
     }
     return {errors,scope,dependencies,cache,retained:[...retained].filter(([,d])=>d?.ops.length).map(([path])=>path),
       sync:()=>{
+        synced=true;
         const drafts=data.progress.drafts??={};
         for(const [path,rest] of retained){
           const saved=joinDraft(cache[path],rest);
@@ -245,14 +258,16 @@ export class ReadingSession {
         const patches=shown.map(r=>{
           const base=initial.patches.find(p=>p.path===r.path);
           if(!base)throw Error("请重新核对目标笔记。");
-          const {active,retained}=split(base);
+          // Partition once on entry. Newly edited automatic ancestors do
+          // not have a recipient ID and belong to this explicit preview.
+          const {active,retained:rest}=synced?{active:cache[r.path],retained:retained.get(r.path)}:split(base);
           const patch=initial.writer.reviewed(base,active,r);
           const excluded=new Set(Object.keys(base.blocks).filter(id=>!patch.blocks[id]));
           const leftover=partitionDraft(active,excluded,data,false).active;
           const after=leftover?new OutlineTree(patch.after).byId:new Map();
           if(leftover)leftover.ops=leftover.ops.filter(op=>op.type!=="toggle"&&
             (Object.hasOwn(leftover.keys,op.id)||!after.has(op.id)));
-          remaining.set(r.path,joinDraft(leftover?.ops.length?leftover:undefined,retained));
+          remaining.set(r.path,joinDraft(leftover?.ops.length?leftover:undefined,rest));
           return patch;
         });
         this.previews={data,key:signature(data),patches,writer:initial.writer,remaining};
@@ -269,6 +284,7 @@ export class ReadingSession {
       const stale=(patch:Patch)=>Object.keys(patch.blocks).some(id=>{
         const prior=data.items.find(a=>a.id===id),now=fresh.items.find(a=>a.id===id);
         return !now||!prior||!available(fresh,now)||prior.revision!==now.revision||
+          fresh.progress.selected.includes(id)!==data.progress.selected.includes(id)||
           JSON.stringify([prior.record,data.progress.edits[id],data.progress.merges.find(g=>g.includes(id))])!==
           JSON.stringify([now.record,fresh.progress.edits[id],fresh.progress.merges.find(g=>g.includes(id))]);
       });

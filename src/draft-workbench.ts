@@ -1,12 +1,12 @@
 import {Notice,setIcon,type App} from "obsidian";
-import {fillStatusSelect,type AnalysisStatus} from "./analysis-state";
+import {type AnalysisStatus} from "./analysis-state";
 import {encodeAnnotation} from "./annotations";
 import {enclosing} from "./archive";
 import {parseRange} from "./declaration-picker";
 import {proseEditor} from "./field-access";
 import {kinds,kindSelector,type Kind} from "./kinds";
 import {CodeOutlineModal} from "./modal-base";
-import {nodeTextFields,styleControls} from "./node-controls";
+import {nodeTextFields,styleControls,nodeStatus} from "./node-controls";
 import {NodeDraft,type DraftResult,type DraftSeed,type SavedDraft,type PendingOp} from "./node-draft";
 import {renderPreview} from "./preview";
 import {contains,label} from "./ranges";
@@ -543,8 +543,7 @@ export class DraftWorkbench extends CodeOutlineModal {
     }
     const style={...e.style};
     styleControls(this.fields,style,()=>this.update(()=>d.edit(id,{style:{...style}}),"",false));
-    const status=this.fields.createEl("label",{text:"分析状态"}).createEl("select");
-    fillStatusSelect(status,e.status);
+    const status=nodeStatus(this.fields.createEl("label",{text:"分析状态"}),e.status);
     status.onchange=()=>this.update(()=>d.edit(id,{status:(status.value||undefined) as AnalysisStatus|undefined}),"",false);
     this.fields.scrollTop=this.source.scrollTop=0;
   }

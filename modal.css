@@ -628,3 +628,50 @@ body .co-modal.co-node-editor [hidden] {display:none}
 .co-round-row:has(.co-round-hierarchy){flex-wrap:wrap}
 .co-round-hierarchy{flex:1 0 100%;padding-left:1.5em;white-space:normal}
 .co-single .co-field-diff{padding:.35em .6em;border-left:2px solid var(--co-purple);overflow-wrap:anywhere}
+
+/* Keep the action bars outside the scrolling code and Markdown panes. */
+.co-inbox:has(.co-single-open) > .co-round-bar {display:none}
+.co-single .co-editor-body {grid-template-columns:minmax(0,1.18fr) minmax(350px,1fr);gap:.85em}
+.co-single .co-editor-source .co-form-preview {flex:1 1 18em;min-height:14em;margin-top:.45em}
+.co-single .co-editor-source .co-preview {flex:1;min-height:0}
+.co-single .co-editor-source .co-preview-code {flex:1}
+.co-single-url input,.co-single-path select,.co-parent-edit input {min-width:5em;width:auto}
+.co-single-path {min-width:0;flex:none}
+.co-single-path select {max-width:50%}
+.co-plan-path {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.co-single .co-editor-header,.co-single .co-round-foot,.co-single-raw {flex:none}
+.co-single .co-round-foot {padding-top:.55em;border-top:1px solid var(--co-line)}
+.co-single .co-single-tools button[aria-pressed=true] {color:var(--text-on-accent);background:var(--interactive-accent)}
+.co-single .co-parent-edit input {width:6em}
+.co-single .co-parent-edit select {max-width:7.5em}
+.co-single .co-parents button,.co-single .co-parent-edit button {margin:0}
+.co-single .co-editor-fields label {margin:.4em 0}
+.co-single .co-single-tree {position:relative;max-height:24vh}
+.co-plan-heading {font-weight:600;margin-bottom:.25em}
+.co-plan-row summary {display:flex;gap:.4em;align-items:baseline;cursor:pointer;border-radius:4px;padding:1px .35em}
+.co-plan-row summary:hover,.co-plan-row summary[aria-current=true] {background:var(--co-tint)}
+.co-plan-row summary span:first-child {width:1em;color:var(--co-mut)}
+.co-plan-row[data-state=新增] summary span:first-child {color:var(--color-green)}
+.co-plan-row[data-state=修改] summary span:first-child {color:var(--color-orange)}
+.co-plan-row summary .co-round-meta {margin-left:auto;white-space:nowrap}
+.co-plan-row pre {max-height:10em;overflow:auto}
+.co-single .co-more-settings {margin-top:.7em}
+.co-single summary {cursor:pointer}
+@media (min-width:1051px) and (max-width:1250px) {
+ .co-round-view.co-single-open {grid-template-columns:minmax(0,1fr)}
+ .co-round-view.co-single-open>.co-round-list {display:none}
+}
+@media (max-width:1050px) {
+ .co-single .co-editor-source .co-form-preview {height:clamp(17em,42vh,32em)}
+ .co-single .co-editor-source .co-preview .co-preview-code {max-height:none}
+ .co-single .co-round-bar {gap:.35em}
+ .co-single .co-editor-body {overscroll-behavior:contain}
+ .co-single .co-plan-path {flex-basis:25%}
+}
+@media (max-width:640px) {
+ .co-single .co-round-bar button {padding:.35em .48em;font-size:.87em}
+ .co-single .co-round-foot>span {flex-basis:100%}
+ .co-single .co-editor-header strong {font-size:.9em}
+ .co-single .co-plan-path {display:none}
+ .co-single .co-single-url input {flex-basis:100%}
+}

@@ -42,6 +42,11 @@ export function analyzeBatch(rows:Candidate[]){
     file.push(row);files.set(path,file);
     const fn=target==="@function"&&a.fn?rangeKey(a.fn.ref):"";
     let owner=parent?["local",parent]:[target,fn];
+    if(!fn&&node?.kind==="function"&&mode==="block"&&target==="@pending"&&!parent&&node.manualDefinition===ref.url){
+      const key=JSON.stringify([path,rangeKey(ref)]),group=definitions.get(key)??[];
+      group.push(row);definitions.set(key,group);
+      continue;
+    }
     if(fn&&!parent){
       if(node?.functionTitle?.trim())write(JSON.stringify([path,fn,"function"]),row,node.functionTitle.trim());
       if(mode==="block"&&node?.kind==="function"){

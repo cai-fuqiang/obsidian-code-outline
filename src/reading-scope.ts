@@ -29,8 +29,10 @@ export function partitionDraft(saved:SavedDraft|undefined,allowed:Set<string>,da
   const known=[...new Set([...owners.values()].flat())];
   const fallback=saved.sources??(known.length?known:data.progress.selected);
   for(const op of saved.ops){
-    if(op.type==="add")owners.set(op.id,owners.get(op.parent)??fallback);
-    if(op.type==="kind"&&op.wrapper)owners.set(op.wrapper,owners.get(op.id)??fallback);
+    // An extra child is not a prerequisite of its parent. Only a whole
+    // selection can bring historical manual additions into the workbench.
+    if(op.type==="add"&&includeManual)owners.set(op.id,owners.get(op.parent)??fallback);
+    if(op.type==="kind"&&op.wrapper&&(includeManual||owners.has(op.id)))owners.set(op.wrapper,owners.get(op.id)??fallback);
   }
   const inside=(id:string)=>{
     const ids=owners.get(id)??fallback;

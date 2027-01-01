@@ -133,6 +133,8 @@ export class ReadingRows {
     const {result,error}=this.head(row);
     if(!row.ref)return row.item.reason||"缺少固定提交，请核对位置。";
     const {text,node,mode,incoming,recheck,adopted}=this.edit(row);
+    const prior=this.edit(row).prior;
+    if(row.ids.length>1&&(prior?.incoming||prior?.recheck||prior?.adopted===false))return "请先拆开合并，核对原稿。";
     if(recheck)return recheck;
     if(adopted===false)return "审核稿尚未采用，请确认归档方式";
     const issue=this.issues.get(row.ids[0]);
@@ -213,6 +215,8 @@ export class ReadingRows {
     if(rows.some(r=>r.ids.length>1))return "所选批注包含合并组。如需重新组合，请先拆开合并。";
     if(rows.some(r=>this.state(r)!=="未处理"))return "只能合并未处理的批注。";
     if(rows.some(r=>this.edit(r).mode==="update"))return "正式节点修改请按字段核对。";
+    if(rows.some(r=>{const e=this.edit(r);return e.incoming||e.recheck||e.adopted===false;}))
+      return "请先核对修订分歧并确认归档方式。";
     if(rows.some(r=>this.check(r)))return "请先核对旧稿与笔记。";
     if(!this.sharedFile(rows))return "只能合并同一文件、同一提交的批注。";
     return "";
