@@ -203,6 +203,7 @@ export class ReadingRows {
   span(rows:Row[]){
     const ref=this.sharedFile(rows);
     if(!ref)return;
+    if(this.singleMerge(rows)&&this.edit(rows[0]).touched?.includes("url"))return this.head(rows[0]).ref;
     return fileRange(ref,Math.min(...rows.map(r=>r.ref!.start)),Math.max(...rows.map(r=>r.ref!.end)));
   }
   singleMerge(rows:Row[]){

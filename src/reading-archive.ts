@@ -1,3 +1,4 @@
+import {OutlineTree} from "./tree";
 import {NodeDraft,type SavedDraft,type DraftSeed,type DraftResult} from "./node-draft";
 import {matchDeclaration} from "./archive";
 import type {ArchiveService,DestinationPlan} from "./archive-service";
@@ -194,7 +195,17 @@ export class ReadingArchive {
     if(patch.lines)Object.freeze(patch.lines);
     Object.freeze(patch.blocks);Object.freeze(patch.manual);Object.freeze(patch);
     this.previews.set(patch,verify);
-    return patch;
+    // Use the verified replay, including generated IDs and manual children,
+    // to retain only operations on excluded nodes. They can be resumed later
+    // without reapplying an already committed manual addition.
+    const after=new OutlineTree(patch.after);
+    const leftover=draft.save();
+    leftover.ops=leftover.ops.filter(op=>{
+      const n=draft.tree.byId.get(op.id);
+      return op.type!=="toggle"&&n&&(draft.disabled(n)||!after.byId.has(op.id));
+    });
+    leftover.sources=Object.keys(base.blocks).filter(id=>!patch.blocks[id]);
+    return {patch,leftover:leftover.ops.length?leftover:undefined};
   }
   async write(patch:Patch,beforeWrite?:()=>Promise<void>){
     const verify=this.previews.get(patch);

@@ -363,10 +363,22 @@ export class NodeDraft {
     const recipients=new Set(Object.values(this.seed.blocks));
     let added=0,updated=0,moved=0;
     for(const [item,id] of Object.entries(this.seed.blocks))if(!this.disabled(this.node(id)))blocks[item]=id;
+    // A generated definition or intermediate block is scaffolding for its
+    // recipients. Drop it with the last excluded descendant, including the
+    // generated Markdown header. Keep existing nodes and manual additions.
+    const needed=new Set(Object.values(blocks));
+    if(this.seed.itemRefs){
+      for(let i=s.tree.nodes.length-1;i>=0;i--){
+        const n=s.tree.nodes[i],id=n.entry.id;
+        if(this.before.byId.has(id)||s.added.has(id)&&!this.disabled(n))needed.add(id);
+        if(needed.has(id)&&n.parent)needed.add(n.parent.entry.id);
+      }
+    }
+    const omitted=(n:Node)=>this.disabled(n)||!!this.seed.itemRefs&&!needed.has(n.entry.id);
     for(const n of s.tree.nodes){
-      const id=n.entry.id,old=this.before.byId.get(id),off=this.disabled(n);
+      const id=n.entry.id,old=this.before.byId.get(id),off=omitted(n);
       if(off&&!old){
-        if(!n.parent||!this.disabled(n.parent)||this.before.byId.has(parentId(n))){
+        if(!n.parent||!omitted(n.parent)||this.before.byId.has(parentId(n))){
           const [removal]=s.tree.remove(n,true),prior=changes.at(-1);
           // At EOF removeRange consumes the preceding newline. Adjacent
           // exclusions share that newline when the file has no final LF.

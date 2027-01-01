@@ -569,3 +569,15 @@ test("single review stacks two middle parents, restores them and matches actual 
   assert.equal(tree.byId.get(a.blockId).entry.detail,detail);
   page.close();
 });
+
+test("continuous review keeps the list highlight on the same source as the editor",async t=>{
+  const {open}=fixture(t),page=open();
+  await page.show();
+  page.query(".co-round-link").click();
+  await until(()=>page.query('.co-single [aria-label="父节点"]'));
+  page.click("下一条");
+  await until(()=>page.query(".co-editor-header")?.textContent.includes("#2"));
+  assert.match(page.query('.co-round-link[aria-current=true]').textContent,/#2/);
+  assert.equal(page.root.querySelectorAll('.co-round-link[aria-current=true]').length,1);
+  page.close();
+});

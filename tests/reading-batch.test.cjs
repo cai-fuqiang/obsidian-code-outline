@@ -309,3 +309,49 @@ test("combining records cannot bypass unresolved decisions, even with an old mer
     assert.equal((await preview(["A","B"])).patches.length,0);
   }
 });
+
+test("excluding B retains its entire edited manual subtree and prunes its private generated parent",async()=>{
+  const {add,session,data,lines}=setup();
+  lines.push("int g(void) {","check();","check();","return 0;","}");
+  add("A",ref(2));add("B",ref(14,16),{functionTitle:"private function"});
+  const review=await session.workbench(data,["A","B"]),book=new api.NodeDraft(review.seeds[0]);
+  const parent=book.seed.blocks.B;
+  const child=book.add(parent,ref(15),"block","under B");
+  book.edit(child,{detail:"keep me"});
+  book.apply({type:"toggle",id:parent});
+  review.cache[book.seed.path]=book.save();
+  review.sync();
+  const result=book.result();
+  assert.deepEqual(Object.keys(result.blocks),["A"]);
+  assert.doesNotMatch(result.after,/private function|under B|keep me/);
+  review.prepare([result]);
+  const left=session.previews.remaining.get(result.path);
+  assert.deepEqual(left.ops.map(o=>o.type),["add","edit"]);
+  const next=await session.workbench(data,["B"]),again=new api.NodeDraft(next.seeds[0]);
+  assert.deepEqual(again.resume(left),[]);
+  assert.match(again.result().after,/keep me/);
+});
+test("a dependency cannot be confirmed by itself after its only consumer was excluded",async()=>{
+  const {add,session,data}=setup();
+  add("P",ref(2,5));add("A",ref(3),{parentRecord:"P"});
+  const review=await session.workbench(data,{kind:"single",ids:["A"]}),book=new api.NodeDraft(review.seeds[0]);
+  book.apply({type:"toggle",id:book.seed.blocks.A});
+  review.cache[book.seed.path]=book.save();review.sync();
+  assert.throws(()=>review.prepare([book.result()]),/父级/);
+});
+
+test("single preview accepts only one decision and keeps a merged group's explicit reviewed span",async()=>{
+  const {add,session,data,collect}=setup();
+  add("A",ref(2));add("B",ref(8));
+  const scope={kind:"single",ids:["A","B"]};
+  await assert.rejects(session.preview(data,scope),/合并组/);
+  const model=await collect();
+  assert.ok(model.combine(model.rows));
+  const e=data.progress.edits.A;
+  Object.assign(e,{mode:"block",url:ref(4,5).url,touched:["url"],node:{...e.prior.node,relocated:true}});
+  const fresh=await collect();
+  assert.equal(fresh.span(fresh.rows).url,ref(4,5).url);
+  const {patches:[p]}=await session.preview(data,scope);
+  assert.equal(p.blocks.A,p.blocks.B);
+  assert.equal(new api.OutlineTree(p.after).byId.get(p.blocks.A).entry.ref.url,ref(4,5).url);
+});

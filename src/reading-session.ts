@@ -1,4 +1,3 @@
-import {OutlineTree} from "./tree";
 import {joinDraft,partitionDraft,scopeOf,type ReviewScope} from "./reading-scope";
 import type {DraftResult,SavedDraft} from "./node-draft";
 import type {App} from "obsidian";
@@ -24,7 +23,8 @@ function proposal(data:RoundData,ids:string[]):Proposal{
   });
   if(refs.some(r=>!sameFile(r,refs[0])))throw Error("只能合并同一版本、同一文件的批注。");
   const spans=rows[0].record?.targetRef?.source.ranges;
-  const ref=spans&&spans.length>1?segmentedRange(refs[0],spans):fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end)));
+  const movedGroup=ids.length>1&&edits[ids[0]]?.touched?.includes("url");
+  const ref=movedGroup?refs[0]:spans&&spans.length>1?segmentedRange(refs[0],spans):fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end)));
   const {text,mode,path,target,node}=edits[ids[0]]??{};
   const formal=rows[0].record?.targetRef;
   if(formal&&(ids.length!==1||mode!=="update"||path!==formal.path||target!==formal.blockId||node?.line!==formal.line))
@@ -154,7 +154,10 @@ export class ReadingSession {
     const patches:Patch[]=[],errors:string[]=[],groups=new Map<string,Proposal[]>();
     const {merges,edits}=data.progress,seen=new Set<string>();
     const items=new Map(data.items.map(a=>[a.id,a])),visiting=new Set<string>(),ordered=new Set<Item>();
-    const isolate=data.round.format===2&&requested.size>1;
+    if(scope.kind==="single"&&requested.size!==1&&!merges.some(group=>
+      group.length===requested.size&&group.every(id=>requested.has(id))))
+      throw Error("单条预览仅适用于一条原稿或一个明确的合并组。");
+    const isolate=scope.kind!=="single"&&data.round.format===2&&requested.size>1;
     const skip=(id:string,reason:string)=>errors.push("#"+(items.get(id)?.seq??id)+" · "+reason);
     const visit=(id:string)=>{
       const a=items.get(id);
@@ -261,13 +264,15 @@ export class ReadingSession {
           // Partition once on entry. Newly edited automatic ancestors do
           // not have a recipient ID and belong to this explicit preview.
           const {active,retained:rest}=synced?{active:cache[r.path],retained:retained.get(r.path)}:split(base);
-          const patch=initial.writer.reviewed(base,active,r);
-          const excluded=new Set(Object.keys(base.blocks).filter(id=>!patch.blocks[id]));
-          const leftover=partitionDraft(active,excluded,data,false).active;
-          const after=leftover?new OutlineTree(patch.after).byId:new Map();
-          if(leftover)leftover.ops=leftover.ops.filter(op=>op.type!=="toggle"&&
-            (Object.hasOwn(leftover.keys,op.id)||!after.has(op.id)));
-          remaining.set(r.path,joinDraft(leftover?.ops.length?leftover:undefined,rest));
+          const {patch,leftover}=initial.writer.reviewed(base,active,r);
+          const required=new Set(scope.ids.filter(id=>patch.blocks[id]));
+          for(const id of required){
+            const parent=data.progress.edits[id]?.node?.parentRecord;
+            if(parent)required.add(parent);
+          }
+          if(Object.keys(patch.blocks).some(id=>!required.has(id)))
+            throw Error("自动加入的父级已没有待写入的子项，请取消父级或单独预览。");
+          remaining.set(r.path,joinDraft(leftover,rest));
           return patch;
         });
         this.previews={data,key:signature(data),patches,writer:initial.writer,remaining};

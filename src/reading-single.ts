@@ -26,7 +26,10 @@ const pathOf=(s:Suggestion,id:string)=>{
 };
 
 export function singleReview(host:HTMLElement,session:ReadingSession,model:ReadingRows,row:Row,actions:Actions){
-  const {p}=model,{item,ids}=row,original=parseRef(item.url??"");
+  const {p}=model,{item,ids}=row;
+  const originals=ids.map(id=>model.byId.get(id)!.item);
+  const refs=originals.flatMap(i=>parseRef(i.url??"")??[]);
+  const original=refs.length>1?fileRange(refs[0],Math.min(...refs.map(r=>r.start)),Math.max(...refs.map(r=>r.end))):refs[0];
   const edit:Edit=structuredClone(model.edit(row));
   const originalText=ids.map(id=>model.byId.get(id)!.item.text).join("\n\n");
   const raw=edit.text??originalText;
@@ -72,7 +75,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   action(header,"下一条待判断",()=>leave("judge")).disabled=!visible.some(r=>r!==row&&!model.selected(r)&&!model.safe(r));
   const originalBox=root.createEl("details",{cls:"co-single-raw"});
   originalBox.createEl("summary",{text:"原稿 · "+originalText.split("\n")[0]});
-  originalBox.createDiv({text:originalText+"\n"+(item.url||item.file),cls:"co-round-text"});
+  originalBox.createDiv({text:originalText+"\n"+originals.map(i=>i.url||i.file).join("\n"),cls:"co-round-text"});
   originalBox.ontoggle=async()=>{
     if(!originalBox.open||originalBox.dataset.loaded)return;
     originalBox.dataset.loaded="true";
@@ -131,7 +134,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   action(footer,"忽略",()=>leave("ignore"));
   action(footer,"加入待写入",()=>leave("add"));
   action(footer,"加入并下一条",()=>leave("advance"),"mod-cta");
-  action(footer,"仅预览本条",()=>leave("only"));
+  action(footer,ids.length>1?"仅预览本合并组":"仅预览本条",()=>leave("only"));
   if(p.selected.some(id=>!ids.includes(id)))action(footer,"预览已选",()=>leave("all"));
   if(item.recovery)originalBox.before(root.createDiv({cls:"co-round-warning",text:item.recovery}));
   if(model.check(row))action(header,item.recovery?"已核对原稿，仅处理行文字":"已核对旧稿与笔记",()=>{
@@ -346,7 +349,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       const shared=model.rows.find(r=>r!==row&&r.result?.analysis?.fn?.ref.url===a.fn!.ref.url&&r.result?.path===s!.path&&
         model.state(r)==="未处理"&&model.edit(r).node?.functionTitle&&model.edit(r).adopted!==false);
       if(shared&&!input.functionTitle)input.functionTitle=model.edit(shared).node?.functionTitle;
-      const fn=destination.createEl("label",{text:"同时建立父函数 · "+label(a.fn.ref)}).createEl("input",{type:"text",value:input.functionTitle??a.fn.title});
+      const fn=destination.createEl("label",{text:"同时建立父函数 · 同函数共享 · "+label(a.fn.ref)}).createEl("input",{type:"text",value:input.functionTitle??a.fn.title});
       fn.oninput=()=>{input.functionTitle=fn.value;save();summary();};
     }
     if(owner&&!input.base)action(destination,"补充已有节点",()=>supplement(owner.id));

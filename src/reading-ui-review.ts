@@ -46,6 +46,9 @@ export class ReadingReview {
     if(!this.writable||model.state(row)!=="未处理")return;
     this.dispose();this.closePreview();
     model.p.current=row.item.id;
+    this.focused=row;
+    for(const link of this.list.querySelectorAll<HTMLElement>(".co-round-link"))
+      link.setAttribute("aria-current",String(link.dataset.source===row.item.id));
     this.root.classList.add("co-single-open");
     const queue=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
     if(!queue.includes(row))queue.unshift(row);
@@ -338,6 +341,7 @@ export class ReadingReview {
         if(next){next.dataset.moving="1";next.click();delete next.dataset.moving;}
         next?.scrollIntoView?.({block:"nearest"});
       };
+      open.dataset.source=item.id;
       open.setAttribute("aria-current",String(row===current));
       open.createSpan({text:"#"+item.seq+"  "+location(row),cls:"co-round-meta"});
       const tag=state!=="未处理"?state:issue?"待确认":row.ids.length>1?"已合并":kinds[item.kind];
