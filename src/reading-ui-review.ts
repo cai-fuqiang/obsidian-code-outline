@@ -1,3 +1,4 @@
+import {scopeName,scopeOf,type ReviewScope} from "./reading-scope";
 import {OutlineTree} from "./tree";
 import {singleReview} from "./reading-single";
 import {DraftWorkbench} from "./draft-workbench";
@@ -46,14 +47,13 @@ export class ReadingReview {
       leave:op=>{
         const queue=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
         const index=queue.indexOf(row);
-        if(["advance","add","only"].includes(op))model.select([row],true);
+        if(["advance","add"].includes(op))model.select([row],true);
         if(["later","ignore"].includes(op))model.select([row],false);
         this.persist(false);
         this.run(async()=>{
           this.dispose();this.rebuild(row.ids);await this.flush();
           if(op==="only"||op==="all"){
-            if(Object.keys(this.model.p.drafts??{}).length)await this.workbench();
-            else await this.compare(op==="only"?row.ids:undefined);
+            await this.compare(op==="only"?{kind:"single",ids:row.ids}:scopeOf(this.data));
             return;
           }
           const next=op==="advance"?queue.slice(index+1).find(r=>!model.selected(r)):
@@ -86,7 +86,7 @@ export class ReadingReview {
       this.batch=action(bar,"预览无冲突项",()=>{
         const rows=this.model.visible().filter(r=>this.model.safe(r));
         const scope=[...new Set(rows.flatMap(r=>r.ids))];
-        this.run(()=>this.compare(scope));
+        this.run(()=>this.compare({kind:"safe",ids:scope}));
       },"mod-cta");
     }
     choices(bar,"筛选批注",(v2?[...filters,"需要判断","可批量确认","只读"]:filters).map(f=>[f,f]),p.filter||"全部",value=>{p.filter=value;this.changed();});
@@ -108,7 +108,7 @@ export class ReadingReview {
         if(v2&&rows.length===1)this.open(rows[0]);
         else if(rows.length||!this.focused)this.run(()=>this.workbench());else this.open(this.focused);
       },"mod-cta");
-      this.inspect=action(this.footer,"预览差异",()=>this.run(()=>Object.keys(this.model.p.drafts||{}).length?this.workbench():this.compare()));
+      this.inspect=action(this.footer,"预览差异",()=>this.run(()=>this.compare(scopeOf(this.data))));
       this.write=action(this.footer,"写入所选",()=>this.run(()=>this.commit()),"mod-cta");
       this.write.disabled=true;if(v2)this.write.hidden=true;
     }
@@ -264,7 +264,10 @@ export class ReadingReview {
         title.createSpan({text:key.replace(row.ref?.sha??"",row.ref?.sha.slice(0,8)??""),attr:{title:key}});
         if(this.writable&&!this.pending){
           const rows=groups.get(key)??[];
-          if(rows.length)action(title,"选本组 "+rows.length,()=>{model.select(rows,true);this.changed();});
+          if(rows.length){
+            action(title,"选本组 "+rows.length,()=>{model.select(rows,true);this.changed();});
+            action(title,"预览本组",()=>this.run(()=>this.compare({kind:"function",ids:rows.flatMap(r=>r.ids)})));
+          }
         }
         last=key;
       }
@@ -349,13 +352,13 @@ export class ReadingReview {
       " · 已选 "+selected.length+" 条"+(merged?"（已合并为 1 组）":"")+" · "+paths.size+" 篇 · 待确认 "+count:" · 只读")+(this.pending?" · 核对中":"");
     if(this.batch){
       const n=visible.filter(r=>model.safe(r)).length;
-      this.batch.disabled=!!this.pending||!n||!!Object.keys(model.p.drafts??{}).length;
+      this.batch.disabled=!!this.pending||!n;
       this.batch.textContent=this.pending?"正在核对…":"预览无冲突项 · "+n+" 条";
       if(this.reviewNodes)this.reviewNodes.textContent=selected.length>1?"整理整棵树":"审核节点";
     }
     if(this.inspect){
       this.inspect.disabled=!selected.length;
-      this.inspect.hidden=!!Object.keys(this.model.p.drafts||{}).length;
+      this.inspect.hidden=false;
     }
     if(this.reviewNodes)this.reviewNodes.disabled=!selected.length&&(!this.focused||model.state(this.focused)!=="未处理");
     if(this.report)this.report.disabled=!!this.pending;
@@ -370,17 +373,23 @@ export class ReadingReview {
       if(this.focused)this.detail(this.focused);
     });
   }
-  async workbench(){
+  private scopeLabel(scope:ReviewScope,dependencies:string[]){
+    const names=dependencies.map(id=>{const r=this.model.byId.get(id)!;return "#"+r.item.seq+" "+(this.model.edit(r).node?.title||r.item.text);});
+    return scopeName[scope.kind]+" · "+scope.ids.length+" 条"+(names.length?" · 同时加入必要父级 "+names.join("、"):"");
+  }
+  async workbench(scope=scopeOf(this.data)){
     this.closePreview();
-    const review=await this.session.workbench(this.data);
+    const review=await this.session.workbench(this.data,scope);
     if(!this.root.isConnected)return;
     if(!review.seeds.length)throw Error(review.errors.join("\n")||"请先选择可归档的批注。");
-    const cache=this.data.progress.drafts??{};
+    const cache=review.cache;
     const sources=new Map(this.data.items.map(item=>[item.id,"#"+item.seq+" · "+item.text]));
     new DraftWorkbench(this.session.app,this.session.store,{
-      seeds:review.seeds,warnings:review.errors.map(msg=>"本次跳过 · "+msg),cache,sources,
+      seeds:review.seeds,cache,sources,
+      warnings:[this.scopeLabel(scope,review.dependencies),...review.errors.map(msg=>"本次跳过 · "+msg),
+        ...review.retained.map(path=>"范围外暂存内容继续保留 · "+path)],
       persist:async()=>{
-        this.data.progress.drafts=cache;
+        review.sync();
         this.persist(false);
         this.summary(this.model.visible());
         await this.saving;
@@ -392,12 +401,13 @@ export class ReadingReview {
       done:()=>this.run(()=>this.reload())
     }).open();
   }
-  private async compare(scope?:string[]){
+  private async compare(scope:ReviewScope){
+    if(Object.keys(this.data.progress.drafts??{}).length)return this.workbench(scope);
     this.closePreview();
-    const {patches,errors}=await this.session.preview(this.data,scope);
+    const {patches,errors,dependencies}=await this.session.preview(this.data,scope);
     if(!this.root.isConnected)return;
     this.openPreview();
-    this.preview.createSpan({text:"  将写入 "+patches.length+" 篇 · "+patches.reduce((n,p)=>n+Object.keys(p.blocks).length,0)+" 条批注"});
+    this.preview.createSpan({text:this.scopeLabel(scope,dependencies)+"  将写入 "+patches.length+" 篇 · "+patches.reduce((n,p)=>n+Object.keys(p.blocks).length,0)+" 条批注"});
     for(const text of errors)this.preview.createDiv({text:"本次跳过 · "+text,cls:"co-round-warning"});
     for(const patch of patches){
       const row=this.model.byId.get(Object.keys(patch.blocks)[0]);

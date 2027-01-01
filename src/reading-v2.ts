@@ -11,6 +11,7 @@ export type Snapshot=TextFields & {prose?:string;id:string;path:string;url:strin
 export type Revision={
   format:2;vaultId:string;id:string;rev:number;prevRev?:number;roundId:string;seq:number;createdAt:number;savedAt:number;
   form:"quick"|"node";intent:"decide"|"child"|"definition"|"line"|"update";visibility:"local"|"review";action:"save"|"withdraw"|"restore";
+  withdrawal?:"empty"|"manual";
   localHint:{file:string;start:number;end:number;reason?:string};source?:Anchor;
   content:TextFields & {kind:NodeInput["kind"];important:boolean;raw?:string};
   parentRef?:{id:string}|Target;targetRef?:Target;base?:{fields:TextFields;structure:string;receipt?:string};
@@ -60,9 +61,12 @@ function validate(v:Revision,f:ReadingFiles,id:string,rev:number){
     const t=v.targetRef,b=v.base;
     const keys=["title","note","detail","status"] as const;
     const actual=keys.filter(k=>c[k]!==b!.fields[k]);
-    if(!v.source||!t.path||!t.blockId||!b?.structure||!Array.isArray(v.changedFields)||
+    if(v.form!=="node"||!v.source||!t.path||!t.blockId||!b?.structure||!Array.isArray(v.changedFields)||
+      keys.some(k=>typeof b.fields[k]!=="string")||b.fields.status!==""&&!isAnalysisStatus(b.fields.status)||
       !actual.length&&v.action!=="withdraw"||actual.length!==v.changedFields.length||actual.some(k=>!v.changedFields!.includes(k))||
-      t.line!==undefined&&(!positive(t.line)||!t.source.ranges.some(r=>r.start<=t.line!&&t.line!<=r.end)||actual.some(k=>k!=="note"))||
+      t.line!==undefined&&(!positive(t.line)||!t.source.ranges.some(r=>r.start<=t.line!&&t.line!<=r.end)||
+        actual.some(k=>k!=="note")||!!(c.title||c.detail||c.status)||/[\r\n\0]/.test(c.note))||
+      t.source.repo!==v.source.repo||t.source.sha!==v.source.sha||t.source.path!==v.source.path||
       t.source.url!==v.source.url||t.source.ranges.length!==v.source.ranges.length||
       t.source.ranges.some((r,i)=>r.start!==v.source!.ranges[i].start||r.end!==v.source!.ranges[i].end))
       throw Error("正式节点基线或变动字段无效");
@@ -74,6 +78,20 @@ function validate(v:Revision,f:ReadingFiles,id:string,rev:number){
       a.ranges.some(({start,end},i)=>!positive(start)||!positive(end)||start>end||i&&start<=a.ranges[i-1].end)||
       a.ranges.length>1&&!v.targetRef)throw Error("固定源码与范围不符");
   }
+}
+// 1.25.0 allowed 's' on a pending formal line. Quarantine exactly this
+// shape, retaining its identity. Never promote an earlier revision to head.
+async function revision(f:ReadingFiles,id:string,rev:number){
+  const path=root(f)+"/records/"+id+"/"+rev+".json";
+  const v=await readJson<Revision>(path);
+  if(v?.targetRef?.line&&v.base?.fields?.status===""&&typeof v.content?.status==="string"&&isAnalysisStatus(v.content.status)&&
+    Array.isArray(v.changedFields)&&v.changedFields.length===2&&v.changedFields.includes("status")&&v.changedFields.includes("note")){
+    const repaired:Revision={...v,content:{...v.content,status:""},changedFields:["note"]};
+    validate(repaired,f,id,rev);
+    return {value:repaired,recovery:"行批注不支持独立状态，已隔离「"+v.content.status+"」。请核对原稿，仅处理行文字。原件保留在 "+path};
+  }
+  validate(v,f,id,rev);
+  return {value:v};
 }
 export function initial(v:Revision,receipts:Record<string,Written>):Edit{
   const {content:c,targetRef:t,parentRef:p}=v;
@@ -115,6 +133,7 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     }catch(e){issues.push(path+" · "+String(e));}
   }
   for(const row of await journals(f,"receipts"))for(const [id,r] of Object.entries(row.receipts)){
+    if(receipts[id]?.revision===r.revision&&receipts[id].writeId!==r.writeId)throw Error("同一修订有多份回执，请核对 "+id);
     if(!receipts[id]||receipts[id].revision<r.revision)receipts[id]=r;
   }
   const ids=await names(dir+"/records");
@@ -127,11 +146,17 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
       const list=(await names(path)).filter(file=>file.endsWith(".json")).sort((a,b)=>parseInt(a)-parseInt(b));
       if(!list.length)return;
       const history:string[]=[];
-      let latest:Revision|undefined;
+      let latest:Revision|undefined,recovery:string|undefined;
       for(const [i,file] of list.entries()){
         if(file!==(i+1)+".json")throw Error("缺失或未知修订 "+file);
-        const v=await readJson<Revision>(path+"/"+file);
-        validate(v,f,id,i+1);
+        const result=await revision(f,id,i+1).catch(e=>{
+          const issue=path+"/"+file+" · "+String(e);
+          issues.push(issue);history.push(issue);
+        });
+        if(!result)continue;
+        const {value:v}=result;
+        recovery=result.recovery;
+        if(recovery){issues.push(recovery);history.push(recovery);}
         const key=v.roundId+":"+v.seq;
         if(seen.has(key))duplicate.add(key);
         seen.add(key);
@@ -140,12 +165,14 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
         if(latest)previous.set(id,latest);
         latest=v;
       }
-      const v=latest!,r=rounds.get(v.roundId),c=v.content,a=v.source;
+      if(!latest||latest.rev!==list.length)return;
+      const v=latest,r=rounds.get(v.roundId),c=v.content,a=v.source;
       const unavailable=!r?"缺失轮次":v.visibility==="local"?"仅本机":r.status!=="finished"?"阅读未结束":undefined;
       items.push({id,record:v,topic:r?.title,history,roundId:v.roundId,seq:0,revision:v.rev,createdAt:v.createdAt,updatedAt:v.savedAt,
         kind:c.status==="question"?"question":c.important?"important":"note",text:c.note||c.title||c.detail||"位置书签",
         file:v.localHint.file,start:a?.ranges[0].start??v.localHint.start,end:a?.ranges.at(-1)?.end??v.localHint.end,
-        url:a?.url,reason:v.localHint.reason,withdrawn:v.action==="withdraw",unavailable});
+        url:a?.url,reason:v.localHint.reason,withdrawn:v.action==="withdraw",unavailable,
+        needsReview:recovery?true:undefined,recovery});
     }catch(e){issues.push(path+" · "+String(e));}
   }));
   items.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
@@ -154,6 +181,11 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     item.seq=i+1;
     if(duplicate.has(item.roundId+":"+item.record!.seq))item.unavailable="轮内序号冲突";
     if(receipts[item.id]?.revision>item.revision)item.unavailable="回执指向缺失修订，请恢复备份";
+    const receipt=receipts[item.id],v=item.record!,t=v.targetRef;
+    if(v.base?.receipt&&!receipt)item.unavailable="归档基线回执缺失，请恢复备份。";
+    if(receipt&&receipt.revision<item.revision&&(!t||v.base?.receipt!==receipt.writeId||
+      t.blockId!==receipt.blockId||t.path!==receipt.path||t.line!==receipt.line))
+      item.unavailable="已有归档回执，请从最新归档结果继续修改。";
     if(receipts[item.id]?.revision!==item.revision)delete receipts[item.id];
   }
   const file=progressPath(f,queue);
@@ -187,10 +219,13 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     else{
       const current=item.record!,next=initial(current,mapped);
       p.edits[item.id]=next;
-      if(!old?.node||!old.revision||old.revision>=item.revision||!next.node)continue;
+      if(!old?.node||!old.revision||!positive(old.revision)||old.revision>=item.revision||!next.node)continue;
       const prior=previous.get(item.id);
-      const v=prior?.rev===old.revision?prior:await readJson<Revision>(dir+"/records/"+item.id+"/"+old.revision+".json");
-      validate(v,f,item.id,old.revision);
+      const v=prior?.rev===old.revision?prior:(await revision(f,item.id,old.revision).catch(()=>undefined))?.value;
+      if(!v){
+        next.prior=old;next.recheck="旧审核稿对应的原稿损坏，请核对归属和内容。";
+        continue;
+      }
       // Never carry approval or a decision about a different formal target.
       if(reference(current.targetRef)!==reference(v.targetRef)||old.mode!==next.mode||
          current.base?.receipt!==v.base?.receipt)continue;

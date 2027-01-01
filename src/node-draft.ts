@@ -17,7 +17,7 @@ type Retype={type:"kind";id:string;kind:Kind|"";wrapper?:string};
 type Op=Add|Retype|{type:"move";id:string;move:Move}|{type:"delete"|"toggle";id:string}|{type:"edit";id:string;fields:Fields};
 export type PendingLine={line:number;draft:string};
 export type PendingOp=PendingLine & {type:"pending";id:string;file:string};
-export type SavedDraft={ops:(Op|PendingOp)[]; keys:Record<string,string>;updatedAt?:number;focus?:string};
+export type SavedDraft={sources?:string[];ops:(Op|PendingOp)[]; keys:Record<string,string>;updatedAt?:number;focus?:string};
 type State={tree:OutlineTree; edits:Map<string,Fields>; off:Set<string>; added:Set<string>; moved:Set<string>; ops:Op[]};
 export type DraftResult=Patch & {manual:string[];added:number;updated:number;moved:number;ref:Ref};
 const fields=(e:Entry):Fields=>({title:e.title,note:e.note,detail:e.detail,status:e.status,style:e.style,notes:[...e.lineNotes]});
@@ -302,7 +302,7 @@ export class NodeDraft {
     }
     for(const item of pending)remember(item.id);
     remember(focus);
-    return {keys,ops:[...snapshots(this.state.ops),...pending],...(focus?{focus}:{})};
+    return {keys,sources:Object.keys(this.seed.blocks),ops:[...snapshots(this.state.ops),...pending],...(focus?{focus}:{})};
   }
   applySnapshot(id:string,op:Extract<Op,{type:"edit"}>,key?:string){
     const current=fields(this.value(id));
@@ -334,7 +334,7 @@ export class NodeDraft {
       try{
         if(op.type==="edit"&&saved.keys[op.id]&&!lookup.has(saved.keys[op.id])){
           const {source,items,original}=identity(saved.keys[op.id]),id=sources.get(source);
-          if(!id||!items.some(item=>this.seed.blocks[item]===id))throw Error("选中的原稿已变化。");
+          if(!id||!items.length||!items.every(item=>this.seed.blocks[item]===id))throw Error("选中的原稿已变化。");
           this.edit(id,mergeFields(original,op.fields,fields(this.node(id).entry)));
           continue;
         }
@@ -406,6 +406,7 @@ export class NodeDraft {
     });
     const manual=[...s.tree.manual].filter(id=>!this.seed.manual?.has(id)&&next.byId.has(id));
     const {path,before,exists}=this.seed;
-    return {path,before,exists,blocks,after:next.text,manual,added,updated,moved,ref:this.rows[0].entry.ref};
+    const lines=Object.fromEntries(Object.entries(this.seed.lines??{}).filter(([item])=>blocks[item]));
+    return {path,before,exists,blocks,...(Object.keys(lines).length?{lines}:{}),after:next.text,manual,added,updated,moved,ref:this.rows[0].entry.ref};
   }
 }

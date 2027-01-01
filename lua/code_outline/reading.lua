@@ -286,10 +286,10 @@ local function command(args)
   else error("请使用 start、pause、resume、finish、list、last、rounds 或 retry。", 0) end
 end
 
-function M.publish(value)
+function M.publish(value,action)
   local s=writer(true)
   assert(s,"已取消保存")
-  local item=records.save(s,value)
+  local item=records.save(s,value,action)
   vim.cmd.redrawstatus()
   require("code_outline.annotations").refresh()
   require("code_outline.browse").refresh(item.id)

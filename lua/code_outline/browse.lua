@@ -230,7 +230,9 @@ local function open(args)
         local v=records.revision(id,n)
         local c=v.content
         local r=records.load().rounds[v.roundId]
-        table.insert(list,"## "..(r and r.title or v.roundId).." · #"..n.." · "..v.action)
+        table.insert(list,"## "..(r and r.title or v.roundId).." · #"..n.." · "..v.action..
+          (v.withdrawal and " ("..v.withdrawal..")" or "")..(v.recoveredFrom and " · 修复 #"..v.recoveredFrom or ""))
+        if c.status~="" then table.insert(list,"状态 · "..c.status) end
         table.insert(list,v.source and v.source.url or v.localHint.file)
         table.insert(list,table.concat({c.title,c.note,c.detail},"\n"))
       end
@@ -254,7 +256,7 @@ local function open(args)
       if state.fold[row.key] then toggle(row) else api.nvim_win_set_cursor(t.win,{row.line+1,0}) end
     end
   end)
-  for _,k in ipairs({"e","s","t","d","u","r"}) do map(k,function(r,i)
+  for _,k in ipairs({"e","s","t","d","u","r","gN","gU"}) do map(k,function(r,i)
     if not i then return end
     if k=="d" then
       local children={}
@@ -285,6 +287,7 @@ local function open(args)
   end)
   map("R",function()records.load(true);render(t)end)
   map("g?",function() vim.notify("h/l 折叠展开  回车 定位  p 预览  H 历史  v 分屏  e 编辑  s 状态  t 类型  a 子项  A 归入已有稿\n"..
+    "gN 将行批注另建为独立节点  gU 修复旧行批注异常状态\n"..
     "d 撤回  u 恢复  r 关联  / 搜索  f 当前文件  ? 疑问  ! 重点  x 撤回项\nTab 范围  gv 视图  gr 轮次  gc 清筛选  R 刷新  q 关闭") end)
   map("q",function()
     save(t);api.nvim_win_close(t.win,true)

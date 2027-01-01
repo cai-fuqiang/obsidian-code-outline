@@ -91,7 +91,8 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   action(footer,"加入并下一条",()=>leave("advance"),"mod-cta");
   action(footer,"仅预览本条",()=>leave("only"));
   if(p.selected.some(id=>!ids.includes(id)))action(footer,"预览已选",()=>leave("all"));
-  if(model.check(row))action(header,"已核对旧稿与笔记",()=>{
+  if(item.recovery)originalBox.before(root.createDiv({cls:"co-round-warning",text:item.recovery}));
+  if(model.check(row))action(header,item.recovery?"已核对原稿，仅处理行文字":"已核对旧稿与笔记",()=>{
     for(const id of ids)p.edits[id]={...p.edits[id],reviewed:true};
     edit.reviewed=true;save();render();
   });

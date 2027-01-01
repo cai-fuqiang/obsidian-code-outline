@@ -13,7 +13,7 @@ local labels={[""]="普通节点",block="逻辑块",flow="控制流",call="函�
 local session=store.id()
 local options={}
 local function safe(fn) return require("code_outline.reading").safe(fn) end
-local function publish(v) return require("code_outline.reading").publish(v) end
+local function publish(v,action) return require("code_outline.reading").publish(v,action) end
 local function statusName(k)
   if k=="" then return "未标记" end
   return select(2,require("code_outline.annotations").status(k))
@@ -33,23 +33,25 @@ local function validate(v)
   if not v.targetRef and not c.important and c.status=="" and vim.trim(c.title..c.note..c.detail)=="" then
     assert(v.visibility=="local","未保存空白节点。可按 gL 保留本机书签。")
   end
-  if v.targetRef then
-    v.changedFields={}
-    for _,field in ipairs({"title","note","detail","status"}) do
-      if c[field]~=v.base.fields[field] then table.insert(v.changedFields,field) end
-    end
-    if #v.changedFields==0 then
-      assert(v.rev>0,"正式节点没有变化")
-      v.action="withdraw"
+end
+local function newCopy(v)
+  local hint,c=vim.deepcopy(v.localHint),vim.deepcopy(v.content)
+  local t=v.targetRef
+  if t then
+    c.kind="block"
+    if t.line then
+      hint.url=t.source.url:match("^[^#]+").."#L"..t.line
+      hint.start,hint["end"]=t.line,t.line
     end
   end
+  return records.new(hint,c)
 end
 local function parentRef(item)
   if item.formal then
     assert(not item.target.line,"行批注不能作为父级")
     return item.target
   end
-  assert(item.record and not item.withdrawn,"请选择有效的节点")
+  assert(item.record and not item.withdrawn and not (item.record.targetRef and item.record.targetRef.line),"请选择有效的节点")
   return item.record.targetRef or {id=item.id}
 end
 function M.open(value,recovery)
@@ -106,7 +108,7 @@ function M.open(value,recovery)
       table.insert(meta,"gt 标题  "..c.title)
       table.insert(meta,"gn 简注  "..c.note)
     end
-    table.insert(meta,line and "行批注 · 限一行" or "gs 状态  gk 类型  gp 父级  g? 帮助  ── Markdown")
+    table.insert(meta,line and "行批注 · 限一行  gN 另建独立节点" or "gs 状态  gk 类型  gp 父级  g? 帮助  ── Markdown")
     local rows={}
     for i,text in ipairs(meta) do table.insert(rows,{{" "..text,i==1 and "Title" or "Comment"}}) end
     api.nvim_buf_clear_namespace(buf,ns,0,-1)
@@ -208,13 +210,13 @@ function M.open(value,recovery)
     local latest=records.load(true).latest[v.id]
     if latest then vim.notify(vim.inspect(latest.record.content)) end
   end)
-  map("gC",function()
+  local function copyNode()
     sync()
-    local copy=records.new(vim.deepcopy(v.localHint),vim.deepcopy(v.content))
-    if line then copy.content.kind="block" end
-    M.open(copy)
+    M.open(newCopy(v))
     vim.bo.modified=true
-  end)
+  end
+  map("gC",copyNode)
+  if line then map("gN",copyNode) end
   if not line then
     for key,field in pairs({gt="title",gn="note"}) do
       map(key,function()
@@ -291,11 +293,27 @@ function M.action(item,action)
     end
     return
   end
+  local target=item.target or item.record and item.record.targetRef
+  local line=target and target.line
+  if action=="gN" then
+    assert(line,"仅正式行批注及其修改稿可另建独立节点")
+    return M.open(newCopy(lib.editable(item)))
+  end
   assert(not item.formal or action=="s" or action=="e","正式节点只能编辑或修改状态。")
-  assert(not item.target or not item.target.line or action=="e","行批注没有独立状态")
+  assert(not line or action~="s" and action~="t","行批注没有独立状态，按 gN 另建独立节点，原行批注保留")
   local v=assert(lib.editable(item),"缺少节点基线")
+  if action=="gU" then
+    assert(records.lineConflict(v) and not item.formal and v.base.fields.status=="","没有可修复的异常行状态")
+    assert(not item.withdrawn,"已撤回，请直接编辑正式批注")
+    if vim.fn.confirm("保留 #"..v.rev.." 原稿，只恢复单行文字，隔离状态 "..v.content.status.."？\n"..v.content.note,
+        "生成修复修订(&Y)\n取消(&N)",2)==1 then
+      v.content.status,v.recoveredFrom="",v.rev
+      publish(v)
+    end
+    return
+  end
+  assert(not records.lineConflict(v),"旧行批注含异常状态，导航栏按 H 核对，gU 修复或 gN 另建独立节点")
   if action=="e" then
-    if item.withdrawn then v.action="restore" end
     return M.open(v)
   end
   if action=="r" then
@@ -318,8 +336,8 @@ function M.action(item,action)
   end
   if action=="d" or action=="u" then
     assert(item.withdrawn==(action=="u") or action=="u" and item.state=="忽略","仅可撤回草稿或恢复已撤回项")
-    v.action=action=="d" and "withdraw" or "restore"
-    publish(v)
+    assert(not v.targetRef or #(v.changedFields or {})>0,"没有净修改，请直接编辑正式节点")
+    publish(v,action=="d" and "withdraw" or "restore")
   end
 end
 function M.adopt(parent,items)

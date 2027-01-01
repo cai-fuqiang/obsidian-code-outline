@@ -1,0 +1,139 @@
+{
+  "valid": {
+    "format": 2,
+    "vaultId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "roundId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "id": "dddddddddddddddddddddddddddddddd",
+    "rev": 1,
+    "seq": 1,
+    "createdAt": 1,
+    "savedAt": 1,
+    "form": "node",
+    "intent": "update",
+    "visibility": "review",
+    "action": "save",
+    "localHint": {
+      "file": "/tmp/main.c",
+      "start": 2,
+      "end": 2
+    },
+    "source": {
+      "url": "https://github.com/lab/line/blob/cccccccccccccccccccccccccccccccccccccccc/main.c#L1-L4",
+      "repo": "lab/line",
+      "sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "path": "main.c",
+      "ranges": [
+        {
+          "start": 1,
+          "end": 4
+        }
+      ]
+    },
+    "targetRef": {
+      "path": "Code/main.c.md",
+      "blockId": "co-main",
+      "line": 2,
+      "source": {
+        "url": "https://github.com/lab/line/blob/cccccccccccccccccccccccccccccccccccccccc/main.c#L1-L4",
+        "repo": "lab/line",
+        "sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "path": "main.c",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 4
+          }
+        ]
+      }
+    },
+    "base": {
+      "fields": {
+        "title": "",
+        "note": "原文字",
+        "detail": "",
+        "status": ""
+      },
+      "structure": "fixture"
+    },
+    "content": {
+      "title": "",
+      "note": "修订后的文字",
+      "detail": "",
+      "status": "",
+      "kind": "function",
+      "important": false
+    },
+    "changedFields": [
+      "note"
+    ]
+  },
+  "invalid": {
+    "format": 2,
+    "vaultId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "roundId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "id": "dddddddddddddddddddddddddddddddd",
+    "rev": 1,
+    "seq": 1,
+    "createdAt": 1,
+    "savedAt": 1,
+    "form": "node",
+    "intent": "update",
+    "visibility": "review",
+    "action": "save",
+    "localHint": {
+      "file": "/tmp/main.c",
+      "start": 2,
+      "end": 2
+    },
+    "source": {
+      "url": "https://github.com/lab/line/blob/cccccccccccccccccccccccccccccccccccccccc/main.c#L1-L4",
+      "repo": "lab/line",
+      "sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "path": "main.c",
+      "ranges": [
+        {
+          "start": 1,
+          "end": 4
+        }
+      ]
+    },
+    "targetRef": {
+      "path": "Code/main.c.md",
+      "blockId": "co-main",
+      "line": 2,
+      "source": {
+        "url": "https://github.com/lab/line/blob/cccccccccccccccccccccccccccccccccccccccc/main.c#L1-L4",
+        "repo": "lab/line",
+        "sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "path": "main.c",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 4
+          }
+        ]
+      }
+    },
+    "base": {
+      "fields": {
+        "title": "",
+        "note": "原文字",
+        "detail": "",
+        "status": ""
+      },
+      "structure": "fixture"
+    },
+    "content": {
+      "title": "",
+      "note": "修订后的文字",
+      "detail": "",
+      "status": "question",
+      "kind": "function",
+      "important": false
+    },
+    "changedFields": [
+      "note",
+      "status"
+    ]
+  }
+}

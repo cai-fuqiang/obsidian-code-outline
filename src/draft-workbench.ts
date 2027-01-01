@@ -619,6 +619,7 @@ export class DraftWorkbench extends CodeOutlineModal {
     for(const r of results){
       const items=Object.keys(r.blocks).length;
       this.panel.createDiv({text:"新增 "+r.added+" · 更新 "+r.updated+" · 移动 "+r.moved+(items?" · "+items+" 条原稿":this.opt.sources?" · 仅手动添加，不生成批注回执":"")});
+      for(const id of Object.keys(r.blocks))this.panel.createDiv({cls:"co-round-meta",text:this.opt.sources?.get(id)??id});
       diff(this.panel,r,r.ref);
     }
     this.ready=results;

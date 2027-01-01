@@ -228,6 +228,7 @@ function M.state(db,item)
   if db.blocked[item.id] then return "待核对" end
   if receipt and receipt.revision==v.rev then return "已归档" end
   if item.withdrawn then return "已撤回" end
+  if M.lineConflict(v) then return "行状态冲突 · gU 修复" end
   if progress and progress.revision==v.rev then
     if progress.state=="ignored" then return "忽略" end
     if progress.state=="later" then return "暂留" end
@@ -314,12 +315,67 @@ function M.contains(parent,child)
   end
   return true
 end
-function M.save(s,value)
+local fields={"title","note","detail","status"}
+local statuses={[""]=true,todo=true,doing=true,question=true,verify=true,done=true,review=true,
+  supplement=true,draft=true,organized=true}
+function M.lineConflict(v)
+  return v.targetRef and v.targetRef.line and v.content.status~=""
+end
+-- A previous action describes one immutable revision, never the next edit.
+-- Only an explicit d/u request is allowed to carry a withdrawal/restoration.
+function M.prepare(v,action)
+  v.action=action or "save"
+  v.withdrawal=action=="withdraw" and "manual" or nil
+  local t,c=v.targetRef,v.content
+  local a,h=v.source,v.localHint
+  assert(h.start>0 and h.start%1==0 and h["end"]>=h.start and h["end"]%1==0 and type(h.file)=="string","本机位置无效")
+  if a then
+    local ref=M.source(a.url)
+    assert(a.repo==ref.repo and a.sha==ref.sha and a.path==ref.path and (t or #a.ranges==1)
+      and a.ranges[1].start==ref.ranges[1].start and a.ranges[#a.ranges]["end"]==ref.ranges[1]["end"],
+      "固定源码与范围不符")
+    local last=0
+    for _,span in ipairs(a.ranges) do
+      assert(span.start%1==0 and span["end"]%1==0 and span.start>last and span["end"]>=span.start,"区间无效")
+      last=span["end"]
+    end
+  end
+  assert(statuses[c.status] and type(c.kind)=="string","无效的节点状态或类型")
+  for _,k in ipairs(fields) do assert(type(c[k])=="string","节点字段无效 "..k) end
+  if not t then
+    assert(v.intent~="update" and vim.tbl_contains({"","block","call","flow","function"},c.kind),"无效的节点类型")
+    return
+  end
+  local b=v.base
+  assert(v.intent=="update" and t.path and t.path~="" and t.blockId and t.blockId~="" and b and b.fields and b.structure and b.structure~="" and
+    v.source and vim.deep_equal(t.source,v.source),"正式节点基线无效")
+  v.changedFields={}
+  for _,k in ipairs(fields) do
+    assert(type(b.fields[k])=="string","正式节点基线字段无效 "..k)
+    if c[k]~=b.fields[k] then table.insert(v.changedFields,k) end
+  end
+  if t.line then
+    local valid=false
+    for _,r in ipairs(t.source.ranges) do
+      if r.start<=t.line and t.line<=r["end"] then valid=true end
+    end
+    assert(valid and t.line%1==0 and t.line>=1,"行批注位置不在所属节点内")
+    assert(c.title=="" and c.detail=="" and c.status=="" and b.fields.title=="" and b.fields.detail==""
+      and b.fields.status=="" and not c.note:find("[\r\n]") and not b.fields.note:find("[\r\n]"),
+      "行批注只能编辑单行文字，按 gN 升为独立节点")
+  end
+  if #v.changedFields==0 then
+    assert(v.rev>0 and not action,"没有净修改，请编辑正式节点")
+    v.action,v.withdrawal="withdraw","empty"
+  end
+end
+function M.save(s,value,action)
   assert(s and s.round.format==2 and value.vaultId==M.vault(),"请先结束旧轮次或切回原库")
   return M.locked(function()
     local v=vim.deepcopy(value)
     assert(s.token and read(s.lock).token==s.token and json(roundFile(s.round.id)).status=="active","请先恢复阅读")
     assert(head(v.id)==v.rev,"已有更新，请对照最新修订或另存副本")
+    M.prepare(v,action)
     local db=M.load()
     assert(not db.invalidReceipt,"回执异常，停止发布，请核对备份")
     each(M.root().."/intents",function(intent)
@@ -351,6 +407,9 @@ function M.save(s,value)
     assert(not receipt or receipt.revision<=v.rev,"原稿缺少已归档版本，请核对备份")
     assert(not receipt or receipt.revision~=v.rev or v.targetRef and v.base and v.base.receipt==receipt.writeId,
       "已归档，请基于归档结果修改。")
+    if receipt and receipt.revision==v.rev then
+      assert(v.action=="save","已归档的内容不能撤回或恢复。")
+    end
     if v.action~="withdraw" then
       checkParent(v,db)
       if v.parentRef and not v.parentRef.id then

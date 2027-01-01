@@ -362,3 +362,28 @@ test("formal line notes have distinct identities and only update the intended li
   assert.equal(final.lineNotes.get(2),"再次确认");
   assert.equal(final.lineNotes.get(3),"第二条");
 });
+
+test("old shared snapshots and pending lines stay recoverable outside a single source, including when both use one block",async t=>{
+  const {files,open,docs}=await setup(t),s=open(),[id]=await files.ids();
+  const data=await s.load(id),[,a,b]=data.items;
+  data.progress.selected=[a.id,b.id];
+  const old=await s.workbench(data),book=new api.NodeDraft(old.seeds[0]),block=book.seed.blocks[a.id];
+  assert.equal(block,book.seed.blocks[b.id]);
+  book.edit(block,{detail:"联合编辑"});
+  const legacy=book.save([{type:"pending",id:block,line:3,draft:"暂时保留",file:b.url.split("#")[0]}],block);
+  delete legacy.sources;
+  data.progress.drafts={[book.seed.path]:legacy};
+  await s.save(data);
+  const one=await s.workbench(data,{kind:"single",ids:[a.id]});
+  assert.deepEqual(one.cache,{});
+  assert.deepEqual(one.retained,[book.seed.path]);
+  const current=new api.NodeDraft(one.seeds[0]);
+  one.prepare([current.result()]);
+  assert.match((await s.confirm(data))[0],/已写入/);
+  const fresh=await open().load(id);
+  assert.deepEqual(fresh.progress.selected,[b.id]);
+  assert.deepEqual(Object.keys(fresh.receipts),[a.id]);
+  assert.match(JSON.stringify(fresh.progress.drafts),/暂时保留/);
+  assert.match(JSON.stringify(fresh.progress.drafts),/联合编辑/);
+  assert.doesNotMatch(docs.get(book.seed.path),/联合编辑|暂时保留|item 2/);
+});

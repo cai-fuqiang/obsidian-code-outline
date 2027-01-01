@@ -1,4 +1,6 @@
-import type {DraftResult} from "./node-draft";
+import {OutlineTree} from "./tree";
+import {joinDraft,partitionDraft,scopeOf,type ReviewScope} from "./reading-scope";
+import type {DraftResult,SavedDraft} from "./node-draft";
 import type {App} from "obsidian";
 import type {ArchiveService} from "./archive-service";
 import {ReadingArchive} from "./reading-archive";
@@ -8,7 +10,7 @@ import {ReadingLedger} from "./reading-ledger";
 import {importLegacy,scanLegacy} from "./reading-legacy";
 import {contains,fileRange,sameFile,segmentedRange} from "./ranges";
 import {parseRef,type SourceStore} from "./source";
-import type {Item,Patch,Preview,Proposal,RoundData,Suggestion} from "./reading-types";
+import type {Item,Patch,Proposal,RoundData,Suggestion} from "./reading-types";
 
 function proposal(data:RoundData,ids:string[]):Proposal{
   const {items,progress:{edits}}=data;
@@ -52,7 +54,7 @@ function recordText(data:RoundData,links:Map<string,{path:string;blockId:string}
 
 export class ReadingSession {
   private archive:ReadingArchive;
-  private previews?:{data:RoundData;key:string;patches:Patch[];writer:ReadingArchive};
+  private previews?:{data:RoundData;key:string;patches:Patch[];writer:ReadingArchive;remaining?:Map<string,SavedDraft|undefined>};
   private report?:{data:RoundData;key:string;path:string;text:string};
   private generation=0;
   private closed=false;
@@ -142,7 +144,8 @@ export class ReadingSession {
     }
     return s;
   }
-  async preview(data:RoundData,scope=data.progress.selected):Promise<Preview>{
+  async preview(data:RoundData,request?:ReviewScope|readonly string[]){
+    const scope=scopeOf(data,request),requested=new Set(scope.ids);
     finished(data);
     const generation=this.invalidate(),key=signature(data);
     const patches:Patch[]=[],errors:string[]=[],groups=new Map<string,Proposal[]>();
@@ -162,7 +165,8 @@ export class ReadingSession {
       }
       visiting.delete(id);ordered.add(a);
     };
-    for(const item of data.items)if(scope.includes(item.id))visit(item.id);
+    if(scope.ids.some(id=>!items.has(id)))throw Error("来源已变化，请重新选择。");
+    for(const item of data.items)if(requested.has(item.id))visit(item.id);
     const selected=[...ordered].map(a=>a.id);
     const writer=new ReadingArchive(this.service);
     for(const item of ordered){
@@ -195,25 +199,50 @@ export class ReadingSession {
     }
     if(this.closed||generation!==this.generation||key!==signature(data))throw Error("选择已变化，请重新预览。");
     this.previews={data,key,patches:[...patches],writer};
-    return {patches,errors};
+    const included=new Set(patches.flatMap(p=>Object.keys(p.blocks)));
+    return {patches,errors,scope,dependencies:selected.filter(id=>included.has(id)&&!requested.has(id))};
   }
-  async workbench(data:RoundData){
-    const {errors}=await this.preview(data),initial=this.previews;
+  async workbench(data:RoundData,request?:ReviewScope|readonly string[]){
+    const {errors,scope,dependencies}=await this.preview(data,request),initial=this.previews;
     if(!initial)throw Error("选择已变化，请重新审核。");
     this.invalidate();
     const sourceKey=()=>JSON.stringify([data.round,data.items,{...data.progress,drafts:undefined},data.receipts,data.blocked]);
     const key=sourceKey();
-    return {errors,seeds:initial.patches.map(p=>initial.writer.seed(p)),
+    const cache:Record<string,SavedDraft>={},retained=new Map<string,SavedDraft|undefined>();
+    const split=(p:Patch)=>partitionDraft(data.progress.drafts?.[p.path],new Set(Object.keys(p.blocks)),data,scope.kind==="selected");
+    for(const patch of initial.patches){
+      const {active,retained:rest}=split(patch);
+      if(active)cache[patch.path]=active;
+      retained.set(patch.path,rest);
+    }
+    return {errors,scope,dependencies,cache,retained:[...retained].filter(([,d])=>d?.ops.length).map(([path])=>path),
+      sync:()=>{
+        const drafts=data.progress.drafts??={};
+        for(const [path,rest] of retained){
+          const saved=joinDraft(cache[path],rest);
+          if(saved)drafts[path]=saved;else delete drafts[path];
+        }
+      },
+      seeds:initial.patches.map(p=>initial.writer.seed(p)),
       prepare:(shown:DraftResult[])=>{
         this.invalidate();
         if(this.closed||key!==sourceKey())throw Error("原稿或选择已变化，请重新整理。");
         if(!shown.length||new Set(shown.map(r=>r.path)).size!==shown.length)throw Error("请检查目标笔记是否重复。");
+        const remaining=new Map<string,SavedDraft|undefined>();
         const patches=shown.map(r=>{
           const base=initial.patches.find(p=>p.path===r.path);
           if(!base)throw Error("请重新核对目标笔记。");
-          return initial.writer.reviewed(base,data.progress.drafts?.[r.path],r);
+          const {active,retained}=split(base);
+          const patch=initial.writer.reviewed(base,active,r);
+          const excluded=new Set(Object.keys(base.blocks).filter(id=>!patch.blocks[id]));
+          const leftover=partitionDraft(active,excluded,data,false).active;
+          const after=leftover?new OutlineTree(patch.after).byId:new Map();
+          if(leftover)leftover.ops=leftover.ops.filter(op=>op.type!=="toggle"&&
+            (Object.hasOwn(leftover.keys,op.id)||!after.has(op.id)));
+          remaining.set(r.path,joinDraft(leftover?.ops.length?leftover:undefined,retained));
+          return patch;
         });
-        this.previews={data,key:signature(data),patches,writer:initial.writer};
+        this.previews={data,key:signature(data),patches,writer:initial.writer,remaining};
       }};
   }
   async confirm(data:RoundData){
@@ -249,12 +278,16 @@ export class ReadingSession {
           this.changed();results.push("已写入 "+patch.path);
         }catch(e){results.push(patch.path+" · "+String(e));}
       }
-      if(written.length&&data.progress.drafts&&signature(data)===preview.key){
-        for(const path of written){
-          delete data.progress.drafts[path];
-          if(fresh.progress.drafts)delete fresh.progress.drafts[path];
+      if(written.length&&signature(data)===preview.key){
+        fresh.progress.selected=fresh.progress.selected.filter(id=>!fresh.receipts[id]);
+        for(const path of written)if(preview.remaining){
+          const rest=preview.remaining.get(path);
+          for(const drafts of [data.progress.drafts,fresh.progress.drafts])if(drafts){
+            if(rest)drafts[path]=rest;else delete drafts[path];
+          }
         }
         await storeProgress(this.files,fresh,fresh.progress);
+        data.progress.selected=fresh.progress.selected;
         this.versions.set(data,JSON.stringify(fresh.progress));
       }
       return results;

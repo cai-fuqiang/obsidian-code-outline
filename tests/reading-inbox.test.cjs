@@ -422,3 +422,49 @@ test("single review supplements an exact match and preserves the earlier line co
   assert.equal((await files.load(id)).receipts[hex(1)].blockId,"co-first");
   page.close();
 });
+
+test("single preview after reopening a two-source workbench never writes or discards the other node or its pending line",async t=>{
+  const {open,files,id,docs,original}=fixture(t),page=open();
+  await page.show();
+  for(const n of [1,2]){
+    page.root.querySelectorAll(".co-round-link")[n-1].click();
+    await until(()=>page.query('.co-single [aria-label="父节点"]'));
+    input(page.query('.co-single [aria-label="节点标题"]'),"节点"+n);
+    page.click("加入待写入");
+    await until(()=>!page.query(".co-single")&&!page.root.inert);
+  }
+  page.click("审核节点");
+  const form=()=>document.querySelector(".co-workbench"),q=s=>form()?.querySelector(s);
+  const choose=async title=>{
+    await until(()=>[...form()?.querySelectorAll(".co-draft-name")??[]].some(n=>n.textContent.includes(title)));
+    [...form().querySelectorAll(".co-draft-name")].find(n=>n.textContent.includes(title)).click();
+    await until(()=>q(".co-editor-fields input[type=text]")?.value===title);
+  };
+  await choose("节点1");
+  input(q(".co-editor-fields textarea"),"A 工作台说明");
+  await choose("节点2");
+  input(q(".co-editor-fields textarea"),"B 工作台说明");
+  await until(()=>q('[data-line="3"] .co-line-add'));
+  q('[data-line="3"] .co-line-add').click();input(q(".co-line-input"),"B 未提交");
+  byText(form(),"暂存并退出").click();
+  await until(()=>!form()&&!page.root.isConnected);
+  const next=open();await next.show();
+  next.query(".co-round-link").click();
+  await until(()=>next.query('.co-single [aria-label="父节点"]'));
+  input(next.query('.co-single [aria-label="节点标题"]'),"重新编辑 A");
+  next.click("仅预览本条");
+  await until(form);
+  assert.doesNotMatch(form().textContent,/节点2|B 工作台说明|B 未提交/);
+  byText(form(),"预览差异").click();
+  await until(()=>!byText(form(),"确认写入").disabled);
+  assert.deepEqual(docs,original);
+  byText(form(),"确认写入").click();await until(()=>!form());
+  const data=await files.load(id),receipt=data.receipts[hex(1)];
+  assert.deepEqual(Object.keys(data.receipts),[hex(1)]);
+  assert.deepEqual(data.progress.selected,[hex(2)]);
+  assert.match(docs.get(receipt.path),/A 工作台说明/);
+  assert.doesNotMatch(docs.get(receipt.path),/节点2|B 未提交|B 工作台说明/);
+  assert.match(JSON.stringify(data.progress.drafts),/B 未提交/);
+  assert.match(JSON.stringify(data.progress.drafts),/B 工作台说明/);
+  next.close();
+});

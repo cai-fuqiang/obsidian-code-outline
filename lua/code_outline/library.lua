@@ -61,10 +61,16 @@ end
 function M.editable(item)
   if not item.formal then return vim.deepcopy(records.full(item)) end
   local db=records.load()
+  local empty
   for _,other in pairs(db.latest) do
     local target=other.record.targetRef
-    if target and M.key(target)==item.id and not other.withdrawn and records.state(db,other)~="已归档" then
-      return vim.deepcopy(records.full(other))
+    if target and M.key(target)==item.id and records.state(db,other)~="已归档" then
+      if not other.withdrawn then return vim.deepcopy(records.full(other)) end
+      -- Resume a cancelled net change on a fresh snapshot. A manually
+      -- withdrawn draft remains intact and can still be restored with u.
+      if #(other.record.changedFields or {})==0 and (not empty or other.updatedAt>empty.updatedAt) then
+        empty=other
+      end
     end
   end
   archived(item,db)
@@ -73,16 +79,17 @@ function M.editable(item)
   local t=item.target
   local c={title=e.title,note=e.note,detail=e.prose or e.detail,status=e.status or ""}
   if t.line then c={title="",note=e.lines[tostring(t.line)] or "",detail="",status=""} end
-  local v=records.new({file=item.file,url=e.url,start=item.start,["end"]=item["end"]},vim.deepcopy(c))
+  local v=records.new({file=item.file,url=item.url,start=item.start,["end"]=item["end"]},vim.deepcopy(c))
   v.content.kind,v.content.important=e.kind,false
   v.targetRef,v.intent,v.source=t,"update",t.source
   v.base={fields=c,structure=e.structure,generation=M.snapshot().generation}
   if e.prose and not t.line then v.base.reference=e.detail end
-  if item.original then
-    local old=item.original.record
+  local original=empty or item.original
+  if original and (not original.withdrawn or original==empty) then
+    local old=original.record
     v.origin=old.origin
     v.id,v.rev,v.createdAt=old.id,old.rev,old.createdAt
-    v.base.receipt=db.receipts[v.id].writeId
+    v.base.receipt=db.receipts[v.id] and db.receipts[v.id].writeId
   end
   return v
 end
