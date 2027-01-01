@@ -1,10 +1,11 @@
+import {supplementFields} from "./reading-rebase";
 import {Notice} from "obsidian";
 import {fillStatusSelect,statusLabel} from "./analysis-state";
 import {kindSelector,kindStyle,type Kind} from "./kinds";
 import {nodeTextFields,styleControls} from "./node-controls";
 import {renderPreview} from "./preview";
 import {contains,fileRange,label} from "./ranges";
-import {childInput,fields,siblingImpact,conflicts} from "./reading-node";
+import {keys as textKeys,childInput,fields,siblingImpact,conflicts} from "./reading-node";
 import type {ReadingSession} from "./reading-session";
 import type {Edit,NodeInput,Suggestion} from "./reading-types";
 import {initial} from "./reading-v2";
@@ -26,7 +27,9 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   const edit:Edit=structuredClone(model.edit(row));
   const raw=edit.text??ids.map(id=>model.byId.get(id)!.item.text).join("\n\n");
   let input:NodeInput=edit.node?structuredClone(edit.node):childInput(raw,item.kind==="question");
-  let manual=!!input.title,ref=ids.length>1?model.span(ids.map(id=>model.byId.get(id)!)):row.ref,s:Suggestion|undefined,revision=0,disposed=false,picking=false;
+  const suggested=!edit.node||edit.adopted===false;
+  const touch=(...names:string[])=>{edit.touched=[...new Set([...(edit.touched??[]),...names])];};
+  let manual=!!input.title&&(!suggested||!!edit.touched?.includes("title")),ref=ids.length>1?model.span(ids.map(id=>model.byId.get(id)!)):row.ref,s:Suggestion|undefined,revision=0,disposed=false,picking=false;
   let sourceDispose:(()=>void)|undefined,fieldDispose:(()=>void)|undefined;
   let lines:string[]|undefined,problem="",first=!edit.node,version=0;
   const root=host.createDiv("co-modal co-node-editor co-single");
@@ -34,16 +37,18 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   const visible=model.visible().filter(r=>model.head(r)===r&&model.state(r)==="未处理");
   const index=visible.indexOf(row);
   const leave=(op:Exit)=>{
-    if(!["back","prev","next","later","ignore"].includes(op)){
+    if(["add","advance","only"].includes(op)||op==="all"&&model.selected(row)){
       if(problem||!ref||!s?.target){new Notice(problem||"请先核对源码和归属。");return;}
       if(edit.mode==="line"&&(!input.note.trim()||input.detail||input.title)){
         new Notice("行批注只保存一句简注，请将标题和详情移入节点。");return;
       }
       if(edit.mode==="line")edit.text=input.note;
       if(model.check(row)){new Notice("请先核对旧稿。");return;}
+      edit.adopted=true;
+      if(!edit.path&&s.paths.length===1)edit.path=s.path;
+      save();
     }
-    if(op==="later"||op==="ignore")edit.state=op==="later"?"later":"ignored";
-    save();
+    if(op==="later"||op==="ignore")p.edits[ids[0]]={...model.edit(row),state:op==="later"?"later":"ignored"};
     actions.leave(op);
   };
   action(header,"‹ 返回待审",()=>leave("back"));
@@ -77,8 +82,12 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   const footer=root.createDiv("co-round-bar co-round-foot");
   const indicator=footer.createSpan({cls:"co-round-grow",text:"仅暂存到本机 · 已选 "+p.selected.length+" 条"});
   function save(){
+    if(suggested&&edit.adopted===undefined)edit.adopted=false;
     edit.node=input;
-    p.edits[ids[0]]=edit;
+    if(edit.mode==="line")edit.text=input.note;
+    // Keep a detached snapshot. Source analysis and title suggestions may
+    // finish after the keystroke that scheduled this save.
+    p.edits[ids[0]]=structuredClone(edit);
     const token=++version;
     indicator.textContent="暂存中…";
     void actions.persist().then(()=>{
@@ -104,6 +113,19 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       effects.createDiv({cls:"co-round-warning",text:message});
     };
     problem="";
+    if(edit.recheck){
+      issue(edit.recheck);
+      const prior=edit.prior;
+      if(prior){
+        const old=effects.createEl("details");
+        old.createEl("summary",{text:"查看上次审核稿与归属"});
+        old.createEl("pre",{text:[prior.path,prior.target,prior.url,prior.text,prior.node?.title,prior.node?.note,
+          prior.node?.detail,prior.node?.kind,prior.node?.status].filter(Boolean).join("\n")});
+      }
+      if(s?.path&&s.target)action(effects,"已核对新位置与归属",()=>{
+        edit.path=s!.path;delete edit.recheck;save();summary();
+      });
+    }
     if(edit.incoming)for(const [field,value] of Object.entries(edit.incoming)){
       const k=field as keyof typeof edit.incoming;
       const name=({title:"标题",note:"简注",detail:"详情",status:"状态",kind:"类型"})[k];
@@ -132,7 +154,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
     }
     const tree=(text:string,active=false)=>result.createDiv({text,cls:active?"co-single-insert":""});
     const ownerName=pathOf(s,target);
-    if(!edit.path&&s.paths.length===1&&!input.base)edit.path=s.path;
+
     tree(s.path+"  ›  "+(ownerName||(target==="@function"?"＋ "+(input.functionTitle||a.fn?.title)+" "+label(a.fn!.ref):"待归类")));
     if(input.parentRecord){
       const parent=model.byId.get(input.parentRecord);
@@ -150,6 +172,13 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
         action(effects,"保留正式",()=>resolve(true));
         action(effects,"采用编辑值",()=>resolve(false));
       }
+      const changes=textKeys.filter(k=>input[k]!==input.base![k]&&input[k]!==now[k]);
+      for(const key of changes){
+        const label=({title:"标题",note:"简注",detail:"详情",status:"理解状态"})[key];
+        const value=(v:string)=>v||"（空）";
+        effects.createDiv({text:label+" · "+value(now[key])+" → "+value(input[key]),cls:"co-round-text co-field-diff"});
+      }
+      if(!changes.length&&!problem)action(effects,"内容已存在，仅标记已核对",()=>leave("only"));
       tree("修改 · "+input.title+"  "+statusLabel(input.status||undefined),true);
       return;
     }
@@ -184,7 +213,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   }
   function setKind(kind:Kind|""){
     if(input.base){new Notice("补充已有节点时保留原类型。");return;}
-    edit.mode="block";input.kind=kind;input.style=kindStyle(kind||undefined);
+    edit.mode="block";edit.adopted=true;touch("kind","mode");input.kind=kind;input.style=kindStyle(kind||undefined);
     if(ref&&lines){
       if(kind==="flow"&&ref.start===ref.end){
         const flow=flowAt(lines,ref.start,ref.path);
@@ -202,7 +231,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
   }
   const keys:Record<string,()=>void>={b:()=>setKind("block"),f:()=>setKind("flow"),c:()=>setKind("call"),n:()=>{
     if(input.base)return;
-    edit.mode="line";if(!manual)input.title="";save();render();
+    edit.mode="line";edit.adopted=true;touch("mode");if(!manual)input.title="";save();render();
   }};
   for(const [key,name] of Object.entries({b:"逻辑块",f:"控制流",c:"函数调用",n:"行批注"}))
     action(tools,name,keys[key]).title=key.toUpperCase();
@@ -228,7 +257,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       if(moved)destination.createDiv({text:"原笔记 "+edit.path+" 已变化，请确认新的归档位置。",cls:"co-round-warning"});
       if(paths.length>1||moved)paths.unshift(["","选择目标笔记"]);
       choices(destination,"归档到",paths,moved?"":edit.path??(paths.length===1?s.path:""),path=>{
-        edit.path=path;if(!input.base)edit.target=undefined;save();void resolve();
+        edit.path=path;touch("path");if(!input.base)edit.target=undefined;save();void resolve();
       });
       const similar=model.rows.filter(r=>r!==row&&r.result&&r.result.group===s!.group&&r.ref&&ref&&r.ref.url.split("#")[0]===ref.url.split("#")[0]&&
         !model.edit(r).path&&!model.edit(r).target&&!model.edit(r).node?.parentRecord&&r.result.paths.length===s!.paths.length&&r.result.paths.every(path=>s!.paths.includes(path))&&model.state(r)==="未处理"&&r.ids.length===1);
@@ -250,9 +279,9 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       if(!s.target)targets.unshift(["","请选择归属"]);
       const selector=choices(destination,"父节点",targets,input.parentRecord?"draft:"+input.parentRecord:edit.target??s.target,target=>{
         if(target.startsWith("draft:")){
-          input.parentRecord=target.slice(6);input.wrap=undefined;edit.target=undefined;save();void resolve();return;
+          touch("parentRecord","target");input.parentRecord=target.slice(6);input.wrap=undefined;edit.target=undefined;save();void resolve();return;
         }
-        edit.target=target;input.wrap=undefined;input.parentRecord=undefined;
+        touch("parentRecord","target");edit.target=target;input.wrap=undefined;input.parentRecord=undefined;
         if(input.base)return;
         save();void resolve();
       });
@@ -291,6 +320,9 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
     title.setAttribute("aria-label","节点标题");note.setAttribute("aria-label","节点简注");
     title.disabled=!!input.line;details.input.disabled=!!input.line;
     const update=()=>{
+      if(title.value!==input.title)touch("title");
+      if(note.value!==input.note)touch("note");
+      if(details.input.value!==input.detail)touch("detail");
       input.title=title.value;input.note=note.value;input.detail=details.input.value;
       save();summary();
     };
@@ -306,7 +338,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       type.disabled=!!input.base;type.onchange=()=>setKind(type.value as Kind|"");
       const status=bar.createEl("select",{cls:"co-status-select",attr:{"aria-label":"分析状态"}});
       fillStatusSelect(status,input.status||undefined);
-      status.onchange=()=>{input.status=status.value as NodeInput["status"];save();summary();};
+      status.onchange=()=>{touch("status");input.status=status.value as NodeInput["status"];save();summary();};
       if(!input.base){
         const more=controls.createEl("details");more.createEl("summary",{text:"插入位置、颜色与图标"});
         choices(more,"插入位置",[["","遵循父级排序"],["auto","按行号"],["first","最前面"],["last","最后面"]],input.placement?.at??"",at=>{
@@ -319,23 +351,23 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
     if(focused)controls.querySelector<HTMLElement>('[aria-label="'+focused+'"]')?.focus({preventScroll:true});
     else if(active===root.ownerDocument.body||active?.classList.contains("co-round-link"))title.focus({preventScroll:true});
   }
-  function supplement(id:string){
+  function supplement(id:string,automatic=false){
     const e=s?.analysis?.tree.byId.get(id)?.entry;
     if(!e)return;
     const base=fields(e);
     edit.child=structuredClone(input);
-    const add=(old:string,extra:string,separator:string)=>!extra||old.includes(extra)?old:[old,extra].filter(Boolean).join(separator);
-    input={...base,base,kind:e.kind??"",note:add(base.note,input.note," · "),
-      detail:add(base.detail,input.detail,"\n\n"),status:base.status||input.status};
+    input={...supplementFields(base,e.kind??"",input),base};
     edit.mode="update";edit.target=id;edit.path=s?.path;
-    manual=true;save();render();void resolve();
+    manual=true;
+    if(!automatic){edit.adopted=true;touch("mode","target","path");save();}
+    render();void resolve();
   }
   async function resolve(){
     const token=++revision;
     s=undefined;summary();
     if(!ref)return;
     try{
-      const next=await session.inspect(ref,edit,ids,raw);
+      const next=await session.inspect(ref,{...edit,node:input},ids,raw);
       if(disposed||token!==revision)return;
       s=next;
       if(input.base&&edit.mode==="update"){
@@ -350,11 +382,11 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       if(first){
         first=false;
         if(next.analysis?.sameRange.length===1&&next.target===next.analysis.sameRange[0].id){
-          supplement(next.target);return;
+          supplement(next.target,true);return;
         }
       }
       if(!manual&&!input.base&&edit.mode==="block")input.title=next.analysis?.title??"";
-      if(input.title&&!input.base&&edit.node)save();
+
       render();
     }catch(e){if(token===revision)effects.createDiv({text:problem=String(e),cls:"co-round-warning"});}
   }
@@ -364,7 +396,7 @@ export function singleReview(host:HTMLElement,session:ReadingSession,model:Readi
       if(!ref||!contains(next,ref)||contains(ref,next)){new Notice("请完整包含子节点并扩大范围。");return false;}
       input.middle={url:next.url,title:label(next),kind:"flow"};picking=false;save();render();return false;
     }
-    ref=next;edit.url=url.value=next.url;
+    first=false;touch("url");ref=next;edit.url=url.value=next.url;
     edit.target=undefined;input.wrap=undefined;input.relocated=false;input.parentRecord=undefined;
     if(reload)showSource();
     save();void resolve();return true;

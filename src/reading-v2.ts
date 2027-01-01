@@ -1,3 +1,4 @@
+import {rebase} from "./reading-rebase";
 import {isAnalysisStatus} from "./analysis-state";
 import {atomic,directory,disk,exclusive,optional,readJson,type ReadingFiles} from "./reading-files";
 import type {Edit,Item,NodeInput,Progress,Round,RoundData,TextFields,Written} from "./reading-types";
@@ -36,10 +37,6 @@ export async function journals(f:ReadingFiles,kind:"receipts"|"intents"){
     rows.push(r);
   }
   return rows;
-}
-function reference(t:Revision["parentRef"]){
-  if(!t)return "";
-  return "id" in t?t.id:JSON.stringify([t.path,t.blockId,t.line,t.source.url,t.source.ranges.map(r=>[r.start,r.end])]);
 }
 function validate(v:Revision,f:ReadingFiles,id:string,rev:number){
   const c=v.content,h=v.localHint;
@@ -104,7 +101,7 @@ export function initial(v:Revision,receipts:Record<string,Written>):Edit{
     }
     if(p&&!t){
       const parent="id" in p?receipts[p.id]:p;
-      if(parent){edit.path=parent.path;edit.target=parent.blockId;}
+      if(parent&&!parent.line){edit.path=parent.path;edit.target=parent.blockId;}
       else if("id" in p)node.parentRecord=p.id;
     }
   }
@@ -176,7 +173,7 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     }catch(e){issues.push(path+" · "+String(e));}
   }));
   items.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
-  const mapped={...receipts};
+  const archived=new Set(Object.keys(receipts)),mapped:Record<string,Written>={};
   for(const [i,item] of items.entries()){
     item.seq=i+1;
     if(duplicate.has(item.roundId+":"+item.record!.seq))item.unavailable="轮内序号冲突";
@@ -186,6 +183,7 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     if(receipt&&receipt.revision<item.revision&&(!t||v.base?.receipt!==receipt.writeId||
       t.blockId!==receipt.blockId||t.path!==receipt.path||t.line!==receipt.line))
       item.unavailable="已有归档回执，请从最新归档结果继续修改。";
+    else if(receipt&&receipt.revision<=item.revision&&!receipt.line)mapped[item.id]=receipt;
     if(receipts[item.id]?.revision!==item.revision)delete receipts[item.id];
   }
   const file=progressPath(f,queue);
@@ -195,12 +193,15 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
   const p={format:2,vaultId:f.id,selected:[] as string[],merges:[] as string[][],edits:{} as Record<string,Edit>,...saved};
   const validIds=new Set<string>();
   const revisions=new Map(items.map(item=>[item.id,item.revision]));
-  const merged=new Set<string>();
+  const merged=new Set<string>(),split=new Map<string,Edit>();
   p.merges=p.merges.filter(ids=>{
     if(!Array.isArray(ids)||ids.length<2||ids.some(id=>!valid(id)||merged.has(id)))throw Error("无效合并组 "+file);
     ids.forEach(id=>merged.add(id));
     if(ids.every(id=>revisions.has(id)&&p.edits[id]?.revision===revisions.get(id)))return true;
     const head=p.edits[ids[0]];
+    // A changed contributor invalidates the group, but the separately
+    // edited merged text must still be visible for comparison.
+    if(head&&!archived.has(ids[0])&&(head.node||head.text))split.set(ids[0],structuredClone(head));
     if(head?.prior)p.edits[ids[0]]=head.prior;
     else delete p.edits[ids[0]];
     p.selected=p.selected.filter(id=>!ids.includes(id));
@@ -210,37 +211,32 @@ export async function loadQueue(f:ReadingFiles):Promise<RoundData>{
     const old=p.edits[item.id];
     if(old?.revision===item.revision){
       validIds.add(item.id);
-      const parent=old.node?.parentRecord;
-      if(parent&&mapped[parent]){
-        old.path=mapped[parent].path;old.target=mapped[parent].blockId;
-        delete old.node!.parentRecord;
+    }else{
+      if(old?.revision&&old.revision>item.revision){
+        item.unavailable="审核稿指向较新修订，请恢复原稿备份。";
+        continue;
       }
-    }
-    else{
       const current=item.record!,next=initial(current,mapped);
       p.edits[item.id]=next;
-      if(!old?.node||!old.revision||!positive(old.revision)||old.revision>=item.revision||!next.node)continue;
+      if(!old?.revision||!positive(old.revision))continue;
       const prior=previous.get(item.id);
       const v=prior?.rev===old.revision?prior:(await revision(f,item.id,old.revision).catch(()=>undefined))?.value;
       if(!v){
         next.prior=old;next.recheck="旧审核稿对应的原稿损坏，请核对归属和内容。";
         continue;
       }
-      // Never carry approval or a decision about a different formal target.
-      if(reference(current.targetRef)!==reference(v.targetRef)||old.mode!==next.mode||
-         current.base?.receipt!==v.base?.receipt)continue;
-      if(v.source?.url===current.source?.url&&reference(v.parentRef)===reference(current.parentRef)){
-        next.url=old.url;next.path=old.path??next.path;next.target=old.target??next.target;
-        const {middle,placement,functionTitle,wrap,relocated}=old.node;
-        Object.assign(next.node,{middle,placement,functionTitle,wrap,relocated});
-      }
-      for(const k of ["title","note","detail","status","kind"] as const){
-        const saved=old.node[k],incoming=current.content[k];
-        if(saved===v.content[k]||saved===incoming)continue;
-        if(incoming!==v.content[k]||old.incoming?.[k]!==undefined)(next.incoming??={})[k]=incoming;
-        Object.assign(next.node,{[k]:saved});
-      }
+      rebase(next,old,v,current);
     }
+    const edit=p.edits[item.id],parent=edit.node?.parentRecord;
+    if(parent&&mapped[parent]&&!mapped[parent].line){
+      edit.path=mapped[parent].path;edit.target=mapped[parent].blockId;
+      delete edit.node!.parentRecord;
+    }
+  }
+  for(const [id,combined] of split){
+    const current=p.edits[id]??={};
+    current.prior=combined;
+    current.recheck="合并来源已变化，已拆回各原稿。请核对原合并内容和归属。";
   }
   p.selected=p.selected.filter(id=>validIds.has(id)&&!receipts[id]);
   p.merges=p.merges.filter(ids=>ids.every(id=>validIds.has(id)));

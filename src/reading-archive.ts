@@ -6,7 +6,7 @@ import type {Entry} from "./formats";
 import {contains,label} from "./ranges";
 import {structure} from "./reading-snapshot";
 import {conflicts,fields,keys} from "./reading-node";
-import {composeReading,type Destination} from "./reading-merge";
+import {composeReading,planBatch,type Destination} from "./reading-merge";
 import type {Mode,Patch,Proposal,Suggestion} from "./reading-types";
 import {parseRef} from "./source";
 import {identicalRange} from "./vault-index";
@@ -135,16 +135,28 @@ export class ReadingArchive {
         reason:error instanceof Error?error.message:String(error)};
     }
   }
-  async preview(group:Proposal[]):Promise<Patch>{
+  async preview(group:Proposal[],scope?:{requested:ReadonlySet<string>;skip:(id:string,reason:string)=>void}):Promise<Patch>{
     if(!group.length)throw Error("请选择要写入的批注。");
     const prepare=this.service.prepareBatch(undefined,true);
     const approved=JSON.stringify(group);
-    const rows=await Promise.all(group.map(p=>resolve(prepare,p)));
+    const resolved=await Promise.all(group.map(async p=>{
+      try{return await resolve(prepare,p);}
+      catch(e){
+        if(!scope)throw e;
+        for(const id of p.ids)scope.skip(id,String(e));
+      }
+    }));
+    const original=resolved.filter((r):r is Destination=>!!r);
     if(approved!==JSON.stringify(group))throw Error("选择已变化，请重新预览。");
-    const patch=composeReading(rows);
-    const itemRefs=Object.fromEntries(group.flatMap(p=>p.ids.map(id=>[id,p.ref])));
+    const batch=scope&&planBatch(original,scope.requested);
+    if(scope)batch?.issues.forEach((reason,id)=>scope.skip(id,reason));
+    const rows=batch?.rows??original;
+    if(!rows.length)throw Error("本篇没有独立可写入的项目。");
+    const patch=batch?.patch??composeReading(rows);
+    const itemRefs=Object.fromEntries(rows.flatMap(({p})=>p.ids.map(id=>[id,p.ref])));
     this.seeds.set(patch,{...patch,itemRefs,manual:rows[0].plan.analysis.tree.manual,
       restricted:rows.some(r=>!!r.plan.existingOnly.length)});
+    if(patch.lines)Object.freeze(patch.lines);
     Object.freeze(patch.blocks);Object.freeze(patch);
     this.previews.set(patch,async()=>{
       if(approved!==JSON.stringify(group))throw Error("选择已变化，请重新预览。");
@@ -179,6 +191,7 @@ export class ReadingArchive {
     const patch=draft.result();
     if(!patch||JSON.stringify(patch)!==JSON.stringify(shown))throw Error("节点草稿已变化，请重新预览。");
     // Editing invalidates the reviewed patch in ReadingSession. The base may be previewed again.
+    if(patch.lines)Object.freeze(patch.lines);
     Object.freeze(patch.blocks);Object.freeze(patch.manual);Object.freeze(patch);
     this.previews.set(patch,verify);
     return patch;

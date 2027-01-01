@@ -468,3 +468,69 @@ test("single preview after reopening a two-source workbench never writes or disc
   assert.match(JSON.stringify(data.progress.drafts),/B 工作台说明/);
   next.close();
 });
+
+function quickQuestions(ctx){
+  const {files,json}=ctx,dir=files.root+"/v2",roundId=hex(70),stamp={format:2,vaultId:files.id};
+  mkdirSync(dir+"/rounds",{recursive:true});
+  json(dir+"/rounds/"+roundId+".json",{...stamp,id:roundId,status:"finished",title:"问题",createdAt:1,updatedAt:5});
+  for(const n of [2,3]){
+    const id=hex(n);
+    mkdirSync(dir+"/records/"+id,{recursive:true});
+    json(dir+"/records/"+id+"/1.json",{...stamp,id,roundId,seq:n,createdAt:n,savedAt:n,rev:1,
+      form:"quick",action:"save",intent:"decide",visibility:"review",
+      source:{url:url(n),sha:"a".repeat(40),repo:"local:test/kernel",path:"code.c",ranges:[{start:n,end:n}]},
+      localHint:{file:"/tmp/code.c",start:n,end:n},content:{kind:"",title:"",note:"疑问"+n,detail:"",status:"question",important:false}});
+  }
+  return dir;
+}
+
+test("opening, navigating and leaving quick questions never adopts suggestions or changes the safe count",async t=>{
+  const ctx=fixture(t),dir=quickQuestions(ctx),page=ctx.open();
+  await until(()=>page.find("预览无冲突项 · 0 条"));
+  page.query(".co-round-link").click();
+  await until(()=>page.query('.co-single [aria-label="父节点"]'));
+  page.click("下一条");
+  await until(()=>page.query(".co-single-raw")?.textContent.includes("疑问3")&&page.query('.co-single [aria-label="父节点"]'));
+  page.click("‹ 返回待审");
+  await until(()=>!page.query(".co-single")&&!page.root.inert);
+  await page.flush();
+  const state=()=>JSON.parse(readFileSync(dir+"/review/queue.json"));
+  for(const id of [hex(2),hex(3)])assert.deepEqual(state().edits[id],{revision:1});
+  assert.deepEqual(state().selected,[]);
+  page.query(".co-round-link").click();
+  await until(()=>page.query('.co-single [aria-label="父节点"]'));
+  input(page.query(".co-single textarea"),"修改后保留正文");
+  page.click("‹ 返回待审");
+  await until(()=>!page.query(".co-single")&&!page.root.inert);
+  await page.flush();
+  assert.equal(state().edits[hex(2)].node.detail,"修改后保留正文");
+  assert.equal(state().edits[hex(2)].adopted,false);
+  assert.deepEqual(state().selected,[]);
+  await until(()=>page.find("预览无冲突项 · 0 条"));
+  page.close();
+});
+
+test("identical supplement retains an unset status and acknowledges without any Markdown write",async t=>{
+  const ctx=fixture(t),dir=quickQuestions(ctx),{docs,p,open}=ctx;
+  const path="Code/kernel/code.c.md",before=[
+    "- [f()]("+url("1-L5")+") <!-- co-type function --> ^co-original",
+    "  - [初始化]("+url(2)+") 疑问2 <!-- co-type block --> ^co-first"
+  ].join("\n");
+  docs.set(path,before);
+  let writes=0;
+  p.app.vault.process=async()=>{writes++;throw Error("no rewrite expected");};
+  const page=open();
+  await until(()=>page.find("预览无冲突项 · 0 条"));
+  page.query(".co-round-link").click();
+  await until(()=>page.query('.co-single [aria-label="父节点"]')?.disabled);
+  assert.equal(page.query(".co-single .co-status-select").value,"");
+  page.click("内容已存在，仅标记已核对");
+  await until(()=>page.find("确认写入 1 篇"));
+  assert.match(page.query(".co-round-preview").textContent,/内容一致/);
+  page.click("确认写入 1 篇");
+  await until(()=>page.root.textContent.includes("已处理 · 1 条"));
+  assert.equal(writes,0);assert.equal(docs.get(path),before);
+  const file=require("node:fs").readdirSync(dir+"/receipts")[0];
+  assert.equal(JSON.parse(readFileSync(dir+"/receipts/"+file)).receipts[hex(2)].blockId,"co-first");
+  page.close();
+});

@@ -80,3 +80,141 @@ test("line updates reject multiline text and never substitute an older editable 
   assert.match(d.issues.join("\n"),/2\.json/);
   assert.ok(d.items.every(item=>item.unavailable));
 });
+
+const quick={...valid,form:"quick",intent:"decide",targetRef:undefined,base:undefined,changedFields:undefined,
+  content:{title:"",note:"原始问题",detail:"",kind:"block",status:"question",important:false,raw:"原始问题"}};
+const parent="e".repeat(32);
+const review={revision:1,adopted:true,reviewed:true,touched:["title","detail","kind","parentRecord"],
+  mode:"block",path:"Code/main.c.md",node:{...quick.content,title:"审核标题",detail:"审核详情",kind:"flow",parentRecord:parent,
+    style:{color:"orange"},middle:{title:"中间",kind:"block",url:valid.source.url},placement:{at:"last"}}};
+async function staged(t,record=quick,edit=review){
+  const q=await queue(t),s=q.open();
+  await q.append(record);
+  const d=await s.load("queue");
+  d.progress.edits[id]=structuredClone(edit);
+  d.progress.selected=[id];
+  await s.save(d);
+  return q;
+}
+
+test("new quick revisions and withdrawal/restore retain the prior review across an intervening progress save",async t=>{
+  const {append,open,load}=await staged(t);
+  await append({...quick,action:"withdraw"},2);
+  const s=open(),d=await s.load("queue");
+  assert.equal(d.items[0].withdrawn,true);
+  assert.equal(d.progress.edits[id].node.title,review.node.title);
+  assert.deepEqual(d.progress.selected,[]);
+  await s.save(d);
+  await append({...quick,action:"restore"},3);
+  const current=await load(),edit=current.progress.edits[id];
+  assert.deepEqual(current.progress.selected,[]);
+  assert.equal(edit.revision,3);
+  assert.equal(edit.adopted,true);
+  assert.equal(edit.reviewed,undefined);
+  for(const k of ["title","detail","kind","parentRecord","style","placement","middle"])assert.deepEqual(edit.node[k],review.node[k]);
+  assert.equal(edit.path,review.path);
+  assert.equal(edit.incoming,undefined);
+});
+
+test("promotion to a node uses latest untouched fields, converges on equal changes and keeps unresolved conflicts",async t=>{
+  const {append,open,load}=await staged(t);
+  const v2={...quick,form:"node",intent:"child",content:{...quick.content,title:"Nvim标题",note:"新原文",detail:"审核详情",status:"done"}};
+  await append(v2,2);
+  const s=open(),d=await s.load("queue"),e=d.progress.edits[id];
+  assert.equal(e.node.status,"done");
+  assert.equal(e.node.note,"新原文");
+  assert.equal(e.node.detail,"审核详情");
+  assert.equal(e.node.kind,"flow");
+  assert.equal(e.node.title,"审核标题");
+  assert.deepEqual(e.incoming,{title:"Nvim标题"});
+  await s.save(d);
+  await append({...v2,action:"withdraw"},3);
+  assert.deepEqual((await load()).progress.edits[id].incoming,e.incoming);
+  await append({...v2,action:"restore",content:{...v2.content,title:"审核标题"}},4);
+  assert.equal((await load()).progress.edits[id].incoming,undefined);
+});
+
+test("moved source or changed parent requires another structural decision while preserving review text",async t=>{
+  const {append,load}=await staged(t);
+  await append({...quick,form:"node",intent:"child",parentRef:{id:"f".repeat(32)}},2);
+  const e=(await load()).progress.edits[id];
+  assert.equal(e.node.title,review.node.title);
+  assert.equal(e.node.detail,review.node.detail);
+  assert.equal(e.node.parentRecord,"f".repeat(32));
+  assert.equal(e.node.middle,undefined);
+  assert.equal(e.path,undefined);
+  assert.match(e.recheck,/归属/);
+  assert.equal(e.prior.node.parentRecord,parent);
+});
+
+test("a formal supplement keeps the formal status through a new question revision",async t=>{
+  const base={title:"正式分析",note:"已确认",detail:"原有详情",status:""};
+  const edit={...review,mode:"update",target:"co-main",child:review.node,
+    node:{...base,base,kind:"block",note:"已确认 · 原始问题",detail:"原有详情\n\n审核详情"}};
+  const {append,load}=await staged(t,quick,edit);
+  await append({...quick,content:{...quick.content,note:"补充问题",status:"done"}},2);
+  const e=(await load()).progress.edits[id];
+  assert.equal(e.mode,"update");
+  assert.equal(e.node.note,"已确认 · 补充问题");
+  assert.equal(e.node.detail,"原有详情\n\n审核详情");
+  assert.equal(e.node.status,"");
+  assert.equal(e.child.note,"补充问题");
+  assert.equal(e.incoming,undefined);
+});
+
+test("a reverted source on disk cannot silently reauthorize the prior revision",async t=>{
+  const {append,load,open,path}=await staged(t);
+  await append(quick,2);
+  const s=open(),d=await s.load("queue");
+  d.progress.selected=[id];
+  await s.save(d);
+  fs.renameSync(path+"/2.json",path+"/2.missing");
+  const before=await load();
+  assert.match(before.items[0].unavailable,/恢复/);
+  assert.deepEqual(before.progress.selected,[]);
+  assert.equal(before.progress.edits[id].revision,2);
+});
+
+test("an unaccepted suggested title cannot conflict with a manually filled Nvim title",async t=>{
+  const {append,load}=await staged(t,quick,{...review,adopted:false,touched:["detail"]});
+  await append({...quick,form:"node",intent:"child",content:{...quick.content,title:"正式命名"}},2);
+  const e=(await load()).progress.edits[id];
+  assert.equal(e.node.title,"正式命名");
+  assert.equal(e.node.detail,"审核详情");
+  assert.equal(e.incoming,undefined);
+});
+
+test("a changed merge member splits the group, retaining both individual reviews and the merged prose",async t=>{
+  const {root,open}=await staged(t);
+  const member=root+"/records/"+parent;
+  await api.directory(member);
+  await api.atomic(member+"/1.json",{...quick,id:parent,seq:2});
+  const s=open(),d=await s.load("queue");
+  d.progress.merges=[[id,parent]];
+  d.progress.selected=[id,parent];
+  d.progress.edits[id]={revision:1,text:"合并加工的文字",prior:d.progress.edits[id]};
+  d.progress.edits[parent]={...review,node:{...review.node,title:"另一条",parentRecord:undefined}};
+  await s.save(d);
+  await api.atomic(member+"/2.json",{...quick,id:parent,seq:3,rev:2,prevRev:1,action:"withdraw"});
+  const fresh=open(),next=await fresh.load("queue");
+  assert.deepEqual(next.progress.merges,[]);
+  assert.deepEqual(next.progress.selected,[]);
+  const edits=next.progress.edits;
+  assert.match(edits[id].recheck,/合并/);
+  assert.equal(edits[id].prior.text,"合并加工的文字");
+  assert.equal(edits[id].node.title,"审核标题");
+  assert.equal(edits[parent].node.title,"另一条");
+  await fresh.save(next);
+  assert.deepEqual((await fresh.load("queue")).progress,JSON.parse(JSON.stringify(next.progress)));
+});
+
+test("an archived line receipt must never promote its owner to an implicit parent",async t=>{
+  const {append,receipt,load,root}=await queue(t);
+  await append(valid);await receipt(1);
+  const dir=root+"/records/"+parent;
+  await api.directory(dir);
+  await api.atomic(dir+"/1.json",{...quick,seq:2,id:parent,form:"node",intent:"child",parentRef:{id}});
+  const e=(await load()).progress.edits[parent];
+  assert.equal(e.node.parentRecord,id);
+  assert.equal(e.target,undefined);
+});

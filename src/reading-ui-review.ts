@@ -156,7 +156,7 @@ export class ReadingReview {
         this.pending--;
         const active=this.focused;
         if(active&&model.head(active)===row&&this.preview.hidden)this.detail(active);
-        if(!this.pending)this.draw(false);
+        if(!this.pending)this.draw();
       }
     };
     for(let i=0;i<4;i++)void worker();
@@ -225,6 +225,7 @@ export class ReadingReview {
     });
   }
   private draw(refreshDetail=true){
+    this.model.recheck();
     const model=this.model,{p}=model,visible=model.visible();
     const current=visible.find(r=>r.item.id===p.current)??visible[0];
     const previous=this.focused;
@@ -328,6 +329,7 @@ export class ReadingReview {
       const tag=state!=="未处理"?state:issue?"待确认":row.ids.length>1?"已合并":kinds[item.kind];
       open.createSpan({text:tag+" · "+(model.edit(row).node?.title||item.text),cls:issue&&state==="未处理"?"co-round-warning":""});
       open.title=issue||item.text;
+      model.renderHierarchy(line,row,ids=>this.rebuild(ids));
     }
     if(!visible.length)this.list.createDiv({text:"没有匹配的批注。"});
     this.list.scrollTop=scroll;

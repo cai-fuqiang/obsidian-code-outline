@@ -1,7 +1,9 @@
-import type {Item,Progress,RoundData,Suggestion} from "./reading-types";
+import {action} from "./reading-ui-parts";
+import {planBatch,type BatchInput} from "./reading-merge";
+import type {Edit,Item,Patch,Progress,RoundData,Suggestion} from "./reading-types";
 import {parseRef,type Ref} from "./source";
 import {siblingImpact} from "./reading-node";
-import {contains,fileRange,label,sameFile,segmentedRange} from "./ranges";
+import {contains,fileRange,label,rangeKey,sameFile,segmentedRange} from "./ranges";
 
 export type Row={
   item:Item; ids:string[]; ref?:Ref; key:string; peers:Row[]; result?:Suggestion; error?:string;
@@ -33,7 +35,7 @@ export class ReadingRows {
       const base=parseRef(this.p.edits[item.id]?.url||item.url||"")||undefined;
       const spans=item.record?.targetRef?.source.ranges;
       const ref=base&&spans&&spans.length>1?segmentedRange(base,spans):base;
-      const key=ref?.url||item.id;
+      const key=ref?rangeKey(ref):item.id;
       const peers=positions.get(key)??[];
       positions.set(key,peers);
       const row={item,ids:sets.get(item.id)??[item.id],ref,key,peers};
@@ -58,10 +60,83 @@ export class ReadingRows {
   check(row:Row){
     return row.ids.some(id=>this.byId.get(id)?.item.needsReview&&!this.p.edits[id]?.reviewed);
   }
+  private issues=new Map<string,string>();
+  private hierarchy=new Map<string,string[]>();
+  private checked?:{edits:string;results:(Suggestion|undefined)[]};
+  private candidate(row:Row,edit=this.edit(row),result=row.result,ref=result?.analysis?.ref):BatchInput|undefined{
+    if(!ref||!result?.analysis||!result.path||!result.target)return;
+    const {analysis,path}=result,mode=edit.mode??result.mode,target=edit.target??result.target;
+    const text=edit.text??row.ids.map(id=>this.byId.get(id)!.item.text).join("；");
+    return {p:{ids:row.ids,node:edit.node,text,mode,target,ref,path},mode,target,
+      plan:{path,analysis,exists:!!analysis.tree.text,existingOnly:[],parsed:undefined}};
+  }
+  // Reuse each pass across changes of filter, selection, and scroll position.
+  // Preflight uses the real Markdown planner, including its parse-back checks.
+  recheck(){
+    if(this.data.round.format!==2)return;
+    const edits=JSON.stringify(this.p.edits);
+    if(this.checked?.edits===edits&&this.rows.every((r,i)=>r.result===this.checked!.results[i]))return;
+    this.checked={edits,results:this.rows.map(r=>r.result)};
+    this.issues.clear();this.hierarchy.clear();
+    const groups=new Map<string,BatchInput[]>();
+    for(const row of this.rows){
+      if(row!==this.head(row)||this.state(row)!=="未处理")continue;
+      const edit=this.edit(row);
+      if(edit.incoming||edit.recheck||edit.adopted===false)continue;
+      const c=this.candidate(row);
+      if(!c)continue;
+      const group=groups.get(c.plan.path)??[];
+      group.push(c);groups.set(c.plan.path,group);
+    }
+    for(const rows of groups.values()){
+      const result=planBatch(rows,new Set(rows.flatMap(r=>r.p.ids)));
+      result.issues.forEach((reason,id)=>this.issues.set(id,reason));
+      result.hierarchy.forEach((children,id)=>this.hierarchy.set(id,children));
+    }
+  }
+  renderHierarchy(host:HTMLElement,row:Row,onChange:(ids:string[])=>void){
+    const ids=this.hierarchy.get(row.item.id);
+    if(!ids)return;
+    const children=ids.map(id=>this.byId.get(id)!);
+    const names=children.map(r=>"#"+r.item.seq+" "+(this.edit(r).node?.title||r.item.text)+" "+label(r.ref!));
+    const box=host.createDiv("co-round-bar co-round-hierarchy");
+    box.createSpan({text:"└ 建议将 "+names.join("、")+" 作为其子节点",cls:"co-round-grow"});
+    action(box,"采用建议层级",()=>{
+      for(const child of children){
+        const edit=this.edit(child);
+        this.p.edits[child.ids[0]]={...edit,target:undefined,path:row.result!.path,
+          node:{...edit.node!,parentRecord:row.item.id}};
+      }
+      onChange([row.item.id,...children.flatMap(r=>r.ids)]);
+    });
+  }
+  // Dry run only. The open editor may supply a suggestion which has not been
+  // adopted or persisted. Never share a write token with this projection.
+  structure(row:Row,edit:Edit,ref:Ref,result:Suggestion,scope:readonly string[]=this.p.selected):
+      {patch?:Patch;issues:Map<string,string>}{
+    const requested=new Set([...scope,...row.ids]),rows:BatchInput[]=[],seen=new Set<Row>();
+    const visit=(r:Row)=>{
+      if(seen.has(r)||this.state(r)!=="未处理")return;
+      seen.add(r);
+      const e=r===row?edit:this.edit(r);
+      if(r!==row&&(e.adopted===false||e.incoming||e.recheck))return;
+      const candidate=r===row?this.candidate(r,e,result,ref):this.candidate(r);
+      if(!candidate||candidate.plan.path!==result.path)return;
+      const parent=e.node?.parentRecord&&this.byId.get(e.node.parentRecord);
+      if(parent)visit(parent);
+      rows.push(candidate);
+    };
+    for(const r of this.rows)if(requested.has(r.item.id))visit(this.head(r));
+    return planBatch(rows,requested);
+  }
   warning(row:Row){
     const {result,error}=this.head(row);
     if(!row.ref)return row.item.reason||"缺少固定提交，请核对位置。";
-    const {text,node,mode,incoming}=this.edit(row);
+    const {text,node,mode,incoming,recheck,adopted}=this.edit(row);
+    if(recheck)return recheck;
+    if(adopted===false)return "审核稿尚未采用，请确认归档方式";
+    const issue=this.issues.get(row.ids[0]);
+    if(issue)return issue;
     if(incoming)return "新修订与审核稿存在分歧";
     const parent=node?.parentRecord;
     if(parent){
@@ -83,7 +158,8 @@ export class ReadingRows {
     if(error)return error;
     if(result?.reason)return result.reason;
     if(result&&(!result.source||!result.path||!result.target))return "需核对源码及归属。";
-    if(row.peers.some(peer=>peer.ids!==row.ids&&this.state(peer)==="未处理"))return "同一位置有多条批注，请核对合并方式。";
+    if(mode!=="update"&&row.peers.some(peer=>peer.ids!==row.ids&&this.state(peer)==="未处理"&&this.edit(peer).mode!=="update"&&
+      (!result?.path||!this.head(peer).result?.path||this.head(peer).result?.path===result.path)))return "同一位置有多条批注，请核对合并方式。";
     if(row.ids.some(id=>!this.byId.get(id)?.item.url))return "人工关联的位置，请核对后勾选。";
     return "";
   }

@@ -624,3 +624,7 @@ body .co-modal.co-node-editor [hidden] {display:none}
  .co-single .co-editor-body {display:block;overflow:auto}
  .co-single .co-editor-source,.co-single .co-editor-fields {max-height:none;overflow:visible}
 }
+
+.co-round-row:has(.co-round-hierarchy){flex-wrap:wrap}
+.co-round-hierarchy{flex:1 0 100%;padding-left:1.5em;white-space:normal}
+.co-single .co-field-diff{padding:.35em .6em;border-left:2px solid var(--co-purple);overflow-wrap:anywhere}

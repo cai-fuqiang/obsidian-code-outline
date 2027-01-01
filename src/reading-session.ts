@@ -151,12 +151,17 @@ export class ReadingSession {
     const patches:Patch[]=[],errors:string[]=[],groups=new Map<string,Proposal[]>();
     const {merges,edits}=data.progress,seen=new Set<string>();
     const items=new Map(data.items.map(a=>[a.id,a])),visiting=new Set<string>(),ordered=new Set<Item>();
+    const isolate=data.round.format===2&&requested.size>1;
+    const skip=(id:string,reason:string)=>errors.push("#"+(items.get(id)?.seq??id)+" · "+reason);
     const visit=(id:string)=>{
       const a=items.get(id);
+      if(edits[id]?.recheck)throw Error(edits[id].recheck);
+      if(edits[id]?.adopted===false)throw Error("请在单条审核中确认归档方式。");
       if(edits[id]?.incoming)throw Error("请先核对新修订与审核稿的分歧。");
       if(!a||!available(data,a)||edits[id]?.state)throw Error("依赖的父节点不可用，请恢复父级或更改归属。");
       if(ordered.has(a))return;
       if(visiting.has(id))throw Error("局部父子关系形成循环。");
+      if(a.needsReview&&!edits[id]?.reviewed)throw Error("请先核对旧稿。");
       visiting.add(id);
       const parent=edits[id]?.node?.parentRecord;
       if(parent){
@@ -166,7 +171,13 @@ export class ReadingSession {
       visiting.delete(id);ordered.add(a);
     };
     if(scope.ids.some(id=>!items.has(id)))throw Error("来源已变化，请重新选择。");
-    for(const item of data.items)if(requested.has(item.id))visit(item.id);
+    for(const item of data.items)if(requested.has(item.id)){
+      try{visit(item.id);}
+      catch(e){
+        if(!isolate)throw e;
+        visiting.clear();skip(item.id,String(e));
+      }
+    }
     const selected=[...ordered].map(a=>a.id);
     const writer=new ReadingArchive(this.service);
     for(const item of ordered){
@@ -178,7 +189,9 @@ export class ReadingSession {
           a.needsReview&&!edits[id]?.reviewed)throw Error("请核对选中项、旧稿状态和合并组。");
         seen.add(id);
       }
-      const p=proposal(data,ids);
+      let p:Proposal;
+      try{p=proposal(data,ids);}
+      catch(e){if(!isolate)throw e;skip(item.id,String(e));continue;}
       const parent=p.node?.parentRecord;
       if(parent){
         const dependency=[...groups.values()].flat().find(d=>d.ids.includes(parent));
@@ -194,7 +207,7 @@ export class ReadingSession {
       groups.set(s.path,group);
     }
     for(const [path,group] of groups){
-      try{patches.push(await writer.preview(group));}
+      try{patches.push(await writer.preview(group,data.round.format===2?{requested,skip}:undefined));}
       catch(e){errors.push(path+" · "+String(e));}
     }
     if(this.closed||generation!==this.generation||key!==signature(data))throw Error("选择已变化，请重新预览。");
@@ -288,7 +301,10 @@ export class ReadingSession {
         }
         await storeProgress(this.files,fresh,fresh.progress);
         data.progress.selected=fresh.progress.selected;
-        this.versions.set(data,JSON.stringify(fresh.progress));
+        // A concurrent edit to an independent source must not be overwritten
+        // on the next autosave from this older view.
+        if(JSON.stringify(data.progress)===JSON.stringify(fresh.progress))
+          this.versions.set(data,JSON.stringify(fresh.progress));
       }
       return results;
     });
