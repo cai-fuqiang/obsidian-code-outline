@@ -24,8 +24,11 @@ function M.root()
 end
 
 local function read(file)
-  local lines = vim.fn.readfile(file)
-  return vim.json.decode(table.concat(lines, "\n"))
+  local fd=assert(io.open(file,"rb"))
+  local data,err=fd:read("*a")
+  fd:close()
+  assert(data,err)
+  return vim.json.decode(data)
 end
 
 local function write(file, data, exclusive)

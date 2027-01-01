@@ -1,5 +1,6 @@
 local M={}
 local records=require("code_outline.records")
+local ranges=require("code_outline.reading_ranges")
 local store=require("code_outline.reading_store")
 local stamp=require("code_outline.annotations").stamp
 local snapshot,token
@@ -13,9 +14,7 @@ function M.snapshot()
   end
   return snapshot
 end
-function M.key(ref)
-  return table.concat({ref.path,ref.blockId,ref.line or ""},"\n")
-end
+M.key=records.targetKey
 function M.formal(key,e,line,db)
   local repo,path=key:match("^([^/]+/[^/]+)/(.*)")
   local base=repo:gsub("^local:","co-git://")
@@ -62,7 +61,8 @@ function M.editable(item)
   if not item.formal then return vim.deepcopy(records.full(item)) end
   local db=records.load()
   local empty
-  for _,other in pairs(db.latest) do
+  for id in pairs(db.targets[item.id] or {}) do
+    local other=db.latest[id]
     local target=other.record.targetRef
     if target and M.key(target)==item.id and records.state(db,other)~="已归档" then
       if not other.withdrawn then return vim.deepcopy(records.full(other)) end
@@ -140,13 +140,16 @@ end
 function M.summary(link,line)
   local rows={}
   for _,item in ipairs(drafts(link)) do
-    local n,c=item.start,item.record.content
-    if not item.withdrawn and (not line or n==line) then
-      local icon=c.status~="" and require("code_outline.annotations").status(c.status).." " or ""
-      local row=rows[n] or {line=n,status="reading",span=-2,count=0,text=icon..(c.important and "★ " or "")..item.text}
-      row.count=row.count+1
-      row.has_detail=row.has_detail or c.hasDetail or c.detail~=""
-      rows[n]=row
+    local c=item.record.content
+    for _,r in ipairs(ranges.spans(item)) do
+      local n=r.start
+      if not item.withdrawn and (not line or n==line) then
+        local icon=c.status~="" and require("code_outline.annotations").status(c.status).." " or ""
+        local row=rows[n] or {line=n,status="reading",span=-2,count=0,text=icon..(c.important and "★ " or "")..item.text}
+        row.count=row.count+1
+        row.has_detail=row.has_detail or c.hasDetail or c.detail~=""
+        rows[n]=row
+      end
     end
   end
   return rows
@@ -154,7 +157,7 @@ end
 function M.details(data)
   local rows={}
   for _,item in ipairs(drafts(data.link)) do
-    if item.start<=data.last and item["end"]>=data.first then
+    if ranges.matches(item,data.first,data.last,true) then
       if item.record.summary then item.record=records.full(item) end
       local c=item.record.content
       local _,label=require("code_outline.annotations").status(c.status)
@@ -163,15 +166,63 @@ function M.details(data)
   end
   return rows
 end
-function M.all()
+local legacy={}
+local function oldRounds(force)
+  local root=store.root()
+  local token=stamp(root)
+  if force or token~=legacy.token then legacy={token=token,rounds=store.rounds(root)} end
+  local changed=false
+  for _,r in ipairs(legacy.rounds) do
+    local path=root.."/"..r.id
+    local key=stamp(path.."/round.json")..stamp(path.."/items")..stamp(path.."/receipts.json")
+    if not legacy[r.id] or legacy[r.id].token~=key then
+      local ok,s=pcall(store.open,root,r)
+      legacy[r.id]={token=key,session=ok and s}
+      if not ok then vim.notify(tostring(s),vim.log.levels.WARN) end
+      changed=true
+    end
+  end
+  if changed then legacy.version={} end
+  return legacy
+end
+local view
+local function describe(item,db)
+  item.state,item.status=records.state(db,item),item.record.content.status
+end
+-- The source tree, aliases and reference edges are unchanged by ordinary
+-- text/status edits. Replace one immutable item and keep the other branches.
+function M.replace(id)
   local db=records.load()
+  local change=db.change
+  if not view or view.db~=db or not change or change.id~=id or change.generation~=view.generation
+      or view.snapshot~=M.snapshot() or not view.positions[id] then return end
+  local old,nextItem=change.old,db.latest[id]
+  if not old or old~=view.byId[id] or old.withdrawn~=nextItem.withdrawn
+      or old.url~=nextItem.url or old.file~=nextItem.file or old.start~=nextItem.start or old["end"]~=nextItem["end"]
+      or not vim.deep_equal(old.record.parentRef,nextItem.record.parentRef)
+      or not vim.deep_equal(old.record.targetRef,nextItem.record.targetRef) then return end
+  describe(nextItem,db)
+  if old.state=="忽略" or nextItem.state=="忽略" then return end
+  nextItem.parent,nextItem.missing,nextItem.origins=old.parent,old.missing,old.origins
+  if nextItem.origins and nextItem.origins[id] then nextItem.origins[id]=nextItem end
+  view.items[view.positions[id]],view.byId[id],view.generation=nextItem,nextItem,db.generation
+  return nextItem,old
+end
+function M.all(force)
+  local db=records.load()
+  local old=oldRounds(force)
+  local snap=M.snapshot()
+  if not force and view and view.db==db and view.generation==db.generation and view.snapshot==snap
+      and view.legacy==old and view.legacyVersion==old.version then
+    return view.items,view.byId,db
+  end
   local items,byId,aliases={},{},{}
   local function add(item)
     table.insert(items,item)
     byId[item.id]=item
   end
   local pending=waiting(db)
-  for key,entries in pairs(M.snapshot().files) do
+  for key,entries in pairs(snap.files) do
     for _,entry in ipairs(entries) do
       if not pending[M.key({path=entry.path,blockId=entry.id})] then
       add(M.formal(key,entry,nil,db))
@@ -185,7 +236,11 @@ function M.all()
     local key=src.repo.."/"..src.path
     local item=M.formal(key,e)
     item.state="已写入待刷新";add(item)
-    for line in pairs(e.lines) do add(M.formal(key,e,tonumber(line))) end
+    for line in pairs(e.lines or {}) do
+      local child=M.formal(key,e,tonumber(line),db)
+      child.state=item.state
+      add(child)
+    end
   end
   for id,r in pairs(db.receipts) do
     if byId[M.key(r)] and db.latest[id] then
@@ -203,8 +258,8 @@ function M.all()
     local state=records.state(db,item)
     local v=item.record
     if state~="已归档" then
-      item.missing=nil
-      item.state,item.status=state,v.content.status
+      item.missing,item.origins=nil,nil
+      describe(item,db)
       local p=v.parentRef
       item.parent=p and (p.id or M.key(p))
       if v.targetRef and not item.withdrawn and state~="忽略" then
@@ -219,9 +274,9 @@ function M.all()
       add(item)
     end
   end
-  for _,r in ipairs(store.rounds(store.root())) do
-    local ok,s=pcall(store.open,store.root(),r)
-    if ok then
+  for _,r in ipairs(old.rounds) do
+    local s=old[r.id].session
+    if s then
       local receipts=store.receipts(s)
       db.rounds[r.id]=r
       for _,item in ipairs(s.items) do
@@ -239,23 +294,54 @@ function M.all()
       local parent=aliases[item.parent] or item.parent
       item.parent=aliases[parent] or parent
       local p=byId[item.parent]
-      if not p or p.withdrawn then item.parent=nil;item.missing=true end
+      if not p or p.withdrawn or p.state=="忽略" then item.parent=nil;item.missing=true end
     end
   end
-  return vim.tbl_filter(function(i)return not i.hidden end,items),byId,db
+  local visible,positions={},{}
+  for _,i in ipairs(items) do
+    if not i.hidden then table.insert(visible,i);positions[i.id]=#visible end
+  end
+  view={items=visible,byId=byId,positions=positions,generation=db.generation,db=db,snapshot=snap,
+    legacy=old,legacyVersion=old.version}
+  return visible,byId,db
+end
+function M.path(item,byId)
+  local path,seen={},{}
+  while item and not seen[item.id] do
+    seen[item.id]=true
+    local title=item.record and item.record.content.title or ""
+    table.insert(path,1,(title~="" and title or item.text).." · "..ranges.label(item))
+    if item.formal and not item.parent then table.insert(path,1,item.formal.path) end
+    item=byId[item.parent]
+  end
+  return table.concat(path," › ")
+end
+function M.parentAllowed(item)
+  local t=item.target or item.record and item.record.targetRef
+  return not item.withdrawn and item.state~="忽略" and not item.legacy and not (t and t.line)
+    and (item.formal or item.record and item.record.form=="node")
+end
+function M.sameRange(v)
+  if not v.source or v.targetRef then return end
+  local items,byId=M.all()
+  for _,i in ipairs(items) do
+    local a=i.record or i.target
+    local t=i.target or i.record and i.record.targetRef
+    local same
+    if t and t.line then
+      same=store.key(i)==store.key(v.localHint) and i.start==v.localHint.start and i["end"]==v.localHint["end"]
+    else same=a and records.contains(a,v) and records.contains(v,a) end
+    if i.id~=v.id and not i.withdrawn and same then
+      return (i.formal and "正式节点" or "草稿").." · "..M.path(i,byId)
+    end
+  end
 end
 function M.at(a,b,exact)
   local link=require("code_outline").permalink(a,b,nil,"lookup"):match("^[^#]+")
   local matches,parents={},{}
   for _,item in ipairs(M.all()) do
-    if not item.withdrawn and store.key(item)==link and item.start<=a and item["end"]>=b then
-      local spans=item.formal and not item.target.line and item.formal.ranges or {item}
-      for _,r in ipairs(spans) do
-        if r.start<=a and r["end"]>=b then
-          table.insert(item.start==a and (item["end"]==b or not exact and item.record and item.record.form=="quick") and matches or parents,item)
-          break
-        end
-      end
+    if not item.withdrawn and item.state~="忽略" and store.key(item)==link and ranges.matches(item,a,b) then
+      table.insert(item.start==a and (item["end"]==b or not exact and item.record and item.record.form=="quick") and matches or parents,item)
     end
   end
   table.sort(parents,function(a,b)return a["end"]-a.start<b["end"]-b.start end)

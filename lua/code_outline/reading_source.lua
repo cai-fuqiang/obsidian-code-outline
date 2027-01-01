@@ -98,6 +98,14 @@ local function object(item)
   return result.stdout, sha
 end
 
+-- Syntax suggestions always refer to the pinned blob, including when a
+-- previously saved record is reopened from the sidebar on another checkout.
+function M.blob(v)
+  if not v.source then return end
+  local h=v.localHint
+  return object({file=h.file,url=v.source.url,cargoKey=h.cargoKey})
+end
+
 function M.jump(item)
   if not item then return end
   local line, last = item.start, item["end"]

@@ -115,12 +115,18 @@ function M.link()
   local state=buffers[api.nvim_get_current_buf()]
   return state and state.link:match("^[^#]+")
 end
-function M.refresh()
-  for buf in pairs(buffers) do
-    if api.nvim_buf_is_valid(buf) then vim.b[buf].co_stamp=nil end
+function M.refresh(item,previous)
+  local key=require("code_outline.reading_store").key
+  local affected={}
+  for buf,state in pairs(buffers) do
+    local link=state.link:match("^[^#]+")
+    if api.nvim_buf_is_valid(buf) and (not item or link==key(item) or previous and link==key(previous)) then
+      vim.b[buf].co_stamp=nil
+      affected[buf]=true
+    end
   end
   for _,win in ipairs(api.nvim_list_wins()) do
-    if vim.bo[api.nvim_win_get_buf(win)].buftype=="" then
+    if (not item or affected[api.nvim_win_get_buf(win)]) and vim.bo[api.nvim_win_get_buf(win)].buftype=="" then
       api.nvim_win_call(win,function()vim.cmd("silent CodeOutlineRefresh")end)
     end
   end
@@ -166,7 +172,7 @@ function M.render(entries, link, time)
     end
   end
   for _, e in ipairs(require("code_outline.library").overlay(entries,link)) do
-    add(e, e.start, vim.trim(e.note) ~= "" and e.note or e.title, false)
+    for _,r in ipairs(e.ranges or {e}) do add(e, r.start, vim.trim(e.note) ~= "" and e.note or e.title, false) end
     for line, text in pairs(e.lines) do add(e, tonumber(line), text, true) end
   end
   local state = {link=link, time=time, formal=by_line, rows={}}

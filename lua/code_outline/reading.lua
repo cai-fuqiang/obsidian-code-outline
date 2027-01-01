@@ -291,8 +291,9 @@ function M.publish(value,action)
   assert(s,"已取消保存")
   local item=records.save(s,value,action)
   vim.cmd.redrawstatus()
-  require("code_outline.annotations").refresh()
   require("code_outline.browse").refresh(item.id)
+  local change=records.load().change
+  require("code_outline.annotations").refresh(item,change and change.old)
   return item
 end
 M.safe=safe

@@ -33,24 +33,31 @@ function M.locked(fn)
   if not ok then error(result, 0) end
   return result
 end
-local function json(file)
+local function json(file,vault)
   assert((uv.fs_lstat(file) or {}).type == "file", "文件无效 "..file)
   local v = read(file)
-  assert(v.format == 2 and v.vaultId == M.vault(), "格式或库不符 "..file)
+  assert(v.format == 2 and v.vaultId == (vault or M.vault()), "格式或库不符 "..file)
   return v
 end
 local function roundFile(id)
   assert(store.valid(id))
   return M.root().."/rounds/"..id..".json"
 end
-function M.rounds()
+local roundCache={}
+function M.rounds(force)
   local rounds = {}
   for name in names(M.root().."/rounds") do
     local id = name:match("^(%x+)%.json$")
     if store.valid(id) then
-      local ok,r = pcall(json,roundFile(id))
+      local file=roundFile(id)
+      local prior=roundCache[file]
+      local token=stamp(file)
+      local ok,r
+      if not force and prior and prior.stamp==token then ok,r=true,prior.value
+      else ok,r=pcall(json,file) end
       if ok and r.id==id and type(r.title)=="string" and type(r.updatedAt)=="number" and
           ({active=true,paused=true,finished=true})[r.status] then
+        roundCache[file]={stamp=token,value=r}
         table.insert(rounds,r)
       else vim.notify("轮次异常 "..roundFile(id),vim.log.levels.WARN) end
     end
@@ -62,20 +69,21 @@ local function history(id)
   assert(store.valid(id))
   return M.root().."/records/"..id
 end
-local function head(id)
+local function head(id,folder)
   local count, last = 0,0
-  for name in names(history(id)) do
+  local iter=folder and vim.fs.dir(folder) or names(history(id))
+  for name in iter do
     if name:match("%.json$") then
       local rev=assert(tonumber(name:match("^([1-9]%d*)%.json$")),"无效修订 "..name)
       last,count = math.max(last,rev),count+1
     end
   end
-  assert(count==last,"修订不连续 "..history(id))
+  assert(count==last,"修订不连续 "..(folder or history(id)))
   return last
 end
-function M.revision(id,rev)
-  local file=history(id).."/"..rev..".json"
-  local v=json(file)
+function M.revision(id,rev,folder,vault)
+  local file=(folder or history(id)).."/"..rev..".json"
+  local v=json(file,vault)
   assert(v.id==id and v.rev==rev and (rev==1 and v.prevRev==nil or v.prevRev==rev-1)
     and store.valid(v.roundId) and type(v.seq)=="number" and type(v.content)=="table"
     and type(v.localHint)=="table" and type(v.localHint.file)=="string"
@@ -118,9 +126,21 @@ local function each(dir,fn,strict)
   end
   return failed
 end
+function M.targetKey(t)
+  return table.concat({t.path,t.blockId,t.line or ""},"\n")
+end
+local function relation(db,v,add)
+  local function link(index,key)
+    index[key]=index[key] or {}
+    index[key][v.id]=add or nil
+  end
+  if v.targetRef then link(db.targets,M.targetKey(v.targetRef)) end
+  if v.parentRef and v.parentRef.id then link(db.children,v.parentRef.id) end
+end
 local function index(db,v)
   local item=M.item(v)
   db.latest[v.id]=item
+  relation(db,v,true)
   local key=store.key(item)
   if key then
     db.files[key]=db.files[key] or {}
@@ -128,18 +148,27 @@ local function index(db,v)
   end
   if v.origin then db.continued[v.origin.roundId..":"..v.origin.id]=v.id end
 end
+local function member(db,v)
+  local key=v.roundId
+  db.members[key]=db.members[key] or {}
+  db.sequence[key]=db.sequence[key] or {}
+  db.members[key][v.id]=v.rev
+  db.sequence[key][v.id]=v.seq
+end
 -- The summary is an acceleration hint. Writes always compare the on-disk
 -- revision, and re-opening an editor always reads the immutable body.
 local function generation(root)
   return root..stamp(root.."/change")..stamp(root.."/records")
 end
 local function summary(db)
-  local out={format=2,vaultId=db.vaultId,token=db.generation,members=db.members,records={}}
+  local out={format=2,vaultId=db.vaultId,token=db.generation,members=db.members,sequence=db.sequence,records={}}
   for _,item in pairs(db.latest) do
     local v=item.record
     if not v.summary then
+      local first=v.content.detail:match("^[^\n]*") or ""
+      if #first>256 then first=vim.fn.strcharpart(first,0,160) end
       v=vim.tbl_extend("force",v,{summary=true,content=vim.tbl_extend("force",v.content,{
-        detail=v.content.detail:match("^[^\n]*") or "",hasDetail=v.content.detail~=""})})
+        detail=first,hasDetail=v.content.detail~=""})})
       v.base=nil
     end
     table.insert(out.records,v)
@@ -161,17 +190,20 @@ end
 function M.load(force)
   local token=M.stamp()
   if not force and cached and cached.token==token then return cached end
-  local db={token=token,latest={},files={},rounds={},receipts={},blocked={},progress={},continued={},members={}}
-  for _,r in ipairs(M.rounds()) do db.rounds[r.id]=r end
+  local db={token=token,latest={},files={},rounds={},receipts={},blocked={},progress={},continued={},members={},
+    sequence={},targets={},children={}}
+  for _,r in ipairs(M.rounds(force)) do db.rounds[r.id]=r end
   local root=M.root()
   db.vaultId,db.root,db.cache,db.generation=M.vault(),root,M.cache(),generation(root)
-  local ok,data=pcall(json,db.cache.."/reading-index.json")
-  if not force and cached and cached.generation==db.generation then
-    db.members=cached.members
-    for _,item in pairs(cached.latest) do index(db,item.record) end
-  elseif not force and ok and data.token==db.generation and type(data.records)=="table" and type(data.members)=="table" then
+  local previous=not force and cached and cached.root==root and cached
+  local ok,data
+  if not force and not previous then ok,data=pcall(json,db.cache.."/reading-index.json") end
+  if previous and previous.generation==db.generation then
+    for _,k in ipairs({"latest","files","members","sequence","targets","children","continued"}) do db[k]=previous[k] end
+  elseif ok and data.token==db.generation and type(data.records)=="table" and type(data.members)=="table" then
     local loaded=pcall(function()
       db.members=data.members
+      db.sequence=data.sequence or {}
       assert(vim.islist(data.records))
       for _,v in ipairs(data.records) do
         assert(v.summary and store.valid(v.id) and v.vaultId==db.vaultId and v.format==2 and not db.latest[v.id])
@@ -183,30 +215,50 @@ function M.load(force)
     end)
     if not loaded then return M.load(true) end
   else
-  for id,kind in names(root.."/records") do
-    if store.valid(id) and kind=="directory" then
-      local ok,err=pcall(function()
-        local rev=head(id)
-        local seen={}
-        for n=rev,1,-1 do
-          local v=M.revision(id,n)
-          if not seen[v.roundId] then
-            db.members[v.roundId]=db.members[v.roundId] or {}
-            db.members[v.roundId][id]=n
-            seen[v.roundId]=true
+    -- Existing immutable revisions cannot change. On a peer publication
+    -- reuse known bodies, reading just the new suffix for each changed ID.
+    local present={}
+    for id,kind in names(root.."/records") do
+      if store.valid(id) and kind=="directory" then
+        local ok,err=pcall(function()
+          local folder=root.."/records/"..id
+          local rev=head(id,folder)
+          local known=previous and previous.latest[id]
+          if known and known.revision<=rev then
+            present[id]=true
+            if known.revision==rev then index(db,known.record);return end
           end
-          if n==rev then index(db,v) end
-        end
-      end)
-      if not ok then vim.notify(history(id).." · "..tostring(err),vim.log.levels.ERROR) end
+          for n=(present[id] and known.revision or 0)+1,rev do
+            local ok,v=pcall(M.revision,id,n,folder,db.vaultId)
+            if ok then
+              member(db,v)
+              if n==rev then index(db,v) end
+            else vim.notify(tostring(v),vim.log.levels.ERROR) end
+          end
+          if not db.latest[id] then
+            for key,members in pairs(db.members) do members[id],db.sequence[key][id]=nil,nil end
+          end
+        end)
+        if not ok then vim.notify(history(id).." · "..tostring(err),vim.log.levels.ERROR) end
+      end
     end
-  end
-  if next(db.latest) then schedule(db) end
+    if previous then
+      for key,members in pairs(previous.members) do
+        for id,rev in pairs(members) do
+          if present[id] and db.latest[id] and not (db.members[key] or {})[id] then
+            member(db,{roundId=key,id=id,rev=rev,seq=(previous.sequence[key] or {})[id]})
+          end
+        end
+      end
+    end
+    if next(db.latest) then schedule(db) end
   end
   db.invalidReceipt=each(root.."/receipts",function(row,name)
     assert(store.valid(row.writeId) and name==row.writeId..".json","回执 ID 不符")
     for id,r in pairs(row.receipts) do
       assert(store.valid(id) and r.writeId==row.writeId and r.path==row.path and type(r.revision)=="number" and r.blockId,"回执内容不完整")
+      assert(not db.receipts[id] or db.receipts[id].revision~=r.revision or db.receipts[id].writeId==r.writeId,
+        "同一修订存在多份回执，请核对备份")
       if not db.receipts[id] or r.revision>db.receipts[id].revision then db.receipts[id]=r end
     end
   end)
@@ -232,6 +284,7 @@ function M.state(db,item)
   if progress and progress.revision==v.rev then
     if progress.state=="ignored" then return "忽略" end
     if progress.state=="later" then return "暂留" end
+    if progress.incoming or progress.recheck then return "审核冲突" end
   end
   if not item.url then return "待定位" end
   if v.visibility=="local" then return "仅本机" end
@@ -242,7 +295,7 @@ local function refresh(s)
   local db=M.load()
   s.items,s.seq,s.count,s.questions={},0,0,0
   for id,rev in pairs(db.members[s.round.id] or {}) do
-    local item=db.latest[id].revision==rev and db.latest[id] or M.item(M.revision(id,rev))
+    local item=db.latest[id] and db.latest[id].revision==rev and db.latest[id] or M.item(M.revision(id,rev))
     table.insert(s.items,item)
     s.seq=math.max(s.seq,item.seq)
     if not item.withdrawn then
@@ -294,13 +347,31 @@ end
 local function checkParent(v,db)
   local seen={[v.id]=true}
   local child=v
+  assert(not v.parentRef or v.content.kind~="function","完整函数需独立归档")
   while child.parentRef and child.parentRef.id do
     local id=child.parentRef.id
     assert(not seen[id],"父子关系形成循环")
     seen[id]=true
     local parent=assert(db.latest[id],"父级缺失")
-    assert(not parent.withdrawn and not M.contains(child,parent.record) and M.contains(parent.record,child),"父级必须包含同一文件、同一版本中的选区。")
+    local receipt=db.receipts[id]
+    if receipt and receipt.revision==parent.revision then
+      local e=receipt.entry
+      assert(e and not receipt.line,"已归档父级请重新选择正式节点")
+      local a=M.source(e.url)
+      a.ranges=e.ranges or a.ranges
+      assert(M.contains({source=a},child) and not M.contains(child,{source=a}),"父级归档后范围已变化")
+      break
+    end
+    assert(not parent.withdrawn and parent.record.form=="node" and not (parent.record.targetRef and parent.record.targetRef.line)
+      and M.state(db,parent)~="忽略","请先指定有效的父节点")
+    assert(not M.contains(child,parent.record) and M.contains(parent.record,child),"父级必须包含同一文件、同一版本中的选区。")
     child=parent.record
+  end
+  for id in pairs(db.children[v.id] or {}) do
+    local other=db.latest[id]
+    if not other.withdrawn and M.state(db,other)~="已归档" then
+      assert(M.contains(v,other.record) and not M.contains(other.record,v),"选区不再包含子级「"..other.text.."」，请先调整子级")
+    end
   end
 end
 function M.contains(parent,child)
@@ -347,7 +418,8 @@ function M.prepare(v,action)
     return
   end
   local b=v.base
-  assert(v.intent=="update" and t.path and t.path~="" and t.blockId and t.blockId~="" and b and b.fields and b.structure and b.structure~="" and
+  assert(v.form=="node" and v.intent=="update" and t.path and t.path~="" and t.blockId and t.blockId~="" and
+    b and b.fields and statuses[b.fields.status] and b.structure and b.structure~="" and
     v.source and vim.deep_equal(t.source,v.source),"正式节点基线无效")
   v.changedFields={}
   for _,k in ipairs(fields) do
@@ -361,7 +433,7 @@ function M.prepare(v,action)
     end
     assert(valid and t.line%1==0 and t.line>=1,"行批注位置不在所属节点内")
     assert(c.title=="" and c.detail=="" and c.status=="" and b.fields.title=="" and b.fields.detail==""
-      and b.fields.status=="" and not c.note:find("[\r\n]") and not b.fields.note:find("[\r\n]"),
+      and b.fields.status=="" and not c.note:find("[\r\n%z]") and not b.fields.note:find("[\r\n%z]"),
       "行批注只能编辑单行文字，按 gN 升为独立节点")
   end
   if #v.changedFields==0 then
@@ -396,16 +468,15 @@ function M.save(s,value,action)
       for _,row in ipairs(optional("/writing.json"))do assert(not row.receipts[o.id],"存在未决写入")end
     end
     if v.targetRef then
-      local key=require("code_outline.library").key
-      for id,other in pairs(db.latest) do
-        if id~=v.id and other.record.targetRef and not other.withdrawn and M.state(db,other)~="已归档" then
-          assert(key(other.record.targetRef)~=key(v.targetRef),"已有同一目标的修改，请打开最新草稿")
-        end
+      for id in pairs(db.targets[M.targetKey(v.targetRef)] or {}) do
+        local other=db.latest[id]
+        assert(id==v.id or other.withdrawn or M.state(db,other)=="已归档","已有同一目标的修改，请打开最新草稿")
       end
     end
     local receipt=db.receipts[v.id]
     assert(not receipt or receipt.revision<=v.rev,"原稿缺少已归档版本，请核对备份")
-    assert(not receipt or receipt.revision~=v.rev or v.targetRef and v.base and v.base.receipt==receipt.writeId,
+    assert(not (v.base and v.base.receipt) or receipt,"缺少归档回执，请从备份恢复")
+    assert(not receipt or v.targetRef and v.base and v.base.receipt==receipt.writeId and M.targetKey(v.targetRef)==M.targetKey(receipt),
       "已归档，请基于归档结果修改。")
     if receipt and receipt.revision==v.rev then
       assert(v.action=="save","已归档的内容不能撤回或恢复。")
@@ -426,10 +497,11 @@ function M.save(s,value,action)
     pcall(write,M.root().."/change",store.id())
     local old=db.latest[v.id]
     if old and store.key(old) then db.files[store.key(old)][v.id]=nil end
+    if old then relation(db,old.record,false) end
     index(db,v)
-    db.members[v.roundId]=db.members[v.roundId] or {}
-    db.members[v.roundId][v.id]=v.rev
+    member(db,v)
     db.token=M.stamp()
+    db.change={id=v.id,generation=db.generation,old=old}
     db.generation=generation(db.root)
     schedule(db)
     local item=db.latest[v.id]

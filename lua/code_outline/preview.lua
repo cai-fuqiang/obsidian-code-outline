@@ -2,6 +2,7 @@
 local M = {}
 local api = vim.api
 local status = require("code_outline.annotations").status
+local ranges = require("code_outline.reading_ranges")
 local ns = api.nvim_create_namespace("CodeOutlinePreview")
 local active
 
@@ -33,7 +34,7 @@ local function document(buf, data, width)
     table.insert(sections,section)
     local icon, label, group = status(historical and "history" or e.status)
     local title = e.title ~= "" and e.title or "未命名笔记"
-    local range = "L" .. e.start .. (e.start == e["end"] and "" or "–" .. e["end"])
+    local range = ranges.label(e)
     local meta = label .. "  ·  " .. range
     local space = width - vim.fn.strdisplaywidth("  " .. icon .. "  " .. title .. meta) - 2
     if space < 2 then
@@ -76,7 +77,7 @@ local function document(buf, data, width)
     divider()
     local item = draft.item
     table.insert(sections, {line=#lines + 1, item=item})
-    local range = "L" .. item.start .. (item.start == item["end"] and "" or "–" .. item["end"])
+    local range = ranges.label(item)
     add({"  ✎ #" .. item.seq .. "  " .. draft.text:gsub("[\r\n]+", " "), item.withdrawn and "CoMeta" or "CoTitle"})
     if item.record then
       local c=item.record.content

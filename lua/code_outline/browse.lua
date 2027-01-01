@@ -6,6 +6,7 @@ local store=require("code_outline.reading_store")
 local edit=require("code_outline.edit")
 local source=require("code_outline.reading_source")
 local anno=require("code_outline.annotations")
+local ranges=require("code_outline.reading_ranges")
 local ns=api.nvim_create_namespace("CodeOutlineTree")
 local scopes={"未审核","全部","已归档"}
 local views={"源码","阅读主题","理解状态"}
@@ -31,20 +32,53 @@ local function title(i)
   local c=i.record and i.record.content or i.formal or {}
   return (i.target and i.target.line or not c.title or c.title=="") and i.text or c.title
 end
-local function render(t,wanted)
+local function statusLabel(k)
+  return k=="" and "未标记" or select(2,anno.status(k))
+end
+local function itemLine(i,hit,query)
+  local icon,_,color=anno.status(i.status)
+  local name=icon.." "..title(i).."  "..ranges.label(i).." · "..i.state
+  if i.missing then name=name.." · 父级待定" end
+  if i.record and i.record.visibility=="local" and i.state~="仅本机" then name=name.." · 仅本机" end
+  if query then
+    local c=i.record and records.full(i).content or i.formal or {}
+    local detail=c.detail or ""
+    local found=detail:lower():find(query,1,true)
+    if found then name=name.."  …"..vim.fn.strcharpart(detail:sub(found),0,28) end
+  end
+  return name,hit and color or "Comment"
+end
+local function drawLine(t,n,line,text,hl)
+  api.nvim_buf_set_lines(t.buf,n-1,n,false,{text})
+  api.nvim_buf_clear_namespace(t.buf,ns,n-1,n)
+  api.nvim_buf_set_extmark(t.buf,ns,n-1,0,{end_col=#text,hl_group=hl})
+  line.line=n
+end
+local function render(t,wanted,force)
   if not api.nvim_win_is_valid(t.win) then return end
   local state=t.state
   local old=api.nvim_win_get_cursor(t.win)[1]
-  local key=wanted or (t.rows[old] or {}).key or state.key
-  local items,byId,db=lib.all()
+  local current=t.rows[old]
+  local key=(current and current.item and current.item.id==wanted and current.key) or wanted or (current or {}).key or state.key
+  local items,byId,db=lib.all(force)
   local hits,groups,total={}, {},0
+  if state.mode==2 then
+    t.topics={}
+    for id,members in pairs(db.members) do
+      for origin,rev in pairs(members) do
+        t.topics[origin]=t.topics[origin] or {}
+        t.topics[origin][id]=rev
+      end
+    end
+  end
   local function match(item)
     local v=item.record
     local archived=item.formal~=nil
     if state.removed then return item.withdrawn or item.state=="忽略" end
     if item.withdrawn or item.state=="忽略" or state.scope==1 and archived or state.scope==3 and not archived then return end
-    if state.file and item.file~=t.file then return end
+    if state.file and item.file~=t.file and (not t.link or store.key(item)~=t.link) then return end
     if state.question and item.status~="question" then return end
+    if state.status and (item.status or "")~=state.status then return end
     if state.important and not (v and v.content.important or item.kind=="important") then return end
     if state.round and item.roundId~=state.round then
       local members=db.members[state.round] or {}
@@ -89,15 +123,14 @@ local function render(t,wanted)
       hits[item.id]=true
       if state.mode==1 then sourceNode(item)
       elseif state.mode==2 then
-        for id,r in pairs(db.rounds) do
-          local members=db.members[id] or {}
-          local origins=vim.tbl_extend("force",{},item.origins or {})
-          if not item.formal then origins[item.id]=item end
-          for key,sourceItem in pairs(origins) do
-            local rev=members[key]
-            if sourceItem.roundId==id or rev then
-              local seq=rev and rev~=sourceItem.revision and records.revision(key,rev).seq or sourceItem.seq
-              append(group(id,r.title,-r.createdAt),{key=id..key,item=item,rank=seq,children={},rev=rev,origin=key})
+        local origins=vim.tbl_extend("force",{},item.origins or {})
+        if not item.formal then origins[item.id]=item end
+        for origin,sourceItem in pairs(origins) do
+          for id,rev in pairs(t.topics[origin] or {[sourceItem.roundId]=sourceItem.revision}) do
+            local r=db.rounds[id]
+            if r and (not state.round or state.round==id) then
+              local seq=(db.sequence[id] or {})[origin] or sourceItem.seq
+              append(group(id,r.title,-r.createdAt),{key=id..origin,item=item,rank=seq,children={},rev=rev,origin=origin})
             end
           end
         end
@@ -105,14 +138,15 @@ local function render(t,wanted)
       else
         local k=item.status or ""
         local rank=({question=1,doing=2,todo=3,done=4,[""]=6})[k] or 5
-        append(group(k,k=="" and "未标记" or select(2,anno.status(k)),rank),
+        append(group(k,statusLabel(k),rank),
           {key=item.id,item=item,rank=-item.updatedAt,children={}})
       end
     end
   end
   local scope=state.removed and "已撤回／忽略" or scopes[state.scope]
   local lines={" 阅读笔记 · "..scope.." "..total," "..views[state.mode].." · "..((db.rounds[state.round] or {}).title or "所有轮次")..
-    (state.file and " 当前文件" or "")..(state.question and " 疑问" or "")..(state.important and " 重点" or "")..
+    (state.file and " 当前文件" or "")..(state.question and " 疑问" or "")..
+    (state.status and " "..statusLabel(state.status) or "")..(state.important and " 重点" or "")..
     (state.query and " /"..state.query or "").."  g? 帮助"}
   local rows,positions,marks={},{},{}
   local target
@@ -126,18 +160,12 @@ local function render(t,wanted)
       local closed=state.fold[node.key] and not state.query
       local name,hl=node.text,"Directory"
       if i then
-        local icon,_,color=anno.status(i.status)
-        hl=not hits[i.id] and "Comment" or color
-        name=icon.." "..title(i).."  L"..i.start.." · "..(i.missing and "父级待定" or i.state)
-        if state.query then
-          local c=i.record and records.full(i).content or i.formal or {}
-          local detail=c.detail or ""
-          local found=detail:lower():find(state.query,1,true)
-          if found then name=name.."  …"..vim.fn.strcharpart(detail:sub(found),0,28) end
-        end
+        name,hl=itemLine(i,hits[i.id],state.query)
+        if node.rev and i.record and node.rev~=i.revision then name=name.." · #"..node.rev.." → #"..i.revision end
       end
       local arrow=#node.children>0 and (closed and "▸ " or "▾ ") or "  "
-      lines[#lines+1]=string.rep("  ",depth)..arrow..name:gsub("[\r\n]"," ")
+      node.prefix=string.rep("  ",depth)..arrow
+      lines[#lines+1]=node.prefix..name:gsub("[\r\n]"," ")
       node.line=#lines;rows[#lines]=node
       if key==node.key or i and key==i.id then target=#lines end
       if i then positions[i.id]=#lines end
@@ -147,7 +175,7 @@ local function render(t,wanted)
   end
   draw(vim.tbl_values(groups),0)
   if #lines==2 then table.insert(lines," 无匹配 · gc 清筛选  Tab 全部") end
-  t.rows,t.positions,t.items=rows,positions,items
+  t.rows,t.positions,t.items,t.hits,t.match=rows,positions,items,hits,match
   t.near={}
   for _,i in ipairs(items) do
     local link=store.key(i)
@@ -155,6 +183,7 @@ local function render(t,wanted)
       t.near[link]=t.near[link] or {};table.insert(t.near[link],i)
     end
   end
+  for link,list in pairs(t.near) do t.near[link]=ranges.index(list) end
   vim.bo[t.buf].modifiable=true
   api.nvim_buf_set_lines(t.buf,0,-1,false,lines)
   vim.bo[t.buf].modifiable=false
@@ -162,22 +191,49 @@ local function render(t,wanted)
   for n,hl in pairs(marks) do
     api.nvim_buf_set_extmark(t.buf,ns,n-1,0,{end_col=#lines[n],hl_group=hl})
   end
+  if wanted and current and current.item and current.item.id==wanted and not hits[wanted] then
+    target=nil
+    for n=old,#lines do
+      if rows[n] and rows[n].item and hits[rows[n].item.id] then target=n;break end
+    end
+    if not target then
+      for n=math.min(old-1,#lines),3,-1 do
+        if rows[n] and rows[n].item and hits[rows[n].item.id] then target=n;break end
+      end
+    end
+  end
   api.nvim_win_set_cursor(t.win,{target or math.min(#lines,math.max(old,3)),0})
   t.stamp=records.stamp()..anno.stamp(t.cache.."/index.json")
 end
 function M.refresh(id)
-  if active and active.cache==records.cache() then render(active,id) end
+  local t=active
+  if not t or t.cache~=records.cache() or not api.nvim_win_is_valid(t.win) then return end
+  if id and t.state.mode==1 and t.positions[id] then
+    local n=t.positions[id]
+    local row=t.rows[n]
+    local item,prior=lib.replace(id)
+    if item and row.item==prior and t.hits[id] and t.match(item) then
+      row.item=item
+      local name,hl=itemLine(item,true,t.state.query)
+      vim.bo[t.buf].modifiable=true
+      drawLine(t,n,row,row.prefix..name:gsub("[\r\n]"," "),hl)
+      vim.bo[t.buf].modifiable=false
+      t.stamp=records.stamp()..anno.stamp(t.cache.."/index.json")
+      return
+    end
+  end
+  render(t,id)
 end
 local function open(args)
   if active and api.nvim_win_is_valid(active.win) then api.nvim_win_close(active.win,true);return end
   assert(store.root(),"请先配置本机联动目录")
   local ok,state=pcall(store.read,stateFile())
   if not ok or type(state)~="table" or not scopes[state.scope] or not views[state.mode] then state={scope=1,mode=1,fold={}} end
-  local t={cache=records.cache(),source=api.nvim_get_current_win(),file=api.nvim_buf_get_name(0),state=state,rows={}}
+  local t={cache=records.cache(),source=api.nvim_get_current_win(),file=api.nvim_buf_get_name(0),link=anno.link(),state=state,rows={}}
   local selected
   if args and args.range>0 then
-    local matches=lib.at(args.line1,args.line2,false)
-    selected=matches[1] and matches[1].id
+    local matches,parents=lib.at(args.line1,args.line2,false)
+    selected=(matches[1] or parents[1] or {}).id
   end
   vim.cmd(vim.o.columns>=80 and "topleft "..math.min(50,math.floor(vim.o.columns*.35)).."vnew" or "botright 10new")
   t.buf,t.win=api.nvim_get_current_buf(),api.nvim_get_current_win()
@@ -208,13 +264,30 @@ local function open(args)
     if kind=="v" then vim.cmd("vsplit") end
     source.jump(item)
     if kind=="a" then
-      assert(vim.bo.buftype=="" and not item.withdrawn and not item.legacy and not (item.target and item.target.line),
+      assert(vim.bo.buftype=="" and lib.parentAllowed(item),
         "请先在对应提交中选择可用父节点。")
       edit.child(item,t.win)
       vim.notify("为「"..title(item).."」选择范围，按 <leader>ce，取消用 :CodeOutlineCancelChild")
     end
   end
   for _,key in ipairs({"<CR>","v","a"}) do map(key,function(r,i)jump(r,i,key)end) end
+  local function question(step)
+    local start=api.nvim_win_get_cursor(t.win)[1]
+    local count=api.nvim_buf_line_count(t.buf)
+    for offset=1,count do
+      local n=(start-1+offset*step)%count+1
+      local row=t.rows[n]
+      local i=row and row.item
+      if i and t.hits[i.id] and i.status=="question" and not i.withdrawn and i.state~="忽略" then
+        api.nvim_win_set_cursor(t.win,{n,0})
+        if api.nvim_win_is_valid(t.source) then api.nvim_win_call(t.source,function()source.jump(i)end) end
+        return
+      end
+    end
+    vim.notify("已展开的筛选结果中没有未解决的疑问")
+  end
+  map("]q",function()question(1)end)
+  map("[q",function()question(-1)end)
   map("A",function(_,i) if i then edit.adopt(i,t.items) end end)
   map("p",function(r,i)
     if not i then return toggle(r) end
@@ -267,7 +340,9 @@ local function open(args)
     edit.action(i,k)
   end) end
   for k,flag in pairs({f="file",["?"]="question",["!"]="important",x="removed"}) do map(k,function()
-    state[flag]=not state[flag];render(t)
+    state[flag]=not state[flag]
+    if flag=="question" then state.status=nil end
+    render(t)
   end) end
   map("/",function()vim.ui.input({prompt="搜索 ",default=state.query},function(q)
     if q then state.query=q~="" and q:lower() or nil;render(t) end
@@ -279,16 +354,27 @@ local function open(args)
       if r then state.round=r.id;render(t) end
     end)
   end)
+  map("gs",function()
+    vim.ui.select({"all","todo","doing","question","verify","done","","review","supplement","draft","organized"},
+      {prompt="筛选理解状态",format_item=function(k)return k=="all" and "全部状态" or statusLabel(k)end},function(k)
+        if k then
+          state.question=nil
+          if k=="all" then state.status=nil else state.status=k end
+          render(t)
+        end
+      end)
+  end)
   map("gv",function()state.mode=state.mode%3+1;render(t)end)
   map("<Tab>",function()state.scope=state.scope%3+1;render(t)end)
   map("gc",function()
     for k in pairs(state) do if k~="scope" and k~="mode" then state[k]=nil end end
     state.fold={};render(t)
   end)
-  map("R",function()records.load(true);render(t)end)
+  map("R",function()records.load(true);render(t,nil,true)end)
   map("g?",function() vim.notify("h/l 折叠展开  回车 定位  p 预览  H 历史  v 分屏  e 编辑  s 状态  t 类型  a 子项  A 归入已有稿\n"..
     "gN 将行批注另建为独立节点  gU 修复旧行批注异常状态\n"..
-    "d 撤回  u 恢复  r 关联  / 搜索  f 当前文件  ? 疑问  ! 重点  x 撤回项\nTab 范围  gv 视图  gr 轮次  gc 清筛选  R 刷新  q 关闭") end)
+    "d 撤回  u 恢复  r 关联  / 搜索  f 当前文件  ? 疑问  ! 重点  x 撤回项\n"..
+    "]q/[q 下一条／上一条疑问  gs 筛选状态  Tab 范围  gv 视图  gr 轮次  gc 清筛选  R 刷新  q 关闭") end)
   map("q",function()
     save(t);api.nvim_win_close(t.win,true)
     if api.nvim_win_is_valid(t.source) then api.nvim_set_current_win(t.source) end
@@ -300,16 +386,13 @@ local function open(args)
 end
 local function locate()
   if not active then return end
-  local file,line=api.nvim_buf_get_name(0),vim.fn.line(".")
-  local best
+  local line=vim.fn.line(".")
   if vim.bo.modified then return end
   local link=require("code_outline.annotations").link()
   if not link then return end
-  for _,i in ipairs(active.near[link] or {}) do
-    if active.positions[i.id] and (i.file==file or i.file=="") and i.start<=line and i["end"]>=line and
-        (not best or best["end"]-best.start>i["end"]-i.start) then best=i end
-  end
-  if best then api.nvim_win_set_cursor(active.win,{active.positions[best.id],0}) end
+  local best=ranges.nearest(active.near[link],line)
+  vim.wo[active.win].cursorline=best~=nil
+  if best then api.nvim_win_set_cursor(active.win,{active.positions[best],0}) end
 end
 function M.setup(options)
   opts=options
@@ -322,10 +405,11 @@ function M.setup(options)
   local g=api.nvim_create_augroup("CodeOutlineBrowse",{clear=true})
   api.nvim_create_autocmd({"CursorHold","FocusGained","BufEnter"},{group=g,callback=function(ev)
     if not active or not active.items or records.cache()~=active.cache then return end
+    if api.nvim_get_current_win()==active.win then vim.wo[active.win].cursorline=true end
     if vim.bo.buftype=="" then
       local name=api.nvim_buf_get_name(0)
       if active.state.file and active.file~=name then active.stamp=nil end
-      active.source=api.nvim_get_current_win();active.file=name
+      active.source=api.nvim_get_current_win();active.file=name;active.link=anno.link()
     end
     if active.stamp~=records.stamp()..anno.stamp(active.cache.."/index.json") then render(active) end
     if ev.event=="CursorHold" and opts.reading_follow and vim.bo.buftype=="" then locate() end
